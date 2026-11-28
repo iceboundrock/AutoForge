@@ -84,12 +84,14 @@ from .result_parser import (
     FINDING_ID_RE,
     FIX_RESOLUTIONS,
     MAX_ACCEPTANCE_ACTIONS_PER_FIX,
+    MAX_FINDING_CRITERION_CHARS,
     MAX_FINDING_ID_CHARS,
     MAX_FINDINGS_PER_REVIEW,
     MAX_FIX_RATIONALE_CHARS,
     MAX_OPERATOR_ACTIONS_PER_FIX,
     MAX_RESOLUTIONS_PER_FIX,
     MAX_ROADMAP_SECTION_CHARS,
+    MAX_ROOT_CAUSE_LINKS,
     MAX_URL_CHARS,
     REVIEW_PROSE_SECTIONS,
     Finding,
@@ -225,7 +227,14 @@ def _review_comment_parts(
         # so GitHub reads it in the context it was judged in alone: a title's
         # unpaired backtick ends with its heading line, and a resolution's
         # fence opens where the resolution starts.
-        lines.extend(["", heading, "", "Required resolution:", "", finding.required_resolution])
+        lines.extend(["", heading])
+        # #452: the reviewer's claims, shown when made and never otherwise,
+        # so a finding without them renders as it did before they existed.
+        if finding.criterion:
+            lines.extend(["", f"Criterion: {finding.criterion}"])
+        if finding.same_root_cause_as:
+            lines.extend(["", "Same root cause as: " + ", ".join(finding.same_root_cause_as)])
+        lines.extend(["", "Required resolution:", "", finding.required_resolution])
     if not result.findings:
         lines.extend(["", "None."])
     for key, heading in REVIEW_SECTION_HEADINGS:
@@ -2455,8 +2464,18 @@ class ReviewContext:
     sections: dict[str, str]
 
     PHASE = Phase.REVIEW
-    # A finding's stored form is bounded by its parser fields.
-    _FINDING_BOUND = 2000 + 200 + 300 + MAX_FINDING_ID_CHARS + 16 + 5 * _KEY_OVERHEAD
+    # A finding's stored form is bounded by its parser fields, the #452
+    # root-cause links and criterion label included.
+    _FINDING_BOUND = (
+        2000
+        + 200
+        + 300
+        + MAX_FINDING_ID_CHARS
+        + 16
+        + MAX_ROOT_CAUSE_LINKS * (MAX_FINDING_ID_CHARS + 4)
+        + MAX_FINDING_CRITERION_CHARS
+        + 7 * _KEY_OVERHEAD
+    )
     _SECTIONS_BOUND = (
         sum(limit + _KEY_OVERHEAD for _, limit in REVIEW_PROSE_SECTIONS) + _KEY_OVERHEAD
     )

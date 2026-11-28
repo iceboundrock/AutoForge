@@ -612,7 +612,7 @@ def test_a_k11_record_is_refused_under_a_protocol_before_14(tmp_state_dir, fake_
     eng = _blocked(tmp_state_dir, fake_github)
     assert eng.unblock(REASON, take_over=PR).unblocked
     data = json.loads(eng.paths.state_file.read_text())
-    assert data["protocol_version"] == "20"
+    assert data["protocol_version"] == "21"
     data["protocol_version"] = "13"
     del data["pr_body_outcomes"]  # protocol 15's own field (#423)
     del data["stop_code"]  # protocol 16's own field (#374)

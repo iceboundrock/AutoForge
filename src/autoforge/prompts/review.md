@@ -123,6 +123,34 @@ Raise it as a finding only when the deferral is wrong for this PR, that is,
 when the problem must be resolved within this PR's lifecycle after all; say
 so in its `required_resolution`, so the fixer does not defer it once more.
 
+## Same root cause and criterion
+
+A finding may carry two optional fields that say how it relates to what
+earlier rounds of this PR raised:
+
+- `same_root_cause_as`: a list of at most {{MAX_ROOT_CAUSE_LINKS}} finding
+  ids of earlier rounds (`R<k>-F<n>` with `k` below {{REVIEW_ROUND}}) that
+  this finding shares a root cause with. Link a finding when it is the same
+  underlying problem coming back: the earlier finding's demand is still
+  unmet, reworded or not, or a fix for it fixed one instance and left the
+  cause in place. Do not link merely because two findings touch the same
+  file, function or area, or because they are of the same kind; a new
+  defect next to an old one is a new finding with no link. Name only ids
+  that appear as findings in an earlier round's review comment of this PR
+  (a prior finding listed above is named by its earlier round's id). A link to
+  this round's own ids, to itself, to a later round or to an id no earlier
+  round raised is rejected, and you are asked to correct it.
+- `criterion`: a short label, one line of at most
+  {{MAX_FINDING_CRITERION_CHARS}} printable characters, naming the
+  acceptance criterion or standard the finding is about (for example
+  `acceptance criterion 4` or `AGENTS.md: no shell=True`).
+
+Omit either field when it does not apply. Both are your claims, shown in
+the review comment and recorded with the round; the controller may use them
+only to stop or slow the review loop for a human, never to advance it, to
+treat a finding as resolved or to relax a check. Carrying a prior finding
+forward under a new id (see below) is exactly the case for a link.
+
 ## The last FIX round's resolutions
 
 When the "last FIX round's resolutions" line above lists resolutions, they
@@ -190,8 +218,9 @@ against the PR as it stands, exactly as below.
 For each prior finding, decide at THIS round's HEAD (`{{REVIEWED_HEAD_SHA}}`):
 
 - Still applies: raise it as a finding of this round under a new
-  `R{{REVIEW_ROUND}}-F<n>` id, with its own `required_resolution`, and name
-  the prior id in the finding text (for example "carried from R1-F2").
+  `R{{REVIEW_ROUND}}-F<n>` id, with its own `required_resolution`, name
+  the prior id in the finding text (for example "carried from R1-F2"), and
+  list it in the finding's `same_root_cause_as`.
 - No longer applies (the newer commits or a change outside them, such as
   the PR description, resolved it, or it was wrong): say so under
   `observations`, naming the prior id and what resolved it.
@@ -213,6 +242,10 @@ Reviewed HEAD: `{{REVIEWED_HEAD_SHA}}` against base `{{REVIEWED_BASE_REF}}` (mer
 ## Findings
 
 ### R{{REVIEW_ROUND}}-F1 [blocked|non-blocked|nit] `<location>` — <title>
+
+Criterion: <criterion>   (only when the finding names one)
+
+Same root cause as: <same_root_cause_as>   (only when it links any)
 
 Required resolution:
 
@@ -259,7 +292,7 @@ them.
 
 ## What published text may contain
 
-The prose fields and each finding's `title`, `location` and
+The prose fields and each finding's `title`, `location`, `criterion` and
 `required_resolution` are published on GitHub as you return them. A result
 is rejected, and you are asked to correct it, when any of them contains:
 
@@ -301,6 +334,8 @@ longer is rejected, and you are asked for a shorter one.
       "classification": "blocked|non-blocked|nit",
       "title": "<short title>",
       "location": "<file:line or area>",
+      "criterion": "<optional: the acceptance criterion or standard>",
+      "same_root_cause_as": ["<optional: earlier finding ids, e.g. R1-F2>"],
       "required_resolution": "<what must change>"
     }
   ],
@@ -327,8 +362,11 @@ longer is rejected, and you are asked for a shorter one.
   `required_resolution` at most {{MAX_FINDING_RESOLUTION_CHARS}} characters,
   `title` at most {{MAX_FINDING_TITLE_CHARS}}, `location` at most
   {{MAX_FINDING_LOCATION_CHARS}}, `id` at most {{MAX_FINDING_ID_CHARS}} (a
-  well-formed `R<round>-F<n>` id is far shorter). `title` and `location` are
-  one line of printable text: no newline, tab or other control character.
+  well-formed `R<round>-F<n>` id is far shorter), `criterion` at most
+  {{MAX_FINDING_CRITERION_CHARS}}, `same_root_cause_as` at most
+  {{MAX_ROOT_CAUSE_LINKS}} distinct earlier ids. `title`, `location` and
+  `criterion` are one line of printable text: no newline, tab or other
+  control character.
   `required_resolution` may contain newlines and tabs but no other control
   character. A result outside these bounds is rejected as a whole and you are
   asked to re-emit it; the controller never clips findings.

@@ -144,6 +144,17 @@ MAX_FINDING_LOCATION_CHARS = 300
 # ``finding_id`` must equal an accepted finding's id, so the same bound
 # applies to it at parse time rather than after the coverage check.
 MAX_FINDING_ID_CHARS = 32
+# A finding's optional root-cause links and criterion label (#452). Both are
+# the reviewer's claims, untrusted like the rest of the finding: the loop
+# guard may read them only to stop or slow the REVIEW/FIX loop, never to
+# advance it, resolve a finding or relax a gate. ``same_root_cause_as``
+# names at most ``MAX_ROOT_CAUSE_LINKS`` earlier findings of this PR (the
+# count is checked before any element is parsed, each id is bounded like
+# ``id`` before its shape is checked); ``criterion`` is one line of at most
+# ``MAX_FINDING_CRITERION_CHARS`` printable characters. Rejected, never
+# clipped or dropped, like every other finding field.
+MAX_ROOT_CAUSE_LINKS = 8
+MAX_FINDING_CRITERION_CHARS = 64
 # Bounds on the FIX payload (#77). Every accepted resolution is persisted
 # whole in ``state.last_fix_resolutions`` (after redaction, which can lengthen
 # it). A FIX can never
@@ -1185,6 +1196,85 @@ def _parse_findings(payload: dict, round: int, needs_fix: bool) -> list[Finding]
     return findings
 
 
+def _root_cause_links(raw: dict, fid: str, round: int) -> tuple[str, ...]:
+    """The finding's ``same_root_cause_as`` ids, shape-checked (#452).
+
+    Absent or ``null`` is no link. Each id is an earlier round's
+    (``R<k>-F<n>`` with ``k`` below ``round``): a self-link, a link inside
+    this round and a link to a later round are refused. Whether the id was
+    ever a finding of this PR is the engine's check against its
+    ``review_history`` (:meth:`ReviewResult.root_cause_link_problem`), which
+    the parser cannot see. The count is checked before any element, and each
+    element's length before its shape, so an oversized value is never
+    quoted.
+    """
+    ph = "REVIEW"
+    key = "same_root_cause_as"
+    links = raw.get(key)
+    if links is None:
+        return ()
+    if not isinstance(links, list):
+        raise ControlResultValidationError(
+            f"{ph}: finding {fid} field {key!r} must be a list of earlier finding ids "
+            "(R<k>-F<n> with k below this round), or omitted"
+        )
+    if len(links) > MAX_ROOT_CAUSE_LINKS:
+        raise ControlResultValidationError(
+            f"{ph}: finding {fid} field {key!r} names {len(links)} findings; the controller "
+            f"accepts at most {MAX_ROOT_CAUSE_LINKS}. Keep the earlier findings this one "
+            "shares a root cause with and re-emit the CONTROL_RESULT."
+        )
+    seen: list[str] = []
+    for i, link in enumerate(links):
+        if not isinstance(link, str):
+            raise ControlResultValidationError(
+                f"{ph}: finding {fid} field {key!r}[{i}] must be a finding id string"
+            )
+        if len(link) > MAX_FINDING_ID_CHARS:
+            raise ControlResultValidationError(
+                f"{ph}: finding {fid} field {key!r}[{i}] is {len(link)} characters; a finding "
+                f"id is R<round>-F<n> and the controller accepts at most {MAX_FINDING_ID_CHARS}. "
+                "Re-emit the CONTROL_RESULT with well-formed ids."
+            )
+        m = _FINDING_ID_RE.match(link)
+        if m is None:
+            raise ControlResultValidationError(
+                f"{ph}: finding {fid} field {key!r}[{i}] is {link!r}, which is not a finding "
+                "id of the form R<round>-F<n>"
+            )
+        if link == fid:
+            raise ControlResultValidationError(
+                f"{ph}: finding {fid} links {key!r} to itself; link only earlier rounds' "
+                "findings that share its root cause, or omit the field"
+            )
+        if int(m.group("round")) >= round:
+            raise ControlResultValidationError(
+                f"{ph}: finding {fid} links {key!r} to {link}, which is not a finding of an "
+                f"earlier round; this is review round {round}, so a link names R<k>-F<n> with "
+                f"k below {round}"
+            )
+        if link in seen:
+            raise ControlResultValidationError(
+                f"{ph}: finding {fid} field {key!r} names {link} twice"
+            )
+        seen.append(link)
+    return tuple(seen)
+
+
+def _criterion(raw: dict, fid: str) -> str:
+    """The finding's optional ``criterion`` label: one line, bounded (#452)."""
+    ph = "REVIEW"
+    subject = f"finding {fid}"
+    return _one_line(
+        _bounded(
+            _opt_str(raw, "criterion", ph), ph, subject, "criterion", MAX_FINDING_CRITERION_CHARS
+        ),
+        ph,
+        subject,
+        "criterion",
+    )
+
+
 @dataclass
 class Finding:
     id: str
@@ -1192,6 +1282,11 @@ class Finding:
     required_resolution: str
     title: str = ""
     location: str = ""
+    # #452: the reviewer's claim that this finding shares a root cause with
+    # these earlier findings of the PR, and the acceptance criterion or
+    # standard it is about. Untrusted; stored only when present.
+    same_root_cause_as: tuple[str, ...] = ()
+    criterion: str = ""
 
     @classmethod
     def from_payload(cls, raw: object, round: int, index: int) -> Finding:
@@ -1242,16 +1337,25 @@ class Finding:
                 subject,
                 "location",
             ),
+            same_root_cause_as=_root_cause_links(raw, fid, round),
+            criterion=_criterion(raw, fid),
         )
 
     def to_dict(self) -> dict:
-        return {
+        """The stored form. The two #452 fields appear only when present, so a
+        finding without them is stored exactly as before they existed."""
+        stored: dict = {
             "id": self.id,
             "classification": self.classification,
             "required_resolution": self.required_resolution,
             "title": self.title,
             "location": self.location,
         }
+        if self.same_root_cause_as:
+            stored["same_root_cause_as"] = list(self.same_root_cause_as)
+        if self.criterion:
+            stored["criterion"] = self.criterion
+        return stored
 
 
 @dataclass
@@ -1294,6 +1398,27 @@ class ReviewResult:
             sections=sections,
         )
 
+    def root_cause_link_problem(self, known_ids: Iterable[str]) -> str | None:
+        """Why a ``same_root_cause_as`` link names no finding of this PR, or ``None`` (#452).
+
+        ``known_ids`` are the finding ids the PR's ``review_history`` holds
+        (``loop_guard.recorded_finding_ids``). The parser has already refused
+        a self-link and a link to this round or a later one; what is left is
+        an id of an earlier round that no recorded round raised. The text is
+        a correction: the link is refused, never dropped.
+        """
+        known = frozenset(known_ids)
+        for finding in self.findings:
+            for link in finding.same_root_cause_as:
+                if link not in known:
+                    return (
+                        f"REVIEW: finding {finding.id} links 'same_root_cause_as' to {link}, "
+                        "which no earlier review round of this PR raised; link only ids that "
+                        "appear as findings of an earlier round's review comment, or omit the "
+                        "link, and re-emit the CONTROL_RESULT"
+                    )
+        return None
+
 
 def check_published_finding(finding: Finding) -> None:
     """Refuse ``finding`` unless the round's review comment may show it (#162).
@@ -1309,6 +1434,8 @@ def check_published_finding(finding: Finding) -> None:
         # findings are persisted as reported, in plain state.
         _review_published(finding.location, f"{finding.id}.location")
     _review_published(finding.required_resolution, f"{finding.id}.required_resolution")
+    if finding.criterion:
+        _review_published(finding.criterion, f"{finding.id}.criterion")
 
 
 def validate_review_section(key: str, text: object) -> str:

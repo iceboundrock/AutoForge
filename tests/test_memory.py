@@ -129,7 +129,7 @@ def test_previous_protocol_loads_without_memory_and_keeps_step_watermark(tmp_pat
     assert path.read_bytes() == before
     assert loaded.launch_seq == 19 and not loaded.memory().enabled and loaded.phase is phase
     save_state(loaded, path)
-    assert load_state(path).protocol_version == "20"
+    assert load_state(path).protocol_version == "21"
     loaded.reset_for_new_issue(OTHER)
     assert loaded.launch_seq == 19
 

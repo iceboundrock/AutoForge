@@ -35,6 +35,7 @@ import json
 import os
 import re
 import stat
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from enum import Enum
@@ -62,7 +63,7 @@ from .effects import (
 )
 from .errors import ConfigurationError, StateError, StateProtocolError
 from .evidence import EvidenceFields, RecordView, check_evidence
-from .loop_guard import validate_review_history
+from .loop_guard import root_cause_fields_problem, validate_review_history
 from .memory import MAX_LAUNCH_SEQ, MemoryStore
 from .memory import summarize as summarize_memory
 from .provenance import ControllerIdentity, protocol_ranges, shown, shown_path
@@ -184,6 +185,9 @@ def _validate_findings_field(name: str, findings: object) -> None:
                 f"state field {name!r} holds an entry whose 'id' is not a finding id "
                 "of the form R<round>-F<n>"
             )
+        problem = root_cause_fields_problem(finding)
+        if problem:
+            raise StateError(f"state field {name!r} holds finding {fid}: {problem}")
 
 
 # Protocol labels an older controller wrote that this one can still read,
@@ -262,7 +266,18 @@ _PRE_AUTO_RECOVERY_PROTOCOL = "17"
 # could leave: it held such a reply in memory only), and relabelled. An older
 # file that carries the field is refused (:func:`_refuse_delivered_reply`).
 _PRE_DELIVERED_REPLY_PROTOCOL = "18"
-_PREVIOUS_PROTOCOL = "19"
+# The label before Issue Working Memory (#317). A protocol-19 file is
+# protocol 20's shape without ``issue_memory`` and ``launch_seq``: it is
+# loaded in every phase with Memory off and the ordinal at ``step_count``,
+# and relabelled. An older file that carries either is refused.
+_PRE_MEMORY_PROTOCOL = "19"
+# The label before a REVIEW finding could carry the reviewer's root-cause
+# links and criterion label (#452). A protocol-20 file is this protocol's
+# shape: no field changed, and no finding it holds carries
+# ``same_root_cause_as`` or ``criterion``, which its controller never wrote.
+# It is loaded in every phase as it is, and relabelled; one whose findings
+# carry either key is refused (:func:`_refuse_root_cause_fields`).
+_PREVIOUS_PROTOCOL = "20"
 # Every label :meth:`AutoForgeState.from_dict` has a rule for: the current
 # one and each older one it migrates or refuses by its own rule. Any other
 # label is refused by :func:`protocol_support`'s classification before the
@@ -282,6 +297,7 @@ SUPPORTED_PROTOCOLS: frozenset[str] = frozenset(
         _PRE_PARTIAL_FIX_PROTOCOL,
         _PRE_AUTO_RECOVERY_PROTOCOL,
         _PRE_DELIVERED_REPLY_PROTOCOL,
+        _PRE_MEMORY_PROTOCOL,
         _PREVIOUS_PROTOCOL,
         __protocol_version__,
     }
@@ -1278,6 +1294,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1353,6 +1370,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1371,6 +1389,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1380,6 +1399,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1394,6 +1414,7 @@ class AutoForgeState:
         if raw_protocol in (
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1412,6 +1433,7 @@ class AutoForgeState:
             _refuse_partial_fix_state(data, str(raw_protocol))
         if raw_protocol in (
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1429,7 +1451,7 @@ class AutoForgeState:
             # 17 -> 18 (#434): the recovery journal is written from protocol
             # 18 on.
             _refuse_auto_recovery_state(data, str(raw_protocol))
-        if raw_protocol in (_PREVIOUS_PROTOCOL, __protocol_version__):
+        if raw_protocol in (_PRE_MEMORY_PROTOCOL, _PREVIOUS_PROTOCOL, __protocol_version__):
             # Every protocol-19 save writes it, ``{}`` included, so an absent
             # one is a truncation or a hand edit: read as the empty default it
             # would drop a reply the step goes on from and launch the agent
@@ -1446,7 +1468,7 @@ class AutoForgeState:
             # only.
             _refuse_delivered_reply(data, str(raw_protocol))
         memory_fields = ("issue_memory", "launch_seq")
-        if raw_protocol == __protocol_version__:
+        if raw_protocol in (_PREVIOUS_PROTOCOL, __protocol_version__):
             _require_fields(
                 data,
                 raw_protocol,
@@ -1461,8 +1483,12 @@ class AutoForgeState:
         kwargs = dict(data)
         kwargs["phase"] = phase
         kwargs["mode"] = mode
-        kwargs["protocol_version"] = __protocol_version__
         if raw_protocol != __protocol_version__:
+            # 20 -> 21 (#452): a finding's root-cause links and criterion
+            # are written from protocol 21 on.
+            _refuse_root_cause_fields(data, str(raw_protocol))
+        kwargs["protocol_version"] = __protocol_version__
+        if raw_protocol not in (_PREVIOUS_PROTOCOL, __protocol_version__):
             kwargs["launch_seq"] = data.get("step_count", 0)
             kwargs["issue_memory"] = {}
         if raw_protocol not in (
@@ -1477,6 +1503,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1492,6 +1519,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1503,6 +1531,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1513,6 +1542,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1522,6 +1552,7 @@ class AutoForgeState:
         if raw_protocol not in (
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1530,13 +1561,14 @@ class AutoForgeState:
             kwargs.update(_partial_fix_migration(kwargs))
         if raw_protocol not in (
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
             # Before protocol 18 (#434): no recovery decision was taken, so
             # every step's allowance is unspent.
             kwargs["auto_recovery"] = {}
-        if raw_protocol not in (_PREVIOUS_PROTOCOL, __protocol_version__):
+        if raw_protocol not in (_PRE_MEMORY_PROTOCOL, _PREVIOUS_PROTOCOL, __protocol_version__):
             # Before protocol 19 (#479): no reply was kept; an older controller
             # held one in memory only.
             kwargs["delivered_reply"] = {}
@@ -1548,8 +1580,8 @@ class AutoForgeState:
                 )
         # ADR 0009 D8's step 3, after every per-protocol rule above: LOCAL's
         # twelve fields leave a file labelled 12 or older, or refuse it. A
-        # protocol-13, -14, -15, -16, -17, -18 or -19 file is not asked: one
-        # that carries any of them is refused by the unknown-field check below.
+        # protocol-13 to -21 file is not asked: one that carries any of them is
+        # refused by the unknown-field check below.
         if raw_protocol not in (
             _PRE_TAKEOVER_PROTOCOL,
             _PRE_PR_BODY_PROTOCOL,
@@ -1557,6 +1589,7 @@ class AutoForgeState:
             _PRE_PARTIAL_FIX_PROTOCOL,
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
+            _PRE_MEMORY_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -2265,6 +2298,44 @@ def _refuse_auto_recovery_state(data: dict, protocol: str) -> None:
             "automatic-recovery journal -- it is a hand edit or a foreign file, not an older "
             "controller's state"
         )
+
+
+# The finding keys protocol 21 added (#452), and the places a finding is kept.
+_ROOT_CAUSE_KEYS = ("same_root_cause_as", "criterion")
+
+
+def _persisted_findings(data: dict) -> Iterator[object]:
+    """Every finding a state file holds: open, prior, recorded per round, and
+    those of a saved REVIEW completion context."""
+    for name in ("open_findings", "prior_findings"):
+        held = data.get(name)
+        if isinstance(held, list):
+            yield from held
+    history = data.get("review_history")
+    if isinstance(history, list):
+        for entry in history:
+            if isinstance(entry, dict) and isinstance(entry.get("findings"), list):
+                yield from entry["findings"]
+    context = data.get("completion_context")
+    if isinstance(context, dict) and isinstance(context.get("findings"), list):
+        yield from context["findings"]
+
+
+def _refuse_root_cause_fields(data: dict, protocol: str) -> None:
+    """A file labelled before protocol 21 never wrote a finding's root-cause claims (#452).
+
+    The label decides, not the value: an older file whose findings carry
+    ``same_root_cause_as`` or ``criterion`` at all was not written by the
+    controller its label names.
+    """
+    for finding in _persisted_findings(data):
+        if isinstance(finding, dict) and any(key in finding for key in _ROOT_CAUSE_KEYS):
+            raise StateError(
+                f"state file is labelled protocol_version {protocol!r}, which never wrote a "
+                "finding's 'same_root_cause_as' or 'criterion'; refusing to load a file that "
+                "carries the protocol-21 root-cause claims -- it is a hand edit or a foreign "
+                "file, not an older controller's state"
+            )
 
 
 def _refuse_delivered_reply(data: dict, protocol: str) -> None:

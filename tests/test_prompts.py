@@ -136,8 +136,8 @@ def test_review_prompt_contract():
         "The heading, the binding line, the layout of the findings, the needs-fix line and "
         "the marker are the controller's",
         # The published-content policy the parser holds the text to.
-        "The prose fields and each finding's `title`, `location` and `required_resolution` "
-        "are published on GitHub as you return them.",
+        "The prose fields and each finding's `title`, `location`, `criterion` and "
+        "`required_resolution` are published on GitHub as you return them.",
         "`<!-- ai-` or `<!-- autoforge-`",
         "anything shaped like a credential",
         "a closing keyword followed by an issue reference",
@@ -211,8 +211,8 @@ def test_finding_prompts_state_the_control_character_rule(engine):
     for template in ("review.md",):
         text = " ".join(prompts.load_template(template).split())
         assert (
-            "`title` and `location` are one line of printable text: no newline, tab or "
-            "other control character. `required_resolution` may contain newlines and tabs "
+            "`title`, `location` and `criterion` are one line of printable text: no newline, "
+            "tab or other control character. `required_resolution` may contain newlines and tabs "
             "but no other control character." in text
         ), template
     for template in ("fix.md",):
