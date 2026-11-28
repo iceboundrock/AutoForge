@@ -2206,7 +2206,7 @@ def test_a_protocol_14_fix_entry_loads_and_offers_nothing(tmp_state_dir):
             fixer(no_change("R1-F1"), commit=False),
         ),
     )
-    assert eng2.state.protocol_version == "20" and eng2.state.pr_body_outcomes == []
+    assert eng2.state.protocol_version == "21" and eng2.state.pr_body_outcomes == []
     out = eng2.step()
     assert out.next_phase == "REVIEW", out.message
     assert _body_writes(gh) == []

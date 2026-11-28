@@ -37,6 +37,12 @@
       "change": "The prompt label moves from `v18` to `v19`, which moves the settings digest and the digests that hold it",
       "why": "#333 delivers Issue Working Memory to ANALYZE_EXECUTE: a run that keeps Memory gets a section naming its `memory.md` and an optional `memory` list in its result. A run without Memory renders the prompt it rendered before but for the label in its first line, and saves the state it saved but for `prompt_version` (`tests/test_memory_handoff.py` holds both against the release before), so an arm without Memory runs what it ran, and the Memory arm's treatment is what it measures. Every arm runs one controller commit with one label, and no threshold, task or other setting changes",
       "real_runs_before": "None recorded: the protocol was registered on 2026-11-05 with none, and no record has been added to the repository since"
+    },
+    {
+      "date": "2026-11-28",
+      "change": "The prompt label moves from `v19` to `v20`, which moves the settings digest and the digests that hold it",
+      "why": "#452 changed the REVIEW prompt: a reviewer may link a finding to earlier findings of the PR that share its root cause (`same_root_cause_as`) and name the criterion it is about (`criterion`). Every arm runs one controller commit with one label, so what is compared does not move, and no threshold, task or other setting changes",
+      "real_runs_before": "None recorded: the protocol was registered on 2026-11-05 with none, and no record has been added to the repository since"
     }
   ],
   "statistics": {

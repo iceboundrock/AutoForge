@@ -5,6 +5,24 @@ so.
 
 ## Unreleased
 
+### A review finding can say it is the same problem again (#452)
+
+A `REVIEW` finding may now carry `same_root_cause_as`, up to eight ids of
+earlier findings of the same PR that it shares a root cause with, and
+`criterion`, a one-line label of at most 64 characters naming the
+acceptance criterion or standard it is about. The reviewer's prompt
+explains both, and when a link is warranted: the same root cause, not
+merely the same file. A link to the finding itself, to its own or a later
+round, or to an id no earlier round of the PR raised is sent back through
+the correction prompt, never clipped or dropped. The round's review
+comment shows both when they are given, and `review_history`,
+`open_findings` and `prior_findings` keep them. They are the reviewer's
+claims: nothing yet reads them to decide anything, and a later rule may
+use them only to stop or slow the review loop, never to advance it. The
+state protocol moves to 21: a protocol-20 file loads unchanged and is
+relabelled on its next save, and an older file whose findings carry
+either key is refused. The prompt label moves to `v20`.
+
 ### Optional Issue Working Memory retrieval (#324)
 
 The controller-side `MemoryRetriever` offers bounded search, fetch and a

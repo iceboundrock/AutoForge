@@ -475,7 +475,8 @@ def _with_certificate(data: dict) -> dict:
 
 def _relabelled(data: dict, label: str) -> dict:
     """``data`` under ``label``: a protocol-12 file carries LOCAL's twelve fields empty."""
-    if label == __protocol_version__:
+    if label in (__protocol_version__, "20"):
+        # Protocol 21 (#452) wrote no new field: a protocol-20 file is its shape.
         return {**data, "protocol_version": label}
     # An older label never wrote protocol 19's field (#479), one before 18 never
     # wrote protocol 18's (#434), one before 17 never wrote protocol 17's (#433),
@@ -497,7 +498,7 @@ def _relabelled(data: dict, label: str) -> dict:
     return {**data, "protocol_version": label}
 
 
-@pytest.mark.parametrize("label", ["20", "19", "18", "17", "16", "15", "12"])
+@pytest.mark.parametrize("label", ["21", "20", "19", "18", "17", "16", "15", "12"])
 @pytest.mark.parametrize(
     ("plant", "needle"),
     [(_with_record, "end_fingerprint"), (_with_certificate, "review_certificate'.kind")],

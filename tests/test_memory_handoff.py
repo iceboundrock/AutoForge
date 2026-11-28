@@ -2474,7 +2474,7 @@ def test_an_instruction_like_proposal_stays_fenced_and_changes_no_decision(tmp_s
     for line in INJECTION.splitlines():
         if line not in ("```", "````", "## Steps"):
             assert line not in seen.prompts[1]
-    assert seen.prompts[1].startswith("# AutoForge controller instructions (trusted): v19\n")
+    assert seen.prompts[1].startswith("# AutoForge controller instructions (trusted): v20\n")
     assert "untrusted data" in seen.index[1].split(f"`{MEMORY_FILE}`:", 1)[1].splitlines()[0]
     s = saved(eng)
     assert s.phase == Phase.REVIEW and s.current_pr_url and gh.merges == []
@@ -2602,8 +2602,12 @@ def test_with_memory_off_the_prompt_read_context_state_and_run_are_unchanged(
 BASELINE = Path(__file__).parent / "fixtures" / "memory_off_baseline"
 # The one difference a Memory-off run may show against it (R2-F3 of PR #536):
 # the prompt label ADR 0015 D19 moves with the prompt change naming memory.md,
-# in common.md's first line and in the checkpoint's ``prompt_version``.
-LABEL_BEFORE, LABEL_NOW = "v18", "v19"
+# in common.md's first line and in the checkpoint's ``prompt_version``; #452
+# moved it again (v19 to v20) with a REVIEW-only prompt change, and the
+# checkpoint's ``protocol_version`` with it.
+LABEL_BEFORE, LABEL_NOW = "v18", "v20"
+# The state protocol #452 moved (20 to 21), which the baseline predates.
+PROTOCOL_BEFORE, PROTOCOL_NOW = "20", "21"
 HEADER = "# AutoForge controller instructions (trusted): "
 
 
@@ -2644,6 +2648,11 @@ def test_a_memory_off_run_renders_and_saves_what_the_release_before_did_but_its_
     now_state = json.loads(checkpoint)
     assert before_state.pop("prompt_version") == LABEL_BEFORE
     assert now_state.pop("prompt_version") == LABEL_NOW
+    # #452 moved the state protocol from 20 to 21 for a REVIEW finding's
+    # root-cause claims; an ANALYZE_EXECUTE run's checkpoint changes by the
+    # label alone.
+    assert before_state.pop("protocol_version") == PROTOCOL_BEFORE
+    assert now_state.pop("protocol_version") == autoforge.__protocol_version__ == PROTOCOL_NOW
     assert now_state == before_state
     assert now_state["issue_memory"] == {} and now_state["delivered_reply"] == {}
 

@@ -35,8 +35,15 @@ import hashlib
 import re
 
 from .errors import StateError
+from .prompts import CONTROL_CHAR_RE
 from .redaction import MAX_GROWTH_FACTOR
-from .result_parser import MAX_FINDING_RESOLUTION_CHARS
+from .result_parser import (
+    FINDING_ID_RE,
+    MAX_FINDING_CRITERION_CHARS,
+    MAX_FINDING_ID_CHARS,
+    MAX_FINDING_RESOLUTION_CHARS,
+    MAX_ROOT_CAUSE_LINKS,
+)
 
 _WS_RE = re.compile(r"\s+")
 # Per-round bounds on the persisted findings. Both are at or above what the
@@ -54,6 +61,9 @@ _WS_RE = re.compile(r"\s+")
 # Deriving it means neither input can drift away from it unnoticed.
 MAX_PERSISTED_FINDINGS_PER_ROUND = 100
 MAX_REQUIRED_RESOLUTION_CHARS = MAX_FINDING_RESOLUTION_CHARS * MAX_GROWTH_FACTOR
+# A persisted finding's ``criterion`` (#452) went through the same redaction
+# after the parser bounded it, so its bound is derived the same way.
+MAX_PERSISTED_CRITERION_CHARS = MAX_FINDING_CRITERION_CHARS * MAX_GROWTH_FACTOR
 
 # ``result`` values recorded per review round.
 RESULT_NEEDS_FIX = "needs_fix"
@@ -109,9 +119,12 @@ def resolution_digests(findings: list[dict]) -> list[str]:
 def _retained_finding(finding: dict) -> tuple[dict, bool]:
     """The persisted summary of ``finding`` plus whether its text was clipped.
 
-    Only ``id``, ``classification`` and ``required_resolution`` are kept. A
-    finding's ``title``, ``location`` and any other field the reviewer
-    supplied are dropped *by design* and that is not truncation: the
+    ``id``, ``classification`` and ``required_resolution`` are kept, and the
+    reviewer's root-cause claims (``same_root_cause_as``, ``criterion``,
+    #452) when the finding makes them: they are what lets a later loop rule
+    tell the same problem reworded from a new one, and the parser bounded
+    both. A finding's ``title``, ``location`` and any other field the
+    reviewer supplied are dropped *by design* and that is not truncation: the
     persisted evidence exists so a replan can show the replacement agent
     every demand the reviews made, and the demand is the
     ``required_resolution`` text. So "complete" in
@@ -121,14 +134,79 @@ def _retained_finding(finding: dict) -> tuple[dict, bool]:
     """
     text = str(finding.get("required_resolution", ""))
     clipped = text[:MAX_REQUIRED_RESOLUTION_CHARS]
-    return (
-        {
-            "id": str(finding.get("id", "")),
-            "classification": str(finding.get("classification", "")),
-            "required_resolution": clipped,
-        },
-        len(clipped) != len(text),
-    )
+    retained: dict = {
+        "id": str(finding.get("id", "")),
+        "classification": str(finding.get("classification", "")),
+        "required_resolution": clipped,
+    }
+    # Kept as given, never clipped: a value the parser did not accept fails
+    # loudly on the next load (:func:`validate_review_history`).
+    if finding.get("same_root_cause_as"):
+        retained["same_root_cause_as"] = list(finding["same_root_cause_as"])
+    if finding.get("criterion"):
+        retained["criterion"] = finding["criterion"]
+    return retained, len(clipped) != len(text)
+
+
+def root_cause_fields_problem(finding: dict) -> str | None:
+    """Why a persisted finding's #452 fields are malformed, or ``None``.
+
+    A missing key is compatibility (a finding recorded before #452, or one
+    that made no claim); a present one is held to the parser's rules: a list
+    of at most ``MAX_ROOT_CAUSE_LINKS`` distinct finding ids, each of a
+    round below the finding's own, and a non-blank one-line ``criterion``
+    within ``MAX_PERSISTED_CRITERION_CHARS`` (the parser's bound after
+    redaction). Shared by :func:`validate_review_history` and the state
+    loader's check of ``open_findings`` and ``prior_findings``.
+    """
+    if "same_root_cause_as" in finding:
+        links = finding["same_root_cause_as"]
+        own = FINDING_ID_RE.match(str(finding.get("id", "")))
+        if not isinstance(links, list) or not links or len(links) > MAX_ROOT_CAUSE_LINKS:
+            return (
+                "'same_root_cause_as' must be a non-empty list of at most "
+                f"{MAX_ROOT_CAUSE_LINKS} finding ids"
+            )
+        for link in links:
+            m = (
+                FINDING_ID_RE.match(link)
+                if isinstance(link, str) and len(link) <= MAX_FINDING_ID_CHARS
+                else None
+            )
+            if m is None:
+                return "'same_root_cause_as' holds an entry that is not a finding id"
+            if own is None or int(m.group("round")) >= int(own.group("round")):
+                return "'same_root_cause_as' names a finding that is not of an earlier round"
+        if len(set(links)) != len(links):
+            return "'same_root_cause_as' names a finding twice"
+    if "criterion" in finding:
+        criterion = finding["criterion"]
+        if (
+            not isinstance(criterion, str)
+            or not criterion.strip()
+            or len(criterion) > MAX_PERSISTED_CRITERION_CHARS
+            or CONTROL_CHAR_RE.search(criterion) is not None
+        ):
+            return (
+                "'criterion' must be one non-blank line of at most "
+                f"{MAX_PERSISTED_CRITERION_CHARS} characters"
+            )
+    return None
+
+
+def recorded_finding_ids(history: list[dict]) -> frozenset[str]:
+    """Every finding id the PR's ``review_history`` records (#452).
+
+    What a REVIEW result's ``same_root_cause_as`` may name: a finding an
+    earlier round of this PR raised, whatever that round's result (a stale
+    round's findings were carried, not resolved).
+    """
+    ids: set[str] = set()
+    for record in history:
+        for finding in record.get("findings") or []:
+            if isinstance(finding, dict) and isinstance(finding.get("id"), str):
+                ids.add(finding["id"])
+    return frozenset(ids)
 
 
 def round_evidence_is_complete(record: dict) -> bool:
@@ -219,8 +297,9 @@ def validate_review_history(history: object) -> None:
     :func:`round_evidence_is_complete`, the destructive close of a replan, so
     a malformed entry must fail loudly instead of being reinterpreted. Only a
     *missing* optional key (``resolutions`` on an entry written before
-    per-finding digests existed, ``findings`` on a clean round) is
-    compatibility; a present field is validated like any other.
+    per-finding digests existed, ``findings`` on a clean round, a finding's
+    ``same_root_cause_as`` or ``criterion`` recorded before #452 or never
+    claimed) is compatibility; a present field is validated like any other.
     """
     if not isinstance(history, list):
         raise StateError("'review_history' must be a list")
@@ -261,6 +340,10 @@ def validate_review_history(history: object) -> None:
             retained = entry["findings"]
             if not isinstance(retained, list) or not all(isinstance(f, dict) for f in retained):
                 raise StateError(f"{where}.findings must be a list of objects, got {retained!r}")
+            for j, finding in enumerate(retained):
+                problem = root_cause_fields_problem(finding)
+                if problem:
+                    raise StateError(f"{where}.findings[{j}]: {problem}")
         if "evidence_truncated" in entry and not isinstance(entry["evidence_truncated"], bool):
             raise StateError(
                 f"{where}.evidence_truncated must be a boolean, got {entry['evidence_truncated']!r}"

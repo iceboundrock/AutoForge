@@ -334,6 +334,8 @@ MAX_FINDING_RESOLUTION_CHARS    required_resolution length (after stripping)
 MAX_FINDING_TITLE_CHARS         title length
 MAX_FINDING_LOCATION_CHARS      location length
 MAX_FINDING_ID_CHARS            id length (checked before the id's shape)
+MAX_ROOT_CAUSE_LINKS            same_root_cause_as ids per finding (8; count checked first)
+MAX_FINDING_CRITERION_CHARS     criterion length (64, after stripping)
 ```
 
 The id bound exists because the id's shape (`R<round>-F<n>`) does not bound
@@ -368,10 +370,53 @@ review prompts state every parser bound (the id bound included) through
 template variables that the engine fills from the same constants, so the
 number the reviewer is told is the number it is held to.
 
+### Root-cause links and criterion (#452)
+
+A finding may carry two optional fields, absent (or `null`) when it makes
+no such claim:
+
+```text
+same_root_cause_as   list of at most MAX_ROOT_CAUSE_LINKS distinct finding ids
+                     R<k>-F<n> with k below the result's round: the earlier
+                     findings of this PR this one shares a root cause with
+criterion            one line of at most MAX_FINDING_CRITERION_CHARS printable
+                     characters: the acceptance criterion or standard it is about
+```
+
+The parser checks each link's shape: the count before any element, each
+id's length before its shape (so an oversized id is never quoted), and it
+refuses a self-link, a link to this round or a later one, and a repeated
+id. It cannot see the PR's history, so the engine checks the rest in
+`_check_review_result`, before anything is planned or posted: every link
+must name a finding some round of the PR's `review_history` recorded
+(`loop_guard.recorded_finding_ids`, a stale round's included, since its
+findings were carried rather than resolved). Every refusal is a
+correction of the result, never a clip or a silent drop of the link. The
+`criterion` is held to the one-line control-character rule and to the
+published-content policy, since the round's comment shows it.
+
+`Finding.to_dict` writes either key only when the finding makes the claim,
+so a finding without them has exactly the stored form it had before, and
+a `REVIEW` completion context saved by an older controller still equals
+its re-parse. The comment renders `Criterion: <criterion>` and
+`Same root cause as: <ids>` as blocks of their own under the finding's
+heading, only when present. `review_record` persists both beside
+`id`, `classification` and `required_resolution`; on load a present
+value is validated and a malformed one fails loudly
+([state-and-recovery.md](state-and-recovery.md), protocol 20 → 21).
+
+**Trust.** Both fields are the reviewer's claims, untrusted like the rest
+of the finding. They may be used only to stop or slow the REVIEW/FIX loop
+(the stagnation rules of #454 and #455), never to advance it, mark a
+finding resolved or relax a gate. Nothing in this change reads them to
+decide anything: they are recorded so that a later rule can tell the same
+problem reworded from a new one, and a false link can cost at most a
+human look at a `BLOCKED` run.
+
 ### Control characters in finding text
 
-A finding's one-line fields (`title`, `location`) may carry **no control
-character at all**; `required_resolution` and a `FIX` `rationale` may carry a
+A finding's one-line fields (`title`, `location`, `criterion`) may carry
+**no control character at all**; `required_resolution` and a `FIX` `rationale` may carry a
 newline or a tab and nothing else (#78). The class is
 `prompts.CONTROL_CHARS` -- C0 and C1 controls, DEL, and the Unicode line and
 paragraph separators -- defined once: `escape_inline` renders exactly those

@@ -466,6 +466,7 @@ from .loop_guard import (
     RESULT_NEEDS_FIX,
     RESULT_STALE,
     next_round_cap_reason,
+    recorded_finding_ids,
     review_record,
     round_cap_reason,
     stagnation_reason,
@@ -561,6 +562,7 @@ from .result_parser import (
     BLOCKS_PUBLICATION_KEY,
     MAX_ACCEPTANCE_BODY_CHARS,
     MAX_CONTROL_RESULT_CHARS,
+    MAX_FINDING_CRITERION_CHARS,
     MAX_FINDING_ID_CHARS,
     MAX_FINDING_LOCATION_CHARS,
     MAX_FINDING_RESOLUTION_CHARS,
@@ -578,6 +580,7 @@ from .result_parser import (
     MAX_REVIEW_SECTION_CHARS,
     MAX_REVIEW_SUMMARY_CHARS,
     MAX_ROADMAP_SECTION_CHARS,
+    MAX_ROOT_CAUSE_LINKS,
     MIN_RATIONALE_CHARS,
     AnalyzeExecuteResult,
     FindingResolution,
@@ -703,6 +706,8 @@ REVIEW_BOUND_VARIABLES: dict[str, str | int | None] = {
     "MAX_FINDING_TITLE_CHARS": MAX_FINDING_TITLE_CHARS,
     "MAX_FINDING_LOCATION_CHARS": MAX_FINDING_LOCATION_CHARS,
     "MAX_FINDING_ID_CHARS": MAX_FINDING_ID_CHARS,
+    "MAX_ROOT_CAUSE_LINKS": MAX_ROOT_CAUSE_LINKS,
+    "MAX_FINDING_CRITERION_CHARS": MAX_FINDING_CRITERION_CHARS,
     "MAX_REVIEW_SECTION_CHARS": MAX_REVIEW_SECTION_CHARS,
     "MAX_REVIEW_SUMMARY_CHARS": MAX_REVIEW_SUMMARY_CHARS,
     "MAX_REVIEW_COMMENT_CHARS": MAX_BODY_CHARS,
@@ -19362,6 +19367,14 @@ class ControllerEngine:
                 f"REVIEW: field 'reviewed_head_sha' is {res.reviewed_head_sha}, but the "
                 f"controller bound this round to HEAD {head}; review that HEAD and report it"
             )
+        # #452: a root-cause link names a finding an earlier round of this
+        # PR raised. The parser refused a self-link and a link to this or a
+        # later round; an id no recorded round holds is corrected here,
+        # never dropped. The links are claims: they may stop or slow the
+        # loop, never advance it.
+        link_problem = res.root_cause_link_problem(recorded_finding_ids(state.review_history))
+        if link_problem:
+            raise ControlResultValidationError(link_problem)
         body = review_comment_body(res, head, state.current_base_ref, state.current_merge_base_sha)
         if len(body) > MAX_BODY_CHARS:
             raise ControlResultValidationError(

@@ -22,7 +22,7 @@
   },
   "equalized_settings": {
     "config": "real_run_config.yaml",
-    "digest": "0314fa68a9af6a6e2879410735bec0a3d7bacf351f994249029c80605ed4f346",
+    "digest": "530fe2ce7e56d83b4f988d26e2fc77d1b885fad52453636da3c456e3967c5904",
     "hold_equal": [
       "repository tasks and base commits",
       "models and providers",
