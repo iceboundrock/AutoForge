@@ -572,6 +572,16 @@ DIAGNOSES: dict[StopReasonCode, Diagnosis] = {
         f"those bounds, {_UNBLOCK_AFTER}: it re-enters FIX with the open findings, and "
         "'unblock --rereview' asks for a fresh review round instead",
     ),
+    StopReasonCode.REVIEW_FAILURE_CLASS_RECURRING: Diagnosis(
+        "review rounds kept raising one failure class under new wording: the reviewers "
+        "linked a blocking finding of each round to earlier ones (same_root_cause_as) that "
+        "FIX resolved as fixed, one of them after it was asked to change the mechanism "
+        "(workflow.stagnation_class_rounds)",
+        "decide whether the design must change or the acceptance criterion the findings "
+        "apply be restated, and resolve it on the PR or the issue, or relax that bound, "
+        f"{_UNBLOCK_AFTER}: it re-enters FIX with the open findings, and 'unblock "
+        "--rereview' asks for a fresh review round instead",
+    ),
     # With a replan journal recorded; without one, :data:`REPLAN_POLICY_REFUSED`.
     StopReasonCode.REPLAN_REFUSED: Diagnosis(
         "the replacement of the PR (REPLAN_REEXECUTE) was refused, and the refusal is recorded "
@@ -2074,9 +2084,10 @@ class _Builder:
                     alternative=True,
                 )
             )
-        rereview = code is StopReasonCode.REVIEW_STAGNATION or (
-            code is StopReasonCode.AGENT_BLOCKED and self.unsaved_fix_candidate()
-        )
+        rereview = code in (
+            StopReasonCode.REVIEW_STAGNATION,
+            StopReasonCode.REVIEW_FAILURE_CLASS_RECURRING,
+        ) or (code is StopReasonCode.AGENT_BLOCKED and self.unsaved_fix_candidate())
         if rereview and self.state.open_findings:
             self.steps.append(
                 Step(

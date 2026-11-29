@@ -76,7 +76,12 @@ Loop bounds (``workflow:`` config, enforced from persisted state so
   are identical (``stagnation_identical_rounds``), or whose finding count
   never changed while some required resolution recurs
   (``stagnation_unchanged_count_rounds``) -> BLOCKED. Rounds of all-new
-  findings are progress and only meet the cap.
+  findings are progress and only meet the cap, unless the reviewer linked
+  them as one failure class (``stagnation_class_rounds``, #454: a chain of
+  ``same_root_cause_as`` links across the rounds, its earlier findings
+  ``fixed``, one of them in class mode) -> BLOCKED
+  (``review-failure-class-recurring``). From
+  ``review.replan.soft_threshold`` every such verdict is a replan trigger.
 - ``max_total_steps``: the run's cumulative ``step_count`` (all issues, all
   phases, across ``resume``) -> BLOCKED before another step executes, or
   before another agent launch of a step: a relaunch within a step (a
@@ -465,6 +470,7 @@ from .loop_guard import (
     RESULT_CLEAN,
     RESULT_NEEDS_FIX,
     RESULT_STALE,
+    class_recurrence_reason,
     next_round_cap_reason,
     pre_history_review_record,
     recorded_finding_ids,
@@ -19761,11 +19767,11 @@ class ControllerEngine:
             state.last_review_result = "needs_fix"
             state.open_findings = findings
             self._record_review(round_, expected_head, RESULT_NEEDS_FIX, findings)
-            workflow_stagnation = stagnation_reason(
-                state.review_history,
-                self.config.workflow.stagnation_identical_rounds,
-                self.config.workflow.stagnation_unchanged_count_rounds,
-            )
+            # Every workflow stagnation verdict, the class-recurrence rule's
+            # included (#454), reaches the replan policy the same way: from
+            # `soft_threshold` it is a replan trigger, below it the loop
+            # stop below blocks.
+            workflow_stagnation = str(self._review_loop_stagnation())
             decision = evaluate_replan_policy(
                 has_actionable_findings=True,
                 current_review_round=round_,
@@ -19930,16 +19936,29 @@ class ControllerEngine:
     def _review_loop_stop_reason(self, completed_round: int) -> str:
         """Cap / stagnation verdict for a round that ended with findings."""
         wf = self.config.workflow
-        state = self._require_state()
         reason = round_cap_reason(completed_round, wf.max_review_rounds, has_findings=True)
         if reason:
             return CodedReason(StopReasonCode.REVIEW_ROUND_CAP, reason)
+        return self._review_loop_stagnation()
+
+    def _review_loop_stagnation(self) -> str:
+        """The ``workflow.stagnation_*`` verdict on ``review_history``, coded; "" when none.
+
+        The two rules of required resolutions recurring come first and keep
+        ``review-stagnation``; the failure-class rule (#454) names its own
+        code, ``review-failure-class-recurring``.
+        """
+        wf = self.config.workflow
+        history = self._require_state().review_history
         stagnation = stagnation_reason(
-            state.review_history,
-            wf.stagnation_identical_rounds,
-            wf.stagnation_unchanged_count_rounds,
+            history, wf.stagnation_identical_rounds, wf.stagnation_unchanged_count_rounds
         )
-        return CodedReason(StopReasonCode.REVIEW_STAGNATION, stagnation) if stagnation else ""
+        if stagnation:
+            return CodedReason(StopReasonCode.REVIEW_STAGNATION, stagnation)
+        recurring = class_recurrence_reason(history, wf.stagnation_class_rounds)
+        if recurring:
+            return CodedReason(StopReasonCode.REVIEW_FAILURE_CLASS_RECURRING, recurring)
+        return ""
 
     def _apply_fix(self, res: FixResult, message: str | None = None) -> tuple[Phase, str]:
         """Plan the FIX writes from the accepted result, save them, then complete (#163).

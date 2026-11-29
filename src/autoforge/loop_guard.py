@@ -16,6 +16,15 @@ functions whether the loop must stop:
   cap only. A clean or stale round breaks the streak. Both rules compare
   rounds *against each other*, so a window of 1 has no meaning and the
   configuration rejects it: the settings are 0 (disabled) or >= 2.
+- :func:`class_recurrence_reason` — one failure class recurring under new
+  wording (#454): a chain of blocking findings the reviewers linked
+  (``same_root_cause_as``) with a member in each of the last
+  ``workflow.stagnation_class_rounds`` consecutive needs_fix rounds, whose
+  earlier members FIX resolved ``fixed`` and at least one of which was fixed
+  in class mode. It narrows "all-new findings are progress": a finding the
+  reviewer says has the root cause an instance fix already claimed to end is
+  not new. Same 0 / >= 2 settings, same streak breaking; a history without
+  links never fires it.
 - :func:`step_budget_reason` — the cumulative ``workflow.max_total_steps``
   budget, measured on the persisted ``step_count`` so ``resume`` continues
   the same budget instead of starting a new one.
@@ -839,6 +848,114 @@ def stagnation_reason(
                 f"finding(s); the finding count has not changed and {detail} "
                 f"(workflow.stagnation_unchanged_count_rounds={unchanged_count_rounds})"
             )
+    return ""
+
+
+def _chain_of(head: dict, recorded: dict[str, tuple[int, dict]]) -> list[tuple[int, dict]]:
+    """``head`` and the blocking findings its ``same_root_cause_as`` links reach (#454).
+
+    Links are followed directly and through the links of the findings they
+    name, as the history records them, but only through findings classified
+    ``blocked``: a ``non-blocked`` finding or a ``nit`` is not a member of
+    the failure class and carries no link of the chain onwards. Returned
+    oldest round first, ``head`` last.
+    """
+    chain: list[tuple[int, dict]] = []
+    pending = [str(link) for link in head.get("same_root_cause_as") or []]
+    seen: set[str] = {str(head.get("id", ""))}
+    while pending:
+        fid = pending.pop(0)
+        if fid in seen:
+            continue
+        seen.add(fid)
+        if fid not in recorded:
+            continue
+        rnd, finding = recorded[fid]
+        if finding.get("classification") != "blocked":
+            continue
+        chain.append((rnd, finding))
+        pending += [str(link) for link in finding.get("same_root_cause_as") or []]
+    chain.sort(key=lambda item: (item[0], str(item[1].get("id", ""))))
+    return chain
+
+
+def class_recurrence_reason(history: list[dict], class_rounds: int) -> str:
+    """Reason when one failure class kept recurring under new wording (#454); ``""`` otherwise.
+
+    ``class_rounds`` is ``workflow.stagnation_class_rounds`` (0 disables the
+    rule, 1 is rejected by the configuration). A chain is a blocking finding
+    of the latest round together with the blocking findings its
+    ``same_root_cause_as`` links (#452) reach (:func:`_chain_of`). The rule
+    fires when one chain satisfies all three of:
+
+    1. the last ``class_rounds`` entries of ``history`` are consecutive
+       ``needs_fix`` rounds (a clean or stale round breaks the streak), and
+       the chain holds a blocking finding of each of them;
+    2. in every one of those rounds but the latest, each of the chain's
+       findings was resolved ``fixed`` by that round's FIX (#453): a finding
+       deferred to a follow-up issue, declined, or whose resolution the
+       state does not know, means the instance fix was not what failed;
+    3. at least one of those ``fixed`` findings was in class mode when its
+       FIX ran (#455; :func:`recurring_chains` of that finding is
+       non-empty), so a fixer was asked to change the mechanism before the
+       loop stops.
+
+    Rounds whose findings are all new and unlinked are still progress: a
+    history without links can never fire this rule. The links are the
+    reviewer's claims and the resolutions the fixer's, so the verdict only
+    ever stops the loop (or, from ``review.replan.soft_threshold``, is a
+    replan trigger); it never resolves a finding or advances state.
+
+    Raises :class:`StateError` when ``history`` holds a malformed entry.
+    """
+    validate_review_history(history)
+    if class_rounds < 2:
+        return ""
+    tail = _trailing_needs_fix(history, class_rounds)
+    if not tail:
+        return ""
+    recorded: dict[str, tuple[int, dict]] = {}
+    fixes: dict[str, dict] = {}
+    for entry in history:
+        rnd = int(entry.get("round", 0) or 0)
+        for finding in entry.get("findings") or []:
+            if isinstance(finding, dict) and isinstance(finding.get("id"), str):
+                recorded[finding["id"]] = (rnd, finding)
+        for record in round_fix_resolutions(entry) or []:
+            fixes[str(record.get("finding_id", ""))] = record
+    window = [int(entry.get("round", 0) or 0) for entry in tail]
+    latest = window[-1]
+    for head in tail[-1].get("findings") or []:
+        if head.get("classification") != "blocked" or not head.get("same_root_cause_as"):
+            continue
+        members = [(rnd, f) for rnd, f in _chain_of(head, recorded) if rnd in window]
+        earlier = [(rnd, f) for rnd, f in members if rnd != latest]
+        if {rnd for rnd, _ in earlier} != set(window[:-1]):
+            continue
+        if any(
+            str(fixes.get(str(f.get("id")), {}).get("resolution", "")) != "fixed"
+            for _, f in earlier
+        ):
+            continue
+        class_mode = [
+            f"round {rnd} ({f.get('id')})" for rnd, f in earlier if recurring_chains(history, [f])
+        ]
+        if not class_mode:
+            continue
+        ids = ", ".join(str(f.get("id")) for _, f in earlier)
+        commits = []
+        for _, f in earlier:
+            sha = str(fixes[str(f.get("id"))].get("commit_sha", ""))
+            commits.append(f"{f.get('id')} in {sha[:12]}" if sha else f"{f.get('id')} (no commit)")
+        rounds = ", ".join(str(r) for r in window)
+        return (
+            f"review rounds {rounds} each raised a blocking finding of one failure class: "
+            f"{head.get('id')} is linked (same_root_cause_as) to {ids}, which FIX resolved as "
+            f"fixed ({'; '.join(commits)}); the FIX of {', '.join(class_mode)} was asked to "
+            "change the mechanism (class mode) and the class came back. Deciding whether to "
+            "change the design or restate the acceptance criterion is a human's "
+            f"(workflow.stagnation_class_rounds={class_rounds})"
+        )
     return ""
 
 

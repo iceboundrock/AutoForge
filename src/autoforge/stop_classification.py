@@ -154,6 +154,7 @@ class StopReasonCode(Enum):
     STEP_BUDGET = "step-budget"
     REVIEW_ROUND_CAP = "review-round-cap"
     REVIEW_STAGNATION = "review-stagnation"
+    REVIEW_FAILURE_CLASS_RECURRING = "review-failure-class-recurring"
     REPLAN_REFUSED = "replan-refused"
     PRODUCER_VALIDATION_BOUND = "producer-validation-bound"
     VALIDATION_INTERRUPTED = "validation-interrupted"
@@ -236,6 +237,7 @@ REASON_FAMILY: dict[StopReasonCode, ReasonFamily] = {
     _C.STEP_BUDGET: _F.BOUND,
     _C.REVIEW_ROUND_CAP: _F.BOUND,
     _C.REVIEW_STAGNATION: _F.BOUND,
+    _C.REVIEW_FAILURE_CLASS_RECURRING: _F.BOUND,
     _C.REPLAN_REFUSED: _F.BOUND,
     _C.PRODUCER_VALIDATION_BOUND: _F.BOUND,
     _C.VALIDATION_INTERRUPTED: _F.BOUND,

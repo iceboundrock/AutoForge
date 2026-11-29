@@ -696,6 +696,7 @@ WORKFLOW_KEYS = (
     "max_review_rounds",
     "stagnation_identical_rounds",
     "stagnation_unchanged_count_rounds",
+    "stagnation_class_rounds",
     "max_total_steps",
     "epic_update_every",
 )
@@ -727,6 +728,13 @@ class WorkflowConfig:
     # 0 disables this rule; 1 is rejected (a one-round window can hold no
     # recurrence, so it would disable the rule while looking enabled).
     stagnation_unchanged_count_rounds: int = 3
+    # Consecutive review rounds with findings in each of which the reviewer
+    # raised a blocking finding of one failure class: a chain of
+    # `same_root_cause_as` links (#452) whose earlier findings FIX resolved
+    # `fixed`, one of them in class mode (#455), before the loop is declared
+    # stagnant (#454). 0 disables this rule; 1 is rejected (a one-round
+    # window holds no recurrence, as for the two rules above).
+    stagnation_class_rounds: int = 3
     # Cumulative executed steps for the whole run (all issues, all phases,
     # across `resume`). Persisted as ``step_count``; the CLI's ``--max-steps``
     # is only a per-invocation slice of this budget.
@@ -1681,12 +1689,16 @@ def _merge_config(base: AutoForgeConfig, data: dict, source: str) -> AutoForgeCo
                     f"{source}: 'workflow.{key}' must be >= {minimum}, got {value}"
                 )
             setattr(base.workflow, key, value)
-    # Both stagnation rules compare consecutive rounds *against each other*, so
+    # The stagnation rules compare consecutive rounds *against each other*, so
     # a window of 1 has no meaning: it would compare a round with nothing and
     # silently disable the unchanged-count rule (which needs a recurrence
     # inside the window) while making the identical-resolutions rule fire on
     # the first round that has findings at all. Only 0 disables a rule.
-    for key in ("stagnation_identical_rounds", "stagnation_unchanged_count_rounds"):
+    for key in (
+        "stagnation_identical_rounds",
+        "stagnation_unchanged_count_rounds",
+        "stagnation_class_rounds",
+    ):
         if key in workflow:
             value = _as_int(workflow[key], source, f"workflow.{key}")
             if value < 0 or value == 1:
