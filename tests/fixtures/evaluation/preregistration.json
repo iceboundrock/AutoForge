@@ -55,6 +55,12 @@
       "change": "The prompt label moves from `v21` to `v22`, which moves the settings digest and the digests that hold it",
       "why": "#456 changed the REVIEW prompt: a finding that is another instance of an earlier finding whose `fixed` commit addressed only that instance is linked and asks for a change of mechanism that removes the class, and an acceptance criterion that cannot be decided or bounded as worded is named in `spec` and in its finding with the bounded reading the reviewer would accept. Classification and severity rules do not change. Every arm runs one controller commit with one label, so what is compared does not move, and no threshold, task or other setting changes",
       "real_runs_before": "None recorded: the protocol was registered on 2026-11-05 with none, and no record has been added to the repository since"
+    },
+    {
+      "date": "2026-11-29",
+      "change": "`workflow.stagnation_class_rounds` is added (default 3), which moves the settings digest and the digests that hold it",
+      "why": "#454 adds a REVIEW/FIX loop stop: when each of the last 3 rounds with findings holds a blocking finding the reviewer linked (`same_root_cause_as`) to earlier findings a FIX resolved `fixed`, one of them in class mode, the run enters `BLOCKED` (`review-failure-class-recurring`) below the replan soft threshold. `real_run_config.yaml` sets no value, so every arm runs the default under one controller commit; a run can now stop earlier where its reviewer links a recurring class, the same for every arm, and a history without links runs as before. No threshold, task or other setting changes",
+      "real_runs_before": "None recorded: the protocol was registered on 2026-11-05 with none, and no record has been added to the repository since"
     }
   ],
   "statistics": {

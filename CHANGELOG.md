@@ -5,6 +5,24 @@ so.
 
 ## Unreleased
 
+### The REVIEW/FIX loop stops on a failure class that recurs under new wording (#454)
+
+A new loop rule, `workflow.stagnation_class_rounds` (**default 3**; 0
+disables it, 1 is rejected), stops a loop whose reviewers keep raising one
+root cause as a fresh finding. It fires when each of the last 3
+consecutive rounds with findings holds a blocking finding of one chain of
+`same_root_cause_as` links (#452), every earlier finding of the chain in
+those rounds was resolved `fixed` by its FIX (#453), and at least one of
+those FIX rounds ran in class mode (#455). Below
+`review.replan.soft_threshold` the run enters `BLOCKED` with the new reason
+code `review-failure-class-recurring` (bounds family) and a reason naming
+the chain, its rounds and its `fixed` commits; from the threshold the same
+verdict is a replan trigger, as the other `workflow.stagnation_*` verdicts
+are. Findings without links are still progress, so a history without links
+behaves as before. `unblock` re-enters FIX, and `unblock --rereview` asks
+for a fresh review instead. Nothing new is persisted, and the state
+protocol is unchanged.
+
 ### REVIEW asks for a change of mechanism on a recurring class, and names unbounded criteria (#456)
 
 `review.md` gains two sections. When a finding is another instance of an

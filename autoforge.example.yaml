@@ -315,6 +315,13 @@ workflow:
   # findings are progress and only meet max_review_rounds. 0 disables the
   # rule; 1 is rejected (a one-round window can never contain a recurrence).
   stagnation_unchanged_count_rounds: 3
+  # Stagnation: this many consecutive rounds with findings, each holding a
+  # blocking finding of one failure class the reviewers linked
+  # (`same_root_cause_as`) to earlier findings that FIX resolved as fixed,
+  # at least once in class mode. Same routing as above (BLOCKED with reason
+  # review-failure-class-recurring below the soft threshold). Unlinked new
+  # findings stay progress. 0 disables the rule; 1 is rejected.
+  stagnation_class_rounds: 3
   # Cumulative step budget of the whole run (all phases, all issues). It is
   # measured on the persisted `step_count`, so `resume` continues the same
   # budget; `--max-steps` only bounds a single invocation.

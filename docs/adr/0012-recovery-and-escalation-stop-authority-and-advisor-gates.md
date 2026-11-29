@@ -57,6 +57,15 @@
   field is added, the provisional reply kept until the step accepts it or not
   (`delivered_reply`, protocol 18 → 19, D12.4); no effect kind or
   configuration key changes.
+- **Amended by #454:** D5's `bound` row gains
+  `review-failure-class-recurring`, the stop of a REVIEW/FIX loop whose
+  reviewers linked a blocking finding of each of the last
+  `workflow.stagnation_class_rounds` rounds to one failure class that FIX
+  had already resolved `fixed`, once in class mode. It does not reopen gate
+  A: it fails (i) as `review-stagnation` does, because what resolves it is
+  deciding whether to change the design or restate an acceptance criterion,
+  and leaving `BLOCKED` is the operator's; after the operator's `unblock`, a
+  fresh validated round is already the route (iii).
 - **Related:** ADR 0004 (the authority boundary, K9 and K10), ADR 0005 (the
   outer sandbox and its launch classes), ADR 0007 and #126 (the durable
   pause), ADR 0008 D9.4 and D15 (the scheduler's entry checks and
@@ -304,7 +313,7 @@ any other:
 
 | Family | Codes | What would resolve it | Fails |
 |---|---|---|---|
-| `bound` | `step-budget`, `review-round-cap`, `review-stagnation`, `replan-refused`, `producer-validation-bound`, `validation-interrupted`, `validation-inconclusive`, `selection-rejected` | raising a bound; deciding that more work is worth its cost; fixing what stopped a validation run | (i): configuration, spending and the host are the operator's, and leaving `BLOCKED` is too. After the operator's `unblock`, a fresh validated round is already the route (iii) |
+| `bound` | `step-budget`, `review-round-cap`, `review-stagnation`, `review-failure-class-recurring`, `replan-refused`, `producer-validation-bound`, `validation-interrupted`, `validation-inconclusive`, `selection-rejected` | raising a bound; deciding that more work is worth its cost, or that a recurring failure class needs a design change or a restated acceptance criterion; fixing what stopped a validation run | (i): configuration, spending and the host are the operator's, and leaving `BLOCKED` is too. After the operator's `unblock`, a fresh validated round is already the route (iii) |
 | `operator_wait` | `acceptance-action`, `operator-actions` | an approval, or the operator's own comment | (i), by definition (K9, K10) |
 | `identity` | `unjournaled-write`, `effect-conflict`, `claim-ambiguous`, `pr-owner`, `default-branch`, `read-back-mismatch`, `fix-plan-refused`, `epic-roadmap` | deciding whose object it is, then deleting, closing, reopening or editing it | (i): no effect kind performs those writes. Ownership is not decidable from GitHub ("The controller cannot tell who posted the comment", `docs/usage.md`), and a model's guess at it would be prose turned into authority (D8) |
 | `github` | `github-read-failed`, `github-checks-refused`, `github-unavailable`, `github-error`, `git-transport` | a credential with the right access, or another read or push | (i) for a credential. (iii) for a transient failure, which `resume` already retries within its bound, and a push, which reconciles by its identity first |

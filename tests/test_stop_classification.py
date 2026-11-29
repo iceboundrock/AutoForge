@@ -85,6 +85,8 @@ from tests.test_engine import (
     _one_finding_per_round,
     review_payload,
 )
+from tests.test_failure_class_recurrence import _engine as _class_engine
+from tests.test_failure_class_recurrence import _linked_scanner_rounds
 from tests.test_operator_actions import BOTH, _operating
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "autoforge"
@@ -112,6 +114,12 @@ def test_a_pr_another_run_owns_is_an_identity_stop():
     """#414: the PR's owner is part of its identity, as its marker is (ADR 0011)."""
     assert REASON_FAMILY[C.PR_OWNER] is ReasonFamily.IDENTITY
     assert C.PR_OWNER.value == "pr-owner"
+
+
+def test_a_recurring_failure_class_is_a_bound_stop():
+    """#454: beside review-stagnation, decided under ADR 0012 D5 as a bound."""
+    assert REASON_FAMILY[C.REVIEW_FAILURE_CLASS_RECURRING] is ReasonFamily.BOUND
+    assert C.REVIEW_FAILURE_CLASS_RECURRING.value == "review-failure-class-recurring"
 
 
 def test_every_error_class_is_mapped_explicitly():
@@ -645,6 +653,16 @@ def test_fixture_review_stagnation(tmp_state_dir):
     outcomes = eng.run(max_steps=50)
     assert "identical resolutions" in eng.state.block_reason
     _expect(outcomes[-1], Out.BLOCKED, C.REVIEW_STAGNATION, ReasonSource.CONTROLLER)
+
+
+def test_fixture_review_failure_class_recurring(tmp_state_dir):
+    """#454: three rounds, each a blocking finding the reviewer linked to the
+    previous round's, every one fixed and round 2's in class mode."""
+    eng, _, _, _ = _class_engine(tmp_state_dir, _linked_scanner_rounds)
+    outcomes = eng.run(max_steps=50)
+    assert "one failure class" in eng.state.block_reason
+    _expect(outcomes[-1], Out.BLOCKED, C.REVIEW_FAILURE_CLASS_RECURRING, ReasonSource.CONTROLLER)
+    assert all(o.stop is None for o in outcomes[:-1])
 
 
 def test_fixture_step_budget(tmp_state_dir):

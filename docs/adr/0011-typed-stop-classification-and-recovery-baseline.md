@@ -47,6 +47,16 @@
   The bounded automatic recovery of #434 (ADR 0012 D11) decides on typed
   launch facts and error classes of its own, never on a classification: D3
   stands, and `auto_recovery.py` does not import this module.
+- **Amended by #454:** the `review-failure-class-recurring` code, in the
+  bounds family, beside `review-stagnation`. It is the stop of REVIEW's
+  apply step when `workflow.stagnation_class_rounds` consecutive rounds
+  with findings each raised a blocking finding of one failure class: a
+  chain of `same_root_cause_as` links (#452) whose earlier findings FIX
+  resolved `fixed` (#453), one of them in class mode (#455). It is entered
+  only below `review.replan.soft_threshold` and through the same block path
+  as the stagnation stop (no error class carries it); from the threshold
+  the same verdict is a replan trigger, as every `workflow.stagnation_*`
+  verdict is.
 - **Amends:** nothing. Every phase, edge, exit rule, budget, retry, effect
   and the state file are unchanged; seven `BLOCKED` reasons that told the
   operator to `resume`, which refuses a `BLOCKED` run, now say `unblock`.
@@ -222,7 +232,7 @@ exhaustive by `test_every_error_class_is_mapped_explicitly`.
 | Family | Sink | Outcome | Codes |
 |---|---|---|---|
 | bounds | step entry (`_step_once`) | `blocked` | `step-budget`, `review-round-cap`, `producer-validation-bound` |
-| bounds | REVIEW's apply (round with findings) | `blocked` | `review-round-cap`, `review-stagnation`, `replan-refused` |
+| bounds | REVIEW's apply (round with findings) | `blocked` | `review-round-cap`, `review-stagnation`, `review-failure-class-recurring` (#454), `replan-refused` |
 | bounds | candidate validation (ADR 0006) | `blocked` | `validation-interrupted`, `validation-inconclusive`, `producer-validation-bound` |
 | bounds | REPLAN_REEXECUTE's reducer | `blocked` | `replan-refused` |
 | bounds | UPDATE_EPIC's re-selection | `blocked` | `selection-rejected` |
@@ -382,6 +392,7 @@ named):
 |---|---|
 | review round cap, at the entry and after a round with findings | `blocked` / `review-round-cap` / controller |
 | review stagnation | `blocked` / `review-stagnation` / controller |
+| #454: one failure class recurring under new wording (`test_fixture_review_failure_class_recurring`) | `blocked` / `review-failure-class-recurring` / controller |
 | step budget | `blocked` / `step-budget` / controller |
 | K10 operator actions (the shape of the reported #280 → #23 case) | `blocked` / `operator-actions` / controller |
 | a true PR conflict at the merge gate | `blocked` / `merge-conflict` / controller |

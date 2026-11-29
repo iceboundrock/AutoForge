@@ -3246,3 +3246,23 @@ def test_a_stop_before_any_plan_keeps_its_fresh_launch_advice(
     assert _sequence(package)[1:4] == _plain_and_resume(eng)
     assert not [c for c in package["preserve"] if c["key"] == "journal"]
     assert launch in package["live"]["detail"]
+
+
+def test_a_recurring_failure_class_is_diagnosed_and_offers_a_rereview(tmp_state_dir):
+    """#454: the stop says what recurred and what a human decides, and, as for
+    review-stagnation, 'unblock --rereview' is the way out for findings
+    resolved outside the repository."""
+    from tests.test_failure_class_recurrence import _engine, _linked_scanner_rounds
+
+    eng, _, _, _ = _engine(tmp_state_dir, _linked_scanner_rounds)
+    eng.run(max_steps=50)
+    state = load_state(eng.paths.state_file)
+    package = build_package(
+        classify_state(state), state, commands=_commands_of(eng), policy=_POLICY
+    ).as_dict()
+    diagnosis = package["diagnosis"]
+    assert diagnosis["code"] == "review-failure-class-recurring"
+    assert "one failure class under new wording" in diagnosis["meaning"]
+    assert "the design must change or the acceptance criterion" in diagnosis["remedy"]
+    [rereview] = [s for s in package["next"] if "--rereview" in s["command"]]
+    assert rereview["alternative"]
