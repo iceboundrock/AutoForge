@@ -6,7 +6,9 @@ resolution kind, the commit and the follow-up issue when set, never the
 rationale), bounded like the per-finding digests and marked when clipped.
 A file written before protocol 22 loads with its ``needs_fix`` rounds
 marked unknown, never read as a FIX that claimed nothing; an older label
-carrying the new keys and a present malformed value are refused.
+carrying the new keys and a present malformed value are refused. A FIX of a
+round reviewed before ``review_history`` existed records its round's entry
+from the review the state holds, and the rounds before it read as unknown.
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ from autoforge.loop_guard import (
     RESULT_CLEAN,
     RESULT_NEEDS_FIX,
     RESULT_STALE,
+    fix_resolutions_of_round,
+    pre_history_review_record,
     require_fix_round,
     review_record,
     round_fix_resolutions,
@@ -143,16 +147,48 @@ def test_a_fix_of_a_round_that_is_not_needs_fix_is_refused(round_, needle):
         with_fix_resolutions(_history(), round_, [resolution("R2-F1")])
 
 
-def test_a_fix_of_a_round_reviewed_before_review_history_existed_records_nothing():
-    """R1-F1: #9 added ``review_history`` under protocol 1, with no bump, so a
-    valid older FIX state can hold open findings and no entry of any round.
-    Its FIX goes on and records nothing: no entry is invented for its round,
-    so its resolutions stay unknown, never a known FIX."""
-    assert require_fix_round([], 1) is False
+def test_a_fix_of_a_round_reviewed_before_review_history_existed_records_its_round():
+    """R1-F1, R2-F1: #9 added ``review_history`` under protocol 1, with no
+    bump, so a valid older FIX state can hold open findings and no entry of
+    any round. Its FIX goes on and records the round's entry from the review
+    the state holds, its resolutions in it; the earlier rounds stay absent
+    and read as unknown, never as a FIX that claimed nothing."""
+    assert require_fix_round([], 3) is False
     assert require_fix_round(_history(), 1) is True
+    review = pre_history_review_record(3, SHA_A, [finding("R3-F1")], "https://x/c/1")
+    assert review == review_record(3, SHA_A, RESULT_NEEDS_FIX, [finding("R3-F1")], "https://x/c/1")
+    assert "timestamp" not in review
     history: list[dict] = []
-    out = with_fix_resolutions(history, 1, [resolution("R1-F1", commit_sha=SHA_FIX)])
-    assert out == [] and out is not history
+    out = with_fix_resolutions(
+        history, 3, [resolution("R3-F1", commit_sha=SHA_FIX)], pre_history_review=review
+    )
+    assert history == [] and "fix_resolutions" not in review
+    assert [r["round"] for r in out] == [3]
+    validate_review_history(out)
+    assert fix_resolutions_of_round(out, 3) == [
+        {"finding_id": "R3-F1", "resolution": "fixed", "commit_sha": SHA_FIX}
+    ]
+    assert fix_resolutions_of_round(out, 1) is None
+    assert fix_resolutions_of_round(out, 2) is None
+
+
+def test_a_fix_of_an_empty_history_without_its_round_s_review_is_refused_not_dropped():
+    with pytest.raises(StateError, match="review_history is empty"):
+        with_fix_resolutions([], 1, [resolution("R1-F1")])
+    stale = review_record(1, SHA_A, RESULT_STALE, [finding("R1-F1")])
+    with pytest.raises(StateError, match="not as one 'needs_fix' round"):
+        with_fix_resolutions([], 1, [resolution("R1-F1")], pre_history_review=stale)
+
+
+def test_a_round_read_from_the_history_is_unknown_only_when_marked_or_absent():
+    history = with_fix_resolutions(_history(), 1, [resolution("R1-F1"), resolution("R1-F2")])
+    history[2] = {**history[2], "fix_resolutions_unknown": True}
+    assert [r["finding_id"] for r in fix_resolutions_of_round(history, 1) or []] == [
+        "R1-F1",
+        "R1-F2",
+    ]
+    assert fix_resolutions_of_round(history, 2) == []
+    assert fix_resolutions_of_round(history, 3) is None
 
 
 def test_a_history_holding_other_rounds_but_not_the_fix_s_is_still_refused():
@@ -399,10 +435,11 @@ def _pre_history(eng, label: str) -> None:
 
 
 @pytest.mark.parametrize("label", ["5", "21"])
-def test_an_older_fix_state_with_no_history_resumes_and_records_nothing(tmp_state_dir, label):
-    """R1-F1: the FIX of a round reviewed before ``review_history`` existed
-    is entered and completed after the upgrade, not refused; nothing is
-    recorded for its round and no entry is invented for it."""
+def test_an_older_fix_state_with_no_history_resumes_and_records_its_round(tmp_state_dir, label):
+    """R1-F1, R2-F1: the FIX of a round reviewed before ``review_history``
+    existed is entered and completed after the upgrade, not refused, and its
+    round's entry is recorded from the review the state holds, with the
+    FIX's resolutions in it."""
     gh = FakeGitHub()
     eng = _in_fix(tmp_state_dir, gh, fixer(fixed("R1-F1")), origin=True)
     eng.state.review_history = []
@@ -410,19 +447,31 @@ def test_an_older_fix_state_with_no_history_resumes_and_records_nothing(tmp_stat
     _pre_history(eng, label)
     eng2 = _resumed(eng, tmp_state_dir, gh, fixer(fixed("R1-F1")))
     assert eng2.state.phase == Phase.FIX and eng2.state.review_history == []
+    reviewed = eng2.state.reviewed_head_sha
+    comment = eng2.state.last_review_comment_url
     out = eng2.step()
     assert out.next_phase == "REVIEW", out.message
     assert len(eng2.provider.calls) == 1
     s = load_state(eng2.paths.state_file)
     assert s.protocol_version == __protocol_version__
-    assert s.review_history == []
+    (entry,) = s.review_history
+    assert {k: entry[k] for k in ("round", "reviewed_head_sha", "result", "finding_count")} == {
+        "round": 1,
+        "reviewed_head_sha": reviewed,
+        "result": RESULT_NEEDS_FIX,
+        "finding_count": 1,
+    }
+    assert entry["review_comment_url"] == comment and "timestamp" not in entry
+    assert [f["id"] for f in entry["findings"]] == ["R1-F1"]
+    assert round_fix_resolutions(entry) == [{"finding_id": "R1-F1", "resolution": "fixed"}]
     assert [r["finding_id"] for r in s.last_fix_resolutions] == ["R1-F1"]
 
 
 def test_an_older_planned_fix_with_no_history_completes_from_its_plan(tmp_state_dir, monkeypatch):
-    """R1-F1: a FIX planned by an older controller for such a round (its
-    file relabelled since, the history still empty) completes from the
-    persisted plan with no launch, and records nothing for the round."""
+    """R1-F1, R2-F1: a FIX planned by an older controller for such a round
+    (its file relabelled since, the history still empty) completes from the
+    persisted plan with no launch, and records its round's entry with the
+    FIX's resolutions."""
     from autoforge.engine import ControllerEngine
 
     gh = FakeGitHub()
@@ -440,8 +489,56 @@ def test_an_older_planned_fix_with_no_history_completes_from_its_plan(tmp_state_
     assert "completed from the persisted FIX plan; no fixer launched" in out.message
     assert eng2.provider.calls == []
     s = load_state(eng2.paths.state_file)
-    assert s.review_history == []
+    (entry,) = s.review_history
+    assert entry["round"] == 1 and entry["result"] == RESULT_NEEDS_FIX
+    assert round_fix_resolutions(entry) == [
+        {"finding_id": "R1-F1", "resolution": "no_change_with_rationale"}
+    ]
     assert [r["resolution"] for r in s.last_fix_resolutions] == ["no_change_with_rationale"]
+
+
+def test_an_older_fix_state_s_claims_survive_the_next_fix(tmp_state_dir):
+    """R2-F1: an older file in FIX for review round 3, reviewed before
+    ``review_history`` existed, resumes; its FIX is recorded in round 3's
+    entry, and the FIX of round 4 replaces ``last_fix_resolutions`` but not
+    round 3's claims. Rounds 1 and 2 predate the history and read as
+    unknown, never as rounds whose FIX claimed nothing."""
+    gh = FakeGitHub()
+    eng = _in_fix(tmp_state_dir, gh, "never", findings=[finding("R3-F1")], origin=True)
+    eng.config.workflow.max_review_rounds = 10
+    eng.state.review_round = 3
+    eng.state.review_history = []
+    eng._save()
+    _pre_history(eng, "21")
+    reviewed = eng.state.reviewed_head_sha
+    pushed: dict[int, str] = {}
+
+    def agent(req):
+        if req.phase == "REVIEW":
+            return block(review_result(4, gh.prs[PR].head_sha, [finding("R4-F1", "second")]))
+        prev = reviewed_head_in(req.prompt)
+        head = fix_commit(req)
+        rnd = 3 if prev == reviewed else 4
+        pushed[rnd] = head
+        return block(fix_payload(prev, head, [fixed(f"R{rnd}-F1", commit_sha=head)]))
+
+    eng2 = _resumed(eng, tmp_state_dir, gh, agent)
+    eng2.config.workflow.max_review_rounds = 10
+    assert eng2.state.review_history == []
+    assert eng2.step().next_phase == "REVIEW"
+    assert eng2.step().next_phase == "FIX"
+    assert eng2.step().next_phase == "REVIEW"
+    s = load_state(eng2.paths.state_file)
+    assert [r["round"] for r in s.review_history] == [3, 4]
+    assert fix_resolutions_of_round(s.review_history, 3) == [
+        {"finding_id": "R3-F1", "resolution": "fixed", "commit_sha": pushed[3]}
+    ]
+    assert fix_resolutions_of_round(s.review_history, 4) == [
+        {"finding_id": "R4-F1", "resolution": "fixed", "commit_sha": pushed[4]}
+    ]
+    assert [r["finding_id"] for r in s.last_fix_resolutions] == ["R4-F1"]
+    assert fix_resolutions_of_round(s.review_history, 1) is None
+    assert fix_resolutions_of_round(s.review_history, 2) is None
 
 
 def _in_review(tmp_state_dir, gh: FakeGitHub, script):

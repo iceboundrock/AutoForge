@@ -466,6 +466,7 @@ from .loop_guard import (
     RESULT_NEEDS_FIX,
     RESULT_STALE,
     next_round_cap_reason,
+    pre_history_review_record,
     recorded_finding_ids,
     require_fix_round,
     review_record,
@@ -15397,7 +15398,8 @@ class ControllerEngine:
         # a round the history does not hold as needs_fix is inconsistent
         # state, refused here before anything is launched or written. An
         # empty history is a round reviewed before review_history existed
-        # (an older file's FIX): it goes on, and nothing is recorded for it.
+        # (an older file's FIX): it goes on, and its completion records the
+        # round's entry from the review the state holds.
         require_fix_round(state.review_history, state.review_round)
         pr = self._require_open_pr()
         reviewed = state.reviewed_head_sha.lower()
@@ -21003,9 +21005,24 @@ class ControllerEngine:
         # #453: the round's entry keeps them after the next FIX replaces
         # ``last_fix_resolutions``, a partial fix's included: its claims were
         # read back like a complete fix's. A round reviewed before
-        # review_history existed has no entry, and none is invented.
+        # review_history existed (an older file's FIX, the history empty)
+        # gets the entry its review would have recorded, from the reviewed
+        # HEAD, open findings and review comment the state still holds; the
+        # rounds before it stay absent, read as unknown.
         state.review_history = with_fix_resolutions(
-            state.review_history, context.round, state.last_fix_resolutions
+            state.review_history,
+            context.round,
+            state.last_fix_resolutions,
+            pre_history_review=(
+                None
+                if state.review_history
+                else pre_history_review_record(
+                    context.round,
+                    state.reviewed_head_sha,
+                    state.open_findings,
+                    state.last_review_comment_url,
+                )
+            ),
         )
         self._record_pr_body_outcomes(records, "verified", "")
         self._record_acceptance_outcomes(records, "verified", "")

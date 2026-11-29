@@ -31,8 +31,10 @@ say which commit claimed to fix which finding of which round long after
 ``last_fix_resolutions`` moved on; :func:`round_fix_resolutions` reads them
 and tells a round recorded before they were kept (unknown) from one whose
 FIX was never recorded. A FIX of a round reviewed before ``review_history``
-itself existed has no entry to be recorded in, and none is invented for it
-(:func:`require_fix_round`).
+itself existed has no entry to be recorded in: the engine records that
+round's entry from the review the state still holds
+(:func:`pre_history_review_record`), and the rounds before it stay absent,
+which :func:`fix_resolutions_of_round` reads as unknown.
 
 Every function returns a human-readable reason (non-empty -> BLOCKED) or
 ``""``. Nothing here reads GitHub or invokes an agent.
@@ -339,11 +341,12 @@ def require_fix_round(history: list[dict], round: int) -> bool:
     added it under protocol 1, with no protocol bump, and a FIX that state
     entered had open findings and no entry; every earlier round of its PR
     predates the history too, so no entry of any round is held). Such a FIX
-    goes on and records nothing: no entry is invented for its round, so its
-    resolutions stay unknown rather than become a known FIX. Any other
-    history, one that records later or earlier rounds but not this one or
-    records it otherwise, is inconsistent state and raises
-    :class:`StateError`, never recorded in an entry invented for it.
+    goes on, and its completion records the round's entry from the review
+    the state still holds (:func:`pre_history_review_record`), so its
+    resolutions are kept like any other FIX's. Any other history, one that
+    records later or earlier rounds but not this one or records it
+    otherwise, is inconsistent state and raises :class:`StateError`, never
+    recorded in an entry made up for it.
     """
     if not history:
         return False
@@ -362,23 +365,57 @@ def require_fix_round(history: list[dict], round: int) -> bool:
     return True
 
 
-def with_fix_resolutions(history: list[dict], round: int, resolutions: list[dict]) -> list[dict]:
+def pre_history_review_record(
+    round: int, reviewed_head_sha: str, findings: list[dict], review_comment_url: str = ""
+) -> dict:
+    """The entry of a ``needs_fix`` round reviewed before ``review_history`` existed (#453).
+
+    An older controller in FIX, or with a planned FIX, for such a round left
+    an empty history, but the state it wrote still holds that round's review:
+    the reviewed HEAD, the open findings (the review's own, set when it
+    completed and resolved by this FIX) and the review comment. This is the
+    entry the review would have recorded from them, but for its time, which
+    is not known and is left out rather than replaced by the time of the
+    FIX. :func:`with_fix_resolutions` records the FIX in it, so the FIX's
+    claims outlive ``last_fix_resolutions`` like any other round's. The
+    rounds before it predate the history and stay absent: nothing is known
+    of them, and :func:`fix_resolutions_of_round` reads them as unknown,
+    never as rounds whose FIX claimed nothing.
+    """
+    return review_record(round, reviewed_head_sha, RESULT_NEEDS_FIX, findings, review_comment_url)
+
+
+def with_fix_resolutions(
+    history: list[dict],
+    round: int,
+    resolutions: list[dict],
+    *,
+    pre_history_review: dict | None = None,
+) -> list[dict]:
     """``history`` with the FIX of review round ``round`` recorded in its entry (#453).
 
     ``resolutions`` are the FIX's resolutions as ``last_fix_resolutions``
     holds them. The entry of ``round`` must be the one ``needs_fix`` entry
-    of that round (:func:`require_fix_round`); an empty history, a round
-    reviewed before ``review_history`` existed, is returned as it is (a new
-    empty list), since there is no entry to record the FIX in and none is
-    invented. A FIX recorded for the round again (never expected: a round
-    has one FIX) replaces the earlier record, and a round marked unknown by
-    the migration of an older file stops being unknown. At most
+    of that round (:func:`require_fix_round`). An empty history, a round
+    reviewed before ``review_history`` existed, takes
+    ``pre_history_review`` (:func:`pre_history_review_record`, which must be
+    that round's ``needs_fix`` entry) as its one entry and records the FIX
+    in it; without one it raises :class:`StateError`, so a FIX is never
+    dropped silently. A FIX recorded for the round again (never expected: a
+    round has one FIX) replaces the earlier record, and a round marked
+    unknown by the migration of an older file stops being unknown. At most
     ``MAX_PERSISTED_FIX_RESOLUTIONS`` records are kept;
     ``fix_resolutions_truncated`` says whether any was dropped. The input
     list is not modified.
     """
     if not require_fix_round(history, round):
-        return list(history)
+        if pre_history_review is None:
+            raise StateError(
+                f"review_history is empty, so the FIX of review round {round} needs the "
+                "round's entry recorded from the review the state holds"
+            )
+        history = [pre_history_review]
+        require_fix_round(history, round)
     out: list[dict] = []
     for entry in history:
         if entry.get("round") != round:
@@ -408,6 +445,24 @@ def round_fix_resolutions(record: dict) -> list[dict] | None:
     if record.get("fix_resolutions_unknown"):
         return None
     return list(record.get("fix_resolutions") or [])
+
+
+def fix_resolutions_of_round(history: list[dict], round: int) -> list[dict] | None:
+    """What the FIX of review round ``round`` of the PR claimed, or ``None`` when unknown (#453).
+
+    For a round the PR has reviewed (at most ``review_round``).
+    ``review_history`` holds an entry for every such round from the
+    PR's first review on, and is cleared with the round count when the PR
+    is replaced, so a round it holds no entry of was reviewed before the
+    history existed (the rounds before the one a pre-history FIX recorded,
+    :func:`pre_history_review_record`): nothing is known of it, and it
+    reads as ``None``, never as ``[]``. A round it holds is read by
+    :func:`round_fix_resolutions`.
+    """
+    for record in history:
+        if record.get("round") == round:
+            return round_fix_resolutions(record)
+    return None
 
 
 def _fix_resolutions_problem(entry: dict) -> str | None:

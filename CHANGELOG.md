@@ -20,7 +20,9 @@ and never as a FIX that claimed nothing, and it is relabelled on its next
 save. An older file whose history carries any of the new keys is refused.
 A FIX of a round reviewed before `review_history` existed (an older file in
 `FIX`, or with a planned FIX, and an empty history) still enters and
-completes, and records nothing: no entry is invented for it. A present
+completes, and records that round's entry from the reviewed HEAD, open
+findings and review comment the state holds, with the FIX's resolutions in
+it; the rounds before it stay absent and read as unknown. A present
 malformed value fails on load, a record whose finding id belongs to
 another round than its entry included. Nothing reads the records yet to
 decide anything; later rules may (#454, #455). The prompt label is
