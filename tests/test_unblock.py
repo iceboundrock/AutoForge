@@ -47,6 +47,7 @@ from tests.conftest import (
     make_engine,
     publish_pr_head,
     read_context_of,
+    record_fix_round,
     review_comment_body,
     review_result,
     reviewed_head_in,
@@ -612,7 +613,7 @@ def test_a_k11_record_is_refused_under_a_protocol_before_14(tmp_state_dir, fake_
     eng = _blocked(tmp_state_dir, fake_github)
     assert eng.unblock(REASON, take_over=PR).unblocked
     data = json.loads(eng.paths.state_file.read_text())
-    assert data["protocol_version"] == "21"
+    assert data["protocol_version"] == "22"
     data["protocol_version"] = "13"
     del data["pr_body_outcomes"]  # protocol 15's own field (#423)
     del data["stop_code"]  # protocol 16's own field (#374)
@@ -1347,6 +1348,8 @@ def test_unblock_rereview_is_refused_when_the_merge_base_moved(tmp_state_dir, fa
     drift and re-enters REVIEW of the actual revision with the findings
     carried, no fixer launched."""
     eng = _needs_fix(tmp_state_dir, fake_github)
+    record_fix_round(eng.state)  # the FIX entry the plain unblock reaches reads it (#453)
+    eng._save()
     fake_github.merge_base = MERGE_BASE_B
     raw = eng.paths.state_file.read_text()
     out = eng.unblock(RESOLVED_OUTSIDE, rereview=True)
@@ -1886,6 +1889,7 @@ def _in_fix_of_round_two(tmp_state_dir, *handlers, files=None, gitlinks=None):
         | {"reviewed_merge_base_sha": merge_base, "phase": Phase.FIX, "current_pr_url": PR}
     ).items():
         setattr(eng.state, name, value)
+    record_fix_round(eng.state)
     gh.add_comment(PR, REVIEW_CID, review_comment_body(2, head, True))
     eng._save()
     return eng, gh, head

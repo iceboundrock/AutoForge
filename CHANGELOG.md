@@ -5,6 +5,29 @@ so.
 
 ## Unreleased
 
+### Review history keeps every round's FIX resolutions (#453)
+
+`last_fix_resolutions` still holds only the latest FIX, but each
+`needs_fix` round's `review_history` entry now also keeps the resolutions
+its FIX reported once that FIX is recorded: `fix_resolutions`, one
+`{finding_id, resolution, commit_sha?, follow_up_issue_url?}` record per
+resolution, and `fix_resolutions_truncated`. The rationale is not
+persisted there. The list is bounded like the per-finding digests, at or
+above what the parser accepts, so an accepted FIX is kept whole. The state
+protocol moves to 22: a protocol-21 file loads in every phase with each
+`needs_fix` round marked `fix_resolutions_unknown`, which reads as unknown
+and never as a FIX that claimed nothing, and it is relabelled on its next
+save. An older file whose history carries any of the new keys is refused.
+A FIX of a round reviewed before `review_history` existed (an older file in
+`FIX`, or with a planned FIX, and an empty history) still enters and
+completes, and records that round's entry from the reviewed HEAD, open
+findings and review comment the state holds, with the FIX's resolutions in
+it; the rounds before it stay absent and read as unknown. A present
+malformed value fails on load, a record whose finding id belongs to
+another round than its entry included. Nothing reads the records yet to
+decide anything; later rules may (#454, #455). The prompt label is
+unchanged.
+
 ### A review finding can say it is the same problem again (#452)
 
 A `REVIEW` finding may now carry `same_root_cause_as`, up to eight ids of

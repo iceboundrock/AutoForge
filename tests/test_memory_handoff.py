@@ -2606,8 +2606,9 @@ BASELINE = Path(__file__).parent / "fixtures" / "memory_off_baseline"
 # moved it again (v19 to v20) with a REVIEW-only prompt change, and the
 # checkpoint's ``protocol_version`` with it.
 LABEL_BEFORE, LABEL_NOW = "v18", "v20"
-# The state protocol #452 moved (20 to 21), which the baseline predates.
-PROTOCOL_BEFORE, PROTOCOL_NOW = "20", "21"
+# The state protocol #452 moved (20 to 21) and #453 moved again (21 to 22),
+# both of which the baseline predates.
+PROTOCOL_BEFORE, PROTOCOL_NOW = "20", "22"
 HEADER = "# AutoForge controller instructions (trusted): "
 
 
@@ -2649,8 +2650,8 @@ def test_a_memory_off_run_renders_and_saves_what_the_release_before_did_but_its_
     assert before_state.pop("prompt_version") == LABEL_BEFORE
     assert now_state.pop("prompt_version") == LABEL_NOW
     # #452 moved the state protocol from 20 to 21 for a REVIEW finding's
-    # root-cause claims; an ANALYZE_EXECUTE run's checkpoint changes by the
-    # label alone.
+    # root-cause claims and #453 to 22 for each round's FIX resolutions; an
+    # ANALYZE_EXECUTE run's checkpoint changes by the label alone.
     assert before_state.pop("protocol_version") == PROTOCOL_BEFORE
     assert now_state.pop("protocol_version") == autoforge.__protocol_version__ == PROTOCOL_NOW
     assert now_state == before_state

@@ -65,6 +65,7 @@ from .conftest import (
     make_engine,
     no_change,
     publish_pr_head,
+    record_fix_round,
     review_result,
     reviewed_head_in,
     scripted,
@@ -489,6 +490,7 @@ def in_fix(tmp_state_dir, gh, script, *commands):
             "required_resolution": "Fix the typo.",
         }
     ]
+    record_fix_round(eng.state)
     return eng, head
 
 

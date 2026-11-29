@@ -42,6 +42,7 @@ from tests.conftest import (
     make_engine,
     publish_pr_head,
     read_context_of,
+    record_fix_round,
     review_result,
     scripted,
 )
@@ -128,6 +129,7 @@ def _operating(
     eng.state.review_round = round_
     eng.state.last_review_comment_url = comment_url(PR, 100)
     eng.state.open_findings = [dict(FINDING, id=f"R{round_}-F{n}") for n in range(1, findings + 1)]
+    record_fix_round(eng.state)
     return eng
 
 

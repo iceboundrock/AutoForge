@@ -72,6 +72,7 @@ from tests.conftest import (
     progress_comment_body,
     publish_pr_head,
     read_context_of,
+    record_fix_round,
     review_result,
     state_tree,
 )
@@ -1237,6 +1238,7 @@ def test_a_run_blocked_on_an_operator_action_for_the_recorded_epic_is_refused(tm
             "required_resolution": "publish the coordination note",
         }
     ]
+    record_fix_round(eng.state)
     assert eng.step().next_phase == "BLOCKED"
     state = load_state(eng.paths.state_file)
     k10 = [r for r in state.effect_records if r["kind"] == "operator_comment"]

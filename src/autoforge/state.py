@@ -63,7 +63,7 @@ from .effects import (
 )
 from .errors import ConfigurationError, StateError, StateProtocolError
 from .evidence import EvidenceFields, RecordView, check_evidence
-from .loop_guard import root_cause_fields_problem, validate_review_history
+from .loop_guard import RESULT_NEEDS_FIX, root_cause_fields_problem, validate_review_history
 from .memory import MAX_LAUNCH_SEQ, MemoryStore
 from .memory import summarize as summarize_memory
 from .provenance import ControllerIdentity, protocol_ranges, shown, shown_path
@@ -277,7 +277,15 @@ _PRE_MEMORY_PROTOCOL = "19"
 # ``same_root_cause_as`` or ``criterion``, which its controller never wrote.
 # It is loaded in every phase as it is, and relabelled; one whose findings
 # carry either key is refused (:func:`_refuse_root_cause_fields`).
-_PREVIOUS_PROTOCOL = "20"
+_PRE_ROOT_CAUSE_PROTOCOL = "20"
+# The label before a review round's entry kept the resolutions its FIX
+# reported (#453). A protocol-21 file is this protocol's shape but for them:
+# it is loaded in every phase, each ``needs_fix`` round of its
+# ``review_history`` marked ``fix_resolutions_unknown`` (its FIX may have
+# claimed anything; only ``last_fix_resolutions`` held the last one), and
+# relabelled. An older file whose history carries any of the FIX keys is
+# refused (:func:`_refuse_fix_history_fields`).
+_PREVIOUS_PROTOCOL = "21"
 # Every label :meth:`AutoForgeState.from_dict` has a rule for: the current
 # one and each older one it migrates or refuses by its own rule. Any other
 # label is refused by :func:`protocol_support`'s classification before the
@@ -298,6 +306,7 @@ SUPPORTED_PROTOCOLS: frozenset[str] = frozenset(
         _PRE_AUTO_RECOVERY_PROTOCOL,
         _PRE_DELIVERED_REPLY_PROTOCOL,
         _PRE_MEMORY_PROTOCOL,
+        _PRE_ROOT_CAUSE_PROTOCOL,
         _PREVIOUS_PROTOCOL,
         __protocol_version__,
     }
@@ -1295,6 +1304,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1371,6 +1381,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1390,6 +1401,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1400,6 +1412,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1415,6 +1428,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1434,6 +1448,7 @@ class AutoForgeState:
         if raw_protocol in (
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1451,7 +1466,12 @@ class AutoForgeState:
             # 17 -> 18 (#434): the recovery journal is written from protocol
             # 18 on.
             _refuse_auto_recovery_state(data, str(raw_protocol))
-        if raw_protocol in (_PRE_MEMORY_PROTOCOL, _PREVIOUS_PROTOCOL, __protocol_version__):
+        if raw_protocol in (
+            _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
+            _PREVIOUS_PROTOCOL,
+            __protocol_version__,
+        ):
             # Every protocol-19 save writes it, ``{}`` included, so an absent
             # one is a truncation or a hand edit: read as the empty default it
             # would drop a reply the step goes on from and launch the agent
@@ -1468,7 +1488,7 @@ class AutoForgeState:
             # only.
             _refuse_delivered_reply(data, str(raw_protocol))
         memory_fields = ("issue_memory", "launch_seq")
-        if raw_protocol in (_PREVIOUS_PROTOCOL, __protocol_version__):
+        if raw_protocol in (_PRE_ROOT_CAUSE_PROTOCOL, _PREVIOUS_PROTOCOL, __protocol_version__):
             _require_fields(
                 data,
                 raw_protocol,
@@ -1483,12 +1503,20 @@ class AutoForgeState:
         kwargs = dict(data)
         kwargs["phase"] = phase
         kwargs["mode"] = mode
-        if raw_protocol != __protocol_version__:
+        if raw_protocol not in (_PREVIOUS_PROTOCOL, __protocol_version__):
             # 20 -> 21 (#452): a finding's root-cause links and criterion
             # are written from protocol 21 on.
             _refuse_root_cause_fields(data, str(raw_protocol))
+        if raw_protocol != __protocol_version__:
+            # 21 -> 22 (#453): a round's FIX resolutions are kept in its
+            # review_history entry from protocol 22 on. An older file never
+            # wrote them, and its needs_fix rounds are marked unknown, never
+            # read as a FIX that claimed nothing.
+            _refuse_fix_history_fields(data, str(raw_protocol))
+            if "review_history" in data:
+                kwargs["review_history"] = _fix_history_migration(data["review_history"])
         kwargs["protocol_version"] = __protocol_version__
-        if raw_protocol not in (_PREVIOUS_PROTOCOL, __protocol_version__):
+        if raw_protocol not in (_PRE_ROOT_CAUSE_PROTOCOL, _PREVIOUS_PROTOCOL, __protocol_version__):
             kwargs["launch_seq"] = data.get("step_count", 0)
             kwargs["issue_memory"] = {}
         if raw_protocol not in (
@@ -1504,6 +1532,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1520,6 +1549,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1532,6 +1562,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1543,6 +1574,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1553,6 +1585,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -1562,13 +1595,19 @@ class AutoForgeState:
         if raw_protocol not in (
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
             # Before protocol 18 (#434): no recovery decision was taken, so
             # every step's allowance is unspent.
             kwargs["auto_recovery"] = {}
-        if raw_protocol not in (_PRE_MEMORY_PROTOCOL, _PREVIOUS_PROTOCOL, __protocol_version__):
+        if raw_protocol not in (
+            _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
+            _PREVIOUS_PROTOCOL,
+            __protocol_version__,
+        ):
             # Before protocol 19 (#479): no reply was kept; an older controller
             # held one in memory only.
             kwargs["delivered_reply"] = {}
@@ -1580,7 +1619,7 @@ class AutoForgeState:
                 )
         # ADR 0009 D8's step 3, after every per-protocol rule above: LOCAL's
         # twelve fields leave a file labelled 12 or older, or refuse it. A
-        # protocol-13 to -21 file is not asked: one that carries any of them is
+        # protocol-13 to -22 file is not asked: one that carries any of them is
         # refused by the unknown-field check below.
         if raw_protocol not in (
             _PRE_TAKEOVER_PROTOCOL,
@@ -1590,6 +1629,7 @@ class AutoForgeState:
             _PRE_AUTO_RECOVERY_PROTOCOL,
             _PRE_DELIVERED_REPLY_PROTOCOL,
             _PRE_MEMORY_PROTOCOL,
+            _PRE_ROOT_CAUSE_PROTOCOL,
             _PREVIOUS_PROTOCOL,
             __protocol_version__,
         ):
@@ -2319,6 +2359,47 @@ def _persisted_findings(data: dict) -> Iterator[object]:
     context = data.get("completion_context")
     if isinstance(context, dict) and isinstance(context.get("findings"), list):
         yield from context["findings"]
+
+
+# The review_history keys protocol 22 added (#453).
+_FIX_HISTORY_KEYS = ("fix_resolutions", "fix_resolutions_truncated", "fix_resolutions_unknown")
+
+
+def _refuse_fix_history_fields(data: dict, protocol: str) -> None:
+    """A file labelled before protocol 22 never wrote a round's FIX resolutions (#453).
+
+    The label decides, not the value, as for :func:`_refuse_root_cause_fields`.
+    """
+    history = data.get("review_history")
+    if not isinstance(history, list):
+        return
+    for entry in history:
+        if isinstance(entry, dict) and any(key in entry for key in _FIX_HISTORY_KEYS):
+            raise StateError(
+                f"state file is labelled protocol_version {protocol!r}, which never kept a "
+                "round's FIX resolutions in 'review_history'; refusing to load a file that "
+                "carries the protocol-22 keys -- it is a hand edit or a foreign file, not an "
+                "older controller's state"
+            )
+
+
+def _fix_history_migration(history: object) -> object:
+    """An older file's ``review_history`` with each ``needs_fix`` round marked unknown (#453).
+
+    Such a round's FIX, if it ran, was recorded by a controller that kept
+    only the last one, so what it claimed is unknown: the mark says so, and
+    :func:`loop_guard.round_fix_resolutions` reads it as ``None``, never as
+    an empty list. A FIX of the round recorded later replaces the mark. A
+    malformed history is passed on unchanged for the validator to refuse.
+    """
+    if not isinstance(history, list):
+        return history
+    return [
+        {**entry, "fix_resolutions_unknown": True}
+        if isinstance(entry, dict) and entry.get("result") == RESULT_NEEDS_FIX
+        else entry
+        for entry in history
+    ]
 
 
 def _refuse_root_cause_fields(data: dict, protocol: str) -> None:

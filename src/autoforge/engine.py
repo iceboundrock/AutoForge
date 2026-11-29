@@ -466,12 +466,15 @@ from .loop_guard import (
     RESULT_NEEDS_FIX,
     RESULT_STALE,
     next_round_cap_reason,
+    pre_history_review_record,
     recorded_finding_ids,
+    require_fix_round,
     review_record,
     round_cap_reason,
     stagnation_reason,
     step_budget_reason,
     truncated_evidence_rounds,
+    with_fix_resolutions,
 )
 from .materialize import METHOD as MATERIALIZATION_METHOD
 from .materialize import materialize, read_object_format
@@ -15391,6 +15394,13 @@ class ControllerEngine:
             return self._finish_fix_entry(plan)
         if not state.open_findings:
             raise StateError("FIX phase entered without open findings in state")
+        # #453: the FIX is recorded in the entry of the round it answers, so
+        # a round the history does not hold as needs_fix is inconsistent
+        # state, refused here before anything is launched or written. An
+        # empty history is a round reviewed before review_history existed
+        # (an older file's FIX): it goes on, and its completion records the
+        # round's entry from the review the state holds.
+        require_fix_round(state.review_history, state.review_round)
         pr = self._require_open_pr()
         reviewed = state.reviewed_head_sha.lower()
         reviewed_base = state.reviewed_base_ref
@@ -20992,6 +21002,28 @@ class ControllerEngine:
             }
             for r in context.resolutions
         ]
+        # #453: the round's entry keeps them after the next FIX replaces
+        # ``last_fix_resolutions``, a partial fix's included: its claims were
+        # read back like a complete fix's. A round reviewed before
+        # review_history existed (an older file's FIX, the history empty)
+        # gets the entry its review would have recorded, from the reviewed
+        # HEAD, open findings and review comment the state still holds; the
+        # rounds before it stay absent, read as unknown.
+        state.review_history = with_fix_resolutions(
+            state.review_history,
+            context.round,
+            state.last_fix_resolutions,
+            pre_history_review=(
+                None
+                if state.review_history
+                else pre_history_review_record(
+                    context.round,
+                    state.reviewed_head_sha,
+                    state.open_findings,
+                    state.last_review_comment_url,
+                )
+            ),
+        )
         self._record_pr_body_outcomes(records, "verified", "")
         self._record_acceptance_outcomes(records, "verified", "")
         self._record_operator_outcomes(records, {}, "")
