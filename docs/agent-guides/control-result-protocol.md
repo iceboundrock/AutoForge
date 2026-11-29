@@ -408,10 +408,11 @@ value is validated and a malformed one fails loudly
 **Trust.** Both fields are the reviewer's claims, untrusted like the rest
 of the finding. They may be used only to stop or slow the REVIEW/FIX loop
 (the stagnation rules of #454 and #455), never to advance it, mark a
-finding resolved or relax a gate. Nothing in this change reads them to
-decide anything: they are recorded so that a later rule can tell the same
-problem reworded from a new one, and a false link can cost at most a
-human look at a `BLOCKED` run.
+finding resolved or relax a gate. They are recorded so that a later rule
+can tell the same problem reworded from a new one, and a false link can
+cost at most a human look at a `BLOCKED` run. The FIX class mode below
+(#455) is the first reader: a link can add a prompt section and ask a
+`fixed` resolution for a rationale, nothing more.
 
 ### Control characters in finding text
 
@@ -596,7 +597,7 @@ not a key of this phase any more.
 | `resolutions[].acceptance_action` | on `acceptance_action` only, and required there: exactly `{"kind": "issue_comment", "body": "<Markdown>"}`; `body` multi-line, non-blank, at most `MAX_ACCEPTANCE_BODY_CHARS` (60000); a `url`, `issue`, `repository`, `target`, `method`, `path` or `command` key is refused by name, any other key as unknown, any other kind as unsupported; at most `MAX_ACCEPTANCE_ACTIONS_PER_FIX` (1) per result |
 | `resolutions[].operator_acceptance` | on `operator_acceptance` only, and required there: exactly `{"actions": [...]}`, 1 to `MAX_OPERATOR_ACTIONS_PER_FIX` (4) actions, each exactly `{"kind": "related_issue_comment", "issue": <n>, "body": "<Markdown>"}`; `issue` a JSON integer from 1 to `MAX_OPERATOR_ISSUE_NUMBER`, never a URL or `#n`, and not twice in one finding; `body` multi-line, non-blank, at most `MAX_OPERATOR_COMMENT_CHARS` (16000), with no image or raw HTML outside code; a `url`, `repository`, `owner`, `repo`, `target`, `method`, `path` or `command` key is refused by name at either level, any other key as unknown, any other kind as unsupported; at most `MAX_OPERATOR_ACTIONS_PER_FIX` (4) across the result, never beside an `acceptance_action` |
 | `resolutions[].pr_body_update` | on `pr_body_update` only, and required there: exactly `{"body": "<Markdown>"}`; `body` multi-line, non-blank, at most `MAX_PR_BODY_CHARS` (60000), stripped before it is stored; a `url`, `pr`, `issue`, `repository`, `target`, `method`, `path` or `command` is refused by name, and every other key as unknown |
-| `resolutions[].rationale` | at most `MAX_FIX_RATIONALE_CHARS`; at least `MIN_RATIONALE_CHARS` on `no_change_with_rationale`, `acceptance_action`, `operator_acceptance` and `pr_body_update` |
+| `resolutions[].rationale` | at most `MAX_FIX_RATIONALE_CHARS`; at least `MIN_RATIONALE_CHARS` on `no_change_with_rationale`, `acceptance_action`, `operator_acceptance` and `pr_body_update`, and on `fixed` for a finding in class mode (#455, below; the engine's check) |
 | `tests` | optional list of one-line strings, at most `MAX_TESTS_REPORTED` (50) entries of `MAX_TEST_CHARS` (500); recorded, never published |
 
 A new follow-up issue's `title` and `body` pass the published-content
@@ -672,6 +673,52 @@ as `pr_body_update` (`action_id`, `pr_url`, `base_sha256`, `body_sha256`,
 `reviewed_head_sha`, `changed`; null on every other resolution), which proves
 bytes only: the next reviewer reads the description in `pull-request.md` and
 judges it.
+
+### Class mode for recurring findings (#455)
+
+Every FIX launch's read context carries `review-history.md`
+(`read_context.render_review_history`): the PR's rounds before the one
+being fixed, newest first, each with its result, reviewed HEAD and comment,
+one row per finding with its classification, its `same_root_cause_as` links
+and the resolution and commit or follow-up issue its round's FIX reported
+(`review_history[].fix_resolutions`, #453), and the reviewer's `criterion`
+and a `MAX_HISTORY_EXCERPT_CHARS` (200) character excerpt of each demand,
+quoted as untrusted data. It keeps no rationale, since the history keeps
+none. It is bounded to `MAX_HISTORY_ROUNDS` (20) rounds and
+`MAX_HISTORY_FINDINGS_PER_ROUND` (40) findings of each, and every cut is an
+`[AutoForge omitted ...]` line; a round whose FIX is unknown (recorded
+before #453, or absent from the history) is said to be unknown, never shown
+as unresolved. Like every read-context file it is a convenience, never read
+back.
+
+`loop_guard.recurring_chains` puts an open finding in class mode when its
+`same_root_cause_as` links, followed through the links of the findings they
+name, reach at least one earlier finding whose round's FIX resolved it
+`fixed`. An instance fix of that root cause was tried, and the reviewer says
+the problem came back. For such a finding the FIX prompt's `{{CLASS_MODE}}`
+renders `class_mode.md`: one line per finding naming its chain, newest first,
+with each member's resolution and commit, and the rule that another instance
+fix will not resolve it. Without such a finding the variable is `""` and the
+prompt has no such section; the template still requires the variable, so a
+render without it fails.
+
+In `_check_fix_claims` (a successful FIX and a partial one alike), a
+`fixed` resolution of a finding in class mode must carry a `rationale` of at
+least `MIN_RATIONALE_CHARS` characters naming the change of mechanism; one
+without is refused through the ordinary correction, with nothing pushed.
+The controller checks only that the rationale is present and within the
+parser's bounds; whether it holds is the next reviewer's to judge. The
+chain is read from state the FIX does not change, so the prompt and the
+check agree.
+
+The prompt also names the way out for a demand no bounded design can meet
+as worded (an open-ended set to enumerate one instance at a time, or a
+conflict with the issue or another finding): `"status": "blocked"` with a
+`message` that states the requirement question for a human, never another
+instance patch reported as `fixed`. Such a result is an ordinary agent
+block: the engine stores the redacted, bounded `message` as `block_reason`
+and stops `agent-blocked`, or, with `unresolved`, it is a partial fix
+(below).
 
 ### A blocked FIX's partial fix
 

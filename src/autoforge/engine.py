@@ -468,6 +468,7 @@ from .loop_guard import (
     next_round_cap_reason,
     pre_history_review_record,
     recorded_finding_ids,
+    recurring_chains,
     require_fix_round,
     review_record,
     round_cap_reason,
@@ -520,6 +521,7 @@ from .providers import (
 )
 from .read_context import (
     MAX_LISTED_ISSUES,
+    REVIEW_HISTORY_FILE,
     OperatorEvidence,
     ReadContext,
     pr_body_view_problem,
@@ -531,6 +533,7 @@ from .read_context import (
     render_issue_states,
     render_operator_evidence,
     render_pr,
+    render_review_history,
     render_sub_issues,
     unreadable,
 )
@@ -732,6 +735,11 @@ FIX_BOUND_VARIABLES: dict[str, str | int | None] = {
 # ``safety.acceptance_actions`` offers it; under ``off`` the one sentence
 # below says it is unavailable.
 ACCEPTANCE_ACTIONS_TEMPLATE = "acceptance_actions.md"
+# The FIX prompt's class mode (#455), rendered into ``{{CLASS_MODE}}`` when an
+# open finding is linked to a chain of earlier findings one of which a FIX
+# resolved ``fixed`` (:func:`loop_guard.recurring_chains`); "" otherwise, so a
+# FIX without such a finding renders no section.
+CLASS_MODE_TEMPLATE = "class_mode.md"
 ACCEPTANCE_ACTIONS_UNAVAILABLE = (
     "The `acceptance_action` resolution is not available in this run "
     "(`safety.acceptance_actions: off`): the controller refuses it. When a finding "
@@ -4571,6 +4579,42 @@ class ControllerEngine:
             )
         )
 
+    def _recurring_chains(self) -> dict[str, list[dict]]:
+        """The open findings in class mode, each with its chain (#455)."""
+        s = self._require_state()
+        return recurring_chains(s.review_history, s.open_findings)
+
+    def _format_class_mode(self) -> str:
+        """``{{CLASS_MODE}}``: the class-mode section of a FIX prompt, "" when none (#455).
+
+        Rendered only when an open finding's ``same_root_cause_as`` links
+        reach an earlier finding a FIX resolved ``fixed``. Every value is the
+        controller's (validated ids, resolution kinds and commit SHAs), so
+        the lines are inline-escaped rather than fenced; the reviewer's text
+        is in ``review-history.md`` and the findings block.
+        """
+        state = self._require_state()
+        chains = self._recurring_chains()
+        if not chains:
+            return ""
+        lines = []
+        for fid, members in chains.items():
+            earlier = "; ".join(
+                f"{escape_inline(m['finding_id'])} (round {m['round']}): "
+                f"{escape_inline(m['resolution'])}"
+                + (f" in `{escape_inline(m['commit_sha'])}`" if m["commit_sha"] else "")
+                for m in members
+            )
+            lines.append(f"- {escape_inline(fid)}: same root cause as {earlier}")
+        return render(
+            load_template(CLASS_MODE_TEMPLATE),
+            {
+                "REVIEW_ROUND": state.review_round,
+                "CLASS_MODE_CHAINS": "\n".join(lines),
+                **FIX_BOUND_VARIABLES,
+            },
+        )
+
     def _format_acceptance_actions(self) -> str:
         """``{{ACCEPTANCE_ACTIONS}}``: the ``acceptance_action`` resolution, per policy (#211)."""
         policy = self.config.safety.acceptance_actions
@@ -5095,6 +5139,7 @@ class ControllerEngine:
             "FINDINGS": self._format_findings(s.open_findings),
             "PRIOR_FINDINGS": self._format_prior_findings(),
             "PREVIOUS_FIX_RESOLUTIONS": self._format_previous_fix_resolutions(),
+            "CLASS_MODE": self._format_class_mode() if s.phase == Phase.FIX else "",
             "ACCEPTANCE_ACTIONS": self._format_acceptance_actions(),
             "DECLINED_ACCEPTANCE_ACTIONS": self._format_declined_acceptance_actions(),
             "OPERATOR_ACTIONS": self._format_operator_actions(),
@@ -5268,6 +5313,16 @@ class ControllerEngine:
                 "review-comment.md",
                 "the verified review comment of this round",
                 self._read_comment_file(s.last_review_comment_url, "Verified review comment"),
+            )
+        if phase == Phase.FIX:
+            # #455: the PR's earlier rounds, their findings and links and what
+            # each FIX reported, from the controller's own history; bounded,
+            # and never read back.
+            context.add(
+                REVIEW_HISTORY_FILE,
+                "this PR's earlier review rounds: their findings, root-cause links and the "
+                "resolutions each FIX reported",
+                render_review_history(s.review_history, s.review_round),
             )
         if phase in (Phase.REVIEW, Phase.FIX):
             urls = list(
@@ -9030,6 +9085,28 @@ class ControllerEngine:
             raise ControlResultValidationError(
                 f"FIX: {covers}; missing {missing}, unknown {unknown}"
             )
+        # #455: a finding the reviewer linked to an earlier finding a FIX
+        # resolved `fixed` is in class mode, and its `fixed` resolution names
+        # the change of mechanism. Only the rationale's presence is checked
+        # (the parser bounded it); its substance is the reviewer's to judge.
+        chains = self._recurring_chains()
+        for r in res.resolutions:
+            if (
+                r.resolution == "fixed"
+                and r.finding_id in chains
+                and len(r.rationale.strip()) < MIN_RATIONALE_CHARS
+            ):
+                earlier = ", ".join(m["finding_id"] for m in chains[r.finding_id])
+                raise ControlResultValidationError(
+                    f"FIX: {r.finding_id} is resolved as fixed, but the reviewer linked it to "
+                    f"earlier findings of this PR ({earlier}) that a FIX already resolved as "
+                    "fixed, so another instance fix will not resolve it. A fixed resolution of "
+                    f"it must carry a 'rationale' of at least {MIN_RATIONALE_CHARS} characters "
+                    "that names the change of mechanism. Add one, resolve the finding another "
+                    "way, or, when no bounded design can satisfy its demand as worded, report "
+                    "status 'blocked' with the requirement question in 'message'; then re-emit "
+                    "the CONTROL_RESULT"
+                )
         handed = self._fix_handed_over()
         new_chars = 0
         for r in res.resolutions:
