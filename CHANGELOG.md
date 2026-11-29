@@ -5,6 +5,20 @@ so.
 
 ## Unreleased
 
+### REVIEW asks for a change of mechanism on a recurring class, and names unbounded criteria (#456)
+
+`review.md` gains two sections. When a finding is another instance of an
+earlier finding whose `fixed` commit addressed only that instance, the
+reviewer links it through `same_root_cause_as` (#452), and its
+`required_resolution` asks for a change of mechanism that removes the
+class, not another regression for this example. When an acceptance
+criterion cannot be decided or bounded as worded, the reviewer says so in
+`spec` and in the finding, states the bounded reading it would accept so
+that a human can decide, and files no further instances of the same
+unbounded demand. Neither clears a finding: classification and severity
+rules are unchanged. The prompt label moves from `v21` to `v22`. Nothing
+new is parsed or persisted, and the state protocol is unchanged.
+
 ### FIX sees the PR's finding history and a class mode for recurring findings (#455)
 
 Every FIX launch's read context now carries `review-history.md`: the PR's
