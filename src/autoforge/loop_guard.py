@@ -36,6 +36,14 @@ round's entry from the review the state still holds
 (:func:`pre_history_review_record`), and the rounds before it stay absent,
 which :func:`fix_resolutions_of_round` reads as unknown.
 
+:func:`recurring_chains` reads both together for the FIX prompt (#455): an
+open finding the reviewer linked (``same_root_cause_as``, #452) to earlier
+findings of the PR, at least one of which an earlier FIX resolved
+``fixed``, is a problem an instance fix did not end. The links are the
+reviewer's claims and the resolutions the fixer's, so what this returns
+only shapes the prompt and asks a ``fixed`` resolution for a rationale; it
+never advances state, resolves a finding or relaxes a gate.
+
 Every function returns a human-readable reason (non-empty -> BLOCKED) or
 ``""``. Nothing here reads GitHub or invokes an agent.
 """
@@ -463,6 +471,101 @@ def fix_resolutions_of_round(history: list[dict], round: int) -> list[dict] | No
         if record.get("round") == round:
             return round_fix_resolutions(record)
     return None
+
+
+# The resolution of an earlier finding of a chain whose round's FIX the state
+# does not know (#455): a round recorded before the resolutions were kept, or
+# one absent from the history. Never read as "not fixed".
+CHAIN_RESOLUTION_UNKNOWN = "unknown"
+# An earlier finding of a chain whose round has no recorded FIX (a stale
+# round's findings were carried, not resolved).
+CHAIN_RESOLUTION_NONE = "none recorded"
+
+
+def _round_of(finding_id: str) -> int:
+    m = FINDING_ID_RE.match(finding_id)
+    return int(m.group("round")) if m is not None else 0
+
+
+def _newest_first(member: dict) -> tuple[int, int, str]:
+    m = FINDING_ID_RE.match(member["finding_id"])
+    return (-member["round"], int(m.group("n")) if m is not None else 0, member["finding_id"])
+
+
+def recurring_chains(history: list[dict], findings: list[dict]) -> dict[str, list[dict]]:
+    """Each open finding linked to an earlier ``fixed`` finding, with its chain (#455).
+
+    ``findings`` are the round's open findings, as ``open_findings`` holds
+    them; ``history`` is the PR's ``review_history``. A finding's chain is
+    every earlier finding its ``same_root_cause_as`` links reach, directly
+    or through the links of the findings they name, as the history records
+    them. Each member is ``{finding_id, round, resolution, commit_sha}``:
+    the resolution kind the FIX of its round reported for it,
+    :data:`CHAIN_RESOLUTION_UNKNOWN` when the state does not know what that
+    FIX claimed (a round recorded before #453, one the history does not
+    hold, a resolution list that was clipped without it), or
+    :data:`CHAIN_RESOLUTION_NONE` when its round recorded no FIX. Members
+    are newest round first, then by id.
+
+    Only a finding whose chain holds at least one member resolved
+    ``fixed`` is returned: an instance fix of the same root cause was tried
+    and the reviewer says the problem came back. A finding without links,
+    or whose chain holds no ``fixed`` member, is not. The mapping keeps the
+    order of ``findings``. Pure: reads nothing but its arguments.
+    """
+    recorded: dict[str, tuple[int, dict]] = {}
+    fixes: dict[str, dict] = {}
+    unknown_rounds: set[int] = set()
+    clipped_rounds: set[int] = set()
+    for entry in history:
+        rnd = int(entry.get("round", 0) or 0)
+        for finding in entry.get("findings") or []:
+            if isinstance(finding, dict) and isinstance(finding.get("id"), str):
+                recorded[finding["id"]] = (rnd, finding)
+        records = round_fix_resolutions(entry)
+        if records is None:
+            unknown_rounds.add(rnd)
+            continue
+        if entry.get("fix_resolutions_truncated"):
+            clipped_rounds.add(rnd)
+        for record in records:
+            fixes[str(record.get("finding_id", ""))] = record
+    held_rounds = {rnd for rnd, _ in recorded.values()}
+
+    def member(fid: str) -> dict:
+        rnd = recorded[fid][0] if fid in recorded else _round_of(fid)
+        record = fixes.get(fid)
+        if record is not None:
+            resolution = str(record.get("resolution", ""))
+        elif rnd in unknown_rounds or rnd in clipped_rounds or rnd not in held_rounds:
+            resolution = CHAIN_RESOLUTION_UNKNOWN
+        else:
+            resolution = CHAIN_RESOLUTION_NONE
+        return {
+            "finding_id": fid,
+            "round": rnd,
+            "resolution": resolution,
+            "commit_sha": str(record.get("commit_sha", "")) if record is not None else "",
+        }
+
+    chains: dict[str, list[dict]] = {}
+    for finding in findings:
+        own = str(finding.get("id", ""))
+        pending = [str(link) for link in finding.get("same_root_cause_as") or []]
+        seen: set[str] = {own}
+        reached: list[str] = []
+        while pending:
+            fid = pending.pop(0)
+            if fid in seen:
+                continue
+            seen.add(fid)
+            reached.append(fid)
+            if fid in recorded:
+                pending += [str(link) for link in recorded[fid][1].get("same_root_cause_as") or []]
+        members = sorted((member(fid) for fid in reached), key=_newest_first)
+        if any(m["resolution"] == "fixed" for m in members):
+            chains[own] = members
+    return chains
 
 
 def _fix_resolutions_problem(entry: dict) -> str | None:

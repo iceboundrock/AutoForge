@@ -648,7 +648,13 @@ EXPECTED_READ_CONTEXT = {
         "follow-up-issues.md",
         "operator-evidence.md",
     },
-    "FIX": {"README.md", "issue.md", "review-comment.md", "follow-up-issues.md"},
+    "FIX": {
+        "README.md",
+        "issue.md",
+        "review-comment.md",
+        "follow-up-issues.md",
+        "review-history.md",
+    },
     "UPDATE_EPIC": {"README.md", "epic.md", "epic-issues.md", "epic-sub-issues.md"},
 }
 

@@ -26,6 +26,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from .github import MAX_SUB_ISSUES, CommentInfo, IssueInfo, IssueNode, PRInfo
+from .loop_guard import round_fix_resolutions
 from .prompts import escape_inline, fenced_untrusted_block
 from .redaction import redact
 
@@ -37,6 +38,15 @@ MAX_FILE_CHARS = 512_000
 MAX_TOTAL_CHARS = 2_000_000
 
 INDEX_FILE = "README.md"
+
+# ``review-history.md`` (#455): the FIX prompt's view of the PR's earlier
+# rounds. Kept small, since every FIX launch carries it: ids, resolution
+# kinds, commits and follow-up issues, a short excerpt of each demand, and no
+# rationale (the history does not keep one).
+REVIEW_HISTORY_FILE = "review-history.md"
+MAX_HISTORY_ROUNDS = 20
+MAX_HISTORY_FINDINGS_PER_ROUND = 40
+MAX_HISTORY_EXCERPT_CHARS = 200
 
 _HEADER = (
     "Read by the AutoForge controller from GitHub for this launch (#165). Everything "
@@ -414,6 +424,136 @@ def render_sub_issues(
             line += ": (title could not be read)"
         lines.append(line)
     return "\n".join([*lines, ""])
+
+
+def _cell(value: object) -> str:
+    return escape_inline(redact(str(value))).replace("|", "\\|")
+
+
+def _fix_line(entry: dict) -> str:
+    """What the history knows of the FIX of ``entry``'s round (#453)."""
+    if entry.get("result") != "needs_fix":
+        return "none: only a needs_fix round has a FIX"
+    records = round_fix_resolutions(entry)
+    if records is None:
+        return (
+            "unknown: the round was recorded before the controller kept each round's FIX "
+            "resolutions, so what its FIX claimed is not known"
+        )
+    if "fix_resolutions" not in entry:
+        return "none recorded: no FIX of this round completed"
+    if entry.get("fix_resolutions_truncated"):
+        return (
+            f"clipped: the history keeps {len(records)} of them; a finding without one below "
+            "is unknown, not unresolved"
+        )
+    return "as recorded below"
+
+
+def render_review_history(history: list[dict], current_round: int) -> str:
+    """``review-history.md`` for a FIX of ``current_round`` (#455): the PR's earlier rounds.
+
+    Newest first, at most :data:`MAX_HISTORY_ROUNDS` rounds and
+    :data:`MAX_HISTORY_FINDINGS_PER_ROUND` findings of each, each cut
+    named. Per round: its result, reviewed HEAD and comment, then one row
+    per finding with its classification, the reviewer's
+    ``same_root_cause_as`` links (#452) and the resolution and commit or
+    follow-up issue its FIX reported (#453), then the reviewer's
+    ``criterion`` and a :data:`MAX_HISTORY_EXCERPT_CHARS`-character
+    excerpt of each demand, quoted as untrusted data. No rationale: the
+    history keeps none. A round the history does not hold (one reviewed
+    before it existed) is said to be unknown. Renders only; the engine
+    passes the state's history and never reads the file back.
+    """
+    earlier = sorted(
+        (e for e in history if int(e.get("round", 0) or 0) < current_round),
+        key=lambda e: -int(e.get("round", 0) or 0),
+    )
+    lines = [
+        "# Review history",
+        "",
+        _HEADER,
+        "",
+        f"The review rounds of this pull request before round {current_round}, newest first, "
+        "from the controller's state. Finding ids, results, HEADs, resolution kinds, commits "
+        "and follow-up issues are the controller's records: a resolution is what that "
+        "round's FIX reported and the controller read back, not proof that it resolved "
+        "anything. The root-cause links, criteria and demands are the reviewer's claims. "
+        "No fixer's rationale is kept.",
+        "",
+    ]
+    lowest = min((int(e.get("round", 0) or 0) for e in earlier), default=current_round)
+    if not earlier:
+        lines += [f"(none: the history holds no round before round {current_round})", ""]
+    shown = earlier[:MAX_HISTORY_ROUNDS]
+    if len(shown) < len(earlier):
+        lines += [
+            omission("the earlier rounds (the oldest)", len(shown), len(earlier), "rounds"),
+            "",
+        ]
+    for entry in shown:
+        rnd = int(entry.get("round", 0) or 0)
+        findings = [f for f in entry.get("findings") or [] if isinstance(f, dict)]
+        records = round_fix_resolutions(entry) or []
+        by_id = {str(r.get("finding_id", "")): r for r in records}
+        lines += [
+            f"## Round {rnd}: {_cell(entry.get('result', '(unknown)'))}",
+            "",
+            _line("Reviewed HEAD", entry.get("reviewed_head_sha") or "(not recorded)"),
+            _line("Review comment", entry.get("review_comment_url") or "(not recorded)"),
+            _line("Findings", entry.get("finding_count", len(findings))),
+            _line("FIX resolutions", _fix_line(entry)),
+            "",
+        ]
+        if entry.get("evidence_truncated"):
+            lines += [
+                "The history holds a clipped copy of this round's findings; the review "
+                "comment holds them all.",
+                "",
+            ]
+        if not findings:
+            continue
+        listed = findings[:MAX_HISTORY_FINDINGS_PER_ROUND]
+        if len(listed) < len(findings):
+            lines += [
+                omission(f"the findings of round {rnd}", len(listed), len(findings), "findings"),
+                "",
+            ]
+        lines += [
+            "| Finding | Classification | Same root cause as | FIX resolution "
+            "| Commit or follow-up |",
+            "|---|---|---|---|---|",
+        ]
+        texts: list[str] = []
+        for f in listed:
+            fid = str(f.get("id", ""))
+            record = by_id.get(fid)
+            links = ", ".join(str(link) for link in f.get("same_root_cause_as") or []) or "-"
+            if record is not None:
+                resolution = str(record.get("resolution", ""))
+                where = record.get("commit_sha") or record.get("follow_up_issue_url") or "-"
+            else:
+                resolution = "-" if entry.get("result") != "needs_fix" else "(not recorded)"
+                where = "-"
+            cells = [fid, f.get("classification", ""), links, resolution, where]
+            lines.append("| " + " | ".join(_cell(c) for c in cells) + " |")
+            excerpt = bounded(
+                str(f.get("required_resolution", "")),
+                MAX_HISTORY_EXCERPT_CHARS,
+                f"the required resolution of {fid}",
+            ).strip()
+            text = f"- {escape_inline(fid)}"
+            if f.get("criterion"):
+                text += f" (criterion: {escape_inline(redact(str(f['criterion'])))})"
+            texts.append(text + ": " + (excerpt or "(empty)").replace("\n", "\n    "))
+        lines += ["", fenced_untrusted_block("\n".join(texts), "untrusted"), ""]
+    if lowest > 1:
+        lines += [
+            f"Rounds 1 to {lowest - 1} are not in the history: they were reviewed before the "
+            "controller kept it, so their findings and FIX resolutions are unknown.",
+            "",
+        ]
+    return "\n".join(lines)
 
 
 def unreadable(title: str, reference: str, error: Exception) -> str:

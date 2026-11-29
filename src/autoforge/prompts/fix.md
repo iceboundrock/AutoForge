@@ -4,6 +4,9 @@
 
 Resolve every finding from review round {{REVIEW_ROUND}} on the pull request
 below as commits in this worktree, and report one resolution per finding.
+When a finding's demand cannot be met as worded by any bounded design, the
+result is a question for a human, not another patch (see "When a finding
+needs a human" below).
 You push nothing and create, edit or comment on no issue: the controller
 publishes the acceptance comment you ask for (when this run offers it),
 replaces this PR's description when you ask (when this run offers it),
@@ -71,6 +74,8 @@ boundary); the finding IDs below are the controller's.
 ## Findings to resolve (finding IDs are authoritative)
 
 {{FINDINGS}}
+
+{{CLASS_MODE}}
 
 ## Follow-up issues (existing issues are authoritative)
 
@@ -140,8 +145,14 @@ existing comment.
 1. Read the repository's `AGENTS.md` / `CLAUDE.md` if present.
 2. Read the verified review comment ({{REVIEW_COMMENT_URL}}), whose text is
    `review-comment.md` of the read context, for the full text of the
-   findings below; the issue (`issue.md`) for context; and the follow-up
-   issues listed above (`follow-up-issues.md`).
+   findings below; the issue (`issue.md`) for context; the follow-up
+   issues listed above (`follow-up-issues.md`); and this PR's earlier
+   review rounds (`review-history.md`): each round's findings, the
+   reviewer's `same_root_cause_as` links between them, and the resolution
+   and commit each FIX reported. Use it rather than reconstructing earlier
+   rounds from `git log`. A finding that repeats an earlier one after it was
+   `fixed` asks for a different mechanism, not the same fix in one more
+   place.
 3. Start from the reviewed HEAD. If `git merge-base --is-ancestor
    {{REVIEWED_HEAD_SHA}} HEAD` succeeds and `git log
    {{REVIEWED_HEAD_SHA}}..HEAD` lists only commits for this round's
@@ -274,6 +285,20 @@ Some findings only a human can resolve, in a way none of the resolutions above
 expresses: a secret or a repository setting, access you do not have, a
 decision the issue leaves open, or a resolution above that this run does not
 offer. Resolve every finding you can first, each with the resolution it needs.
+
+A finding also needs a human when no bounded design can satisfy its demand as
+worded: covering every case it names would mean enumerating an open-ended
+set (every command of a language, every path of a tool) one instance at a
+time, or the demand conflicts with the issue's acceptance criteria or with
+another finding. Do not resolve such a finding as `fixed` with another
+instance patch, as `no_change_with_rationale` (which claims the current code
+is correct), or as a follow-up issue that defers the issue's own acceptance
+criteria. Report `"status": "blocked"` with a `"message"` that
+states the requirement question a human must answer (what the demand would
+take, why no bounded change meets it, and the alternative you would build if
+the requirement allowed it), and list the finding in `unresolved` when you
+also report a partial fix.
+
 When one remains that you cannot resolve, report `"status": "blocked"` with a
 `"message"` saying what a human must do. If you committed fixes for other
 findings, list your resolutions too, so that the controller can publish them

@@ -5,6 +5,26 @@ so.
 
 ## Unreleased
 
+### FIX sees the PR's finding history and a class mode for recurring findings (#455)
+
+Every FIX launch's read context now carries `review-history.md`: the PR's
+earlier review rounds, newest first, each finding with its
+`same_root_cause_as` links (#452) and the resolution and commit its round's
+FIX reported (#453), plus a 200-character excerpt of each demand. It holds
+no rationale, keeps at most 20 rounds of 40 findings, and names every cut.
+When an open finding's links reach an earlier finding that a FIX resolved
+`fixed`, the FIX prompt gains a section that lists the chain and says
+another instance fix will not resolve it. A `fixed` resolution of such a
+finding must then carry a `rationale` of at least 40 characters naming the
+change of mechanism, or the controller asks again through the correction
+prompt. Only the rationale's presence is checked; the reviewer judges it.
+`fix.md` now says that a demand no bounded design can meet as worded is
+answered with `"status": "blocked"` and a `message` stating the requirement
+question, not another instance patch. That result goes to `BLOCKED` with
+the message as `block_reason`, as before. The prompt label moves from
+`v20` to `v21`. Nothing new is persisted, and the state protocol is
+unchanged.
+
 ### Review history keeps every round's FIX resolutions (#453)
 
 `last_fix_resolutions` still holds only the latest FIX, but each

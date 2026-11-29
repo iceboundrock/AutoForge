@@ -1254,7 +1254,7 @@ def test_common_prompt_names_the_read_context_and_says_no_credential():
                 "operator-evidence.md",
             ],
         ),
-        ("fix.md", ["review-comment.md", "issue.md", "follow-up-issues.md"]),
+        ("fix.md", ["review-comment.md", "issue.md", "follow-up-issues.md", "review-history.md"]),
         ("update_epic.md", ["epic.md", "epic-issues.md", "epic-sub-issues.md"]),
         ("update_epic_rerequest.md", ["epic.md", "epic-issues.md", "epic-sub-issues.md"]),
         ("replan_reexecute.md", ["issue.md", "epic.md", "pull-request.md"]),

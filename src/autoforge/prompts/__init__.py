@@ -46,6 +46,10 @@ TEMPLATE_FILES = (
     # fix.md's {{ACCEPTANCE_ACTIONS}} when safety.acceptance_actions offers it.
     "acceptance_actions.md",
     "pr_body_update.md",
+    # The FIX prompt's class mode (#455), rendered into fix.md's
+    # {{CLASS_MODE}} only when an open finding is linked to an earlier
+    # finding a FIX resolved as fixed; "" otherwise.
+    "class_mode.md",
     # The FIX prompt's operator_acceptance resolution (#243), rendered into
     # fix.md's {{OPERATOR_ACTIONS}} when the entry recorded allowed targets.
     "operator_acceptance.md",
