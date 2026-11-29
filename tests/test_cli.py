@@ -79,6 +79,7 @@ from tests.conftest import (
     no_credential_looking_names,
     pr_body_update,
     publish_pr_head,
+    record_fix_round,
     review_result,
     state_tree,
     unloadable_state,
@@ -1510,7 +1511,7 @@ def test_status_json_carries_none_of_the_local_fields_since_protocol_13(
     capsys.readouterr()
     assert cli.main(["--state-dir", sd, "status", "--json"]) == 0
     printed = json.loads(capsys.readouterr().out)
-    assert printed["protocol_version"] == "21" and printed["mode"] == "REMOTE"
+    assert printed["protocol_version"] == "22" and printed["mode"] == "REMOTE"
     assert not set(LOCAL_STATE_FIELDS) & set(printed)
     state_file = tmp_path / ".autoforge" / "state.json"
     data = json.loads(state_file.read_text())
@@ -1528,7 +1529,7 @@ def test_status_json_carries_none_of_the_local_fields_since_protocol_13(
     assert cli.main(["--state-dir", sd, "status", "--json"]) == 0
     printed = json.loads(capsys.readouterr().out)
     assert not set(LOCAL_STATE_FIELDS) & set(printed)
-    assert printed["protocol_version"] == "21"
+    assert printed["protocol_version"] == "22"
     assert state_file.read_bytes() == before
 
 
@@ -3083,7 +3084,7 @@ def test_run_refuses_a_state_that_does_not_load_and_force_moves_it_aside_whole(
 
 
 def _newer_controllers_run(tmp_path, capsys) -> tuple[Path, bytes]:
-    """A run started in ``tmp_path/.autoforge``, then relabelled as protocol 22 wrote it.
+    """A run started in ``tmp_path/.autoforge``, then relabelled as protocol 23 wrote it.
 
     Its phase is one this controller does not have, so a refusal that read
     the phase before the label would misreport it. The run's logs stay.
@@ -3095,8 +3096,8 @@ def _newer_controllers_run(tmp_path, capsys) -> tuple[Path, bytes]:
     state_file = sd / "state.json"
     data = json.loads(state_file.read_text(encoding="utf-8"))
     data.update(
-        protocol_version="22",
-        phase="A_PHASE_OF_PROTOCOL_22",
+        protocol_version="23",
+        phase="A_PHASE_OF_PROTOCOL_23",
         controller_version="0.2.0",
         run_id="af-written-by-protocol-20",
         # The run's own recovery decisions name its run id (#434): none of this one's.
@@ -3110,16 +3111,16 @@ def _assert_the_newer_run_is_named(err: str, state_file: Path, flags: str) -> No
     import autoforge
 
     assert (
-        f"autoforge: error: state file {state_file}: unsupported protocol_version '22' "
-        "(controller speaks '21'): a newer AutoForge wrote it\n"
+        f"autoforge: error: state file {state_file}: unsupported protocol_version '23' "
+        "(controller speaks '22'): a newer AutoForge wrote it\n"
     ) in err
     assert "AutoForge controller/state protocol mismatch" in err
-    assert f"  state:      {state_file} (protocol_version '22')" in err
+    assert f"  state:      {state_file} (protocol_version '23')" in err
     assert "  recorded:   run af-written-by-protocol-20, written by autoforge 0.2.0" in err
     assert f"  import:     {os.path.abspath(autoforge.__file__)}\n" in err
     assert f"  python:     {sys.executable}\n" in err
     assert f"  cwd:        {os.getcwd()}\n" in err
-    assert f"<an autoforge that speaks protocol 22> {flags}status\n" in err
+    assert f"<an autoforge that speaks protocol 23> {flags}status\n" in err
     assert "unknown phase" not in err and "--force" not in err and "repair" not in err
     _assert_the_result_claims_only_what_holds(err)
 
@@ -3208,7 +3209,7 @@ def test_a_state_a_newer_controller_replaced_after_the_first_load_is_refused_und
     sd, newer = _newer_controllers_run(tmp_path, capsys)
     state_file = sd / "state.json"
     data = json.loads(newer)
-    data.update(protocol_version="21", phase="ANALYZE_EXECUTE")
+    data.update(protocol_version="22", phase="ANALYZE_EXECUTE")
     state_file.write_text(json.dumps(data), encoding="utf-8")
     assert load_state(state_file).phase is Phase.ANALYZE_EXECUTE
     real = ControllerEngine.locked
@@ -3242,7 +3243,7 @@ def test_the_refusal_under_the_lock_claims_no_more_than_it_established(
     sd, newer = _newer_controllers_run(tmp_path, capsys)
     state_file = sd / "state.json"
     data = json.loads(newer)
-    data.update(protocol_version="21", phase="ANALYZE_EXECUTE")
+    data.update(protocol_version="22", phase="ANALYZE_EXECUTE")
     state_file.write_text(json.dumps(data), encoding="utf-8")
     lock_file = repository_lock_path(tmp_path)
     real = ControllerEngine.locked
@@ -3288,7 +3289,7 @@ def test_run_over_a_label_no_protocol_has_suggests_no_force(
         err = captured.err
         assert captured.out == ""
         assert (
-            f"unsupported protocol_version {label!r} (controller speaks '21'): no AutoForge "
+            f"unsupported protocol_version {label!r} (controller speaks '22'): no AutoForge "
             "protocol has that label\n"
         ) in err
         assert "AutoForge controller/state protocol mismatch" in err
@@ -3318,7 +3319,7 @@ def _a_newer_state_at(sd: Path) -> None:
     )
     save_state(state, sd / "state.json")
     data = json.loads((sd / "state.json").read_text(encoding="utf-8"))
-    data.update(protocol_version="22")
+    data.update(protocol_version="23")
     (sd / "state.json").write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -3369,9 +3370,9 @@ def test_an_odd_state_dir_or_config_never_reaches_the_diagnostic_raw(
         assert line.isprintable(), line
         assert len(line) <= 2 * MAX_PATH_CHARS + 300, len(line)
         assert not line.startswith("autoforge: error: forged")
-    (command,) = [line for line in lines if "<an autoforge that speaks protocol 22>" in line]
+    (command,) = [line for line in lines if "<an autoforge that speaks protocol 23>" in line]
     assert command.strip() == (
-        "<an autoforge that speaks protocol 22> --config <the --config value this command was "
+        "<an autoforge that speaks protocol 23> --config <the --config value this command was "
         "given> --state-dir <the --state-dir value this command was given> status"
     )
     assert "put back the value you typed" in err
@@ -5061,6 +5062,7 @@ def _blocked_on_acceptance(tmp_path, monkeypatch, fakes) -> tuple[str, str, str]
             "required_resolution": "post the results on the issue",
         }
     ]
+    record_fix_round(eng.state)
     assert eng.step().next_phase == "BLOCKED"
     record = EffectRecord.from_dict(load_state(sd / "state.json").effect_records[0])
     eng.close()
@@ -5178,6 +5180,7 @@ def _blocked_on_pr_body_update(tmp_path, monkeypatch, fakes) -> tuple[str, str, 
             "required_resolution": "describe the current behaviour",
         }
     ]
+    record_fix_round(eng.state)
     assert eng.step().next_phase == "BLOCKED"
     record = EffectRecord.from_dict(load_state(sd / "state.json").effect_records[0])
     eng.close()
@@ -5418,6 +5421,7 @@ def _blocked_on_operator(
         }
         for n in range(1, 2 + len(also))
     ]
+    record_fix_round(eng.state)
     assert eng.step().next_phase == "BLOCKED"
     records = [EffectRecord.from_dict(r) for r in load_state(sd / "state.json").effect_records]
     eng.close()
@@ -6424,7 +6428,7 @@ def test_an_old_state_file_without_a_recorded_configuration_loads_and_resumes(
     assert f"--config {cfg} is recorded as the run's" in out.err
     assert "ANALYZE_EXECUTE -> REVIEW" in out.out
     saved = load_state(state_file)
-    assert saved.protocol_version == "21"
+    assert saved.protocol_version == "22"
     assert saved.config_fingerprint["source"] == "upgraded"
     assert saved.sandbox_pin["mode"] == "disabled" and saved.sandbox_pin["source"] == "upgraded"
     assert saved.config_fingerprint["profiles"]["analyze_execute"]["model"] == "opus"

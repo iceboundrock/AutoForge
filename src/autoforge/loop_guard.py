@@ -25,6 +25,13 @@ round's findings had to be dropped or clipped; :func:`truncated_evidence_rounds`
 reports those rounds so the replan policy can refuse to discard a PR whose
 findings the controller can no longer reproduce in full.
 
+A ``needs_fix`` round's entry also keeps the resolutions its FIX reported
+once that FIX is recorded (:func:`with_fix_resolutions`, #453), so state can
+say which commit claimed to fix which finding of which round long after
+``last_fix_resolutions`` moved on; :func:`round_fix_resolutions` reads them
+and tells a round recorded before they were kept (unknown) from one whose
+FIX was never recorded.
+
 Every function returns a human-readable reason (non-empty -> BLOCKED) or
 ``""``. Nothing here reads GitHub or invokes an agent.
 """
@@ -39,10 +46,12 @@ from .prompts import CONTROL_CHAR_RE
 from .redaction import MAX_GROWTH_FACTOR
 from .result_parser import (
     FINDING_ID_RE,
+    FIX_RESOLUTIONS,
     MAX_FINDING_CRITERION_CHARS,
     MAX_FINDING_ID_CHARS,
     MAX_FINDING_RESOLUTION_CHARS,
     MAX_ROOT_CAUSE_LINKS,
+    MAX_URL_CHARS,
 )
 
 _WS_RE = re.compile(r"\s+")
@@ -78,6 +87,21 @@ RESULTS = (RESULT_NEEDS_FIX, RESULT_CLEAN, RESULT_STALE)
 # marked ``resolutions_truncated`` and can then no longer prove the *absence*
 # of a recurrence (see :func:`_recurring_resolutions`).
 MAX_PERSISTED_RESOLUTION_DIGESTS = 50
+
+# Per-round bound on the persisted FIX resolutions (#453), the same bound as
+# the per-finding digests above and for the same reason: ``review_history``
+# keeps every round of the PR. It is at or above what the parser lets a FIX
+# result carry (``result_parser.MAX_RESOLUTIONS_PER_FIX``,
+# ``tests/test_fix_history.py`` pins that relation), so an accepted FIX is
+# always kept complete; a clipped round is marked
+# ``fix_resolutions_truncated``. A record keeps the finding id, the
+# resolution kind and, when present, the commit and the follow-up issue: the
+# rationale is not persisted here, because it can be long and the run log
+# and GitHub already hold it.
+MAX_PERSISTED_FIX_RESOLUTIONS = MAX_PERSISTED_RESOLUTION_DIGESTS
+_FIX_RECORD_KEYS = frozenset({"finding_id", "resolution", "commit_sha", "follow_up_issue_url"})
+_FIX_FIELDS = ("fix_resolutions", "fix_resolutions_truncated", "fix_resolutions_unknown")
+_COMMIT_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
 
 
 def normalize_resolution(text: object) -> str:
@@ -290,6 +314,158 @@ def review_record(
     return record
 
 
+def _retained_fix_resolution(resolution: dict) -> dict:
+    """The persisted record of one FIX resolution (#453): no rationale."""
+    kept: dict = {
+        "finding_id": str(resolution.get("finding_id", "")),
+        "resolution": str(resolution.get("resolution", "")),
+    }
+    if resolution.get("commit_sha"):
+        kept["commit_sha"] = str(resolution["commit_sha"])
+    if resolution.get("follow_up_issue_url"):
+        kept["follow_up_issue_url"] = str(resolution["follow_up_issue_url"])
+    return kept
+
+
+def require_fix_round(history: list[dict], round: int) -> None:
+    """Raise :class:`StateError` unless ``history`` holds ``round`` as a ``needs_fix`` round (#453).
+
+    Only such a round starts a FIX, and the engine records the round before
+    the FIX is entered, so a FIX of any other round is inconsistent state:
+    refused, never recorded in an entry invented for it.
+    """
+    entries = [entry for entry in history if entry.get("round") == round]
+    if not entries:
+        raise StateError(
+            f"review_history records no review round {round}, so no FIX of that round "
+            "can be recorded"
+        )
+    if len(entries) > 1 or entries[0].get("result") != RESULT_NEEDS_FIX:
+        results = ", ".join(repr(entry.get("result")) for entry in entries)
+        raise StateError(
+            f"review_history records review round {round} as {results}, not as one "
+            f"{RESULT_NEEDS_FIX!r} round, so no FIX of it can be recorded"
+        )
+
+
+def with_fix_resolutions(history: list[dict], round: int, resolutions: list[dict]) -> list[dict]:
+    """``history`` with the FIX of review round ``round`` recorded in its entry (#453).
+
+    ``resolutions`` are the FIX's resolutions as ``last_fix_resolutions``
+    holds them. The entry of ``round`` must be the one ``needs_fix`` entry
+    of that round (:func:`require_fix_round`). A FIX recorded for the round
+    again (never expected: a round has one FIX) replaces the earlier record,
+    and a round marked unknown by the migration of an older file stops being
+    unknown. At most ``MAX_PERSISTED_FIX_RESOLUTIONS`` records are kept;
+    ``fix_resolutions_truncated`` says whether any was dropped. The input
+    list is not modified.
+    """
+    require_fix_round(history, round)
+    out: list[dict] = []
+    for entry in history:
+        if entry.get("round") != round:
+            out.append(entry)
+            continue
+        updated = {k: v for k, v in entry.items() if k not in _FIX_FIELDS}
+        updated["fix_resolutions"] = [
+            _retained_fix_resolution(r) for r in resolutions[:MAX_PERSISTED_FIX_RESOLUTIONS]
+        ]
+        updated["fix_resolutions_truncated"] = len(resolutions) > MAX_PERSISTED_FIX_RESOLUTIONS
+        out.append(updated)
+    return out
+
+
+def round_fix_resolutions(record: dict) -> list[dict] | None:
+    """The FIX resolutions ``record``'s round recorded, or ``None`` when unknown (#453).
+
+    ``None`` is a round written before the resolutions were kept (the
+    migration marks it ``fix_resolutions_unknown``): its FIX may have
+    claimed anything, so it is never read as having claimed nothing. A
+    round without either key had no recorded FIX (a clean or stale round,
+    or a ``needs_fix`` round whose FIX has not completed or was not
+    recorded) and returns ``[]``. A round with ``fix_resolutions_truncated``
+    returns the records kept; the caller asks the marker whether there were
+    more.
+    """
+    if record.get("fix_resolutions_unknown"):
+        return None
+    return list(record.get("fix_resolutions") or [])
+
+
+def _fix_resolutions_problem(entry: dict) -> str | None:
+    """Why ``entry``'s FIX fields (#453) are malformed, or ``None``.
+
+    Absent keys are compatibility; present ones hold exactly what
+    :func:`with_fix_resolutions` and the migration write.
+    """
+    has_records = "fix_resolutions" in entry
+    has_marker = "fix_resolutions_truncated" in entry
+    if "fix_resolutions_unknown" in entry:
+        if entry["fix_resolutions_unknown"] is not True:
+            return "'fix_resolutions_unknown' must be true when present"
+        if has_records or has_marker:
+            return "'fix_resolutions_unknown' cannot accompany recorded FIX resolutions"
+        if entry.get("result") != RESULT_NEEDS_FIX:
+            return f"'fix_resolutions_unknown' is only kept on a {RESULT_NEEDS_FIX!r} round"
+    if has_records != has_marker:
+        return "'fix_resolutions' and 'fix_resolutions_truncated' are kept together"
+    if not has_records:
+        return None
+    if entry.get("result") != RESULT_NEEDS_FIX:
+        return f"'fix_resolutions' is only kept on a {RESULT_NEEDS_FIX!r} round"
+    if not isinstance(entry["fix_resolutions_truncated"], bool):
+        return "'fix_resolutions_truncated' must be a boolean"
+    records = entry["fix_resolutions"]
+    if not isinstance(records, list) or len(records) > MAX_PERSISTED_FIX_RESOLUTIONS:
+        return (
+            f"'fix_resolutions' must be a list of at most {MAX_PERSISTED_FIX_RESOLUTIONS} objects"
+        )
+    seen: set[str] = set()
+    for j, record in enumerate(records):
+        where = f"'fix_resolutions[{j}]'"
+        if not isinstance(record, dict):
+            return f"{where} must be an object"
+        unknown = sorted(set(record) - _FIX_RECORD_KEYS)
+        if unknown:
+            return f"{where} has unknown key(s) {', '.join(repr(k) for k in unknown)}"
+        fid = record.get("finding_id")
+        if (
+            not isinstance(fid, str)
+            or len(fid) > MAX_FINDING_ID_CHARS
+            or FINDING_ID_RE.match(fid) is None
+        ):
+            return f"{where}.finding_id must be a finding id of the form R<round>-F<n>"
+        if fid in seen:
+            return f"{where}.finding_id {fid} is recorded twice"
+        seen.add(fid)
+        kind = record.get("resolution")
+        if kind not in FIX_RESOLUTIONS:
+            return f"{where}.resolution must be one of {FIX_RESOLUTIONS}"
+        if "commit_sha" in record:
+            sha = record["commit_sha"]
+            if not isinstance(sha, str) or _COMMIT_SHA_RE.fullmatch(sha) is None:
+                return f"{where}.commit_sha must be a 40-character hex commit id"
+            if kind != "fixed":
+                return f"{where}.commit_sha is only kept on a 'fixed' resolution"
+        if "follow_up_issue_url" in record:
+            url = record["follow_up_issue_url"]
+            if (
+                not isinstance(url, str)
+                or not url.strip()
+                or len(url) > MAX_URL_CHARS
+                or CONTROL_CHAR_RE.search(url) is not None
+            ):
+                return (
+                    f"{where}.follow_up_issue_url must be one non-blank line of at most "
+                    f"{MAX_URL_CHARS} characters"
+                )
+            if kind != "follow_up_created":
+                return (
+                    f"{where}.follow_up_issue_url is only kept on a 'follow_up_created' resolution"
+                )
+    return None
+
+
 def validate_review_history(history: object) -> None:
     """Raise :class:`StateError` unless ``history`` is a list of valid entries.
 
@@ -299,7 +475,8 @@ def validate_review_history(history: object) -> None:
     *missing* optional key (``resolutions`` on an entry written before
     per-finding digests existed, ``findings`` on a clean round, a finding's
     ``same_root_cause_as`` or ``criterion`` recorded before #452 or never
-    claimed) is compatibility; a present field is validated like any other.
+    claimed, the FIX fields of a round with no recorded FIX, #453) is
+    compatibility; a present field is validated like any other.
     """
     if not isinstance(history, list):
         raise StateError("'review_history' must be a list")
@@ -351,6 +528,9 @@ def validate_review_history(history: object) -> None:
         for key in ("review_comment_url", "timestamp"):
             if key in entry and not isinstance(entry[key], str):
                 raise StateError(f"{where}.{key} must be a string, got {entry[key]!r}")
+        problem = _fix_resolutions_problem(entry)
+        if problem:
+            raise StateError(f"{where}: {problem}")
 
 
 def round_cap_reason(review_round: int, max_review_rounds: int, *, has_findings: bool) -> str:

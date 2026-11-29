@@ -137,6 +137,7 @@ from tests.conftest import (
     progress_comment_body,
     publish_pr_head,
     read_context_of,
+    record_fix_round,
     review_comment_body,
     review_result,
     reviewed_head_in,
@@ -3096,6 +3097,7 @@ def _in_fix(tmp_state_dir, gh: FakeGitHub, script, findings=None, origin: bool =
     eng.state.review_round = 1
     eng.state.last_review_comment_url = comment_url(PR, 100)
     eng.state.open_findings = findings if findings is not None else [_finding(1)]
+    record_fix_round(eng.state)
     return eng
 
 
@@ -3885,6 +3887,7 @@ def test_fix_round_mixing_every_resolution_creates_appends_then_pushes(tmp_state
     new: list[str] = []
     eng = _in_fix(tmp_state_dir, gh, agent, findings, origin=True)
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     reviewed = eng.state.reviewed_head_sha
     moves = _stages(eng)
     out = eng.step()
@@ -4134,6 +4137,7 @@ def test_fix_entry_hands_earlier_rounds_follow_ups_and_appends_the_marker(tmp_st
 
     eng = _in_fix(tmp_state_dir, gh, defers_again, findings=[_finding(2)], origin=True)
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert "0 follow-up issue(s) created, 1 marker append(s)" in out.message
@@ -4165,6 +4169,7 @@ def test_fix_append_keeps_the_handed_over_issues_body_byte_for_byte(tmp_state_di
         origin=True,
     )
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     appended = compose_append(earlier, render_follow_up_marker(PR, "R2-F1"))
@@ -4188,6 +4193,7 @@ def test_fix_two_findings_deferred_to_one_issue_append_once(tmp_state_dir):
         origin=True,
     )
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     moves = _stages(eng)
     assert eng.step().next_phase == "REVIEW"
     assert moves == [("follow_up_append", "attempted"), ("follow_up_append", "observed")]
@@ -4219,6 +4225,7 @@ def test_fix_deferral_spelling_a_handed_over_issue_otherwise_is_that_issue(tmp_s
         origin=True,
     )
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     eng.config.execution.max_correction_attempts = 0
     targets: list[str] = []
     persist = eng._persist_effect
@@ -4264,6 +4271,7 @@ def test_fix_deferral_to_another_issue_than_the_handed_over_one_is_refused(tmp_s
         origin=True,
     )
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     eng.config.execution.max_correction_attempts = 0
     with pytest.raises(
         ControlResultValidationError,
@@ -4291,6 +4299,7 @@ def test_fix_reuse_beside_an_append_writes_the_other_findings_marker_only(tmp_st
         origin=True,
     )
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     assert eng.step().next_phase == "REVIEW"
     marker_a, marker_b = (render_follow_up_marker(PR, fid) for fid in ("R2-F1", "R2-F2"))
     assert gh.effect_writes == [("write_issue_body", ISSUE3, compose_append(own, marker_b))]
@@ -11091,7 +11100,7 @@ def test_update_epic_legacy_reentry_adopts_the_agents_comment_and_asks_for_the_s
     assert "posted by an agent under the previous contract" in call.prompt
     assert _progress_posts(fake_github) == [] and len(fake_github.comments[EPIC]) == 1
     s = load_state(eng.paths.state_file)
-    assert s.current_issue_url == ISSUE3 and s.protocol_version == "21"
+    assert s.current_issue_url == ISSUE3 and s.protocol_version == "22"
     assert s.effect_records == []  # adopted with no record (D13.7)
 
 
@@ -11761,6 +11770,7 @@ def test_fix_prompt_size_is_bounded_by_the_review_bounds(tmp_state_dir, fake_git
     eng.state.review_round = 1
     eng.state.reviewed_head_sha = SHA_A
     eng.state.open_findings = []
+    record_fix_round(eng.state)
     empty = len(eng.render_prompt_for(Phase.FIX))
     eng.state.open_findings = [f.to_dict() for f in accepted]
     full = eng.render_prompt_for(Phase.FIX)
@@ -13664,6 +13674,7 @@ def test_fix_entry_lists_an_issue_carrying_several_distinct_follow_up_markers_on
 
     eng = _in_fix(tmp_state_dir, gh, fixes, findings=[_finding(2)], origin=True)
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     assert eng.step().next_phase == "REVIEW"
 
 
@@ -16963,6 +16974,7 @@ def test_fix_acceptance_declines_of_the_round_outlive_the_history_bound(tmp_stat
         findings=[_finding(2)],
     )
     eng.state.review_round = 2
+    record_fix_round(eng.state)
     older = [_round_1_outcome(n) for n in range(MAX_ACCEPTANCE_OUTCOMES)]
     eng.state.acceptance_outcomes = list(older)
     declined: list[str] = []

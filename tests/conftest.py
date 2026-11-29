@@ -72,6 +72,7 @@ from autoforge.github import (  # noqa: E402
     WorkflowRunJobs,
     WorkflowRuns,
 )
+from autoforge.loop_guard import RESULT_NEEDS_FIX, review_record  # noqa: E402
 from autoforge.providers import (  # noqa: E402
     ClaudeCodeProvider,
     OpenCodeProvider,
@@ -2178,6 +2179,27 @@ NO_CHANGE_RATIONALE = (
     "The loader already validates this path in `load_config`, and the test "
     "`test_config_rejects_unknown_keys` covers it; no change is needed."
 )
+
+
+def record_fix_round(state) -> None:
+    """Record ``state``'s review round as the ``needs_fix`` round a FIX answers (#453).
+
+    A real run enters FIX only after the review that recorded the round;
+    a test that builds a FIX state by hand records it here, from the open
+    findings, bound to the reviewed HEAD. A round already recorded is kept.
+    """
+    if any(r.get("round") == state.review_round for r in state.review_history):
+        return
+    state.review_history = [
+        *state.review_history,
+        review_record(
+            state.review_round,
+            state.reviewed_head_sha or state.current_head_sha,
+            RESULT_NEEDS_FIX,
+            list(state.open_findings),
+            state.last_review_comment_url,
+        ),
+    ]
 
 
 def fixed(finding_id: str, **extra) -> dict:

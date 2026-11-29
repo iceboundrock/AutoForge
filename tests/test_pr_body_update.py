@@ -66,6 +66,7 @@ from tests.conftest import (
     pr_body_update,
     publish_pr_head,
     read_context_of,
+    record_fix_round,
     review_result,
     scripted,
 )
@@ -129,6 +130,7 @@ def _updating(
     eng.state.last_review_comment_url = comment_url(PR, 100)
     eng.state.last_review_result = "needs_fix"
     eng.state.open_findings = [_finding(n) for n in range(1, findings + 1)]
+    record_fix_round(eng.state)
     return eng
 
 
@@ -358,6 +360,9 @@ def test_a_body_already_holding_the_text_sends_no_write_and_resolves_nothing_by_
         scripted(fixer(pr_body_update("R1-F1"), commit=False), still_stale),
         body=_payload,
     )
+    # Round 2 raises round 1's finding again on purpose; the stagnation rule,
+    # which now sees round 1 in the history (#453), is not what this tests.
+    eng.config.workflow.stagnation_identical_rounds = 0
     run = eng.state.run_id
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
@@ -1633,6 +1638,7 @@ def test_a_body_whose_old_text_swallowed_the_block_can_be_replaced_and_the_next_
     eng.state.last_review_result = "needs_fix"
     eng.state.last_review_comment_url = comment_url(PR, 101)
     eng.state.open_findings = [_finding(1, 2)]
+    record_fix_round(eng.state)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert gh.prs[PR].body == _payload(run)
@@ -2206,7 +2212,7 @@ def test_a_protocol_14_fix_entry_loads_and_offers_nothing(tmp_state_dir):
             fixer(no_change("R1-F1"), commit=False),
         ),
     )
-    assert eng2.state.protocol_version == "21" and eng2.state.pr_body_outcomes == []
+    assert eng2.state.protocol_version == "22" and eng2.state.pr_body_outcomes == []
     out = eng2.step()
     assert out.next_phase == "REVIEW", out.message
     assert _body_writes(gh) == []
@@ -2659,5 +2665,6 @@ def test_validation_that_fails_stops_a_mixed_fix_before_the_description_is_sent(
     eng.state.last_review_comment_url = comment_url(PR, 100)
     eng.state.last_review_result = "needs_fix"
     eng.state.open_findings = [_finding(1), _finding(2)]
+    record_fix_round(eng.state)
     eng.step()
     assert _body_writes(gh) == [] and eng.origin.head(BRANCH) == head

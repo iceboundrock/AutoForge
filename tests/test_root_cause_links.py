@@ -314,7 +314,7 @@ def test_a_round_3_link_to_a_recorded_finding_is_accepted_and_persisted(tmp_stat
     assert eng.step().next_phase == "FIX"
     assert len(eng.provider.calls) == 1
     s = load_state(eng.paths.state_file)
-    assert s.protocol_version == __protocol_version__ == "21"
+    assert s.protocol_version == __protocol_version__ == "22"
     (record,) = [r for r in s.review_history if r["round"] == 3]
     assert record["findings"][0]["same_root_cause_as"] == ["R2-F2"]
     assert record["findings"][0]["criterion"] == "acceptance criterion 4"
@@ -405,11 +405,30 @@ def test_a_protocol_20_file_loads_unchanged_and_is_relabelled(tmp_path):
     before = path.read_bytes()
     loaded = load_state(path)
     assert path.read_bytes() == before
-    assert loaded.protocol_version == "21"
-    assert loaded.review_history == state.review_history
+    assert loaded.protocol_version == "22"
+    # #453: its needs_fix round's FIX resolutions are unknown, and marked so.
+    first, stale = state.review_history
+    assert loaded.review_history == [{**first, "fix_resolutions_unknown": True}, stale]
     assert loaded.open_findings == state.open_findings
     save_state(loaded, path)
-    assert json.loads(path.read_text(encoding="utf-8"))["protocol_version"] == "21"
+    assert json.loads(path.read_text(encoding="utf-8"))["protocol_version"] == "22"
+
+
+def test_a_protocol_21_file_keeps_the_claims_it_wrote(tmp_path):
+    """Protocol 21 wrote the claims, so the 22 bump (#453) must not refuse them."""
+    history = _history()
+    history[0]["findings"][0]["criterion"] = "criterion 4"
+    state = _state(
+        phase=Phase.FIX,
+        review_round=2,
+        review_history=history,
+        open_findings=[_claimed()],
+        prior_findings=[_claimed()],
+    )
+    loaded = load_state(_saved(tmp_path, state, "21"))
+    assert loaded.protocol_version == "22"
+    assert loaded.review_history[0]["findings"][0]["criterion"] == "criterion 4"
+    assert loaded.open_findings == loaded.prior_findings == [_claimed()]
 
 
 def _claimed() -> dict:
