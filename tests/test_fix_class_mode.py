@@ -296,8 +296,13 @@ def test_the_fix_template_refuses_to_render_without_its_class_mode_variable(tmp_
     with pytest.raises(ConfigurationError, match="'CLASS_MODE'"):
         prompts.render(template, variables)
     section = prompts.load_template("class_mode.md")
+    required = prompts.required_variables(section)
+    assert "CLASS_MODE_CHAINS" in required
+    # Every other variable is supplied, so the one reported missing cannot
+    # depend on the order the renderer walks its set of required names.
+    others = {name: f"<{name}>" for name in required - {"CLASS_MODE_CHAINS"}}
     with pytest.raises(ConfigurationError, match="'CLASS_MODE_CHAINS'"):
-        prompts.render(section, {"REVIEW_ROUND": 2, "MIN_RATIONALE_CHARS": 40})
+        prompts.render(section, others)
 
 
 def _fixer(*replies):
