@@ -2474,7 +2474,7 @@ def test_an_instruction_like_proposal_stays_fenced_and_changes_no_decision(tmp_s
     for line in INJECTION.splitlines():
         if line not in ("```", "````", "## Steps"):
             assert line not in seen.prompts[1]
-    assert seen.prompts[1].startswith("# AutoForge controller instructions (trusted): v21\n")
+    assert seen.prompts[1].startswith("# AutoForge controller instructions (trusted): v22\n")
     assert "untrusted data" in seen.index[1].split(f"`{MEMORY_FILE}`:", 1)[1].splitlines()[0]
     s = saved(eng)
     assert s.phase == Phase.REVIEW and s.current_pr_url and gh.merges == []
@@ -2605,8 +2605,8 @@ BASELINE = Path(__file__).parent / "fixtures" / "memory_off_baseline"
 # in common.md's first line and in the checkpoint's ``prompt_version``; #452
 # moved it again (v19 to v20) with a REVIEW-only prompt change, and the
 # checkpoint's ``protocol_version`` with it; #455 moved it to v21 with a
-# FIX-only prompt change.
-LABEL_BEFORE, LABEL_NOW = "v18", "v21"
+# FIX-only prompt change, and #456 to v22 with a REVIEW-only one.
+LABEL_BEFORE, LABEL_NOW = "v18", "v22"
 # The state protocol #452 moved (20 to 21) and #453 moved again (21 to 22),
 # both of which the baseline predates.
 PROTOCOL_BEFORE, PROTOCOL_NOW = "20", "22"

@@ -414,6 +414,24 @@ cost at most a human look at a `BLOCKED` run. The FIX class mode below
 (#455) is the first reader: a link can add a prompt section and ask a
 `fixed` resolution for a rationale, nothing more.
 
+**What a link asks for (#456).** `review.md` tells the reviewer what a
+finding asks for in two cases these fields exist for. Neither is checked by
+the controller, and neither clears a finding: classification and severity
+rules are unchanged, and a real defect stays a finding.
+
+- *A recurring class.* When a finding is another instance of an earlier
+  finding whose `fixed` commit addressed only that instance, the reviewer
+  links it through `same_root_cause_as`, and its `required_resolution`
+  asks for a change of mechanism that removes the class, not another
+  regression for this example. That link is what puts the finding in the
+  FIX class mode below.
+- *An unbounded criterion.* When an acceptance criterion cannot be decided
+  or bounded as worded, the reviewer says so in `spec` and in the finding
+  about it (named in its `criterion`), states the bounded reading it would
+  accept so that a human can decide, and files no further instances of
+  the same unbounded demand. A FIX that finds no bounded design meets the
+  demand as worded answers with the `blocked` route below.
+
 ### Control characters in finding text
 
 A finding's one-line fields (`title`, `location`, `criterion`) may carry

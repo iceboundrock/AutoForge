@@ -49,6 +49,12 @@
       "change": "The prompt label moves from `v20` to `v21`, which moves the settings digest and the digests that hold it",
       "why": "#455 changed the FIX prompt: every FIX launch reads the PR's earlier rounds in `review-history.md`, a finding the reviewer linked to an earlier finding a FIX resolved `fixed` gets a class-mode section and needs a rationale naming the change of mechanism, and a demand no bounded design meets is named as a `blocked` result. Every arm runs one controller commit with one label, so what is compared does not move, and no threshold, task or other setting changes",
       "real_runs_before": "None recorded: the protocol was registered on 2026-11-05 with none, and no record has been added to the repository since"
+    },
+    {
+      "date": "2026-11-29",
+      "change": "The prompt label moves from `v21` to `v22`, which moves the settings digest and the digests that hold it",
+      "why": "#456 changed the REVIEW prompt: a finding that is another instance of an earlier finding whose `fixed` commit addressed only that instance is linked and asks for a change of mechanism that removes the class, and an acceptance criterion that cannot be decided or bounded as worded is named in `spec` and in its finding with the bounded reading the reviewer would accept. Classification and severity rules do not change. Every arm runs one controller commit with one label, so what is compared does not move, and no threshold, task or other setting changes",
+      "real_runs_before": "None recorded: the protocol was registered on 2026-11-05 with none, and no record has been added to the repository since"
     }
   ],
   "statistics": {
