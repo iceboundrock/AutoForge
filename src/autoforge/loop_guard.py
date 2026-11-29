@@ -30,7 +30,9 @@ once that FIX is recorded (:func:`with_fix_resolutions`, #453), so state can
 say which commit claimed to fix which finding of which round long after
 ``last_fix_resolutions`` moved on; :func:`round_fix_resolutions` reads them
 and tells a round recorded before they were kept (unknown) from one whose
-FIX was never recorded.
+FIX was never recorded. A FIX of a round reviewed before ``review_history``
+itself existed has no entry to be recorded in, and none is invented for it
+(:func:`require_fix_round`).
 
 Every function returns a human-readable reason (non-empty -> BLOCKED) or
 ``""``. Nothing here reads GitHub or invokes an agent.
@@ -327,13 +329,24 @@ def _retained_fix_resolution(resolution: dict) -> dict:
     return kept
 
 
-def require_fix_round(history: list[dict], round: int) -> None:
-    """Raise :class:`StateError` unless ``history`` holds ``round`` as a ``needs_fix`` round (#453).
+def require_fix_round(history: list[dict], round: int) -> bool:
+    """Whether ``history`` holds the entry a FIX of ``round`` is recorded in (#453).
 
-    Only such a round starts a FIX, and the engine records the round before
-    the FIX is entered, so a FIX of any other round is inconsistent state:
-    refused, never recorded in an entry invented for it.
+    ``True`` when it holds ``round`` as one ``needs_fix`` round: only such a
+    round starts a FIX, and the engine records the round before the FIX is
+    entered. ``False`` when ``history`` is empty: the shape of a valid older
+    file whose round was reviewed before ``review_history`` existed (#9
+    added it under protocol 1, with no protocol bump, and a FIX that state
+    entered had open findings and no entry; every earlier round of its PR
+    predates the history too, so no entry of any round is held). Such a FIX
+    goes on and records nothing: no entry is invented for its round, so its
+    resolutions stay unknown rather than become a known FIX. Any other
+    history, one that records later or earlier rounds but not this one or
+    records it otherwise, is inconsistent state and raises
+    :class:`StateError`, never recorded in an entry invented for it.
     """
+    if not history:
+        return False
     entries = [entry for entry in history if entry.get("round") == round]
     if not entries:
         raise StateError(
@@ -346,6 +359,7 @@ def require_fix_round(history: list[dict], round: int) -> None:
             f"review_history records review round {round} as {results}, not as one "
             f"{RESULT_NEEDS_FIX!r} round, so no FIX of it can be recorded"
         )
+    return True
 
 
 def with_fix_resolutions(history: list[dict], round: int, resolutions: list[dict]) -> list[dict]:
@@ -353,14 +367,18 @@ def with_fix_resolutions(history: list[dict], round: int, resolutions: list[dict
 
     ``resolutions`` are the FIX's resolutions as ``last_fix_resolutions``
     holds them. The entry of ``round`` must be the one ``needs_fix`` entry
-    of that round (:func:`require_fix_round`). A FIX recorded for the round
-    again (never expected: a round has one FIX) replaces the earlier record,
-    and a round marked unknown by the migration of an older file stops being
-    unknown. At most ``MAX_PERSISTED_FIX_RESOLUTIONS`` records are kept;
+    of that round (:func:`require_fix_round`); an empty history, a round
+    reviewed before ``review_history`` existed, is returned as it is (a new
+    empty list), since there is no entry to record the FIX in and none is
+    invented. A FIX recorded for the round again (never expected: a round
+    has one FIX) replaces the earlier record, and a round marked unknown by
+    the migration of an older file stops being unknown. At most
+    ``MAX_PERSISTED_FIX_RESOLUTIONS`` records are kept;
     ``fix_resolutions_truncated`` says whether any was dropped. The input
     list is not modified.
     """
-    require_fix_round(history, round)
+    if not require_fix_round(history, round):
+        return list(history)
     out: list[dict] = []
     for entry in history:
         if entry.get("round") != round:
@@ -435,6 +453,15 @@ def _fix_resolutions_problem(entry: dict) -> str | None:
             or FINDING_ID_RE.match(fid) is None
         ):
             return f"{where}.finding_id must be a finding id of the form R<round>-F<n>"
+        match = FINDING_ID_RE.match(fid)
+        if match is not None and int(match.group("round")) != entry.get("round"):
+            # A FIX resolves the findings of the round it answers, and only
+            # those (the parser holds a REVIEW's ids to its round, the FIX
+            # entry the resolutions to the open findings): an id of another
+            # round would attribute a resolution to a round it never had.
+            return (
+                f"{where}.finding_id {fid} does not belong to review round {entry.get('round')!r}"
+            )
         if fid in seen:
             return f"{where}.finding_id {fid} is recorded twice"
         seen.add(fid)

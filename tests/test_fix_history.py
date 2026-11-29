@@ -23,6 +23,7 @@ from autoforge.loop_guard import (
     RESULT_CLEAN,
     RESULT_NEEDS_FIX,
     RESULT_STALE,
+    require_fix_round,
     review_record,
     round_fix_resolutions,
     validate_review_history,
@@ -47,6 +48,7 @@ from tests.conftest import (
     review_result,
     reviewed_head_in,
 )
+from tests.test_engine import _as_protocol_5, _crash, _in_fix, _resumed
 
 SHA_FIX = "c" * 40
 FOLLOW_UP = "https://github.com/owner/repo/issues/77"
@@ -141,6 +143,27 @@ def test_a_fix_of_a_round_that_is_not_needs_fix_is_refused(round_, needle):
         with_fix_resolutions(_history(), round_, [resolution("R2-F1")])
 
 
+def test_a_fix_of_a_round_reviewed_before_review_history_existed_records_nothing():
+    """R1-F1: #9 added ``review_history`` under protocol 1, with no bump, so a
+    valid older FIX state can hold open findings and no entry of any round.
+    Its FIX goes on and records nothing: no entry is invented for its round,
+    so its resolutions stay unknown, never a known FIX."""
+    assert require_fix_round([], 1) is False
+    assert require_fix_round(_history(), 1) is True
+    history: list[dict] = []
+    out = with_fix_resolutions(history, 1, [resolution("R1-F1", commit_sha=SHA_FIX)])
+    assert out == [] and out is not history
+
+
+def test_a_history_holding_other_rounds_but_not_the_fix_s_is_still_refused():
+    """Only the empty history is the older shape: one that records rounds,
+    but not the FIX's, was written after the history existed."""
+    with pytest.raises(StateError, match="no review round 4"):
+        require_fix_round(_history(), 4)
+    with pytest.raises(StateError, match="no review round 1"):
+        require_fix_round(_history()[2:], 1)
+
+
 def test_the_bound_is_the_digest_bound_and_covers_every_accepted_fix():
     assert MAX_PERSISTED_FIX_RESOLUTIONS == MAX_PERSISTED_RESOLUTION_DIGESTS
     assert MAX_PERSISTED_FIX_RESOLUTIONS >= MAX_RESOLUTIONS_PER_FIX
@@ -176,6 +199,10 @@ def _recorded() -> dict:
         (lambda e: e["fix_resolutions"][0].update(rationale="x"), "unknown key"),
         (lambda e: e["fix_resolutions"][0].update(finding_id="F1"), "finding id of the form"),
         (lambda e: e["fix_resolutions"][0].update(finding_id=7), "finding id of the form"),
+        (
+            lambda e: e["fix_resolutions"][0].update(finding_id="R2-F1"),
+            "R2-F1 does not belong to review round 1",
+        ),
         (
             lambda e: e["fix_resolutions"].append(dict(e["fix_resolutions"][0])),
             "recorded twice",
@@ -341,7 +368,80 @@ def test_a_corrupt_record_in_the_current_protocol_fails_on_load(tmp_path):
         load_state(path)
 
 
+def test_a_resolution_of_another_round_fails_on_load(tmp_path):
+    """R1-F2: a round's FIX resolves only that round's findings, so a round-1
+    entry recording R2-F1 is corrupt, refused on load and left unchanged."""
+    history = with_fix_resolutions(_history(), 1, [resolution("R1-F1", commit_sha=SHA_FIX)])
+    path = _saved(tmp_path, _state(review_history=history))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["review_history"][0]["fix_resolutions"][0]["finding_id"] = "R3-F1"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(
+        StateError, match=r"review_history\[0\]'.*R3-F1 does not belong to review round 1"
+    ):
+        load_state(path)
+    assert path.read_bytes() == before
+
+
 # -- the engine -------------------------------------------------------------------
+
+
+def _pre_history(eng, label: str) -> None:
+    """Rewrite the state file as an older controller left a FIX it entered
+    before ``review_history`` existed: open findings and no history at all."""
+    if label == "5":
+        _as_protocol_5(eng, attempt=0)
+    data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
+    data["protocol_version"] = label
+    del data["review_history"]
+    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("label", ["5", "21"])
+def test_an_older_fix_state_with_no_history_resumes_and_records_nothing(tmp_state_dir, label):
+    """R1-F1: the FIX of a round reviewed before ``review_history`` existed
+    is entered and completed after the upgrade, not refused; nothing is
+    recorded for its round and no entry is invented for it."""
+    gh = FakeGitHub()
+    eng = _in_fix(tmp_state_dir, gh, fixer(fixed("R1-F1")), origin=True)
+    eng.state.review_history = []
+    eng._save()
+    _pre_history(eng, label)
+    eng2 = _resumed(eng, tmp_state_dir, gh, fixer(fixed("R1-F1")))
+    assert eng2.state.phase == Phase.FIX and eng2.state.review_history == []
+    out = eng2.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert len(eng2.provider.calls) == 1
+    s = load_state(eng2.paths.state_file)
+    assert s.protocol_version == __protocol_version__
+    assert s.review_history == []
+    assert [r["finding_id"] for r in s.last_fix_resolutions] == ["R1-F1"]
+
+
+def test_an_older_planned_fix_with_no_history_completes_from_its_plan(tmp_state_dir, monkeypatch):
+    """R1-F1: a FIX planned by an older controller for such a round (its
+    file relabelled since, the history still empty) completes from the
+    persisted plan with no launch, and records nothing for the round."""
+    from autoforge.engine import ControllerEngine
+
+    gh = FakeGitHub()
+    eng = _in_fix(tmp_state_dir, gh, fixer(no_change("R1-F1"), commit=False), origin=True)
+    eng.state.review_history = []
+    monkeypatch.setattr(ControllerEngine, "_complete_fix", _crash)
+    with pytest.raises(KeyboardInterrupt):
+        eng.step()
+    monkeypatch.undo()
+    _pre_history(eng, "21")
+    eng2 = _resumed(eng, tmp_state_dir, gh, "never")
+    assert eng2.state.completion_context and eng2.state.review_history == []
+    out = eng2.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert "completed from the persisted FIX plan; no fixer launched" in out.message
+    assert eng2.provider.calls == []
+    s = load_state(eng2.paths.state_file)
+    assert s.review_history == []
+    assert [r["resolution"] for r in s.last_fix_resolutions] == ["no_change_with_rationale"]
 
 
 def _in_review(tmp_state_dir, gh: FakeGitHub, script):

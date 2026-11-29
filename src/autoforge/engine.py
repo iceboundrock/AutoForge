@@ -15395,7 +15395,9 @@ class ControllerEngine:
             raise StateError("FIX phase entered without open findings in state")
         # #453: the FIX is recorded in the entry of the round it answers, so
         # a round the history does not hold as needs_fix is inconsistent
-        # state, refused here before anything is launched or written.
+        # state, refused here before anything is launched or written. An
+        # empty history is a round reviewed before review_history existed
+        # (an older file's FIX): it goes on, and nothing is recorded for it.
         require_fix_round(state.review_history, state.review_round)
         pr = self._require_open_pr()
         reviewed = state.reviewed_head_sha.lower()
@@ -21000,7 +21002,8 @@ class ControllerEngine:
         ]
         # #453: the round's entry keeps them after the next FIX replaces
         # ``last_fix_resolutions``, a partial fix's included: its claims were
-        # read back like a complete fix's.
+        # read back like a complete fix's. A round reviewed before
+        # review_history existed has no entry, and none is invented.
         state.review_history = with_fix_resolutions(
             state.review_history, context.round, state.last_fix_resolutions
         )
