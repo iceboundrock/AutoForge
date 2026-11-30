@@ -298,9 +298,10 @@ vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## Current maturity
 
-AutoForge is pre-Alpha (`0.x`). The Public Alpha is tracked in
-[#255](https://github.com/iceboundrock/AutoForge/issues/255) and has not
-shipped. The default test suite runs against an in-memory GitHub and
+AutoForge is pre-Alpha (`0.x`). The Public Alpha planned on the earlier
+direction ([#255](https://github.com/iceboundrock/AutoForge/issues/255))
+was cancelled in favour of ADR 0016's direction; no release is scheduled
+yet. The default test suite runs against an in-memory GitHub and
 scripted agents. It never calls a real model and never merges a real PR.
 
 | Capability | Status |
@@ -320,6 +321,12 @@ scripted agents. It never calls a real model and never merges a real PR.
 The supported path keeps the merge gate closed: a human reviews and merges
 every PR. `doctor` checks which branch rules require CI, but the merge gate
 itself does not consult them yet.
+
+**Where it is going.** [ADR 0016](docs/adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md)
+sets the direction: an issue becomes a chain of small pull requests, each
+carrying evidence the agent could not forge, with the maintainer deciding
+only where change is expensive (a plan gate before code, a size budget per
+slice). None of that is implemented yet; the table above is what exists.
 
 ## Documentation
 

@@ -31,14 +31,29 @@ credential, and every GitHub write is the controller's. Agent output is a
 claim, never authoritative state: GitHub is the source of truth and every
 important claim is independently re-verified.
 
+The position this serves (ADR 0016): AutoForge turns an issue into a
+chain of small pull requests, each carrying evidence the agent could not
+forge, and asks the maintainer only for the decisions that are expensive
+to change later. A human merges. Quality comes first from controller-run
+evidence and risk-proportional planning, with human approval where
+policy requires it, and then from LLM review. New capabilities belong in
+modules with explicit interfaces rather than in `ControllerEngine`.
+Prefer deterministic prevention for objectively detectable recurring
+failures, and keep concise guidance where judgment or operational
+knowledge is needed. ADR 0016 records the direction; a proposed
+capability changes no runtime contract until its owning work and the
+ADR amendments it needs are implemented.
+
 ## Runtime model
 
 AutoForge is a single-machine client tool, not a distributed service. One
 controller process runs on an operator's machine against a local checkout,
 driving that machine's `git`, `gh`, and agent CLIs under that user's
-credentials. There is no server, no exposed API, no scheduler, no broker, no
-shared database, and no multi-tenancy; `.autoforge/` is local, per-checkout
-runtime state belonging to one operator.
+credentials. There is no server, no exposed API, no always-on scheduling
+service (the bounded scheduler of ADR 0008 runs only inside a command the
+operator starts), no broker, no shared database, and no multi-tenancy;
+`.autoforge/` is local, per-checkout runtime state belonging to one
+operator.
 
 - Concurrency is bounded by OS-level file locking on one host, keyed by the
   git common dir so linked worktrees of one checkout contend for the same
@@ -242,7 +257,12 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        verification, four memory layers and their
                                        trust boundary, Memory inside state.json, the
                                        commit order and crash windows, fresh-context
-                                       proofs, the first scope)
+                                       proofs, the first scope);
+                                       the positioning (accepted): small
+                                       slices, evidence the agent cannot forge,
+                                       human decisions where change is
+                                       expensive, the plan gate and its tiers,
+                                       slices as native sub-issues, what stops)
 docs/README.md                         human-oriented documentation index, by intent
 docs/non-code-rules.md                 writing and publishing rules for every non-code artifact
 docs/getting-started.md                operator guide: a first run from nothing, step by step, and the
@@ -365,6 +385,11 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   a launch is shown of earlier launches or how an adapter starts a fresh
   session, read `docs/adr/0015-task-state-issue-memory-and-crash-order.md`
   in addition to `docs/evaluation-protocol.md`.
+- Before starting new capability work, or work on the REVIEW/FIX loop,
+  multi-agent roles, Issue Working Memory, the SDK providers or a sandbox
+  backend, read
+  `docs/adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md`:
+  its D9 says which of those lines stop.
 - If adding or changing tests, or changing behaviour in a high-priority
   coverage area, read `tests/AGENTS.md` and `docs/agent-guides/testing.md`.
 - If changing `tests/evaluation.py`, `tests/evaluation_fixture.py` or
