@@ -7,8 +7,9 @@ given, read only, and reports for each run and over all of them:
 - the **outcome**: how the run stopped (:mod:`autoforge.stop_classification`,
   as ``tests/stop_corpus.py`` classifies it), and whether that is an
   end-to-end success, a stop that needs a human, or a run still open;
-- **round churn**: REVIEW and FIX results the controller applied (:class:`RoundEvidence`),
-  the highest review round of a PR, relaunches and correction launches;
+- **round churn**: the REVIEW and FIX rounds the controller recorded as completed
+  (:func:`recorded_rounds`), and apart from them the launches: by phase, relaunches,
+  correction launches, failed launches and timeouts;
 - **blocks**: each BLOCKED stop a human had to end (an applied ``unblock``)
   or that still stands, with its reason code;
 - **latency**: the seconds the agents ran, the seconds the controller's own
@@ -63,6 +64,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from autoforge.loop_guard import RESULT_NEEDS_FIX
 from autoforge.state import AutoForgeState
 from autoforge.stop_classification import StopOutcome
 from tests import stop_corpus
@@ -78,7 +80,7 @@ from tests.evaluation import (
     read_journal,
     run_log_problems,
 )
-from tests.stop_corpus import bookkeeping_kind, launch_kind, operator_kind
+from tests.stop_corpus import launch_kind, operator_kind
 
 SCHEMA = "autoforge.run-scorecard/1"
 BASELINE_SCHEMA = "autoforge.inner-loop-baseline/1"
@@ -123,15 +125,11 @@ LIMITATIONS = (
     "verified_success needs a task with hidden tests",
     "the success rate's denominator is the runs that stopped (succeeded or needs a human); "
     "a run still open and one whose stop cannot be decided are counted apart",
-    "a REVIEW or FIX round is a result the controller applied, read only from what it wrote "
-    "after the parse, never from how the launch ended: the step's delivered-result "
-    "settlement (#479), the PR's review round moving past a REVIEW's, or the final state's "
-    "review_history entry holding a FIX's resolutions (#453); a blocked or failure result, "
-    "a partial FIX included, a refused or not-accepted reply, a result its step relaunched "
-    "after and a round the state never recorded are counted as not completed, and a result "
-    "no record settles as uncertain, apart from the rounds: the state holds the history of "
-    "its current PR only, so a FIX of an earlier PR of the run is uncertain; a failed "
-    "launch with no result is a relaunch, never a round",
+    "a REVIEW or FIX round is one the controller recorded as completed in the run's final "
+    "state: its review_round, and the review_history entries holding a FIX's resolutions "
+    "(#453); no launch is attributed to a round, and launches are counted apart; the state "
+    "holds the rounds of its current PR only, so a run whose launches name another PR, or "
+    "whose log lost a line, has its rounds unknown, the current PR's apart",
     "a blocked stop is an applied unblock in the run log, or the BLOCKED the run still "
     "holds; a refused unblock ends nothing, and no block_reason text is read",
     "latency is from each launch's own started_at and finished_at; a launch without "
@@ -189,224 +187,81 @@ def usage(
     return out
 
 
-# What became of one REVIEW or FIX result (R1-F2, R2-F1 of PR #619): the controller
-# applied it as a completed round; it is not one (a blocked or failure status, a reply
-# the controller refused, did not accept, or replaced by a relaunch of the same step, a
-# round the controller never recorded); or no record establishes either.
-ACCEPTED, NOT_COMPLETED, UNCERTAIN = "accepted", "not_completed", "uncertain"
-ROUND_PHASES = {"REVIEW": "review", "FIX": "fix"}
-
-
-def _settlements(lines: Sequence[Mapping]) -> dict[str, set[str]]:
-    """Each launch step's settlement, from the controller-only ``<PHASE>-delivered-result``
-    lines (#479): what the step did with a reply its failed launch delivered."""
-    out: dict[str, set[str]] = {}
-    for line in lines:
-        if bookkeeping_kind(dict(line)) != "other":
-            continue
-        if not str(line.get("phase", "")).endswith("-delivered-result"):
-            continue
-        record = line.get("delivered_result")
-        step = record.get("launch_step") if isinstance(record, Mapping) else None
-        if isinstance(step, str) and step:
-            out.setdefault(step, set()).add(str(record.get("outcome", "")))
-    return out
+# Round churn (the criterion as restated on #617 after PR #619's three review rounds):
+# the rounds the controller recorded as completed, read from the run's final state, and
+# the launches apart. No launch is attributed to a round: a review_history entry names
+# its round, the reviewed HEAD and the review comment, never the launch it came from,
+# and nothing else the controller writes binds a completed round to one launch.
+ROUND_MEASURES = ("review_rounds", "review_rounds_needing_fix", "fix_rounds")
 
 
 def _pr(url: object) -> str:
     return str(url or "").strip().rstrip("/").lower()
 
 
-def _round_of(line: Mapping) -> int | None:
-    value = line.get("review_round")
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+def _count(value: int, established: bool, provenance: str) -> dict:
+    if established:
+        return {"value": value, "provenance": provenance}
+    return {"value": None, "provenance": UNKNOWN, "known_part": value}
 
 
-def _resolution_pairs(resolutions: object) -> set[tuple[str, str]] | None:
-    """A FIX's resolutions as (finding id, resolution kind) pairs; ``None`` when untyped."""
-    if not isinstance(resolutions, list):
-        return None
-    pairs = set()
-    for r in resolutions:
-        if not isinstance(r, Mapping):
-            return None
-        finding, kind = r.get("finding_id"), r.get("resolution")
-        if not isinstance(finding, str) or not isinstance(kind, str):
-            return None
-        pairs.add((finding, kind))
-    return pairs
+def recorded_rounds(
+    state: AutoForgeState | None,
+    agents: Sequence[Mapping],
+    log_complete: bool,
+    provenance: str = MEASURED,
+) -> dict[str, dict]:
+    """The REVIEW and FIX rounds the controller recorded as completed, each a measure.
 
+    - ``review_rounds`` is the state's ``review_round``: the rounds of its PR the
+      controller consumed, a stale round's included. The engine moves it only when it
+      records the round (``src/autoforge/engine.py``), so a result it refused after the
+      parse, a blocked or failure result and a relaunched launch add nothing.
+    - ``review_rounds_needing_fix`` is the ``review_history`` entries whose result is
+      ``needs_fix``.
+    - ``fix_rounds`` is the entries holding a FIX's resolutions, which only the
+      controller's completion of that round's FIX writes (#453), a partial FIX it read
+      back included.
 
-class RoundEvidence:
-    """What the controller wrote after it parsed a REVIEW or FIX result: the only place a
-    round's acceptance is read from (R2-F1 of PR #619).
-
-    A parsed ``success`` is a claim the step still checks after the parse (the operator's
-    checkout, the PR's owner, the phase's own verification, ``src/autoforge/engine.py``),
-    so neither the parse nor how the launch ended says it was applied: every launch end
-    goes through :meth:`verdict`, which returns :data:`ACCEPTED` only on a record the
-    controller writes when it applies a result, and :data:`UNCERTAIN` when none settles
-    it. The records, all typed:
-
-    - the step's own ``<PHASE>-delivered-result`` settlement of a reply a failed launch
-      delivered (#479): ``accepted`` or ``not-accepted``;
-    - a later launch of the same step (phase, PR, ``review_round``): the step ran again, so
-      this result was not applied (an applied REVIEW moves the PR's round on, an applied
-      FIX hands the PR to REVIEW, whose completion moves it on);
-    - for a REVIEW, the PR's round moved past the launch's: a later launch on the PR at a
-      higher ``review_round``, or the final state of the run on that PR. A round moves
-      only by the controller's recording of a review, so the last REVIEW launch before
-      the move is the one it applied. The final state still at the launch's round, with no
-      plan of the step saved, is a round never recorded;
-    - for a FIX, the round's ``review_history`` entry in the final state, which only the
-      controller's completion of that round's FIX writes (#453): its recorded resolutions
-      are this result's, or another FIX's. The state holds the entries of its current PR
-      only, so a FIX of an earlier PR of the run is uncertain.
-
-    A conclusion that rests on the launch being the last of its step needs the whole run
-    log: with a lost line it is uncertain.
+    The state keeps the rounds of its current PR only, so a run whose launches also name
+    another PR (a replan's or an adopted one's), or whose log is incomplete and so might,
+    leaves every figure ``unknown``, the current PR's counts as its known part. So does a
+    history that does not hold one entry for each consumed round (rounds reviewed before
+    ``review_history`` existed) for the two figures read from it, and an entry the
+    migration marked ``fix_resolutions_unknown`` for ``fix_rounds``.
     """
-
-    def __init__(
-        self,
-        agents: Sequence[Mapping],
-        lines: Sequence[Mapping],
-        state: AutoForgeState | None,
-        log_complete: bool,
-    ) -> None:
-        self.agents = list(agents)
-        self.settlements = _settlements(lines)
-        self.state = state
-        self.complete = log_complete
-
-    def verdict(self, index: int) -> str | None:
-        """The result of the launch ``agents[index]``; ``None`` for one with no parsed
-        result (a failed launch, which a relaunch follows, never a round)."""
-        line = self.agents[index]
-        parsed = line.get("parsed_result")
-        if not isinstance(parsed, Mapping):
-            return None
-        status = parsed.get("status")
-        if status in ("blocked", "failure"):
-            # The agent's own stop (a partial FIX included): no completed round, whether
-            # or not the controller then recorded the stop.
-            return NOT_COMPLETED
-        if status != "success":
-            return UNCERTAIN
-        delivered = line.get("delivered_result")
-        if delivered:
-            outcome = delivered.get("outcome") if isinstance(delivered, Mapping) else None
-            if outcome == "refused":
-                return NOT_COMPLETED
-            if outcome != "provisional":
-                return UNCERTAIN
-            log_dir = line.get("log_dir")
-            settled = (
-                self.settlements.get(Path(log_dir).name, set())
-                if isinstance(log_dir, str)
-                else set()
-            )
-            if settled == {"not-accepted"}:
-                return NOT_COMPLETED
-            if settled != {"accepted"}:
-                return UNCERTAIN
-            # The step's own record says it applied the reply as its result.
-            return ACCEPTED
-        return self._applied(index, line, parsed)
-
-    def _applied(self, index: int, line: Mapping, parsed: Mapping) -> str:
-        phase, pr, round_ = str(line.get("phase", "")), _pr(line.get("pr_url")), _round_of(line)
-        if not pr or round_ is None:
-            return UNCERTAIN
-        later = [
-            other
-            for other in self.agents[index + 1 :]
-            if _pr(other.get("pr_url")) == pr and _round_of(other) is not None
-        ]
-        if any(str(o.get("phase", "")) == phase and _round_of(o) == round_ for o in later):
-            return NOT_COMPLETED
-        verdict = (
-            self._review_applied(pr, round_, later)
-            if phase == "REVIEW"
-            else self._fix_applied(pr, round_, parsed)
-        )
-        if verdict == ACCEPTED and not self.complete:
-            return UNCERTAIN
-        return verdict
-
-    def _final_state_on(self, pr: str) -> AutoForgeState | None:
-        state = self.state
-        return state if state is not None and _pr(state.current_pr_url) == pr else None
-
-    def _plan_pending(self, state: AutoForgeState) -> bool:
-        """The state holds a step's saved plan or kept reply: its acceptance may be on the
-        way, and a resume completes it."""
-        return bool(state.effect_records or state.completion_context or state.delivered_reply)
-
-    def _review_applied(self, pr: str, round_: int, later: Sequence[Mapping]) -> str:
-        if any((_round_of(o) or 0) > round_ for o in later):
-            return ACCEPTED
-        state = self._final_state_on(pr)
-        if state is None:
-            return UNCERTAIN
-        if state.review_round > round_:
-            return ACCEPTED
-        if state.review_round == round_ and not self._plan_pending(state):
-            return NOT_COMPLETED
-        return UNCERTAIN
-
-    def _fix_applied(self, pr: str, round_: int, parsed: Mapping) -> str:
-        state = self._final_state_on(pr)
-        if state is None:
-            return UNCERTAIN
-        entries = [e for e in state.review_history if e.get("round") == round_]
-        if len(entries) != 1 or entries[0].get("fix_resolutions_unknown"):
-            return UNCERTAIN
-        entry = entries[0]
-        if "fix_resolutions" not in entry:
-            if state.review_round == round_ and self._plan_pending(state):
-                return UNCERTAIN
-            return NOT_COMPLETED
-        recorded = _resolution_pairs(entry.get("fix_resolutions"))
-        claimed = _resolution_pairs(parsed.get("resolutions"))
-        if recorded is None or claimed is None:
-            return UNCERTAIN
-        if entry.get("fix_resolutions_truncated") is True:
-            return ACCEPTED if recorded <= claimed else NOT_COMPLETED
-        return ACCEPTED if recorded == claimed else NOT_COMPLETED
+    if state is None:
+        return {name: _count(0, False, provenance) for name in ROUND_MEASURES}
+    current = _pr(state.current_pr_url)
+    named = {_pr(line.get("pr_url")) for line in agents} - {""}
+    one_pr = log_complete and named <= ({current} if current else set())
+    history = [e for e in state.review_history if isinstance(e, Mapping)]
+    rounds = state.review_round if current else 0
+    covered = sorted(e.get("round") for e in history) == list(range(1, rounds + 1))
+    fix_known = covered and not any(e.get("fix_resolutions_unknown") for e in history)
+    return {
+        "review_rounds": _count(rounds, one_pr, provenance),
+        "review_rounds_needing_fix": _count(
+            sum(e.get("result") == RESULT_NEEDS_FIX for e in history),
+            one_pr and covered,
+            provenance,
+        ),
+        "fix_rounds": _count(
+            sum("fix_resolutions" in e for e in history), one_pr and fix_known, provenance
+        ),
+    }
 
 
 def churn(
     agents: Sequence[Mapping],
-    lines: Sequence[Mapping] = (),
     state: AutoForgeState | None = None,
     log_complete: bool = True,
+    provenance: str = MEASURED,
 ) -> dict:
-    """Round churn, from the agent launches' typed fields and what the controller wrote
-    after them: the run log's settlements and later launches, and the run's final state."""
+    """Round churn: the rounds the final state recorded (:func:`recorded_rounds`), and the
+    agent launches by their typed fields, which are launches, never rounds."""
     phases = Counter(str(line.get("phase", "")) for line in agents)
-    evidence = RoundEvidence(agents, lines, state, log_complete)
-    results: dict[str, Counter] = {name: Counter() for name in ROUND_PHASES.values()}
-    reviews = []
-    for index, line in enumerate(agents):
-        name = ROUND_PHASES.get(str(line.get("phase", "")))
-        verdict = evidence.verdict(index) if name else None
-        if name is None or verdict is None:
-            continue
-        results[name][verdict] += 1
-        if name == "review" and verdict == ACCEPTED:
-            reviews.append(line)
-    per_pr = Counter(str(line.get("pr_url", "")) for line in reviews)
-    needs_fix = sum(line["parsed_result"].get("needs_fix_round") is True for line in reviews)
-    return {
-        "review_rounds": results["review"][ACCEPTED],
-        "review_rounds_needing_fix": needs_fix,
-        "review_results_not_completed": results["review"][NOT_COMPLETED],
-        "review_results_uncertain": results["review"][UNCERTAIN],
-        "fix_rounds": results["fix"][ACCEPTED],
-        "fix_results_not_completed": results["fix"][NOT_COMPLETED],
-        "fix_results_uncertain": results["fix"][UNCERTAIN],
-        "max_review_rounds_per_pr": max(per_pr.values(), default=0),
+    return recorded_rounds(state, agents, log_complete, provenance) | {
         "relaunches": sum(
             isinstance(line.get("attempt"), int) and line["attempt"] > 1 for line in agents
         ),
@@ -453,7 +308,7 @@ def score_run(
         "code": report.final.code.value,
         "verdict": verdict,
         "issues": len(issues),
-        "churn": churn(agents, lines, state, complete),
+        "churn": churn(agents, state, complete, provenance),
         "blocks": {
             "unblocks_applied": applied,
             "ends_blocked": blocked,
@@ -511,6 +366,12 @@ def _measure_summary(values: Sequence[Mapping]) -> dict:
     }
 
 
+def _round_summary(values: Sequence[Mapping]) -> dict:
+    """:func:`_measure_summary` of a count of rounds, with the most one run recorded."""
+    measured = [v["value"] for v in values if v.get("value") is not None]
+    return _measure_summary(values) | {"max_per_run": max(measured, default=None)}
+
+
 def _count_summary(values: Sequence[int]) -> dict:
     return {
         "total": sum(values),
@@ -524,20 +385,15 @@ def summarize(cards: Sequence[Mapping], corpus: stop_corpus.Corpus | None = None
     verdicts = Counter(card["verdict"] for card in cards)
     decided = verdicts[SUCCEEDED] + verdicts[NEEDS_HUMAN]
     churn_keys = (
-        "review_rounds",
-        "review_rounds_needing_fix",
-        "review_results_not_completed",
-        "review_results_uncertain",
-        "fix_rounds",
-        "fix_results_not_completed",
-        "fix_results_uncertain",
-        "max_review_rounds_per_pr",
         "relaunches",
         "corrections",
         "failed_launches",
         "timeouts",
     )
     codes = Counter(card["blocks"]["stop_code"] for card in cards if card["blocks"]["stop_code"])
+    phases: Counter = Counter()
+    for card in cards:
+        phases.update(card["churn"]["launches_by_phase"])
     return {
         "schema": SCHEMA,
         "runs": len(cards),
@@ -550,8 +406,10 @@ def summarize(cards: Sequence[Mapping], corpus: stop_corpus.Corpus | None = None
             "rate": verdicts[SUCCEEDED] / decided if decided else None,
         },
         "churn": {
-            key: _count_summary([card["churn"][key] for card in cards]) for key in churn_keys
-        },
+            key: _round_summary([card["churn"][key] for card in cards]) for key in ROUND_MEASURES
+        }
+        | {key: _count_summary([card["churn"][key] for card in cards]) for key in churn_keys}
+        | {"launches_by_phase": dict(sorted(phases.items()))},
         "blocks": {
             "blocked_stops": sum(card["blocks"]["blocked_stops"] for card in cards),
             "unblocks_applied": sum(card["blocks"]["unblocks_applied"] for card in cards),
@@ -607,15 +465,6 @@ def _rate(success: Mapping) -> str:
     return "-" if rate is None else f"{rate:.0%}"
 
 
-def _apart(churn_: Mapping, name: str) -> str:
-    """The results of a phase that are not established rounds, when there are any."""
-    done = churn_[f"{name}_results_not_completed"]["total"]
-    unsure = churn_[f"{name}_results_uncertain"]["total"]
-    if not done and not unsure:
-        return ""
-    return f"; apart: {done} result(s) not completed, {unsure} uncertain"
-
-
 def summary_rows(summary: Mapping) -> list[tuple[str, str]]:
     """The scorecard's headline rows, shared by the text and the HTML rendering."""
     success, blocks, churn_, latency, cost = (
@@ -636,11 +485,16 @@ def summary_rows(summary: Mapping) -> list[tuple[str, str]]:
         ("outcomes", ", ".join(f"{k} {v}" for k, v in summary["outcomes"].items()) or "-"),
         (
             "REVIEW rounds",
-            f"{churn_['review_rounds']['total']} ({churn_['review_rounds_needing_fix']['total']} "
-            f"needing a fix; most in one PR {churn_['max_review_rounds_per_pr']['max_per_run']})"
-            + _apart(churn_, "review"),
+            f"{_figure(churn_['review_rounds'], '', 0)}; needing a fix: "
+            f"{_figure(churn_['review_rounds_needing_fix'], '', 0)}; most in one run: "
+            + _most(churn_["review_rounds"]),
         ),
-        ("FIX rounds", str(churn_["fix_rounds"]["total"]) + _apart(churn_, "fix")),
+        ("FIX rounds", _figure(churn_["fix_rounds"], "", 0)),
+        (
+            "REVIEW / FIX launches",
+            f"{churn_['launches_by_phase'].get('REVIEW', 0)} / "
+            f"{churn_['launches_by_phase'].get('FIX', 0)} (launches, never rounds)",
+        ),
         (
             "rework",
             f"{churn_['relaunches']['total']} relaunch(es), {churn_['corrections']['total']} "
@@ -671,9 +525,14 @@ def summary_rows(summary: Mapping) -> list[tuple[str, str]]:
     ]
 
 
-def _rounds(churn_: Mapping, name: str) -> str:
-    unsure = churn_[f"{name}_results_uncertain"]
-    return str(churn_[f"{name}_rounds"]) + (f" (+{unsure} uncertain)" if unsure else "")
+def _most(measure: Mapping) -> str:
+    return "-" if measure["max_per_run"] is None else str(measure["max_per_run"])
+
+
+def _rounds(measure: Mapping) -> str:
+    if measure.get("value") is not None:
+        return str(measure["value"])
+    return f"unknown ({measure.get('known_part', 0)} known)"
 
 
 def _run_row(card: Mapping) -> list[str]:
@@ -688,8 +547,8 @@ def _run_row(card: Mapping) -> list[str]:
         card["run_id"],
         f"{card['outcome']}:{card['code']}",
         card["verdict"],
-        _rounds(churn_, "review"),
-        _rounds(churn_, "fix"),
+        _rounds(churn_["review_rounds"]),
+        _rounds(churn_["fix_rounds"]),
         str(card["blocks"]["blocked_stops"]),
         value(latency["agent_seconds"], "{:.1f}s"),
         value(latency["feedback_seconds"], "{:.1f}s"),

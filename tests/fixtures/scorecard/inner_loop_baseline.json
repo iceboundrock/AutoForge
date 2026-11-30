@@ -1,7 +1,7 @@
 {
   "arm": "single_agent_no_memory",
   "evidence": "fixture",
-  "inputs_sha256": "6dc0672941062b50c4bf2c6595bf32de2d29443ac0af634799f86e47dc566b6a",
+  "inputs_sha256": "091d084ee63d41d220c1fd96624ced7c93b563dbed02b1e89672d82c5f761458",
   "latency_record": "tests/fixtures/scorecard/inner_loop_latency.json",
   "not_evidence": "scripted agents on the real engine: a check that the single-agent path and its scoring hold, never a measure of any model's quality",
   "pinned_main_sha": "17c0d549dad458a4a1c5747ceaf731eafbc2f1a5",
@@ -55,19 +55,23 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
-          "fix_results_not_completed": 0,
-          "fix_results_uncertain": 0,
-          "fix_rounds": 0,
+          "fix_rounds": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 2,
             "REVIEW": 1
           },
-          "max_review_rounds_per_pr": 1,
           "relaunches": 1,
-          "review_results_not_completed": 0,
-          "review_results_uncertain": 0,
-          "review_rounds": 1,
-          "review_rounds_needing_fix": 0,
+          "review_rounds": {
+            "provenance": "synthetic",
+            "value": 1
+          },
+          "review_rounds_needing_fix": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "timeouts": 0
         },
         "code": "ready-for-merge",
@@ -150,19 +154,23 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
-          "fix_results_not_completed": 0,
-          "fix_results_uncertain": 0,
-          "fix_rounds": 0,
+          "fix_rounds": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 3,
             "REVIEW": 1
           },
-          "max_review_rounds_per_pr": 1,
           "relaunches": 2,
-          "review_results_not_completed": 0,
-          "review_results_uncertain": 0,
-          "review_rounds": 1,
-          "review_rounds_needing_fix": 0,
+          "review_rounds": {
+            "provenance": "synthetic",
+            "value": 1
+          },
+          "review_rounds_needing_fix": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "timeouts": 0
         },
         "code": "ready-for-merge",
@@ -247,19 +255,23 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
-          "fix_results_not_completed": 0,
-          "fix_results_uncertain": 0,
-          "fix_rounds": 0,
+          "fix_rounds": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 1,
             "REVIEW": 1
           },
-          "max_review_rounds_per_pr": 1,
           "relaunches": 0,
-          "review_results_not_completed": 0,
-          "review_results_uncertain": 0,
-          "review_rounds": 1,
-          "review_rounds_needing_fix": 0,
+          "review_rounds": {
+            "provenance": "synthetic",
+            "value": 1
+          },
+          "review_rounds_needing_fix": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "timeouts": 0
         },
         "code": "ready-for-merge",
@@ -342,18 +354,22 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
-          "fix_results_not_completed": 0,
-          "fix_results_uncertain": 0,
-          "fix_rounds": 0,
+          "fix_rounds": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 1
           },
-          "max_review_rounds_per_pr": 0,
           "relaunches": 0,
-          "review_results_not_completed": 0,
-          "review_results_uncertain": 0,
-          "review_rounds": 0,
-          "review_rounds_needing_fix": 0,
+          "review_rounds": {
+            "provenance": "synthetic",
+            "value": 0
+          },
+          "review_rounds_needing_fix": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "timeouts": 0
         },
         "code": "agent-blocked",
@@ -436,19 +452,23 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
-          "fix_results_not_completed": 0,
-          "fix_results_uncertain": 0,
-          "fix_rounds": 0,
+          "fix_rounds": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 1,
             "REVIEW": 1
           },
-          "max_review_rounds_per_pr": 1,
           "relaunches": 0,
-          "review_results_not_completed": 0,
-          "review_results_uncertain": 0,
-          "review_rounds": 1,
-          "review_rounds_needing_fix": 0,
+          "review_rounds": {
+            "provenance": "synthetic",
+            "value": 1
+          },
+          "review_rounds_needing_fix": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "timeouts": 0
         },
         "code": "ready-for-merge",
@@ -531,20 +551,24 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
-          "fix_results_not_completed": 0,
-          "fix_results_uncertain": 0,
-          "fix_rounds": 1,
+          "fix_rounds": {
+            "provenance": "synthetic",
+            "value": 1
+          },
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 1,
             "FIX": 1,
             "REVIEW": 2
           },
-          "max_review_rounds_per_pr": 2,
           "relaunches": 0,
-          "review_results_not_completed": 0,
-          "review_results_uncertain": 0,
-          "review_rounds": 2,
-          "review_rounds_needing_fix": 1,
+          "review_rounds": {
+            "provenance": "synthetic",
+            "value": 2
+          },
+          "review_rounds_needing_fix": {
+            "provenance": "synthetic",
+            "value": 1
+          },
           "timeouts": 0
         },
         "code": "ready-for-merge",
@@ -610,50 +634,39 @@
         "median_per_run": 0.0,
         "total": 0
       },
-      "fix_results_not_completed": {
-        "max_per_run": 0,
-        "median_per_run": 0.0,
-        "total": 0
-      },
-      "fix_results_uncertain": {
-        "max_per_run": 0,
-        "median_per_run": 0.0,
-        "total": 0
-      },
       "fix_rounds": {
+        "known_part_of_unknown": 0,
         "max_per_run": 1,
         "median_per_run": 0.0,
-        "total": 1
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 1
       },
-      "max_review_rounds_per_pr": {
-        "max_per_run": 2,
-        "median_per_run": 1.0,
-        "total": 6
+      "launches_by_phase": {
+        "ANALYZE_EXECUTE": 9,
+        "FIX": 1,
+        "REVIEW": 6
       },
       "relaunches": {
         "max_per_run": 2,
         "median_per_run": 0.0,
         "total": 3
       },
-      "review_results_not_completed": {
-        "max_per_run": 0,
-        "median_per_run": 0.0,
-        "total": 0
-      },
-      "review_results_uncertain": {
-        "max_per_run": 0,
-        "median_per_run": 0.0,
-        "total": 0
-      },
       "review_rounds": {
+        "known_part_of_unknown": 0,
         "max_per_run": 2,
         "median_per_run": 1.0,
-        "total": 6
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 6
       },
       "review_rounds_needing_fix": {
+        "known_part_of_unknown": 0,
         "max_per_run": 1,
         "median_per_run": 0.0,
-        "total": 1
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 1
       },
       "timeouts": {
         "max_per_run": 0,
