@@ -296,6 +296,15 @@ read it before adding tests for a listed area.
   holds one. `tests/test_evaluation.py` uses synthetic records and
   `tests/test_evaluation_fixture.py` the fixtures. A change to a pinned file moves
   a digest the protocol registers; see its section 11.
+- `tests/run_scorecard.py` is no test either: the run scorecard and the
+  pre-remediation baseline of `docs/inner-loop-baseline.md` (#617). `report`
+  reads state directories as `tests/stop_corpus.py` finds them and the run
+  log lines `tests/evaluation.py` admits, typed fields only, and writes
+  nothing but the HTML page `--html` names, outside what it reads.
+  `baseline` plays the #318 fixture's `baseline` group and records
+  `tests/fixtures/scorecard/inner_loop_baseline.json`. Never re-record that
+  file to make a comparison clean: it is the reference from before #575 to
+  #579. `tests/test_run_scorecard.py` uses synthetic runs and the fixture.
 - `watched_fifo(path)` makes a FIFO and yields the list of times
   something opened it to read (a watchdog releases the reader, so a read
   that follows a planted link records itself instead of hanging the
@@ -624,6 +633,12 @@ the evaluation protocol (#318)        test_evaluation.py (the pins, what arms ho
                                       runs in CI; the protocol held to its files),
                                       test_evaluation_fixture.py (the baseline on the real engine,
                                       its reproducibility, the negative fixtures, the oracle)
+the run scorecard and inner-loop      test_run_scorecard.py (typed fields only, unknown never
+baseline (#617)                       zero, a lost or foreign line marks the run incomplete,
+                                      the success denominator, nothing written but the escaped
+                                      HTML outside what it reads; the recorded baseline pinned,
+                                      reproduced byte for byte while its inputs are unchanged,
+                                      and quoted by docs/inner-loop-baseline.md)
 troubleshooting guide (#260)          test_troubleshooting_guide.py (every scenario row names
                                       a test that exists; the guide's links and the links
                                       into it resolve)

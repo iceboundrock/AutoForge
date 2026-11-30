@@ -99,6 +99,19 @@ to a threshold, a task or the pinned configuration changes the digests the
 protocol registers, in the same reviewed change, so tests fail until
 [its amendment log](evaluation-protocol.md#11-amendments) has it.
 
+## The run scorecard and the inner-loop baseline
+
+`uv run python -m tests.run_scorecard report PATH...` scores the runs under
+the state directories given: outcomes and the success rate, REVIEW/FIX
+churn, `BLOCKED` stops, agent and validation-command latency, and the cost
+the launches reported, with every figure a launch did not report kept
+`unknown` rather than zero. `--json` prints the document and `--html FILE`
+writes a single self-contained page. `baseline` reproduces the pre-remediation
+reference recorded in `tests/fixtures/scorecard/inner_loop_baseline.json` at a
+pinned `main`, and `baseline --compare` lists what moved since. See
+[the baseline and scorecard](inner-loop-baseline.md). Neither runs in CI;
+`tests/test_run_scorecard.py` is an ordinary test of `make check`.
+
 ## The operator-comment byte-fidelity capture
 
 Exact evidence for an operator action (K10, #243) rests on a premise no

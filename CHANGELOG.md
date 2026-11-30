@@ -5,6 +5,20 @@ so.
 
 ## Unreleased
 
+### A pre-remediation inner-loop baseline and a local run scorecard (#617)
+
+[`docs/inner-loop-baseline.md`](docs/inner-loop-baseline.md) records the
+#318 fixture's single-agent baseline at `main`
+`17c0d549dad458a4a1c5747ceaf731eafbc2f1a5`, before EPIC #573's inner-loop
+changes. The new maintainer tool `uv run python -m tests.run_scorecard`
+reproduces that baseline, compares a later commit with it, and scores real
+runs from what `.autoforge/` already holds: run outcomes, REVIEW/FIX rounds,
+`BLOCKED` stops, latency and reported cost. Where a launch reported nothing,
+the figure is `unknown`, never zero. The baseline comes from scripted agents
+and is no measure of a model, and no real-model baseline has been recorded.
+Nothing about a run of AutoForge changes. No state field and no state
+protocol version are added.
+
 ### The REVIEW/FIX loop stops on a failure class that recurs under new wording (#454)
 
 A new loop rule, `workflow.stagnation_class_rounds` (**default 3**; 0
