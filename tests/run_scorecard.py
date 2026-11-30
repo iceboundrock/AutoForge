@@ -12,6 +12,7 @@ unchanged engine and reports the same figures for it, which is how
     uv run python -m tests.run_scorecard report ~/code/AutoForge/.autoforge
     uv run python -m tests.run_scorecard report STATE_DIR --json > before.json
     uv run python -m tests.run_scorecard report STATE_DIR --against before.json --html card.html
+    uv run python -m tests.run_scorecard report . --exclude tests/fixtures
     uv run python -m tests.run_scorecard baseline --against RECORD.json
 
 It adds no state field, protocol version or service: discovery, the choice of
@@ -66,6 +67,7 @@ import json
 import os
 import platform
 import re
+import stat
 import statistics
 import sys
 import tempfile
@@ -133,10 +135,11 @@ LIMITATIONS = (
     "or one that loads beside one of the same run the loader refused, leave it without a "
     "final state, run logs that differ leave its log incomplete, and a path that cannot be "
     "read or a state file that names no run leaves every total a part",
-    "below a path given, a directory holding a state.json is a state directory only when "
-    "something marks it as one (a run log, a state moved aside, a run id that can be read, "
-    "the name .autoforge, a scheduler namespace's layout); one that holds nothing else is "
-    "set aside and listed, in no figure, and is read when given as a path itself",
+    "every directory below a path given that holds a state file or a run log is read, "
+    "whatever its name: nothing is taken for unrelated by what it lacks, so a state.json "
+    "that names no run (a damaged state, a fixture, another tool's file) leaves every total "
+    "a part; only a directory named with --exclude is left out, with all below it, and the "
+    "document lists it",
     "cost and tokens are what the launches reported: a launch that reported none leaves the "
     "total 'unknown', and no provider's run log reports context tokens today (#154)",
     "wall clock runs from the state's creation to the last thing on record, so it includes "
@@ -509,7 +512,9 @@ def score(
     return Card(fields, log)
 
 
-def read_runs(paths: Iterable[Path]) -> tuple[stop_corpus.Corpus, list[Card]]:
+def read_runs(
+    paths: Iterable[Path], exclude: Iterable[Path] = ()
+) -> tuple[stop_corpus.Corpus, list[Card]]:
     """Every run the paths hold evidence of, each run id once (``tests.stop_corpus``).
 
     A run id found in several directories is one run. Its copies must agree to
@@ -517,28 +522,20 @@ def read_runs(paths: Iterable[Path]) -> tuple[stop_corpus.Corpus, list[Card]]:
     beside one of the same run the loader refused, leave the run without a final
     state, and logs that differ leave its log incomplete.
 
-    A directory found below a path (not one given) that holds a ``state.json``
-    and nothing else that marks a state directory
-    (:func:`tests.stop_corpus.holds_run_evidence`: a fixture, another tool's
-    file) is set aside, listed in the document and in no figure. Given as a
-    path itself, it is read as a state directory.
+    Every state directory found is read, whatever it holds: nothing is judged
+    unrelated by what it lacks, so a ``state.json`` that names no run (a damaged
+    state under any name, a fixture, another tool's file) is an unidentified
+    state and leaves every total a part. What is left out is only what
+    ``exclude`` names, the directories at or below each, listed in the corpus.
     """
     # Every state directory below the paths: no depth cut and none nested in another left out,
-    # so the cards are all the runs the paths hold and no total is exact over fewer.
-    paths = list(paths)
-    discovery = stop_corpus.discover(paths, None, within_state_dirs=True)
-    given = {Path(path).resolve() for path in paths}
-    scans, set_aside = [], []
-    for found in discovery.state_dirs:
-        scan = stop_corpus.scan_state_dir(found)
-        # Found below a path, a state.json nothing marks as a run's is no run's: listed
-        # apart, so a parent holding a fixture neither gains a run nor loses its totals.
-        if found in given or stop_corpus.holds_run_evidence(scan):
-            scans.append(scan)
-        else:
-            set_aside.append(scan.state_dir)
+    # so the cards are all the runs the paths hold and no total is exact over fewer. The one
+    # way out of the figures is an exclusion the reader named, and the document lists it.
+    excluded = sorted({Path(path).resolve() for path in exclude})
+    discovery = stop_corpus.discover(paths, None, within_state_dirs=True, exclude=excluded)
+    scans = [stop_corpus.scan_state_dir(found) for found in discovery.state_dirs]
     corpus = stop_corpus.build_corpus(scans, discovery)
-    corpus.set_aside = set_aside
+    corpus.excluded = [str(path) for path in excluded]
     states: dict[str, AutoForgeState] = {}
     loaded: dict[str, set[str]] = {}
     refused: set[str] = set()
@@ -673,9 +670,15 @@ def summarize(cards: Sequence[Card], *, whole_input: bool = True) -> dict:
     }
 
 
-def scorecard(paths: Sequence[Path]) -> dict:
-    """The ``autoforge.run-scorecard/1`` document of the runs under ``paths``."""
-    corpus, cards = read_runs(paths)
+def scorecard(paths: Sequence[Path], exclude: Sequence[Path] = ()) -> dict:
+    """The ``autoforge.run-scorecard/1`` document of the runs under ``paths``.
+
+    ``excluded`` lists what ``exclude`` left out, resolved: the scope of
+    every figure is the paths without those. ``unidentified_state_files`` are
+    the state files that name no run, each leaving the input incomplete, for
+    the reader to judge and, if one is no run's, to exclude by name.
+    """
+    corpus, cards = read_runs(paths, exclude)
     whole_input = not corpus.unreadable and not corpus.unidentified_states
     document = {
         "schema": SCHEMA,
@@ -688,7 +691,10 @@ def scorecard(paths: Sequence[Path]) -> dict:
             for path, stage, error in corpus.unreadable
         ],
         "unidentified_states": len(corpus.unidentified_states),
-        "set_aside": list(corpus.set_aside),
+        "unidentified_state_files": sorted(
+            str(Path(source.state_dir) / source.name) for source in corpus.unidentified_states
+        ),
+        "excluded": list(corpus.excluded),
         "limitations": list(LIMITATIONS),
     }
     return _plain(document)
@@ -1191,8 +1197,12 @@ def _scorecard_sections(document: Mapping) -> list[Section]:
                 *unreadable,
                 ("state files that name no run", str(document["unidentified_states"])),
                 *(
-                    (path, "set aside: a state.json in no state directory, in no figure")
-                    for path in document["set_aside"]
+                    (path, "names no run: every total is a part (--exclude it if no run's)")
+                    for path in document["unidentified_state_files"]
+                ),
+                *(
+                    (path, "excluded by --exclude: nothing at or below it is in any figure")
+                    for path in document["excluded"]
                 ),
             ],
         )
@@ -1399,6 +1409,18 @@ def _write_html(target: Path, document: Mapping) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _check_exclusions(exclude: Iterable[Path]) -> None:
+    """Refuse an exclusion that names no directory: a typo would leave out nothing it meant."""
+    for path in exclude:
+        try:
+            mode = os.lstat(path).st_mode
+        except OSError as exc:
+            why = type(exc).__name__
+            raise ScorecardError(f"--exclude {path} cannot be read ({why})") from None
+        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+            raise ScorecardError(f"--exclude {path} is not a directory (no link is followed)")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m tests.run_scorecard", description=(__doc__ or "").split("\n")[0]
@@ -1406,6 +1428,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     report = commands.add_parser("report", help="the scorecard of the runs under each PATH")
     report.add_argument("paths", nargs="+", type=Path, help="state directories, or their parents")
+    report.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        type=Path,
+        metavar="DIR",
+        help="leave out this directory and all below it (listed in the document); repeatable",
+    )
     baseline = commands.add_parser("baseline", help="the #318 fixture's single-agent baseline")
     baseline.add_argument("--repetitions", type=int, default=DEFAULT_REPETITIONS)
     baseline.add_argument("--pin", default="", help="the main commit this checkout's controller is")
@@ -1423,8 +1453,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.html:
             _refuse_read_path(args.html, read)
         if args.command == "report":
+            _check_exclusions(args.exclude)
             earlier = _read_document(args.against, SCHEMA) if args.against else None
-            document, compare = scorecard(args.paths), compare_scorecards
+            document, compare = scorecard(args.paths, args.exclude), compare_scorecards
         else:
             earlier = _read_document(args.against, BASELINE_SCHEMA) if args.against else None
             document, compare = baseline_document(args.repetitions, args.pin), compare_baselines

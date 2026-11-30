@@ -644,8 +644,9 @@ baseline (#617)                       state whatever the launches returned, earl
                                       from the state's history, outcome counts unknown beside an
                                       unclassified run, copies of a run that disagree or one
                                       beside a refused copy, totals a part beside input that
-                                      could not be read, a state.json nothing marks as a run's
-                                      set aside below a parent, a breakdown's
+                                      could not be read, every state.json naming no run below
+                                      a parent (a damaged custom state, a fixture) a part and
+                                      only --exclude leaving one out, a breakdown's
                                       "none" only for a known zero, one JSON document under
                                       --json, nothing written but the page; the record: pinned,
                                       its seconds and host kept, equal to a fresh baseline while

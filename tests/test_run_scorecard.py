@@ -808,60 +808,126 @@ def test_every_state_directory_below_a_path_is_a_run_however_deep_or_nested(tmp_
     assert (runs["found"], runs["success"], runs["open"]) == (3, exact(2), exact(1))
 
 
-def test_a_state_json_nothing_marks_as_a_run_is_set_aside_below_a_parent(tmp_path):
-    """R2-F2: a parent holds runs and files that are only named state.json (this
-    repository's own Memory-off fixture, another tool's file): those are listed apart and
-    in no figure, while every genuine run, nested, renamed or damaged, is still read."""
+# What a directory found below a parent may hold: every shape a state.json that names no run
+# can take, under a configured name or the default one, with no run log and nothing moved aside.
+NAMELESS_STATES = {
+    "torn": "{",
+    "empty": "",
+    "not-json": "not json",
+    "empty-object": "{}",
+    "a-list": "[]",
+    "memory-off-fixture": (
+        sc.REPO / "tests" / "fixtures" / "memory_off_baseline" / "state.json"
+    ).read_text(encoding="utf-8"),
+}
+
+
+@pytest.mark.parametrize("name", [".autoforge", "custom-state", "deep/er/state"])
+@pytest.mark.parametrize("shape", sorted(NAMELESS_STATES))
+def test_a_state_json_naming_no_run_below_a_parent_leaves_every_total_a_part(tmp_path, shape, name):
+    """R3-F1, R2-F2: what a state.json that names no run is cannot be told from what it
+    lacks (a damaged run under a configured name has a fixture's shape), so none found
+    below a parent is taken for unrelated. Each leaves the input incomplete and is listed,
+    beside a run or alone, whatever it holds and wherever it lies."""
     root = tmp_path / "repo"
-    done = _write_run(root, _state("done", Phase.DONE), [_agent(1)], run="done")
+    found = root / name
+    found.mkdir(parents=True)
+    (found / "state.json").write_text(NAMELESS_STATES[shape], encoding="utf-8")
+    listed = [str((found / "state.json").resolve())]
+    for beside in (False, True):
+        if beside:
+            _write_run(root, _state("done", Phase.DONE), [_agent(1)], run="done")
+        document = sc.scorecard([root])
+        assert document["input_incomplete"] is True
+        assert document["unidentified_state_files"] == listed
+        assert document["excluded"] == []
+        runs = document["summary"]["runs"]
+        assert runs["success"] == (at_least(1) if beside else UNKNOWN)
+        assert runs["success_rate"] == UNKNOWN
+        assert all(f["value"] is None for f in _figures(document["summary"]).values())
+        text = sc.render(document)
+        assert "complete: no" in text and f"{listed[0]}: names no run" in text
+
+
+def test_a_damaged_custom_state_directory_is_no_proof_of_an_unrelated_file(tmp_path):
+    """R3-F1: a parent holds genuine runs, a configured state directory whose state.json
+    is torn and whose log is gone (no run id, no log survives), this repository's
+    Memory-off fixture and other files named state.json. Nothing is set aside by what it
+    lacks: the totals stay a part until the reader names what to leave out, and leaving
+    out the fixtures still leaves the damaged run's uncertainty in every total."""
+    root = tmp_path / "repo"
+    _write_run(root, _state("done", Phase.DONE), [_agent(1)], run="done")
     # A state directory under a configured name, marked by its run log.
     renamed = root / "custom-state"
     renamed.mkdir(parents=True)
     _write_run(tmp_path / "scratch", _state("renamed", Phase.READY_FOR_MERGE), [_agent(1)])
     for entry in (tmp_path / "scratch" / _id("renamed") / ".autoforge").iterdir():
         entry.rename(renamed / entry.name)
-    # Another under a configured name and no run log, marked by the run its state names.
     named = root / "elsewhere"
     named.mkdir()
     (named / "state.json").write_text(
         json.dumps(_state("named", Phase.REVIEW, current_pr_url=PR).to_dict()), encoding="utf-8"
     )
-    # A damaged run where the controller keeps one: never set aside.
-    torn = root / "torn" / ".autoforge"
-    torn.mkdir(parents=True)
-    (torn / "state.json").write_text("{", encoding="utf-8")
-    # What is no run's: the fixture (its run id is a placeholder), and other files.
-    fixture = sc.REPO / "tests" / "fixtures" / "memory_off_baseline"
-    copied = root / "tests" / "fixtures" / "memory_off_baseline"
+    # The damaged run: a configured name, a torn state, no run log.
+    damaged = root / "runs-state"
+    damaged.mkdir()
+    (damaged / "state.json").write_text('{"run_id": "', encoding="utf-8")
+    fixtures = root / "tests" / "fixtures"
+    copied = fixtures / "memory_off_baseline"
     copied.mkdir(parents=True)
-    shutil.copy2(fixture / "state.json", copied / "state.json")
-    for name, text in (("tool", "{}"), ("notes", "not json")):
-        (root / name).mkdir()
-        (root / name / "state.json").write_text(text, encoding="utf-8")
-    unrelated = {str(path.resolve()) for path in (copied, root / "tool", root / "notes")}
-
-    document = sc.scorecard([root])
-    assert sorted(card["run_id"] for card in document["runs"]) == sorted(
-        _id(name) for name in ("done", "renamed", "named")
+    shutil.copy2(
+        sc.REPO / "tests" / "fixtures" / "memory_off_baseline" / "state.json",
+        copied / "state.json",
     )
-    assert set(document["set_aside"]) == unrelated
-    assert document["unidentified_states"] == 1  # the torn one, still read
-    assert document["input_incomplete"] is True
-    text = sc.render(document)
-    assert all(f"{path}: set aside" in text for path in unrelated)
+    (fixtures / "tool").mkdir()
+    (fixtures / "tool" / "state.json").write_text("{}", encoding="utf-8")
+    genuine = sorted(_id(name) for name in ("done", "renamed", "named"))
+    nameless = {str((d / "state.json").resolve()) for d in (damaged, copied, fixtures / "tool")}
 
-    torn.joinpath("state.json").unlink()
-    torn.rmdir()
-    document = sc.scorecard([root])
-    assert document["input_incomplete"] is False
-    assert set(document["set_aside"]) == unrelated
-    runs = document["summary"]["runs"]
+    def report(*exclude: Path) -> dict:
+        document = sc.scorecard([root], exclude)
+        assert sorted(card["run_id"] for card in document["runs"]) == genuine
+        assert document["excluded"] == sorted(str(path.resolve()) for path in exclude)
+        return document
+
+    everything = report()
+    assert set(everything["unidentified_state_files"]) == nameless
+    # The fixtures named as no run's: the damaged run is still read, still a part.
+    without_fixtures = report(fixtures)
+    assert without_fixtures["unidentified_state_files"] == [str((damaged / "state.json").resolve())]
+    for document in (everything, without_fixtures):
+        assert document["input_incomplete"] is True
+        runs = document["summary"]["runs"]
+        assert (runs["found"], runs["success"], runs["open"]) == (3, at_least(2), at_least(1))
+        assert runs["success_rate"] == UNKNOWN
+        assert "complete: no" in sc.render(document)
+    text = sc.render(without_fixtures)
+    assert f"{fixtures.resolve()}: excluded by --exclude" in text
+    # Only once the reader names the damaged one too is the narrower scope whole.
+    named_scope = report(fixtures, damaged)
+    assert named_scope["input_incomplete"] is False
+    assert named_scope["unidentified_state_files"] == []
+    runs = named_scope["summary"]["runs"]
     assert (runs["found"], runs["success"], runs["open"]) == (3, exact(2), exact(1))
-    assert done.resolve() in {Path(p) for card in document["runs"] for p in card["state_dirs"]}
-    # Given as a path itself, a directory is read as a state directory, whatever it holds.
+    # An exclusion is the reader's to make: given as a path, a fixture is read.
     given = sc.scorecard([copied])
-    assert given["set_aside"] == [] and given["unidentified_states"] == 1
-    assert given["input_incomplete"] is True
+    assert given["unidentified_states"] == 1 and given["input_incomplete"] is True
+
+
+def test_an_exclusion_names_a_directory_or_is_refused(tmp_path, capsys):
+    """--exclude is the one way out of the figures: a name that is no directory (a typo, a
+    link, a file) is refused before anything is read, and one that is is listed."""
+    runs = tmp_path / "runs"
+    _write_run(runs, _state("done", Phase.DONE), [_agent(1)], run="done")
+    (runs / "file").write_text("", encoding="utf-8")
+    (runs / "link").symlink_to(runs / "done")
+    for wrong in ("missing", "file", "link"):
+        assert sc.main(["report", str(runs), "--exclude", str(runs / wrong)]) == 2
+        assert f"--exclude {runs / wrong}" in capsys.readouterr().err
+    assert sc.main(["report", str(runs), "--exclude", str(runs / "done"), "--json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["excluded"] == [str((runs / "done").resolve())]
+    assert document["runs"] == [] and document["input_incomplete"] is False
 
 
 def test_a_breakdown_says_none_only_for_a_known_zero(tmp_path):

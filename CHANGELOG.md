@@ -25,10 +25,10 @@ of the same run, a path that cannot be read) is
 since an earlier one, and `--html` writes one self-contained page, as a new
 file renamed onto the name given and never onto or inside a path read, by
 any name. Every state directory below a path given is read, at any depth and
-inside another; a directory found there holding only a `state.json` that names
-no run, with nothing else marking it as a state directory (a run log, a state
-moved aside, the name `.autoforge`, a scheduler namespace's layout), is listed
-as set aside and is in no figure.
+inside another, whatever it holds: a `state.json` there that names no run (a
+damaged state under any name, a fixture) leaves every total a part and is
+listed, and only a directory named with `--exclude` is left out, listed with
+the document.
 `... baseline` records the same figures for the #318 fixture's single-agent
 group; `tests/fixtures/inner_loop_baseline/baseline.json` is that record at
 `main` `17c0d549`, before #575 to #579, with its latency samples and the host

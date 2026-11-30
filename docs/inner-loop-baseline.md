@@ -142,12 +142,19 @@ uv run python -m tests.run_scorecard report STATE_DIR... --against before.json -
 A path is a state directory or a parent of several, found as `tests/stop_corpus.py` finds them but
 at any depth and inside another state directory too (a scheduler's states lie under
 `.git/autoforge/scheduler/issues/<number>/state`), links unfollowed: each run id counts once.
-Below a path, a directory is a state directory when something marks it as one: a run log, a state
-moved aside, a state file whose run id can be read, the name `.autoforge`, or a scheduler
-namespace's layout. A directory that holds only a `state.json` naming no run (a test fixture such
-as `tests/fixtures/memory_off_baseline`, another tool's file) is listed as set aside under "Input"
-and is in no figure; given as a path itself, it is read, and a state file there that names no run
-leaves the input incomplete. A run with a copy that loads beside a copy the loader refuses (a newer
+Every directory found that holds a state file or a run log is read, whatever its name: nothing
+tells a damaged state under a configured name (a torn `state.json`, its log gone) from a test
+fixture or another tool's file, so none is taken for unrelated by what it lacks. A `state.json`
+that names no run leaves the input incomplete and every total a part, and "Input" lists its path.
+The one way to leave a directory out is to name it: `--exclude DIR` (repeatable) leaves out that
+directory and everything below it, and the document lists it under `excluded`, so every figure's
+scope is the paths given without those. Reading a repository root for its scheduler's states, say:
+
+```bash
+uv run python -m tests.run_scorecard report . --exclude tests/fixtures
+```
+
+An exclusion that names no directory (a typo, a file, a link) is refused. A run with a copy that loads beside a copy the loader refuses (a newer
 protocol, a torn save) has no established final state, as copies that disagree have none. It
 reads state files and run logs and nothing else, launches nothing, and writes only the page `--html`
 names, which it refuses to put onto or inside a path it reads, by name or by another name for the
