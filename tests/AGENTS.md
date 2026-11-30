@@ -639,7 +639,8 @@ baseline (#617)                       zero, a lost or foreign line marks the run
                                       HTML outside what it reads; the recorded baseline pinned,
                                       reproduced byte for byte while its inputs are unchanged,
                                       and quoted by docs/inner-loop-baseline.md; blocked,
-                                      failure, refused and unsettled results never rounds; the
+                                      failure, refused and unsettled results never rounds, nor
+                                      a clean exit without a record of its application; the
                                       latency record bound to the baseline; --json stdout one
                                       document)
 troubleshooting guide (#260)          test_troubleshooting_guide.py (every scenario row names

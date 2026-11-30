@@ -1,5 +1,5 @@
 {
-  "baseline_sha256": "24801b92ca48459acdbd067899d1ed5a07ffa395108ba9f3e8bf004f5cd05df7",
+  "baseline_sha256": "bab2867edf729eb8ac2e62c0d90d532c76856cf45b266cf36046f9cd2fa1a3b2",
   "environment": {
     "cpu_count": 8,
     "implementation": "CPython",
@@ -8,7 +8,7 @@
     "system": "Linux"
   },
   "evidence": "fixture",
-  "inputs_sha256": "904d24373967fa141c483d50391d258b55b3837c17794727202544dcf1145024",
+  "inputs_sha256": "6dc0672941062b50c4bf2c6595bf32de2d29443ac0af634799f86e47dc566b6a",
   "not_evidence": "the seconds scripted agents on the real engine took on one host: a reference for the controller's own overhead and its validation commands, never a model's speed, and comparable only on a like environment",
   "pinned_main_sha": "17c0d549dad458a4a1c5747ceaf731eafbc2f1a5",
   "plays": 5,
@@ -17,45 +17,45 @@
     "fx-retry seed 1": {
       "agent_seconds": {
         "launches": 3,
-        "max": 0.014359,
-        "median": 0.013995,
-        "min": 0.013931,
+        "max": 0.015097,
+        "median": 0.014711,
+        "min": 0.014398,
         "provenance": "synthetic",
         "samples": [
-          0.013994,
-          0.013995,
-          0.014039,
-          0.013931,
-          0.014359
+          0.014398,
+          0.014711,
+          0.014805,
+          0.015097,
+          0.014628
         ],
         "unknown_samples": 0
       },
       "feedback_seconds": {
         "launches": 2,
-        "max": 0.102656,
-        "median": 0.102325,
-        "min": 0.102202,
+        "max": 0.107385,
+        "median": 0.106546,
+        "min": 0.104895,
         "provenance": "synthetic",
         "samples": [
-          0.102325,
-          0.102288,
-          0.102202,
-          0.102554,
-          0.102656
+          0.104895,
+          0.106546,
+          0.106934,
+          0.107385,
+          0.105639
         ],
         "unknown_samples": 0
       },
       "wall_clock_seconds": {
-        "max": 0.474657,
-        "median": 0.472567,
-        "min": 0.470222,
+        "max": 0.495446,
+        "median": 0.492764,
+        "min": 0.483675,
         "provenance": "synthetic",
         "samples": [
-          0.47026,
-          0.470222,
-          0.473326,
-          0.472567,
-          0.474657
+          0.483675,
+          0.493629,
+          0.492764,
+          0.495446,
+          0.488257
         ],
         "unknown_samples": 0
       }
@@ -63,45 +63,45 @@
     "fx-retry seed 2": {
       "agent_seconds": {
         "launches": 4,
-        "max": 0.021001,
-        "median": 0.020698,
-        "min": 0.020576,
+        "max": 0.022198,
+        "median": 0.021904,
+        "min": 0.021678,
         "provenance": "synthetic",
         "samples": [
-          0.020576,
-          0.021001,
-          0.020743,
-          0.020686,
-          0.020698
+          0.022198,
+          0.021678,
+          0.021936,
+          0.021904,
+          0.021829
         ],
         "unknown_samples": 0
       },
       "feedback_seconds": {
         "launches": 2,
-        "max": 0.103891,
-        "median": 0.102357,
-        "min": 0.102161,
+        "max": 0.107172,
+        "median": 0.106564,
+        "min": 0.106112,
         "provenance": "synthetic",
         "samples": [
-          0.103891,
-          0.102161,
-          0.102455,
-          0.102325,
-          0.102357
+          0.106445,
+          0.107172,
+          0.106564,
+          0.106112,
+          0.10701
         ],
         "unknown_samples": 0
       },
       "wall_clock_seconds": {
-        "max": 0.555881,
-        "median": 0.554366,
-        "min": 0.552854,
+        "max": 0.579063,
+        "median": 0.575357,
+        "min": 0.573136,
         "provenance": "synthetic",
         "samples": [
-          0.555063,
-          0.555881,
-          0.554366,
-          0.552854,
-          0.554347
+          0.577649,
+          0.579063,
+          0.574232,
+          0.573136,
+          0.575357
         ],
         "unknown_samples": 0
       }
@@ -109,45 +109,45 @@
     "fx-reviewer-misses seed 1": {
       "agent_seconds": {
         "launches": 2,
-        "max": 0.007127,
-        "median": 0.007064,
-        "min": 0.006976,
+        "max": 0.007557,
+        "median": 0.007503,
+        "min": 0.007099,
         "provenance": "synthetic",
         "samples": [
-          0.007096,
-          0.007127,
-          0.007064,
-          0.006976,
-          0.007032
+          0.007557,
+          0.007503,
+          0.007099,
+          0.007512,
+          0.007381
         ],
         "unknown_samples": 0
       },
       "feedback_seconds": {
         "launches": 1,
-        "max": 0.05645,
-        "median": 0.05595,
-        "min": 0.055749,
+        "max": 0.059277,
+        "median": 0.058444,
+        "min": 0.057474,
         "provenance": "synthetic",
         "samples": [
-          0.055801,
-          0.056363,
-          0.055749,
-          0.05645,
-          0.05595
+          0.058984,
+          0.058444,
+          0.059277,
+          0.057574,
+          0.057474
         ],
         "unknown_samples": 0
       },
       "wall_clock_seconds": {
-        "max": 0.306719,
-        "median": 0.304769,
-        "min": 0.302686,
+        "max": 0.320803,
+        "median": 0.316228,
+        "min": 0.314934,
         "provenance": "synthetic",
         "samples": [
-          0.302686,
-          0.30612,
-          0.304769,
-          0.306719,
-          0.303394
+          0.320803,
+          0.318344,
+          0.315396,
+          0.316228,
+          0.314934
         ],
         "unknown_samples": 0
       }
@@ -155,16 +155,16 @@
     "fx-reviewer-misses seed 2": {
       "agent_seconds": {
         "launches": 1,
-        "max": 0.000149,
-        "median": 0.000141,
-        "min": 0.00014,
+        "max": 0.00017,
+        "median": 0.000142,
+        "min": 0.000141,
         "provenance": "synthetic",
         "samples": [
-          0.00014,
-          0.000149,
-          0.00014,
+          0.00017,
+          0.000141,
           0.000142,
-          0.000141
+          0.000141,
+          0.000145
         ],
         "unknown_samples": 0
       },
@@ -184,16 +184,16 @@
         "unknown_samples": 0
       },
       "wall_clock_seconds": {
-        "max": 0.081332,
-        "median": 0.080572,
-        "min": 0.079221,
+        "max": 0.084489,
+        "median": 0.083551,
+        "min": 0.082787,
         "provenance": "synthetic",
         "samples": [
-          0.080762,
-          0.079225,
-          0.081332,
-          0.080572,
-          0.079221
+          0.084489,
+          0.083372,
+          0.083551,
+          0.084069,
+          0.082787
         ],
         "unknown_samples": 0
       }
@@ -201,45 +201,45 @@
     "fx-slugify seed 1": {
       "agent_seconds": {
         "launches": 2,
-        "max": 0.007114,
-        "median": 0.00704,
-        "min": 0.006994,
+        "max": 0.007822,
+        "median": 0.007521,
+        "min": 0.007383,
         "provenance": "synthetic",
         "samples": [
-          0.007114,
-          0.00704,
-          0.007071,
-          0.006994,
-          0.007006
+          0.007474,
+          0.007584,
+          0.007383,
+          0.007822,
+          0.007521
         ],
         "unknown_samples": 0
       },
       "feedback_seconds": {
         "launches": 1,
-        "max": 0.057255,
-        "median": 0.056141,
-        "min": 0.055482,
+        "max": 0.065133,
+        "median": 0.058108,
+        "min": 0.057806,
         "provenance": "synthetic",
         "samples": [
-          0.056141,
-          0.056248,
-          0.057255,
-          0.055665,
-          0.055482
+          0.05795,
+          0.058108,
+          0.057806,
+          0.065133,
+          0.058996
         ],
         "unknown_samples": 0
       },
       "wall_clock_seconds": {
-        "max": 0.310271,
-        "median": 0.304726,
-        "min": 0.303932,
+        "max": 0.328581,
+        "median": 0.319287,
+        "min": 0.31564,
         "provenance": "synthetic",
         "samples": [
-          0.310271,
-          0.304726,
-          0.303932,
-          0.304877,
-          0.303968
+          0.32165,
+          0.31564,
+          0.319287,
+          0.328581,
+          0.31705
         ],
         "unknown_samples": 0
       }
@@ -247,45 +247,45 @@
     "fx-slugify seed 2": {
       "agent_seconds": {
         "launches": 4,
-        "max": 0.014328,
-        "median": 0.014172,
-        "min": 0.014047,
+        "max": 0.015204,
+        "median": 0.014841,
+        "min": 0.014655,
         "provenance": "synthetic",
         "samples": [
-          0.014204,
-          0.014048,
-          0.014047,
-          0.014172,
-          0.014328
+          0.014801,
+          0.014841,
+          0.015204,
+          0.015097,
+          0.014655
         ],
         "unknown_samples": 0
       },
       "feedback_seconds": {
         "launches": 2,
-        "max": 0.112602,
-        "median": 0.112273,
-        "min": 0.111375,
+        "max": 0.118593,
+        "median": 0.117245,
+        "min": 0.116242,
         "provenance": "synthetic",
         "samples": [
-          0.111375,
-          0.112602,
-          0.111623,
-          0.112555,
-          0.112273
+          0.116242,
+          0.117245,
+          0.117614,
+          0.118593,
+          0.116369
         ],
         "unknown_samples": 0
       },
       "wall_clock_seconds": {
-        "max": 0.616729,
-        "median": 0.615203,
-        "min": 0.613803,
+        "max": 0.64493,
+        "median": 0.644069,
+        "min": 0.637903,
         "provenance": "synthetic",
         "samples": [
-          0.613803,
-          0.616687,
-          0.614806,
-          0.615203,
-          0.616729
+          0.644787,
+          0.644069,
+          0.64493,
+          0.643091,
+          0.637903
         ],
         "unknown_samples": 0
       }
@@ -294,42 +294,42 @@
   "schema": "autoforge.inner-loop-latency/1",
   "totals": {
     "agent_seconds": {
-      "max": 0.063564,
-      "median": 0.063124,
-      "min": 0.062901,
+      "max": 0.067573,
+      "median": 0.066569,
+      "min": 0.066159,
       "provenance": "synthetic",
       "samples": [
-        0.063124,
-        0.06336,
-        0.063104,
-        0.062901,
-        0.063564
+        0.066598,
+        0.066458,
+        0.066569,
+        0.067573,
+        0.066159
       ]
     },
     "feedback_seconds": {
-      "max": 0.429662,
-      "median": 0.429533,
-      "min": 0.428718,
+      "max": 0.454797,
+      "median": 0.447515,
+      "min": 0.444516,
       "provenance": "synthetic",
       "samples": [
-        0.429533,
-        0.429662,
-        0.429284,
-        0.429549,
-        0.428718
+        0.444516,
+        0.447515,
+        0.448195,
+        0.454797,
+        0.445488
       ]
     },
     "wall_clock_seconds": {
-      "max": 2.332861,
-      "median": 2.332792,
-      "min": 2.332316,
+      "max": 2.440551,
+      "median": 2.433053,
+      "min": 2.416288,
       "provenance": "synthetic",
       "samples": [
-        2.332845,
-        2.332861,
-        2.332531,
-        2.332792,
-        2.332316
+        2.433053,
+        2.434117,
+        2.43016,
+        2.440551,
+        2.416288
       ]
     }
   },

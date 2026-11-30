@@ -14,8 +14,10 @@ changes. The new maintainer tool `uv run python -m tests.run_scorecard`
 reproduces that baseline, compares a later commit with it, and scores real
 runs from what `.autoforge/` already holds: run outcomes, REVIEW/FIX rounds,
 `BLOCKED` stops, latency and reported cost. A REVIEW or FIX round counts
-only when the controller accepted the result. Blocked or failed results, and
-replies that were refused, not accepted or left unsettled, are counted apart.
+only when a record the controller writes on applying a result shows it was
+applied; a clean exit alone is not enough. Blocked or failed results,
+replies that were refused, not accepted or relaunched after, and results no
+record settles are counted apart.
 Where a launch reported nothing, the figure is `unknown`, never zero. The
 baseline's seconds, with the environment they were measured in, are recorded
 beside it in `tests/fixtures/scorecard/inner_loop_latency.json`. The baseline

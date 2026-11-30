@@ -1,7 +1,7 @@
 {
   "arm": "single_agent_no_memory",
   "evidence": "fixture",
-  "inputs_sha256": "904d24373967fa141c483d50391d258b55b3837c17794727202544dcf1145024",
+  "inputs_sha256": "6dc0672941062b50c4bf2c6595bf32de2d29443ac0af634799f86e47dc566b6a",
   "latency_record": "tests/fixtures/scorecard/inner_loop_latency.json",
   "not_evidence": "scripted agents on the real engine: a check that the single-agent path and its scoring hold, never a measure of any model's quality",
   "pinned_main_sha": "17c0d549dad458a4a1c5747ceaf731eafbc2f1a5",

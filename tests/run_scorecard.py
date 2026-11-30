@@ -7,8 +7,8 @@ given, read only, and reports for each run and over all of them:
 - the **outcome**: how the run stopped (:mod:`autoforge.stop_classification`,
   as ``tests/stop_corpus.py`` classifies it), and whether that is an
   end-to-end success, a stop that needs a human, or a run still open;
-- **round churn**: accepted REVIEW and FIX results, the highest review round
-  of a PR, relaunches and correction launches;
+- **round churn**: REVIEW and FIX results the controller applied (:class:`RoundEvidence`),
+  the highest review round of a PR, relaunches and correction launches;
 - **blocks**: each BLOCKED stop a human had to end (an applied ``unblock``)
   or that still stands, with its reason code;
 - **latency**: the seconds the agents ran, the seconds the controller's own
@@ -123,11 +123,14 @@ LIMITATIONS = (
     "verified_success needs a task with hidden tests",
     "the success rate's denominator is the runs that stopped (succeeded or needs a human); "
     "a run still open and one whose stop cannot be decided are counted apart",
-    "a REVIEW or FIX round is a result the controller accepted: status success, parsed "
-    "from a clean exit, or delivered by a failed launch and then settled accepted by the "
-    "step's own delivered-result record (#479); a blocked or failure result, a partial FIX "
-    "included, and a refused or not-accepted reply are counted as not completed, a "
-    "provisional reply no record settles as uncertain, apart from the rounds; a failed "
+    "a REVIEW or FIX round is a result the controller applied, read only from what it wrote "
+    "after the parse, never from how the launch ended: the step's delivered-result "
+    "settlement (#479), the PR's review round moving past a REVIEW's, or the final state's "
+    "review_history entry holding a FIX's resolutions (#453); a blocked or failure result, "
+    "a partial FIX included, a refused or not-accepted reply, a result its step relaunched "
+    "after and a round the state never recorded are counted as not completed, and a result "
+    "no record settles as uncertain, apart from the rounds: the state holds the history of "
+    "its current PR only, so a FIX of an earlier PR of the run is uncertain; a failed "
     "launch with no result is a relaunch, never a round",
     "a blocked stop is an applied unblock in the run log, or the BLOCKED the run still "
     "holds; a refused unblock ends nothing, and no block_reason text is read",
@@ -186,9 +189,10 @@ def usage(
     return out
 
 
-# What became of one REVIEW or FIX result (R1-F2 of PR #619): the controller accepted it
-# as a completed round; it is not one (a blocked or failure status, a reply the
-# controller refused or did not accept); or the typed record cannot say.
+# What became of one REVIEW or FIX result (R1-F2, R2-F1 of PR #619): the controller
+# applied it as a completed round; it is not one (a blocked or failure status, a reply
+# the controller refused, did not accept, or replaced by a relaunch of the same step, a
+# round the controller never recorded); or no record establishes either.
 ACCEPTED, NOT_COMPLETED, UNCERTAIN = "accepted", "not_completed", "uncertain"
 ROUND_PHASES = {"REVIEW": "review", "FIX": "fix"}
 
@@ -209,54 +213,184 @@ def _settlements(lines: Sequence[Mapping]) -> dict[str, set[str]]:
     return out
 
 
-def round_result(line: Mapping, settlements: Mapping[str, set[str]]) -> str | None:
-    """A REVIEW or FIX launch's result: :data:`ACCEPTED`, :data:`NOT_COMPLETED` or
-    :data:`UNCERTAIN`; ``None`` for a launch that returned no parsed result (a failed
-    launch, which a relaunch follows, never a round).
+def _pr(url: object) -> str:
+    return str(url or "").strip().rstrip("/").lower()
 
-    A parsed result is accepted only when its status is ``success`` and nothing after
-    the parse withheld it: a clean exit's reply is parsed only once every check of the
-    reply passed, while a reply a failed launch delivered is ``provisional`` until the
-    step's own ``delivered-result`` record says it was ``accepted`` (#479). A
-    ``blocked`` or ``failure`` status (a partial FIX included), a ``refused`` or
-    ``not-accepted`` reply is no completed round; a provisional reply with no
-    settlement, or with conflicting ones, and a status or outcome the record does not
-    type, are uncertain.
-    """
-    parsed = line.get("parsed_result")
-    if not isinstance(parsed, Mapping):
+
+def _round_of(line: Mapping) -> int | None:
+    value = line.get("review_round")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _resolution_pairs(resolutions: object) -> set[tuple[str, str]] | None:
+    """A FIX's resolutions as (finding id, resolution kind) pairs; ``None`` when untyped."""
+    if not isinstance(resolutions, list):
         return None
-    status = parsed.get("status")
-    if status in ("blocked", "failure"):
-        return NOT_COMPLETED
-    if status != "success":
-        return UNCERTAIN
-    delivered = line.get("delivered_result")
-    if not delivered:
-        return ACCEPTED
-    outcome = delivered.get("outcome") if isinstance(delivered, Mapping) else None
-    if outcome == "refused":
-        return NOT_COMPLETED
-    if outcome != "provisional":
-        return UNCERTAIN
-    log_dir = line.get("log_dir")
-    settled = settlements.get(Path(log_dir).name, set()) if isinstance(log_dir, str) else set()
-    if settled == {"accepted"}:
-        return ACCEPTED
-    if settled == {"not-accepted"}:
-        return NOT_COMPLETED
-    return UNCERTAIN
+    pairs = set()
+    for r in resolutions:
+        if not isinstance(r, Mapping):
+            return None
+        finding, kind = r.get("finding_id"), r.get("resolution")
+        if not isinstance(finding, str) or not isinstance(kind, str):
+            return None
+        pairs.add((finding, kind))
+    return pairs
 
 
-def churn(agents: Sequence[Mapping], lines: Sequence[Mapping] = ()) -> dict:
-    """Round churn, from the agent launches' typed fields and the run log's settlements."""
+class RoundEvidence:
+    """What the controller wrote after it parsed a REVIEW or FIX result: the only place a
+    round's acceptance is read from (R2-F1 of PR #619).
+
+    A parsed ``success`` is a claim the step still checks after the parse (the operator's
+    checkout, the PR's owner, the phase's own verification, ``src/autoforge/engine.py``),
+    so neither the parse nor how the launch ended says it was applied: every launch end
+    goes through :meth:`verdict`, which returns :data:`ACCEPTED` only on a record the
+    controller writes when it applies a result, and :data:`UNCERTAIN` when none settles
+    it. The records, all typed:
+
+    - the step's own ``<PHASE>-delivered-result`` settlement of a reply a failed launch
+      delivered (#479): ``accepted`` or ``not-accepted``;
+    - a later launch of the same step (phase, PR, ``review_round``): the step ran again, so
+      this result was not applied (an applied REVIEW moves the PR's round on, an applied
+      FIX hands the PR to REVIEW, whose completion moves it on);
+    - for a REVIEW, the PR's round moved past the launch's: a later launch on the PR at a
+      higher ``review_round``, or the final state of the run on that PR. A round moves
+      only by the controller's recording of a review, so the last REVIEW launch before
+      the move is the one it applied. The final state still at the launch's round, with no
+      plan of the step saved, is a round never recorded;
+    - for a FIX, the round's ``review_history`` entry in the final state, which only the
+      controller's completion of that round's FIX writes (#453): its recorded resolutions
+      are this result's, or another FIX's. The state holds the entries of its current PR
+      only, so a FIX of an earlier PR of the run is uncertain.
+
+    A conclusion that rests on the launch being the last of its step needs the whole run
+    log: with a lost line it is uncertain.
+    """
+
+    def __init__(
+        self,
+        agents: Sequence[Mapping],
+        lines: Sequence[Mapping],
+        state: AutoForgeState | None,
+        log_complete: bool,
+    ) -> None:
+        self.agents = list(agents)
+        self.settlements = _settlements(lines)
+        self.state = state
+        self.complete = log_complete
+
+    def verdict(self, index: int) -> str | None:
+        """The result of the launch ``agents[index]``; ``None`` for one with no parsed
+        result (a failed launch, which a relaunch follows, never a round)."""
+        line = self.agents[index]
+        parsed = line.get("parsed_result")
+        if not isinstance(parsed, Mapping):
+            return None
+        status = parsed.get("status")
+        if status in ("blocked", "failure"):
+            # The agent's own stop (a partial FIX included): no completed round, whether
+            # or not the controller then recorded the stop.
+            return NOT_COMPLETED
+        if status != "success":
+            return UNCERTAIN
+        delivered = line.get("delivered_result")
+        if delivered:
+            outcome = delivered.get("outcome") if isinstance(delivered, Mapping) else None
+            if outcome == "refused":
+                return NOT_COMPLETED
+            if outcome != "provisional":
+                return UNCERTAIN
+            log_dir = line.get("log_dir")
+            settled = (
+                self.settlements.get(Path(log_dir).name, set())
+                if isinstance(log_dir, str)
+                else set()
+            )
+            if settled == {"not-accepted"}:
+                return NOT_COMPLETED
+            if settled != {"accepted"}:
+                return UNCERTAIN
+            # The step's own record says it applied the reply as its result.
+            return ACCEPTED
+        return self._applied(index, line, parsed)
+
+    def _applied(self, index: int, line: Mapping, parsed: Mapping) -> str:
+        phase, pr, round_ = str(line.get("phase", "")), _pr(line.get("pr_url")), _round_of(line)
+        if not pr or round_ is None:
+            return UNCERTAIN
+        later = [
+            other
+            for other in self.agents[index + 1 :]
+            if _pr(other.get("pr_url")) == pr and _round_of(other) is not None
+        ]
+        if any(str(o.get("phase", "")) == phase and _round_of(o) == round_ for o in later):
+            return NOT_COMPLETED
+        verdict = (
+            self._review_applied(pr, round_, later)
+            if phase == "REVIEW"
+            else self._fix_applied(pr, round_, parsed)
+        )
+        if verdict == ACCEPTED and not self.complete:
+            return UNCERTAIN
+        return verdict
+
+    def _final_state_on(self, pr: str) -> AutoForgeState | None:
+        state = self.state
+        return state if state is not None and _pr(state.current_pr_url) == pr else None
+
+    def _plan_pending(self, state: AutoForgeState) -> bool:
+        """The state holds a step's saved plan or kept reply: its acceptance may be on the
+        way, and a resume completes it."""
+        return bool(state.effect_records or state.completion_context or state.delivered_reply)
+
+    def _review_applied(self, pr: str, round_: int, later: Sequence[Mapping]) -> str:
+        if any((_round_of(o) or 0) > round_ for o in later):
+            return ACCEPTED
+        state = self._final_state_on(pr)
+        if state is None:
+            return UNCERTAIN
+        if state.review_round > round_:
+            return ACCEPTED
+        if state.review_round == round_ and not self._plan_pending(state):
+            return NOT_COMPLETED
+        return UNCERTAIN
+
+    def _fix_applied(self, pr: str, round_: int, parsed: Mapping) -> str:
+        state = self._final_state_on(pr)
+        if state is None:
+            return UNCERTAIN
+        entries = [e for e in state.review_history if e.get("round") == round_]
+        if len(entries) != 1 or entries[0].get("fix_resolutions_unknown"):
+            return UNCERTAIN
+        entry = entries[0]
+        if "fix_resolutions" not in entry:
+            if state.review_round == round_ and self._plan_pending(state):
+                return UNCERTAIN
+            return NOT_COMPLETED
+        recorded = _resolution_pairs(entry.get("fix_resolutions"))
+        claimed = _resolution_pairs(parsed.get("resolutions"))
+        if recorded is None or claimed is None:
+            return UNCERTAIN
+        if entry.get("fix_resolutions_truncated") is True:
+            return ACCEPTED if recorded <= claimed else NOT_COMPLETED
+        return ACCEPTED if recorded == claimed else NOT_COMPLETED
+
+
+def churn(
+    agents: Sequence[Mapping],
+    lines: Sequence[Mapping] = (),
+    state: AutoForgeState | None = None,
+    log_complete: bool = True,
+) -> dict:
+    """Round churn, from the agent launches' typed fields and what the controller wrote
+    after them: the run log's settlements and later launches, and the run's final state."""
     phases = Counter(str(line.get("phase", "")) for line in agents)
-    settlements = _settlements(lines)
+    evidence = RoundEvidence(agents, lines, state, log_complete)
     results: dict[str, Counter] = {name: Counter() for name in ROUND_PHASES.values()}
     reviews = []
-    for line in agents:
+    for index, line in enumerate(agents):
         name = ROUND_PHASES.get(str(line.get("phase", "")))
-        verdict = round_result(line, settlements) if name else None
+        verdict = evidence.verdict(index) if name else None
         if name is None or verdict is None:
             continue
         results[name][verdict] += 1
@@ -319,7 +453,7 @@ def score_run(
         "code": report.final.code.value,
         "verdict": verdict,
         "issues": len(issues),
-        "churn": churn(agents, lines),
+        "churn": churn(agents, lines, state, complete),
         "blocks": {
             "unblocks_applied": applied,
             "ends_blocked": blocked,

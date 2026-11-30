@@ -41,7 +41,7 @@ how to record one at the same pin.
   every file the baseline is computed from (`src/autoforge/`, the fixture
   harness, `tests/stop_corpus.py` and the scorecard itself; `BASELINE_INPUTS`
   in `tests/run_scorecard.py`):
-  `inputs_sha256` `904d24373967fa141c483d50391d258b55b3837c17794727202544dcf1145024`.
+  `inputs_sha256` `6dc0672941062b50c4bf2c6595bf32de2d29443ac0af634799f86e47dc566b6a`.
 
 ## The recorded figures
 
@@ -63,12 +63,21 @@ Cost is known for 1 run of 6 (2 of 16 launches reported one, synthetic), and
 no launch reports context tokens, so both totals are `unknown` rather than
 zero.
 
-A REVIEW or FIX round is a result the controller accepted: status `success`,
-parsed from a clean exit, or delivered by a failed launch and then settled
-`accepted` by the step's own `<PHASE>-delivered-result` record (#479). A
-`blocked` or `failure` result (a partial FIX included) and a reply refused or
-not accepted are counted apart as not completed. A provisional reply that no
-record settles is counted apart as uncertain. The fixture has none of either.
+A REVIEW or FIX round is a result the controller applied, read from what it
+wrote after the parse and never from how the launch ended: a parsed `success`
+is still checked by the step (the operator's checkout, the PR's owner, the
+phase's verification), and any of those can refuse it. The records are the
+step's own `<PHASE>-delivered-result` settlement of a reply a failed launch
+delivered (#479); the PR's review round moving past a REVIEW's, in a later
+launch on the PR or in the run's final state; and, for a FIX, the final
+state's `review_history` entry of the round holding that FIX's resolutions
+(#453). A `blocked` or `failure` result (a partial FIX included), a reply
+refused or not accepted, a result its step was launched again after, and a
+round the state never recorded are counted apart as not completed. A result
+no record settles is counted apart as uncertain: the state holds the history
+of its current PR only, so a FIX of an earlier PR of the run is uncertain, and
+so is every result of a run whose log lost a line. The fixture has none of
+either: each of its 7 rounds is established from what the engine recorded.
 
 The gap between 4 verified and 5 stops by design is the point of keeping
 both measures: a stop by design is what a scorecard can read from any run,
@@ -95,13 +104,13 @@ Recorded over 5 plays on CPython 3.14.10, Linux x86_64, 8 CPUs (medians, in seco
 
 | run | validation commands | feedback | agent | wall clock |
 |---|---|---|---|---|
-| fx-retry seed 1 | 2 | 0.1023 | 0.0140 | 0.4726 |
-| fx-retry seed 2 | 2 | 0.1024 | 0.0207 | 0.5544 |
-| fx-reviewer-misses seed 1 | 1 | 0.0559 | 0.0071 | 0.3048 |
-| fx-reviewer-misses seed 2 | 0 | 0.0000 | 0.0001 | 0.0806 |
-| fx-slugify seed 1 | 1 | 0.0561 | 0.0070 | 0.3047 |
-| fx-slugify seed 2 | 2 | 0.1123 | 0.0142 | 0.6152 |
-| all six | | 0.4295 | 0.0631 | 2.3328 |
+| fx-retry seed 1 | 2 | 0.1065 | 0.0147 | 0.4928 |
+| fx-retry seed 2 | 2 | 0.1066 | 0.0219 | 0.5754 |
+| fx-reviewer-misses seed 1 | 1 | 0.0584 | 0.0075 | 0.3162 |
+| fx-reviewer-misses seed 2 | 0 | 0.0000 | 0.0001 | 0.0836 |
+| fx-slugify seed 1 | 1 | 0.0581 | 0.0075 | 0.3193 |
+| fx-slugify seed 2 | 2 | 0.1172 | 0.0148 | 0.6441 |
+| all six | | 0.4475 | 0.0666 | 2.4331 |
 
 Seconds compare well only on a like host. `--compare-latency` prints both
 environments when they differ, and the ratio of each median.
@@ -154,12 +163,15 @@ once, by one state file). For each run, and over all of them, it reports:
   READY_FOR_MERGE, a scheduler's hand-off), a stop that needs a human
   (BLOCKED, FAILED), a run still open, or undecided. The success rate's
   denominator is the runs that stopped.
-- **round churn**: accepted REVIEW results and those that asked for a fix,
-  accepted FIX results, the most REVIEW rounds one PR took, relaunches,
-  correction launches, failed launches and timeouts. REVIEW and FIX results
-  that are not completed rounds (`blocked`, `failure`, a reply refused or not
-  accepted) and those whose acceptance the run log cannot establish (a
-  provisional reply with no settlement) are counted apart, never as rounds.
+- **round churn**: the REVIEW results the controller applied and those that
+  asked for a fix, the FIX results it applied, the most REVIEW rounds one PR
+  took, relaunches, correction launches, failed launches and timeouts. An
+  applied result is one a record the controller writes on applying it
+  establishes (the delivered-result settlement, the PR's round moving on, the
+  round's recorded FIX resolutions), never a clean exit. REVIEW and FIX
+  results that are not completed rounds (`blocked`, `failure`, a reply refused
+  or not accepted, a result its step relaunched after, a round never recorded)
+  and those no record settles are counted apart, never as rounds.
 - **blocks**: each BLOCKED stop a human ended with an applied `unblock`, and
   the BLOCKED a run still holds, with its reason code.
 - **latency**: the seconds the agents ran, the seconds the controller's own

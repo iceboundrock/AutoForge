@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from autoforge.loop_guard import RESULT_CLEAN, RESULT_NEEDS_FIX, review_record, with_fix_resolutions
 from autoforge.runlog import ExecutionRecord
 from autoforge.state import AutoForgeState, save_state
 from autoforge.transitions import Phase
@@ -26,7 +27,28 @@ from tests import run_scorecard
 from tests.conftest import EPIC, ISSUE, state_tree
 
 PR = "https://github.com/owner/repo/pull/7"
+OTHER_PR = "https://github.com/owner/repo/pull/8"
 DOC = run_scorecard.REPO / "docs" / "inner-loop-baseline.md"
+HEAD = "a" * 40
+FINDING = {
+    "id": "R1-F1",
+    "classification": "blocked",
+    "title": "t",
+    "location": "x.py:1",
+    "required_resolution": "r",
+}
+FIXED = [{"finding_id": "R1-F1", "resolution": "fixed", "commit_sha": "b" * 40}]
+
+
+def _history(*, fixed: list[dict] | None = None, clean_round_2: bool = False) -> list[dict]:
+    """The ``review_history`` the controller records: round 1 asked for a fix, recorded
+    with that FIX's resolutions once the controller completed it (``fixed``)."""
+    history = [review_record(1, HEAD, RESULT_NEEDS_FIX, [FINDING])]
+    if fixed is not None:
+        history = with_fix_resolutions(history, 1, fixed)
+    if clean_round_2:
+        history.append(review_record(2, "b" * 40, RESULT_CLEAN, []))
+    return history
 
 
 def _id(name: str) -> str:
@@ -142,7 +164,17 @@ def _loop_run(tmp_path: Path) -> Run:
         "detail": "",
     }
     # The state's history holds the unblock the run log records, as the engine's does.
-    run = Run(tmp_path, "loop", Phase.READY_FOR_MERGE, unblock_history=[unblocked])
+    # The state's history holds the rounds the controller recorded: round 1 with the FIX
+    # it applied, and the clean round 2.
+    run = Run(
+        tmp_path,
+        "loop",
+        Phase.READY_FOR_MERGE,
+        unblock_history=[unblocked],
+        current_pr_url=PR,
+        review_round=2,
+        review_history=_history(fixed=FIXED, clean_round_2=True),
+    )
     run.agent("ANALYZE_EXECUTE", 0, 100, parsed_result={"status": "success"})
     run.command("ANALYZE_EXECUTE-candidate-validation", 100, 110)
     run.agent(
@@ -153,9 +185,17 @@ def _loop_run(tmp_path: Path) -> Run:
         review_round=0,
         parsed_result={"status": "success", "needs_fix_round": True},
     )
-    run.agent("FIX", 150, 160, pr_url=PR, exit_code=1, error="exited 1")
+    run.agent("FIX", 150, 160, pr_url=PR, review_round=1, exit_code=1, error="exited 1")
     run.unblock(170)
-    run.agent("FIX", 180, 200, pr_url=PR, attempt=2, parsed_result={"status": "success"})
+    run.agent(
+        "FIX",
+        180,
+        200,
+        pr_url=PR,
+        review_round=1,
+        attempt=2,
+        parsed_result={"status": "success", "resolutions": FIXED},
+    )
     run.command("FIX-candidate-validation", 200, 215)
     run.agent(
         "REVIEW",
@@ -250,18 +290,32 @@ def test_a_blocked_or_failed_result_is_parsed_but_never_a_round(tmp_path):
     run.agent(
         "REVIEW", 10, 20, pr_url=PR, parsed_result={"status": "success", "needs_fix_round": True}
     )
-    run.agent("FIX", 20, 30, pr_url=PR, parsed_result={"status": "failure", "message": "m"})
+    # Launched at round 1: the REVIEW before them was recorded.
+    run.agent(
+        "FIX",
+        20,
+        30,
+        pr_url=PR,
+        review_round=1,
+        parsed_result={"status": "failure", "message": "m"},
+    )
     # A partial FIX: blocked, offering the commits it made (#433).
     run.agent(
         "FIX",
         30,
         40,
         pr_url=PR,
+        review_round=1,
         attempt=2,
         parsed_result={"status": "blocked", "message": "m", "unresolved": []},
     )
     run.agent(
-        "REVIEW", 40, 50, pr_url=PR, parsed_result={"status": "blocked", "needs_fix_round": True}
+        "REVIEW",
+        40,
+        50,
+        pr_url=PR,
+        review_round=1,
+        parsed_result={"status": "blocked", "needs_fix_round": True},
     )
     (card,) = _score(tmp_path)["run_cards"]
     assert _rounds(card) == {
@@ -357,6 +411,239 @@ def test_a_result_without_a_typed_status_is_uncertain_never_a_round(tmp_path):
     assert (card["churn"]["fix_rounds"], card["churn"]["fix_results_uncertain"]) == (0, 1)
 
 
+# Every way a launch can end with a parsed result, as its run log line types it: whether
+# the controller then applied the result is never read from any of them (R2-F1 of PR #619).
+LAUNCH_ENDS = {
+    "clean exit": {},
+    "stopped after its reply": {"ended_by": "reply", "exit_code": -1},
+    "exited badly": {"exit_code": 1},
+    "timed out": {"timed_out": True, "ended_by": "idle"},
+    "delivered, unsettled": {
+        "timed_out": True,
+        "delivered_result": {"outcome": "provisional", "process_end": "killed"},
+    },
+}
+
+
+@pytest.mark.parametrize("phase", ["REVIEW", "FIX"])
+@pytest.mark.parametrize("end", sorted(LAUNCH_ENDS))
+@pytest.mark.parametrize("pr", [PR, OTHER_PR])
+def test_no_launch_end_makes_a_parsed_success_a_round_without_an_application_record(
+    tmp_path, phase, end, pr
+):
+    """R2-F1 of PR #619: a parsed success is a claim the step still checks after the
+    parse. With no record of the controller applying it (no settlement, no later round
+    of the PR, no round the final state recorded), no launch end makes it a round."""
+    # The run stopped in REVIEW on PR at round 1, its history empty: nothing records a
+    # round moving past the launch's, nor a FIX's resolutions.
+    run = Run(tmp_path, "unapplied", Phase.REVIEW, current_pr_url=PR, review_round=1)
+    run.agent(
+        phase,
+        0,
+        10,
+        pr_url=pr,
+        review_round=1,
+        parsed_result={"status": "success", "needs_fix_round": False, "resolutions": FIXED},
+        **LAUNCH_ENDS[end],
+    )
+    cards, _ = run_scorecard.read_scorecards([tmp_path])
+    (card,) = cards
+    name = phase.lower()
+    assert card["churn"][f"{name}_rounds"] == 0
+    apart = card["churn"][f"{name}_results_uncertain"]
+    apart += card["churn"][f"{name}_results_not_completed"]
+    assert apart == 1
+
+
+def test_a_clean_exit_review_the_controller_rejected_after_parsing_is_no_round(tmp_path):
+    """R2-F1 of PR #619: the checkout drifted under a REVIEW that exited cleanly with a
+    valid result, so the step blocked without applying it; the state still holds the
+    round the review was launched at."""
+    run = Run(
+        tmp_path,
+        "drift",
+        Phase.BLOCKED,
+        block_reason="checkout moved",
+        stop_code="checkout-drift",
+        current_pr_url=PR,
+    )
+    run.agent(
+        "REVIEW", 0, 10, pr_url=PR, parsed_result={"status": "success", "needs_fix_round": False}
+    )
+    (card,) = _score(tmp_path)["run_cards"]
+    assert _rounds(card) == {
+        "review_rounds": 0,
+        "review_rounds_needing_fix": 0,
+        "review_results_not_completed": 1,
+        "review_results_uncertain": 0,
+        "fix_rounds": 0,
+        "fix_results_not_completed": 0,
+        "fix_results_uncertain": 0,
+        "max_review_rounds_per_pr": 0,
+    }
+
+
+def test_a_result_its_step_relaunched_after_is_no_round_and_the_applied_one_is(tmp_path):
+    """R2-F1 of PR #619: a clean exit whose result the phase's verification refused is
+    relaunched at the same round of the same PR; only the result the round was then
+    recorded from is a round."""
+    run = Run(
+        tmp_path,
+        "relaunched",
+        Phase.READY_FOR_MERGE,
+        current_pr_url=PR,
+        review_round=2,
+        review_history=_history(fixed=FIXED, clean_round_2=True),
+    )
+    needs_fix = {"status": "success", "needs_fix_round": True}
+    run.agent("REVIEW", 0, 10, pr_url=PR, review_round=0, parsed_result=needs_fix)
+    run.agent("REVIEW", 10, 20, pr_url=PR, review_round=0, attempt=2, parsed_result=needs_fix)
+    fix = {"status": "success", "resolutions": FIXED}
+    run.agent("FIX", 20, 30, pr_url=PR, review_round=1, parsed_result=fix)
+    run.agent("FIX", 30, 40, pr_url=PR, review_round=1, attempt=2, parsed_result=fix)
+    clean = {"status": "success", "needs_fix_round": False}
+    run.agent("REVIEW", 40, 50, pr_url=PR, review_round=1, parsed_result=clean)
+    (card,) = _score(tmp_path)["run_cards"]
+    assert _rounds(card) == {
+        "review_rounds": 2,
+        "review_rounds_needing_fix": 1,
+        "review_results_not_completed": 1,
+        "review_results_uncertain": 0,
+        "fix_rounds": 1,
+        "fix_results_not_completed": 1,
+        "fix_results_uncertain": 0,
+        "max_review_rounds_per_pr": 2,
+    }
+
+
+def test_a_fix_is_a_round_only_when_the_state_recorded_its_resolutions(tmp_path):
+    """R2-F1 of PR #619: the round's review_history entry gets a FIX's resolutions only
+    when the controller completes that FIX (#453). An entry without them, or with another
+    FIX's (a partial fix the controller published before), is no round of this one; a FIX
+    of a PR the state no longer holds is uncertain."""
+    partial = [{"finding_id": "R1-F1", "resolution": "follow_up_created"}]
+    for name, history in (("unrecorded", _history()), ("another", _history(fixed=partial))):
+        run = Run(
+            tmp_path / name,
+            name,
+            Phase.BLOCKED,
+            block_reason="x",
+            current_pr_url=PR,
+            review_round=1,
+            review_history=history,
+        )
+        run.agent(
+            "FIX",
+            0,
+            10,
+            pr_url=PR,
+            review_round=1,
+            parsed_result={"status": "success", "resolutions": FIXED},
+        )
+        (card,) = _score(tmp_path / name)["run_cards"]
+        assert (card["churn"]["fix_rounds"], card["churn"]["fix_results_not_completed"]) == (
+            0,
+            1,
+        ), name
+    run = Run(
+        tmp_path / "earlier",
+        "earlier",
+        Phase.READY_FOR_MERGE,
+        current_pr_url=OTHER_PR,
+        review_round=1,
+        review_history=[review_record(1, HEAD, RESULT_CLEAN, [])],
+    )
+    run.agent(
+        "FIX",
+        0,
+        10,
+        pr_url=PR,
+        review_round=1,
+        parsed_result={"status": "success", "resolutions": FIXED},
+    )
+    run.agent(
+        "REVIEW",
+        10,
+        20,
+        pr_url=OTHER_PR,
+        parsed_result={"status": "success", "needs_fix_round": False},
+    )
+    (card,) = _score(tmp_path / "earlier")["run_cards"]
+    assert (card["churn"]["fix_rounds"], card["churn"]["fix_results_uncertain"]) == (0, 1)
+    assert card["churn"]["review_rounds"] == 1
+
+
+def test_a_clean_exit_the_real_engine_refused_after_parsing_is_no_round(tmp_path, monkeypatch):
+    """R2-F1 of PR #619, through the unchanged engine: a REVIEW exits cleanly with a valid
+    result, and its launch moved the operator's checkout, so the step blocks after the
+    parse without applying the result (``src/autoforge/engine.py``, checkout drift). Its
+    line holds the parsed result; the scorecard counts no round."""
+    from tests import evaluation_fixture
+
+    fixtures = evaluation_fixture.load_fixture_tasks()
+    scenario = {
+        **fixtures["baseline"][0],
+        "seed": 9,
+        "steps": [{"do": "implement", "source": "slug_correct"}, {"do": "review"}],
+    }
+    monkeypatch.setattr(
+        evaluation_fixture, "load_fixture_tasks", lambda: {**fixtures, "baseline": [scenario]}
+    )
+    checkout = tmp_path / "fx-slugify-9" / "checkout"
+    original = evaluation_fixture.review_result
+
+    def moving_the_checkout(*args, **kw):
+        evaluation_fixture._fixed_git(
+            fixtures, checkout, "commit", "-q", "--allow-empty", "-m", "the agent's commit"
+        )
+        return original(*args, **kw)
+
+    monkeypatch.setattr(evaluation_fixture, "review_result", moving_the_checkout)
+    evaluation_fixture.run_all(tmp_path, groups=("baseline",))
+    cards, _ = run_scorecard.read_scorecards([tmp_path / "fx-slugify-9"])
+    (card,) = cards
+    assert (card["outcome"], card["code"]) == ("blocked", "checkout-drift")
+    assert card["churn"]["launches_by_phase"]["REVIEW"] == 1
+    assert _rounds(card) == {
+        "review_rounds": 0,
+        "review_rounds_needing_fix": 0,
+        "review_results_not_completed": 1,
+        "review_results_uncertain": 0,
+        "fix_rounds": 0,
+        "fix_results_not_completed": 0,
+        "fix_results_uncertain": 0,
+        "max_review_rounds_per_pr": 0,
+    }
+    # The parse happened: the run log's line holds the result the step then refused.
+    (line,) = [
+        json.loads(text)
+        for log in (tmp_path / "fx-slugify-9" / "state" / "logs").rglob("events.jsonl")
+        for text in log.read_text().splitlines()
+        if json.loads(text)["phase"] == "REVIEW"
+    ]
+    assert line["parsed_result"]["status"] == "success" and line["exit_code"] == 0
+
+
+def test_the_baselines_completed_rounds_are_rounds(fresh_play):
+    """R2-F1 of PR #619: the rounds the unchanged engine completed in the fixture (a
+    REVIEW that asks for a fix, the FIX it applied, the clean REVIEW after it) are
+    established from what it recorded, none uncertain."""
+    churn = fresh_play[0]["runs"]["fx-slugify seed 2"]["scorecard"]["churn"]
+    assert (churn["review_rounds"], churn["review_rounds_needing_fix"], churn["fix_rounds"]) == (
+        2,
+        1,
+        1,
+    )
+    total = fresh_play[0]["scorecard"]["churn"]
+    for key in (
+        "review_results_not_completed",
+        "review_results_uncertain",
+        "fix_results_not_completed",
+        "fix_results_uncertain",
+    ):
+        assert total[key]["total"] == 0, key
+
+
 def test_a_launch_that_reported_no_cost_leaves_the_total_unknown_never_zero(tmp_path):
     run = Run(tmp_path, "cost", Phase.READY_FOR_MERGE)
     run.agent("ANALYZE_EXECUTE", 0, 10, cost=2500, parsed_result={})
@@ -391,6 +678,18 @@ def test_a_step_the_run_log_lost_leaves_the_run_incomplete_and_its_figures_unkno
     ):
         assert measure["value"] is None and measure["provenance"] == "unknown"
         assert measure["known_part"] > 0
+    # R2-F1 of PR #619: the lost line could be a relaunch of any step, so no result is
+    # established as the one its round was recorded from.
+    assert _rounds(card) == {
+        "review_rounds": 0,
+        "review_rounds_needing_fix": 0,
+        "review_results_not_completed": 0,
+        "review_results_uncertain": 2,
+        "fix_rounds": 0,
+        "fix_results_not_completed": 0,
+        "fix_results_uncertain": 1,
+        "max_review_rounds_per_pr": 0,
+    }
 
 
 def test_a_launch_without_readable_stamps_leaves_its_time_unknown_with_the_known_part(tmp_path):
