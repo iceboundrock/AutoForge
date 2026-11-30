@@ -29,7 +29,7 @@
 
 ### 1.1 The external argument
 
-Nine pieces of practitioner evidence from 2026, mostly talks from the
+Ten pieces of practitioner evidence from 2026, mostly talks from the
 same conference season, were read for this record. They disagree on how
 far autonomy can go, and the disagreement is informative. The figures
 in this section are the speakers' own and were not verified here; those
@@ -86,6 +86,17 @@ The case for keeping humans in the loop at the right places:
   mechanical layer of a factory (merge queue, CI, reviews, loops) is, in
   his words, something Claude can build in an afternoon and not worth
   buying. More agents need more humans, not fewer.
+- **Sydney (LangChain), on proactive personal agents.** An agent given a
+  goal gives the human work, so the human's attention becomes the scarce
+  resource. Her taxonomy of a notification: relevant, noise, a missed
+  signal (the costly case) or useful silence. Edits to an agent's draft,
+  a rejection and no response at all are all feedback, and the outcome
+  of an action matters more than the draft. Her nightly job that distils
+  feedback into memory at first kept every correction, generalisable or
+  not. Organization-wide memory changes only through PR review, while
+  personal memory is unguarded. An agent looping on a goal
+  over-optimizes it against constraints nobody stated. Autonomy should
+  be extended progressively, as trust is earned.
 
 The case for autonomy, and where it holds:
 
@@ -300,6 +311,13 @@ Four parts, owned by #548 to #551 and the minimal part of #552:
    #548), with its monotonic escalation and independent obligations; D4
    adds no second classifier.
 
+   **Autonomy is extended by the maintainer, on data.** When #617 shows
+   a kind of issue (D4's path-contract kinds first) approved without
+   edits and merged without rework or a later fix over a configured
+   number of runs, the maintainer may lower its threshold by a policy
+   change reviewed like any other. Nothing lowers a tier automatically,
+   and no record lowers a risk factor's obligations.
+
    **A path contract per kind of issue.** An issue's kind, from its
    labels, carries a deterministic contract on the paths a candidate may
    change, checked at `_gate_producer` before any review: *tests only*
@@ -432,7 +450,9 @@ and each runs in shadow (a finding for REVIEW) before it may gate:
   API stays compatible), and the controller runs each on the merge base
   and the candidate and reports a regression. This is what lets
   promise-keeping work (D4) run with less human attention, and what
-  accepts an issue whose goal is a metric;
+  accepts an issue whose goal is a metric. Such an issue names the
+  promises it must keep alongside its metric, since an agent given a
+  goal optimizes it against whatever nobody stated;
 - the target repository's own lint and complexity ratchet, when it has
   one.
 
@@ -545,7 +565,18 @@ human took: `unblock`, operator comments, rework requested after
 `READY_FOR_MERGE`, an interrupted run resumed. A `BLOCKED` is recorded
 with its stop code as an event and counts as an intervention only
 through the human action that follows it. Review-specific metrics stay
-with #360. The scorecard also records each launch's duration, so that
+with #360.
+
+Two further signals are recorded. **What each ask of the human led
+to:** a plan approved without edits or an `unblock` that changed nothing
+cost attention and changed nothing; a plan edited before approval,
+rework requested after `READY_FOR_MERGE` or a PR closed unmerged show
+the ask was needed. A ready PR nobody acts on is recorded as silence,
+never as approval. **Outcomes after the merge:** a revert, or a fix to
+the same lines within a configured window, recorded against the run
+that produced the change. These are the lagging signal of
+maintainability that a per-PR review cannot give (§1.2), and the costly
+case of a missed signal. The scorecard also records each launch's duration, so that
 the idle timeout, launch timeout and step budgets are set from measured percentiles rather
 than from what a model generation did once, and each D3 workaround's
 counter. It records which provider and model served each role (writer,
@@ -570,7 +601,9 @@ their own (they are not ADR 0012's advisor, which acts on a stop):
 - **a periodic improvement report**: recurring finding classes, the
   most frequent stop codes, the slowest checks, workarounds that have
   stopped firing. Counting is deterministic; a model may group and
-  phrase. Every proposal in it goes through D7's human-reviewed route.
+  phrase. A class becomes a proposal only once it recurs across distinct
+  issues, so a single correction is not promoted into a rule. Every
+  proposal in it goes through D7's human-reviewed route.
 
 ### D9. What stops
 
@@ -636,6 +669,11 @@ This record approves neither.
   machine with its own crash-safe state and journals, and its records
   are already typed and linked, so the change brief of D6 needs no
   database.
+- **A proactive, event-driven agent** (one that reacts to GitHub events
+  or schedules its own work toward a goal). Rejected: AutoForge has no
+  server or scheduler by design (`AGENTS.md`, runtime model), and D2
+  excludes an agent given a goal to optimize. The human pulls D8's
+  operational status; AutoForge does not push.
 - **An LLM judge as the first quality layer.** Rejected: Duolingo's
   pipeline, the closest in shape to AutoForge, puts a deterministic path
   contract first and its judge after it; D4's contract and D6's checks
@@ -728,7 +766,10 @@ maintainer decides.
    Proposed: Memory is removed by default, with its `state.json` fields
    going in the protocol baseline cut, unless #318's real run ends in a
    go before then. D6's change brief carries what a later launch needs
-   to know of earlier ones from controller-observed facts only.
+   to know of earlier ones from controller-observed facts only. The one
+   source of §1.1 that runs such a distillation reports that it first
+   kept every correction, and that maintaining memory, not recording
+   it, is the hard part.
 2. **SDK providers (ADR 0007, EPIC #147).** The maintainer's purpose for
    `claude-sdk` is more insight into a Claude run than the CLI gives,
    transparent to the user. As implemented, the helper forwards each SDK
