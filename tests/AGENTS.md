@@ -642,8 +642,10 @@ baseline (#617)                       state whatever the launches returned, earl
                                       histories unknown, every figure of an incomplete run log
                                       unknown in the card, the totals and both renderings, blocks
                                       from the state's history, outcome counts unknown beside an
-                                      unclassified run, copies of a run that disagree, totals a
-                                      part beside input that could not be read, a breakdown's
+                                      unclassified run, copies of a run that disagree or one
+                                      beside a refused copy, totals a part beside input that
+                                      could not be read, a state.json nothing marks as a run's
+                                      set aside below a parent, a breakdown's
                                       "none" only for a known zero, one JSON document under
                                       --json, nothing written but the page; the record: pinned,
                                       its seconds and host kept, equal to a fresh baseline while

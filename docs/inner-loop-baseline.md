@@ -141,7 +141,14 @@ uv run python -m tests.run_scorecard report STATE_DIR... --against before.json -
 
 A path is a state directory or a parent of several, found as `tests/stop_corpus.py` finds them but
 at any depth and inside another state directory too (a scheduler's states lie under
-`.git/autoforge/scheduler/issues/<number>/state`), links unfollowed: each run id counts once. It
+`.git/autoforge/scheduler/issues/<number>/state`), links unfollowed: each run id counts once.
+Below a path, a directory is a state directory when something marks it as one: a run log, a state
+moved aside, a state file whose run id can be read, the name `.autoforge`, or a scheduler
+namespace's layout. A directory that holds only a `state.json` naming no run (a test fixture such
+as `tests/fixtures/memory_off_baseline`, another tool's file) is listed as set aside under "Input"
+and is in no figure; given as a path itself, it is read, and a state file there that names no run
+leaves the input incomplete. A run with a copy that loads beside a copy the loader refuses (a newer
+protocol, a torn save) has no established final state, as copies that disagree have none. It
 reads state files and run logs and nothing else, launches nothing, and writes only the page `--html`
 names, which it refuses to put onto or inside a path it reads, by name or by another name for the
 same file or directory (a hard link, a bind mount). The page is written as a new file renamed onto

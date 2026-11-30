@@ -129,9 +129,14 @@ LIMITATIONS = (
     "part the log shows apart, and so is every total and denominator it enters",
     "manual BLOCKED stops are the applied unblocks in the state's own history plus a run "
     "still BLOCKED; a run whose state does not load has them 'unknown'",
-    "a run id found in several directories is one run: state files that load and differ "
-    "leave it without a final state, run logs that differ leave its log incomplete, and a "
-    "path that cannot be read or a state file that names no run leaves every total a part",
+    "a run id found in several directories is one run: state files that load and differ, "
+    "or one that loads beside one of the same run the loader refused, leave it without a "
+    "final state, run logs that differ leave its log incomplete, and a path that cannot be "
+    "read or a state file that names no run leaves every total a part",
+    "below a path given, a directory holding a state.json is a state directory only when "
+    "something marks it as one (a run log, a state moved aside, a run id that can be read, "
+    "the name .autoforge, a scheduler namespace's layout); one that holds nothing else is "
+    "set aside and listed, in no figure, and is read when given as a path itself",
     "cost and tokens are what the launches reported: a launch that reported none leaves the "
     "total 'unknown', and no provider's run log reports context tokens today (#154)",
     "wall clock runs from the state's creation to the last thing on record, so it includes "
@@ -468,15 +473,18 @@ def score(
     state: AutoForgeState | None,
     log: RunLog,
     *,
-    copies_disagree: bool = False,
+    undetermined: str = "",
 ) -> Card:
     """One run id's card: its final state's records and what its run log can back.
 
-    ``copies_disagree`` is a run id whose state files load and differ: nothing
-    typed says which is the final one, so the card is that of a run with no
-    state, and no copy's outcome is taken for the run's.
+    ``undetermined`` names why no state file of a run id that loads is its final
+    one: ``copies_disagree``, state files of it that load and differ, or
+    ``copy_refused``, one that loads beside one the loader refused that names
+    the same run (a newer protocol, a torn save), which may record another
+    outcome. Nothing typed says which is the final one, so the card is that of
+    a run with no state, and no copy's outcome is taken for the run's.
     """
-    if copies_disagree:
+    if undetermined:
         state = None
         outcome = {"result": "undecided", "outcome": "unknown", "code": "unknown", "phase": ""}
     else:
@@ -489,7 +497,7 @@ def score(
     fields = {
         "run_id": report.run_id,
         "state_dirs": report.state_dirs,
-        "state": "copies_disagree" if copies_disagree else report.state,
+        "state": undetermined or report.state,
         "run_log": {"status": log.status, "problems": log.problems},
         "outcome": outcome,
         "rounds": _rounds(state),
@@ -505,16 +513,35 @@ def read_runs(paths: Iterable[Path]) -> tuple[stop_corpus.Corpus, list[Card]]:
     """Every run the paths hold evidence of, each run id once (``tests.stop_corpus``).
 
     A run id found in several directories is one run. Its copies must agree to
-    be read as one state and one log: states that differ leave the run without
-    a final state, and logs that differ leave its log incomplete.
+    be read as one state and one log: states that differ, or one that loads
+    beside one of the same run the loader refused, leave the run without a final
+    state, and logs that differ leave its log incomplete.
+
+    A directory found below a path (not one given) that holds a ``state.json``
+    and nothing else that marks a state directory
+    (:func:`tests.stop_corpus.holds_run_evidence`: a fixture, another tool's
+    file) is set aside, listed in the document and in no figure. Given as a
+    path itself, it is read as a state directory.
     """
     # Every state directory below the paths: no depth cut and none nested in another left out,
     # so the cards are all the runs the paths hold and no total is exact over fewer.
+    paths = list(paths)
     discovery = stop_corpus.discover(paths, None, within_state_dirs=True)
-    scans = [stop_corpus.scan_state_dir(found) for found in discovery.state_dirs]
+    given = {Path(path).resolve() for path in paths}
+    scans, set_aside = [], []
+    for found in discovery.state_dirs:
+        scan = stop_corpus.scan_state_dir(found)
+        # Found below a path, a state.json nothing marks as a run's is no run's: listed
+        # apart, so a parent holding a fixture neither gains a run nor loses its totals.
+        if found in given or stop_corpus.holds_run_evidence(scan):
+            scans.append(scan)
+        else:
+            set_aside.append(scan.state_dir)
     corpus = stop_corpus.build_corpus(scans, discovery)
+    corpus.set_aside = set_aside
     states: dict[str, AutoForgeState] = {}
     loaded: dict[str, set[str]] = {}
+    refused: set[str] = set()
     logged: dict[str, list[Path]] = {}
     for scan in scans:
         for source in scan.states:
@@ -522,6 +549,8 @@ def read_runs(paths: Iterable[Path]) -> tuple[stop_corpus.Corpus, list[Card]]:
                 states[str(Path(source.state_dir) / source.name)] = source.state
                 held = evaluation.canonical(source.state.to_dict())
                 loaded.setdefault(source.run_id, set()).add(held)
+            elif source.run_id:
+                refused.add(source.run_id)
         for journal in scan.journals:
             if journal.status != "absent":
                 logged.setdefault(journal.run_id, []).append(Path(journal.state_dir))
@@ -534,10 +563,20 @@ def read_runs(paths: Iterable[Path]) -> tuple[stop_corpus.Corpus, list[Card]]:
                 report,
                 states.get(report.state_file),
                 RunLog.of_copies(copies, report.run_id),
-                copies_disagree=len(loaded.get(report.run_id, ())) > 1,
+                undetermined=_undetermined(report.run_id, loaded, refused),
             )
         )
     return corpus, cards
+
+
+def _undetermined(run_id: str, loaded: Mapping[str, set[str]], refused: set[str]) -> str:
+    """Why no loaded state file of ``run_id`` is established as its final one, or ``""``."""
+    copies = loaded.get(run_id, set())
+    if len(copies) > 1:
+        return "copies_disagree"
+    # A refused copy beside a loaded one: what the refused one records is not known,
+    # so the loaded one is not established as the run's last word.
+    return "copy_refused" if copies and run_id in refused else ""
 
 
 # -- every run -------------------------------------------------------------------------------
@@ -649,6 +688,7 @@ def scorecard(paths: Sequence[Path]) -> dict:
             for path, stage, error in corpus.unreadable
         ],
         "unidentified_states": len(corpus.unidentified_states),
+        "set_aside": list(corpus.set_aside),
         "limitations": list(LIMITATIONS),
     }
     return _plain(document)
@@ -1150,6 +1190,10 @@ def _scorecard_sections(document: Mapping) -> list[Section]:
                 ),
                 *unreadable,
                 ("state files that name no run", str(document["unidentified_states"])),
+                *(
+                    (path, "set aside: a state.json in no state directory, in no figure")
+                    for path in document["set_aside"]
+                ),
             ],
         )
     )

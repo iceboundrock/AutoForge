@@ -714,6 +714,44 @@ def test_copies_of_a_run_that_disagree_establish_neither_its_state_nor_its_log(t
     assert runs["success"] == UNKNOWN and runs["success_rate"] == UNKNOWN
 
 
+@pytest.mark.parametrize("where", ["another directory", "moved aside beside it"])
+def test_a_refused_copy_of_a_run_leaves_the_copy_that_loads_unestablished(tmp_path, where):
+    """R2-F1: an older copy that loads beside one of the same run the loader refuses (a
+    newer protocol): what the refused one records may be another outcome, so the loaded
+    one's outcome and rounds are not stated as the run's. Its run log still counts."""
+    state_dir = _whole_run(tmp_path / "a-current")
+    saved = (state_dir / "state.json").read_bytes()
+    newer = unloadable_state("unknown-label", saved)[0]
+    if where == "another directory":
+        copy = tmp_path / "z-newer" / ".autoforge"
+        shutil.copytree(state_dir, copy)
+        (copy / "state.json").write_bytes(newer)
+    else:
+        (state_dir / "state.json.corrupt-20261130T000100Z").write_bytes(newer)
+    document = sc.scorecard([tmp_path])
+    (card,) = document["runs"]
+    assert card["run_id"] == _id("whole")
+    assert card["state"] == "copy_refused"
+    assert card["outcome"]["result"] == "undecided" and card["outcome"]["outcome"] == "unknown"
+    assert all(figure == UNKNOWN for figure in card["rounds"].values()), card["rounds"]
+    assert card["blocks"]["standing"] == UNKNOWN
+    # The run log is the same in every copy: what it establishes stays exact.
+    assert card["run_log"]["status"] == "complete"
+    assert card["launches"]["agent"] == exact(6)
+    runs = document["summary"]["runs"]
+    assert (runs["found"], runs["undecided"], runs["states_not_established"]) == (1, 1, 1)
+    assert runs["success"] == UNKNOWN and runs["success_rate"] == UNKNOWN
+    assert document["summary"]["rounds"]["review"] == UNKNOWN
+    assert document["input_incomplete"] is False  # every path read, every file names its run
+    # Without the refused copy the copy that loads is the run's final state, exactly.
+    shutil.rmtree(tmp_path / "z-newer", ignore_errors=True)
+    for refused in state_dir.glob("state.json.corrupt-*"):
+        refused.unlink()
+    (whole,) = sc.scorecard([tmp_path])["runs"]
+    assert whole["state"] == "loaded" and whole["rounds"]["review"] == exact(2)
+    assert whole["outcome"]["result"] == "success"
+
+
 def test_what_could_not_be_read_leaves_every_total_a_part(tmp_path):
     """A path given that is not there, and a state file that names no run: what either
     holds is in no card, so no total over the runs is stated as the whole."""
@@ -768,6 +806,62 @@ def test_every_state_directory_below_a_path_is_a_run_however_deep_or_nested(tmp_
     assert document["input_incomplete"] is False
     runs = document["summary"]["runs"]
     assert (runs["found"], runs["success"], runs["open"]) == (3, exact(2), exact(1))
+
+
+def test_a_state_json_nothing_marks_as_a_run_is_set_aside_below_a_parent(tmp_path):
+    """R2-F2: a parent holds runs and files that are only named state.json (this
+    repository's own Memory-off fixture, another tool's file): those are listed apart and
+    in no figure, while every genuine run, nested, renamed or damaged, is still read."""
+    root = tmp_path / "repo"
+    done = _write_run(root, _state("done", Phase.DONE), [_agent(1)], run="done")
+    # A state directory under a configured name, marked by its run log.
+    renamed = root / "custom-state"
+    renamed.mkdir(parents=True)
+    _write_run(tmp_path / "scratch", _state("renamed", Phase.READY_FOR_MERGE), [_agent(1)])
+    for entry in (tmp_path / "scratch" / _id("renamed") / ".autoforge").iterdir():
+        entry.rename(renamed / entry.name)
+    # Another under a configured name and no run log, marked by the run its state names.
+    named = root / "elsewhere"
+    named.mkdir()
+    (named / "state.json").write_text(
+        json.dumps(_state("named", Phase.REVIEW, current_pr_url=PR).to_dict()), encoding="utf-8"
+    )
+    # A damaged run where the controller keeps one: never set aside.
+    torn = root / "torn" / ".autoforge"
+    torn.mkdir(parents=True)
+    (torn / "state.json").write_text("{", encoding="utf-8")
+    # What is no run's: the fixture (its run id is a placeholder), and other files.
+    fixture = sc.REPO / "tests" / "fixtures" / "memory_off_baseline"
+    copied = root / "tests" / "fixtures" / "memory_off_baseline"
+    copied.mkdir(parents=True)
+    shutil.copy2(fixture / "state.json", copied / "state.json")
+    for name, text in (("tool", "{}"), ("notes", "not json")):
+        (root / name).mkdir()
+        (root / name / "state.json").write_text(text, encoding="utf-8")
+    unrelated = {str(path.resolve()) for path in (copied, root / "tool", root / "notes")}
+
+    document = sc.scorecard([root])
+    assert sorted(card["run_id"] for card in document["runs"]) == sorted(
+        _id(name) for name in ("done", "renamed", "named")
+    )
+    assert set(document["set_aside"]) == unrelated
+    assert document["unidentified_states"] == 1  # the torn one, still read
+    assert document["input_incomplete"] is True
+    text = sc.render(document)
+    assert all(f"{path}: set aside" in text for path in unrelated)
+
+    torn.joinpath("state.json").unlink()
+    torn.rmdir()
+    document = sc.scorecard([root])
+    assert document["input_incomplete"] is False
+    assert set(document["set_aside"]) == unrelated
+    runs = document["summary"]["runs"]
+    assert (runs["found"], runs["success"], runs["open"]) == (3, exact(2), exact(1))
+    assert done.resolve() in {Path(p) for card in document["runs"] for p in card["state_dirs"]}
+    # Given as a path itself, a directory is read as a state directory, whatever it holds.
+    given = sc.scorecard([copied])
+    assert given["set_aside"] == [] and given["unidentified_states"] == 1
+    assert given["input_incomplete"] is True
 
 
 def test_a_breakdown_says_none_only_for_a_known_zero(tmp_path):

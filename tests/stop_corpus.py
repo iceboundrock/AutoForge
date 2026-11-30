@@ -81,6 +81,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from autoforge.config import DEFAULT_STATE_DIR
 from autoforge.errors import StateError
 from autoforge.run_namespace import (
     AUTOFORGE_DIRNAME,
@@ -670,6 +671,29 @@ def scan_state_dir(state_dir: Path) -> DirScan:
     return scan
 
 
+def holds_run_evidence(scan: DirScan) -> bool:
+    """Whether a scanned directory shows it is a state directory, not only a ``state.json``.
+
+    :func:`discover` takes any directory holding a file named ``state.json``
+    for a state directory, which a search below a parent also finds in a test
+    fixture or a copy of another tool's file. A directory has evidence of being
+    one when what only the controller writes or names is in it: a run log
+    (``logs/<run id>/``, whatever its entry is), a state moved aside
+    (``archived``, ``quarantined``), a state file whose run id can be read
+    (loaded or refused), its default name (``.autoforge``) or a namespace's
+    layout or neighbours (:func:`state_dir_view` not ``False``). One that could
+    not be read has evidence too: what it holds is not known. What is left is
+    a ``state.json`` that names no run, in a directory nothing else marks.
+    """
+    return bool(
+        scan.error
+        or scan.journals
+        or Path(scan.state_dir).name == DEFAULT_STATE_DIR
+        or scan.scheduler is not False
+        or any(source.run_id or source.kind != "current" for source in scan.states)
+    )
+
+
 # -- the corpus ---------------------------------------------------------------------------
 
 
@@ -734,6 +758,10 @@ class Corpus:
     #: down that could not be listed, ``scan`` for a state directory found
     #: whose reading failed. Its runs are in no denominator.
     unreadable: list[Unreadable] = field(default_factory=list)
+    #: Directories found below a path given that hold a ``state.json`` and no
+    #: evidence of being a state directory (:func:`holds_run_evidence`), left
+    #: out of the runs by a reader that sets them aside (``tests.run_scorecard``).
+    set_aside: list[str] = field(default_factory=list)
 
 
 def _pick_state(sources: list[StateSource]) -> StateSource:
