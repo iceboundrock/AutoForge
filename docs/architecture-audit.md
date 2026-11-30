@@ -935,7 +935,7 @@ separate, reviewable change.
 | R1 | **Characterization tests for §4's gaps, at public seams**: the transition check at each completion path (G1) first, then the crash windows held only through private patches (G2, G3), checkout drift in every agent phase (G4), FIX before its plan save (G5), K9 landed-and-lost (G6), dry runs over journaled state (G7), and the uncovered recovery paths of §2.4. Behaviour unchanged. | F20, F1, F5 | #579, with #576 part A | small to medium |
 | R2 | **Test seams before engine moves.** `git_remote=` constructor parameter; the effect persist callback and a named crash point as the injection seams; collaborator injection for the lifecycle journal, candidate source and clock; `_save` → `save` in tests; module patches moved to owning modules; a guard that every `autoforge.engine` name a test patches is still referenced by `engine.py`. Behaviour unchanged. | F1, F2 | #576 part A (its first step) | medium, test-heavy |
 | R3 | **Enforce the unenforced rules of `AGENTS.md`.** AST tests: no `shell=True`, no `os.system`, `subprocess` only in `executor*`; no provider name or CLI flag literal in `engine.py`; a ratchet on `ControllerEngine`'s line and method count; the known importers of `engine`. | F6, F4, F8 | #575 | small |
-| R4 | **Protocol baseline cut** with an older-protocol refusal class, the 22-or-23 choice made explicitly, `MAX_LAUNCH_SEQ` moved out of `memory.py`. | §5.2 | #576 part B | medium |
+| R4 | **Protocol baseline cut** with an older-protocol refusal class, the 22-or-23 choice made explicitly, `MAX_LAUNCH_SEQ` moved out of `memory.py`. | §5.2 | #576 part B; the protocol number coordinated on #23, as #574 requires | medium |
 | R5 | **One field reader for persisted records, one `bounded_redacted`, `safefs`'s fsync policy everywhere.** | F9, F10, F11 | #576 (correctness by construction) | small each |
 | R6 | **The D3 workaround register**: F13's table kept in the repository, each entry with its provider and versions, a test of the behaviour where one can exist (an opt-in `live` probe), and a counter in #617. | F13 | ADR 0016 D3; #617 | small |
 | R7 | **Lint honesty**: select the rules the `noqa` comments name, or delete them. | F7 | #577 | small |
@@ -999,6 +999,14 @@ owning issue.
   helpers.
 - Nothing here measures cost, latency or the frequency of any stop: no run
   state or log was read. F14, F15 and F18 wait on #617.
+- Whether factory work displaces real project delivery, which #574's
+  wheelhouse clause asks, is a question about how runs and the
+  maintainer's time are spent, and the code cannot answer it. F15 and F16
+  give the overhead one run carries; the share of work belongs to #617 and
+  #598.
+- Three mutations were run (§4.6). A verdict without *(M)* is a reading
+  of the test's assertions; a test that asserts the right thing through a
+  fake that does not reach the code would read as holding.
 - Whether any state file in the field carries the content §5.2 lists is
   unknown.
 - The audit read no GitHub issue beyond #574, #573, #576 and #617 and the
