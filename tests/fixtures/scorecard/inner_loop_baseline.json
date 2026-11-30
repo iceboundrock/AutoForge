@@ -1,7 +1,7 @@
 {
   "arm": "single_agent_no_memory",
   "evidence": "fixture",
-  "inputs_sha256": "091d084ee63d41d220c1fd96624ced7c93b563dbed02b1e89672d82c5f761458",
+  "inputs_sha256": "a6cf6bf4a2783199ed9be1552d985ce023c2c1e8a4287baca4b6c6c4fe2746a7",
   "latency_record": "tests/fixtures/scorecard/inner_loop_latency.json",
   "not_evidence": "scripted agents on the real engine: a check that the single-agent path and its scoring hold, never a measure of any model's quality",
   "pinned_main_sha": "17c0d549dad458a4a1c5747ceaf731eafbc2f1a5",
@@ -47,23 +47,48 @@
       },
       "scorecard": {
         "blocks": {
-          "blocked_stops": 0,
+          "blocked_stops": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "ends_blocked": false,
           "stop_code": "",
-          "unblocks_applied": 0
+          "unblocks_applied": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "churn": {
-          "corrections": 0,
-          "failed_launches": 0,
+          "corrections": {
+            "provenance": "synthetic",
+            "value": 0
+          },
+          "failed_launches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "fix_rounds": {
             "provenance": "synthetic",
             "value": 0
           },
-          "launches_by_phase": {
-            "ANALYZE_EXECUTE": 2,
-            "REVIEW": 1
+          "launches": {
+            "provenance": "synthetic",
+            "value": 3
           },
-          "relaunches": 1,
+          "launches_by_phase": {
+            "ANALYZE_EXECUTE": {
+              "provenance": "synthetic",
+              "value": 2
+            },
+            "REVIEW": {
+              "provenance": "synthetic",
+              "value": 1
+            }
+          },
+          "relaunches": {
+            "provenance": "synthetic",
+            "value": 1
+          },
           "review_rounds": {
             "provenance": "synthetic",
             "value": 1
@@ -72,7 +97,10 @@
             "provenance": "synthetic",
             "value": 0
           },
-          "timeouts": 0
+          "timeouts": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "code": "ready-for-merge",
         "cost": {
@@ -146,23 +174,48 @@
       },
       "scorecard": {
         "blocks": {
-          "blocked_stops": 0,
+          "blocked_stops": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "ends_blocked": false,
           "stop_code": "",
-          "unblocks_applied": 0
+          "unblocks_applied": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "churn": {
-          "corrections": 0,
-          "failed_launches": 0,
+          "corrections": {
+            "provenance": "synthetic",
+            "value": 0
+          },
+          "failed_launches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "fix_rounds": {
             "provenance": "synthetic",
             "value": 0
           },
-          "launches_by_phase": {
-            "ANALYZE_EXECUTE": 3,
-            "REVIEW": 1
+          "launches": {
+            "provenance": "synthetic",
+            "value": 4
           },
-          "relaunches": 2,
+          "launches_by_phase": {
+            "ANALYZE_EXECUTE": {
+              "provenance": "synthetic",
+              "value": 3
+            },
+            "REVIEW": {
+              "provenance": "synthetic",
+              "value": 1
+            }
+          },
+          "relaunches": {
+            "provenance": "synthetic",
+            "value": 2
+          },
           "review_rounds": {
             "provenance": "synthetic",
             "value": 1
@@ -171,7 +224,10 @@
             "provenance": "synthetic",
             "value": 0
           },
-          "timeouts": 0
+          "timeouts": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "code": "ready-for-merge",
         "cost": {
@@ -247,23 +303,48 @@
       },
       "scorecard": {
         "blocks": {
-          "blocked_stops": 0,
+          "blocked_stops": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "ends_blocked": false,
           "stop_code": "",
-          "unblocks_applied": 0
+          "unblocks_applied": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "churn": {
-          "corrections": 0,
-          "failed_launches": 0,
+          "corrections": {
+            "provenance": "synthetic",
+            "value": 0
+          },
+          "failed_launches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "fix_rounds": {
             "provenance": "synthetic",
             "value": 0
           },
-          "launches_by_phase": {
-            "ANALYZE_EXECUTE": 1,
-            "REVIEW": 1
+          "launches": {
+            "provenance": "synthetic",
+            "value": 2
           },
-          "relaunches": 0,
+          "launches_by_phase": {
+            "ANALYZE_EXECUTE": {
+              "provenance": "synthetic",
+              "value": 1
+            },
+            "REVIEW": {
+              "provenance": "synthetic",
+              "value": 1
+            }
+          },
+          "relaunches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "review_rounds": {
             "provenance": "synthetic",
             "value": 1
@@ -272,7 +353,10 @@
             "provenance": "synthetic",
             "value": 0
           },
-          "timeouts": 0
+          "timeouts": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "code": "ready-for-merge",
         "cost": {
@@ -346,22 +430,44 @@
       },
       "scorecard": {
         "blocks": {
-          "blocked_stops": 1,
+          "blocked_stops": {
+            "provenance": "synthetic",
+            "value": 1
+          },
           "ends_blocked": true,
           "stop_code": "agent-blocked",
-          "unblocks_applied": 0
+          "unblocks_applied": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "churn": {
-          "corrections": 0,
-          "failed_launches": 0,
+          "corrections": {
+            "provenance": "synthetic",
+            "value": 0
+          },
+          "failed_launches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "fix_rounds": {
             "provenance": "synthetic",
             "value": 0
           },
-          "launches_by_phase": {
-            "ANALYZE_EXECUTE": 1
+          "launches": {
+            "provenance": "synthetic",
+            "value": 1
           },
-          "relaunches": 0,
+          "launches_by_phase": {
+            "ANALYZE_EXECUTE": {
+              "provenance": "synthetic",
+              "value": 1
+            }
+          },
+          "relaunches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "review_rounds": {
             "provenance": "synthetic",
             "value": 0
@@ -370,7 +476,10 @@
             "provenance": "synthetic",
             "value": 0
           },
-          "timeouts": 0
+          "timeouts": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "code": "agent-blocked",
         "cost": {
@@ -444,23 +553,48 @@
       },
       "scorecard": {
         "blocks": {
-          "blocked_stops": 0,
+          "blocked_stops": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "ends_blocked": false,
           "stop_code": "",
-          "unblocks_applied": 0
+          "unblocks_applied": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "churn": {
-          "corrections": 0,
-          "failed_launches": 0,
+          "corrections": {
+            "provenance": "synthetic",
+            "value": 0
+          },
+          "failed_launches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "fix_rounds": {
             "provenance": "synthetic",
             "value": 0
           },
-          "launches_by_phase": {
-            "ANALYZE_EXECUTE": 1,
-            "REVIEW": 1
+          "launches": {
+            "provenance": "synthetic",
+            "value": 2
           },
-          "relaunches": 0,
+          "launches_by_phase": {
+            "ANALYZE_EXECUTE": {
+              "provenance": "synthetic",
+              "value": 1
+            },
+            "REVIEW": {
+              "provenance": "synthetic",
+              "value": 1
+            }
+          },
+          "relaunches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "review_rounds": {
             "provenance": "synthetic",
             "value": 1
@@ -469,7 +603,10 @@
             "provenance": "synthetic",
             "value": 0
           },
-          "timeouts": 0
+          "timeouts": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "code": "ready-for-merge",
         "cost": {
@@ -543,24 +680,52 @@
       },
       "scorecard": {
         "blocks": {
-          "blocked_stops": 0,
+          "blocked_stops": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "ends_blocked": false,
           "stop_code": "",
-          "unblocks_applied": 0
+          "unblocks_applied": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "churn": {
-          "corrections": 0,
-          "failed_launches": 0,
+          "corrections": {
+            "provenance": "synthetic",
+            "value": 0
+          },
+          "failed_launches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "fix_rounds": {
             "provenance": "synthetic",
             "value": 1
           },
-          "launches_by_phase": {
-            "ANALYZE_EXECUTE": 1,
-            "FIX": 1,
-            "REVIEW": 2
+          "launches": {
+            "provenance": "synthetic",
+            "value": 4
           },
-          "relaunches": 0,
+          "launches_by_phase": {
+            "ANALYZE_EXECUTE": {
+              "provenance": "synthetic",
+              "value": 1
+            },
+            "FIX": {
+              "provenance": "synthetic",
+              "value": 1
+            },
+            "REVIEW": {
+              "provenance": "synthetic",
+              "value": 2
+            }
+          },
+          "relaunches": {
+            "provenance": "synthetic",
+            "value": 0
+          },
           "review_rounds": {
             "provenance": "synthetic",
             "value": 2
@@ -569,7 +734,10 @@
             "provenance": "synthetic",
             "value": 1
           },
-          "timeouts": 0
+          "timeouts": {
+            "provenance": "synthetic",
+            "value": 0
+          }
         },
         "code": "ready-for-merge",
         "cost": {
@@ -615,24 +783,45 @@
   "schema": "autoforge.inner-loop-baseline/1",
   "scorecard": {
     "blocks": {
-      "blocked_stops": 1,
+      "blocked_stops": {
+        "known_part_of_unknown": 0,
+        "max_per_run": 1,
+        "median_per_run": 0.0,
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 1
+      },
       "runs_ending_blocked": 1,
       "runs_with_a_block": 1,
+      "runs_with_a_block_unknown": 0,
       "stop_codes_needing_human": {
         "agent-blocked": 1
       },
-      "unblocks_applied": 0
+      "unblocks_applied": {
+        "known_part_of_unknown": 0,
+        "max_per_run": 0,
+        "median_per_run": 0.0,
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 0
+      }
     },
     "churn": {
       "corrections": {
+        "known_part_of_unknown": 0,
         "max_per_run": 0,
         "median_per_run": 0.0,
-        "total": 0
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 0
       },
       "failed_launches": {
+        "known_part_of_unknown": 0,
         "max_per_run": 0,
         "median_per_run": 0.0,
-        "total": 0
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 0
       },
       "fix_rounds": {
         "known_part_of_unknown": 0,
@@ -642,15 +831,47 @@
         "runs_unknown": 0,
         "total_measured": 1
       },
+      "launches": {
+        "known_part_of_unknown": 0,
+        "max_per_run": 4,
+        "median_per_run": 2.5,
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 16
+      },
       "launches_by_phase": {
-        "ANALYZE_EXECUTE": 9,
-        "FIX": 1,
-        "REVIEW": 6
+        "ANALYZE_EXECUTE": {
+          "known_part_of_unknown": 0,
+          "max_per_run": 3,
+          "median_per_run": 1.0,
+          "runs_measured": 6,
+          "runs_unknown": 0,
+          "total_measured": 9
+        },
+        "FIX": {
+          "known_part_of_unknown": 0,
+          "max_per_run": 1,
+          "median_per_run": 0.0,
+          "runs_measured": 6,
+          "runs_unknown": 0,
+          "total_measured": 1
+        },
+        "REVIEW": {
+          "known_part_of_unknown": 0,
+          "max_per_run": 2,
+          "median_per_run": 1.0,
+          "runs_measured": 6,
+          "runs_unknown": 0,
+          "total_measured": 6
+        }
       },
       "relaunches": {
+        "known_part_of_unknown": 0,
         "max_per_run": 2,
         "median_per_run": 0.0,
-        "total": 3
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 3
       },
       "review_rounds": {
         "known_part_of_unknown": 0,
@@ -669,9 +890,12 @@
         "total_measured": 1
       },
       "timeouts": {
+        "known_part_of_unknown": 0,
         "max_per_run": 0,
         "median_per_run": 0.0,
-        "total": 0
+        "runs_measured": 6,
+        "runs_unknown": 0,
+        "total_measured": 0
       }
     },
     "cost": {

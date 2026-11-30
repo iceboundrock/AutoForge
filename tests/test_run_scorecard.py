@@ -218,21 +218,30 @@ def test_a_run_is_scored_from_its_typed_fields(tmp_path):
         "succeeded",
         1,
     )
+
+    def measured(value: int) -> dict:
+        return {"value": value, "provenance": "measured"}
+
     assert card["churn"] == {
-        "review_rounds": {"value": 2, "provenance": "measured"},
-        "review_rounds_needing_fix": {"value": 1, "provenance": "measured"},
-        "fix_rounds": {"value": 1, "provenance": "measured"},
-        "relaunches": 1,
-        "corrections": 0,
-        "failed_launches": 1,
-        "timeouts": 0,
-        "launches_by_phase": {"ANALYZE_EXECUTE": 1, "FIX": 2, "REVIEW": 2},
+        "review_rounds": measured(2),
+        "review_rounds_needing_fix": measured(1),
+        "fix_rounds": measured(1),
+        "launches": measured(5),
+        "relaunches": measured(1),
+        "corrections": measured(0),
+        "failed_launches": measured(1),
+        "timeouts": measured(0),
+        "launches_by_phase": {
+            "ANALYZE_EXECUTE": measured(1),
+            "FIX": measured(2),
+            "REVIEW": measured(2),
+        },
     }
     # The unblock is an operator's action, no launch: a block ended by a human.
     assert card["blocks"] == {
-        "unblocks_applied": 1,
+        "unblocks_applied": measured(1),
         "ends_blocked": False,
-        "blocked_stops": 1,
+        "blocked_stops": measured(1),
         "stop_code": "",
     }
     agent, feedback = card["latency"]["agent_seconds"], card["latency"]["feedback_seconds"]
@@ -260,18 +269,32 @@ def test_a_run_is_scored_from_its_typed_fields(tmp_path):
     assert card["cost"]["context_tokens"]["reported"] == 0
     assert card["log"] == {"complete": True, "problems": []} and not card["incomplete"]
     assert summary["success"]["rate"] == 1.0
-    assert summary["blocks"]["blocked_stops"] == 1
+    assert summary["blocks"]["blocked_stops"]["total_measured"] == 1
+    assert summary["blocks"]["runs_with_a_block"] == 1
+    assert summary["blocks"]["runs_with_a_block_unknown"] == 0
+    text = run_scorecard.render(summary)
+    assert re.search(
+        r"rework +relaunches: 1; corrections: 0; failed launches: 1; timeouts: 0", text
+    )
+    assert re.search(r"manual BLOCKED stops +1 \(ended by unblock: 1; still blocked: 0\)", text)
+
+
+def _known(measure: dict) -> int | tuple[str, int]:
+    """A count measure's value, or ``("unknown", known part)``."""
+    if measure["value"] is not None:
+        return measure["value"]
+    return ("unknown", measure["known_part"])
 
 
 def _rounds(card: dict) -> dict:
     """Each round measure's value, or ``("unknown", known part)``."""
-    return {
-        key: (
-            card["churn"][key]["value"]
-            if card["churn"][key]["value"] is not None
-            else ("unknown", card["churn"][key]["known_part"])
-        )
-        for key in run_scorecard.ROUND_MEASURES
+    return {key: _known(card["churn"][key]) for key in run_scorecard.ROUND_MEASURES}
+
+
+def _launches(card: dict) -> dict:
+    """Each launch count's value, or ``("unknown", known part)``, by phase included."""
+    return {key: _known(card["churn"][key]) for key in run_scorecard.LAUNCH_MEASURES} | {
+        phase: _known(m) for phase, m in card["churn"]["launches_by_phase"].items()
     }
 
 
@@ -345,9 +368,14 @@ def test_a_round_is_what_the_final_state_recorded_never_a_launch(tmp_path):
     assert _rounds(card) == {"review_rounds": 2, "review_rounds_needing_fix": 1, "fix_rounds": 1}
     assert card["churn"]["review_rounds"]["provenance"] == "measured"
     # The settlement line is the controller's bookkeeping, never a launch.
-    assert card["churn"]["launches_by_phase"] == {"FIX": 5, "REVIEW": 3}
+    assert {k: _known(v) for k, v in card["churn"]["launches_by_phase"].items()} == {
+        "FIX": 5,
+        "REVIEW": 3,
+    }
     text = run_scorecard.render(summary)
-    assert re.search(r"REVIEW / FIX launches +3 / 5 \(launches, never rounds\)", text)
+    assert re.search(
+        r"REVIEW / FIX launches +3 / 5 \(launches, never rounds; all launches: 8\)", text
+    )
 
 
 @pytest.mark.parametrize("stopped", ["review not recorded", "fix not recorded"])
@@ -499,7 +527,7 @@ def test_a_clean_exit_the_real_engine_refused_after_parsing_is_no_round(tmp_path
     cards, _ = run_scorecard.read_scorecards([tmp_path / "fx-slugify-9"])
     (card,) = cards
     assert (card["outcome"], card["code"]) == ("blocked", "checkout-drift")
-    assert card["churn"]["launches_by_phase"]["REVIEW"] == 1
+    assert card["churn"]["launches_by_phase"]["REVIEW"]["value"] == 1
     assert _rounds(card) == {"review_rounds": 0, "review_rounds_needing_fix": 0, "fix_rounds": 0}
     # The parse happened: the run log's line holds the result the step then refused.
     (line,) = [
@@ -569,6 +597,149 @@ def test_a_step_the_run_log_lost_leaves_the_run_incomplete_and_its_figures_unkno
     }
 
 
+def test_a_lost_launch_line_leaves_every_launch_count_unknown_never_exact(tmp_path):
+    """R4-F1 of PR #619: a launch whose line the run log lost could be any launch (a
+    relaunch, a correction, a failed one, a timeout, of any phase), so no launch count of
+    the run is exact: each is unknown, what the admitted lines show its known part, in
+    the card, the summary and the rendered text alike."""
+    run = _loop_run(tmp_path)
+    (run.logs / f"{run.seq + 1:03d}-review-1").mkdir()
+    summary = _score(tmp_path)
+    (card,) = summary["run_cards"]
+    assert _launches(card) == {
+        "launches": ("unknown", 5),
+        "relaunches": ("unknown", 1),
+        "corrections": ("unknown", 0),
+        "failed_launches": ("unknown", 1),
+        "timeouts": ("unknown", 0),
+        "ANALYZE_EXECUTE": ("unknown", 1),
+        "FIX": ("unknown", 2),
+        "REVIEW": ("unknown", 2),
+    }
+    churn = summary["churn"]
+    for measure in [churn[key] for key in run_scorecard.LAUNCH_MEASURES] + list(
+        churn["launches_by_phase"].values()
+    ):
+        assert measure["total_measured"] is None and measure["runs_unknown"] == 1
+    assert churn["relaunches"]["known_part_of_unknown"] == 1
+    assert churn["launches_by_phase"]["REVIEW"]["known_part_of_unknown"] == 2
+    text = run_scorecard.render(summary)
+    assert re.search(
+        r"REVIEW / FIX launches +unknown for 1 run\(s\) \(known part 2\) / "
+        r"unknown for 1 run\(s\) \(known part 2\)",
+        text,
+    )
+    assert "relaunches: unknown for 1 run(s) (known part 1)" in text
+    assert "corrections: unknown for 1 run(s) (known part 0)" in text
+    assert "timeouts: unknown for 1 run(s) (known part 0)" in text
+
+
+def test_an_absent_run_log_leaves_a_phase_no_line_shows_unknown_never_zero(tmp_path):
+    """A run with no run log at all shows no launch, and that is no zero: every launch
+    count, a phase the summary always names included, is unknown with a known part of 0,
+    beside a run whose zero is established."""
+    run = Run(tmp_path, "nolog", Phase.READY_FOR_MERGE)
+    run.logs.rmdir()
+    clean = Run(tmp_path, "clean", Phase.READY_FOR_MERGE)
+    clean.agent("ANALYZE_EXECUTE", 0, 10, parsed_result={})
+    summary = _score(tmp_path)
+    cards = {card["run_id"]: card for card in summary["run_cards"]}
+    assert not cards[run.run_id]["log"]["complete"]
+    assert _launches(cards[run.run_id])["launches"] == ("unknown", 0)
+    assert _launches(cards[clean.run_id])["launches"] == 1
+    review = summary["churn"]["launches_by_phase"]["REVIEW"]
+    assert (review["runs_measured"], review["total_measured"], review["runs_unknown"]) == (
+        1,
+        0,
+        1,
+    )
+    assert re.search(
+        r"REVIEW / FIX launches +0 over 1 run\(s\); unknown for 1 run\(s\) \(known part 0\) / ",
+        run_scorecard.render(summary),
+    )
+    assert run_scorecard._run_row(cards[run.run_id])[5] == "unknown (0 known)"
+
+
+def _lost_unblock_run(tmp_path: Path, name: str, phase: Phase, **kw) -> Run:
+    """A run whose unblock the engine applied, recorded in the state's unblock_history,
+    and whose run log lost the unblock's line (its step directory stands, no line)."""
+    unblocked = {"at": _stamp(20), "reason": "r", "block_reason": "b", "phase": "FIX", "detail": ""}
+    run = Run(tmp_path, name, phase, unblock_history=[unblocked], **kw)
+    run.agent("ANALYZE_EXECUTE", 0, 10, parsed_result={"status": "blocked"})
+    run.unblock(20)
+    run.lines.pop()
+    run.write()
+    return run
+
+
+def test_a_lost_applied_unblock_line_leaves_the_blocked_stops_unknown_never_zero(tmp_path):
+    """R4-F1 of PR #619: the line of an applied unblock lost from the run log made a run
+    with a manual BLOCKED stop read zero. Its blocked stops are unknown now, and the
+    state's unblock_history, where the engine records each applied unblock too, is its
+    known part; the summary and the rendered rows say so."""
+    run = _lost_unblock_run(tmp_path, "lost-unblock", Phase.READY_FOR_MERGE)
+    summary = _score(tmp_path)
+    (card,) = summary["run_cards"]
+    assert card["run_id"] == run.run_id and not card["log"]["complete"]
+    assert card["blocks"] == {
+        "unblocks_applied": {"value": None, "provenance": "unknown", "known_part": 1},
+        "ends_blocked": False,
+        "blocked_stops": {"value": None, "provenance": "unknown", "known_part": 1},
+        "stop_code": "",
+    }
+    blocks = summary["blocks"]
+    assert blocks["blocked_stops"]["total_measured"] is None
+    assert blocks["blocked_stops"]["runs_unknown"] == 1
+    assert blocks["blocked_stops"]["known_part_of_unknown"] == 1
+    assert (blocks["runs_with_a_block"], blocks["runs_with_a_block_unknown"]) == (1, 0)
+    text = run_scorecard.render(summary)
+    assert re.search(
+        r"manual BLOCKED stops +unknown for 1 run\(s\) \(known part 1\) \(ended by unblock: "
+        r"unknown for 1 run\(s\) \(known part 1\); still blocked: 0\)",
+        text,
+    )
+    assert run_scorecard._run_row(card)[5] == "unknown (1 known)"
+
+
+def test_a_lost_unblock_line_with_no_history_is_unknown_with_a_known_part_of_zero(tmp_path):
+    """Without the state's history (a state from before unblock_history, here an empty
+    one), the lost line leaves nothing known of the unblocks: the run still holds its
+    BLOCKED, which the state alone establishes, and whether it had another block is
+    unknown, never a zero."""
+    run = Run(tmp_path, "bare", Phase.BLOCKED, block_reason="x", stop_code="agent-blocked")
+    run.agent("ANALYZE_EXECUTE", 0, 10, parsed_result={"status": "blocked"})
+    (run.logs / f"{run.seq + 1:03d}-blocked-unblock-1").mkdir()
+    other = Run(tmp_path, "other", Phase.READY_FOR_MERGE)
+    (other.logs / "001-analyze_execute-1").mkdir()
+    summary = _score(tmp_path)
+    cards = {card["run_id"]: card for card in summary["run_cards"]}
+    assert cards[run.run_id]["blocks"]["blocked_stops"] == {
+        "value": None,
+        "provenance": "unknown",
+        "known_part": 1,
+    }
+    assert cards[other.run_id]["blocks"]["blocked_stops"] == {
+        "value": None,
+        "provenance": "unknown",
+        "known_part": 0,
+    }
+    blocks = summary["blocks"]
+    assert (blocks["runs_with_a_block"], blocks["runs_with_a_block_unknown"]) == (1, 1)
+    assert blocks["runs_ending_blocked"] == 1
+
+
+def test_an_unblock_line_that_does_not_say_whether_it_applied_is_no_exact_count(tmp_path):
+    run = Run(tmp_path, "unsaid", Phase.READY_FOR_MERGE)
+    run.agent("ANALYZE_EXECUTE", 0, 10, parsed_result={})
+    run.add("BLOCKED-unblock", 20, 20, profile="(operator unblock; no agent)", metadata={})
+    (card,) = _score(tmp_path)["run_cards"]
+    assert card["blocks"]["unblocks_applied"] == {
+        "value": None,
+        "provenance": "unknown",
+        "known_part": 0,
+    }
+
+
 def test_a_launch_without_readable_stamps_leaves_its_time_unknown_with_the_known_part(tmp_path):
     run = Run(tmp_path, "stamps", Phase.READY_FOR_MERGE)
     run.agent("ANALYZE_EXECUTE", 0, 30, parsed_result={})
@@ -590,7 +761,7 @@ def test_another_runs_line_is_never_counted_and_marks_the_log_incomplete(tmp_pat
     run.lines.append(foreign)
     run.write()
     (card,) = _score(tmp_path)["run_cards"]
-    assert card["churn"]["launches_by_phase"]["ANALYZE_EXECUTE"] == 1
+    assert card["churn"]["launches_by_phase"]["ANALYZE_EXECUTE"]["known_part"] == 1
     assert card["incomplete"]
 
 
@@ -733,7 +904,7 @@ def test_a_comparison_names_each_difference_and_decides_nothing():
     recorded = _recorded()
     moved = json.loads(json.dumps(recorded))
     moved["quality"]["outcomes"]["verified_success"] += 1
-    moved["runs"]["fx-retry seed 1"]["scorecard"]["churn"]["relaunches"] = 0
+    moved["runs"]["fx-retry seed 1"]["scorecard"]["churn"]["relaunches"]["value"] = 0
     differences = run_scorecard.compare(recorded, moved)
     assert len(differences) == 2
     assert any(d.startswith("quality.outcomes.verified_success: ") for d in differences)

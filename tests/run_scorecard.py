@@ -9,9 +9,10 @@ given, read only, and reports for each run and over all of them:
   end-to-end success, a stop that needs a human, or a run still open;
 - **round churn**: the REVIEW and FIX rounds the controller recorded as completed
   (:func:`recorded_rounds`), and apart from them the launches: by phase, relaunches,
-  correction launches, failed launches and timeouts;
+  correction launches, failed launches and timeouts, each ``unknown`` on an incomplete
+  run log (:func:`churn`);
 - **blocks**: each BLOCKED stop a human had to end (an applied ``unblock``)
-  or that still stands, with its reason code;
+  or that still stands, with its reason code (:func:`blocks`);
 - **latency**: the seconds the agents ran, the seconds the controller's own
   commands (validation, pre-merge verification) ran, and the run's wall clock;
 - **cost**: the USD cost and the context tokens each launch reported, with
@@ -130,8 +131,14 @@ LIMITATIONS = (
     "(#453); no launch is attributed to a round, and launches are counted apart; the state "
     "holds the rounds of its current PR only, so a run whose launches name another PR, or "
     "whose log lost a line, has its rounds unknown, the current PR's apart",
+    "a launch count (by phase, relaunches, corrections, failed launches, timeouts) is read "
+    "from the run log alone, so a run log that lost or refused a line, or is absent, "
+    "leaves every one of them unknown, with what the admitted lines show apart",
     "a blocked stop is an applied unblock in the run log, or the BLOCKED the run still "
-    "holds; a refused unblock ends nothing, and no block_reason text is read",
+    "holds; a refused unblock ends nothing, and no block_reason text is read; a run log "
+    "that lost a line, or an unblock line that does not say whether it applied, leaves "
+    "the blocked stops unknown, with the larger of the applied lines and the state's "
+    "unblock_history entries apart",
     "latency is from each launch's own started_at and finished_at; a launch without "
     "readable stamps, or a run log that lost a line, leaves its total unknown, with what is "
     "known of it apart",
@@ -252,6 +259,16 @@ def recorded_rounds(
     }
 
 
+# The launches, counted from the run log's lines (R4-F1 of PR #619): each is a measure,
+# established only on a complete log. A line the log lost or refused may be any launch, so
+# on an incomplete or absent log every count is ``unknown``, what the admitted lines show
+# its known part, never a total and never a zero.
+LAUNCH_MEASURES = ("launches", "relaunches", "corrections", "failed_launches", "timeouts")
+# The phases a summary always names, so that a phase no admitted line shows still says
+# whether its zero is established.
+SUMMARY_PHASES = ("REVIEW", "FIX")
+
+
 def churn(
     agents: Sequence[Mapping],
     state: AutoForgeState | None = None,
@@ -259,16 +276,57 @@ def churn(
     provenance: str = MEASURED,
 ) -> dict:
     """Round churn: the rounds the final state recorded (:func:`recorded_rounds`), and the
-    agent launches by their typed fields, which are launches, never rounds."""
+    agent launches by their typed fields, which are launches, never rounds.
+
+    Every launch count, ``launches_by_phase``'s included, is established only when the run
+    log is complete; otherwise it is ``unknown``, with the lines' count as its known part.
+    """
+
+    def count(value: int) -> dict:
+        return _count(value, log_complete, provenance)
+
     phases = Counter(str(line.get("phase", "")) for line in agents)
     return recorded_rounds(state, agents, log_complete, provenance) | {
-        "relaunches": sum(
-            isinstance(line.get("attempt"), int) and line["attempt"] > 1 for line in agents
+        "launches": count(len(agents)),
+        "relaunches": count(
+            sum(isinstance(line.get("attempt"), int) and line["attempt"] > 1 for line in agents)
         ),
-        "corrections": sum(line.get("correction") is True for line in agents),
-        "failed_launches": sum(stop_corpus.failed(line) for line in agents),
-        "timeouts": sum(line.get("timed_out") is True for line in agents),
-        "launches_by_phase": dict(sorted(phases.items())),
+        "corrections": count(sum(line.get("correction") is True for line in agents)),
+        "failed_launches": count(sum(bool(stop_corpus.failed(line)) for line in agents)),
+        "timeouts": count(sum(line.get("timed_out") is True for line in agents)),
+        "launches_by_phase": {phase: count(n) for phase, n in sorted(phases.items())},
+    }
+
+
+def blocks(
+    lines: Sequence[Mapping],
+    state: AutoForgeState | None,
+    ends_blocked: bool,
+    log_complete: bool,
+    stop_code: str,
+    provenance: str = MEASURED,
+) -> dict:
+    """The BLOCKED stops a human had to end, and the one the run still holds.
+
+    ``unblocks_applied`` is the run log's applied ``unblock`` lines. It is established only
+    when the log is complete and every unblock line says whether it was applied; otherwise
+    it is ``unknown`` (R4-F1 of PR #619), and its known part is the larger of the lines'
+    count and the state's ``unblock_history``, where the engine records each applied
+    unblock too: a lower bound either way, since a state from before that history existed
+    holds none. ``blocked_stops`` adds the BLOCKED the state still holds, which the final
+    state alone establishes, and is ``unknown`` with ``unblocks_applied``.
+    """
+    unblocks = [line for line in lines if str(line.get("phase", "")).endswith("-unblock")]
+    kinds = [operator_kind(dict(line)) for line in unblocks]
+    applied = kinds.count("unblock-applied")
+    established = log_complete and None not in kinds
+    if not established and state is not None:
+        applied = max(applied, len(state.unblock_history))
+    return {
+        "unblocks_applied": _count(applied, established, provenance),
+        "ends_blocked": ends_blocked,
+        "blocked_stops": _count(applied + int(ends_blocked), established, provenance),
+        "stop_code": stop_code,
     }
 
 
@@ -292,7 +350,6 @@ def score_run(
     commands = [
         line for line in lines if not operator_kind(line) and launch_kind(line) == "command"
     ]
-    applied = sum(operator_kind(line) == "unblock-applied" for line in lines)
     blocked = report.final.outcome is StopOutcome.BLOCKED
     verdict = VERDICTS[report.eligibility]
     issues = {str(line.get("issue_url", "")) for line in agents if line.get("issue_url")}
@@ -309,12 +366,14 @@ def score_run(
         "verdict": verdict,
         "issues": len(issues),
         "churn": churn(agents, state, complete, provenance),
-        "blocks": {
-            "unblocks_applied": applied,
-            "ends_blocked": blocked,
-            "blocked_stops": applied + int(blocked),
-            "stop_code": report.final.code.value if verdict == NEEDS_HUMAN else "",
-        },
+        "blocks": blocks(
+            lines,
+            state,
+            blocked,
+            complete,
+            report.final.code.value if verdict == NEEDS_HUMAN else "",
+            provenance,
+        ),
         "latency": {
             "agent_seconds": timing(agents, complete, provenance),
             "feedback_seconds": timing(commands, complete, provenance),
@@ -366,34 +425,34 @@ def _measure_summary(values: Sequence[Mapping]) -> dict:
     }
 
 
-def _round_summary(values: Sequence[Mapping]) -> dict:
-    """:func:`_measure_summary` of a count of rounds, with the most one run recorded."""
+def _count_summary(values: Sequence[Mapping]) -> dict:
+    """:func:`_measure_summary` of a count (rounds, launches, blocks), with the most one run
+    established: a run whose count is ``unknown`` is in ``runs_unknown`` and its known part
+    in ``known_part_of_unknown``, never in the total."""
     measured = [v["value"] for v in values if v.get("value") is not None]
     return _measure_summary(values) | {"max_per_run": max(measured, default=None)}
 
 
-def _count_summary(values: Sequence[int]) -> dict:
-    return {
-        "total": sum(values),
-        "max_per_run": max(values, default=0),
-        "median_per_run": statistics.median(values) if values else None,
-    }
+def _phase_launches(card: Mapping, phase: str) -> dict:
+    """``card``'s launches of ``phase``; a phase no admitted line shows is an established
+    zero on a complete log, and ``unknown`` with a known part of zero otherwise."""
+    found = card["churn"]["launches_by_phase"].get(phase)
+    if found is not None:
+        return found
+    if card["log"]["complete"]:
+        return {"value": 0, "provenance": card["churn"]["launches"]["provenance"]}
+    return {"value": None, "provenance": UNKNOWN, "known_part": 0}
 
 
 def summarize(cards: Sequence[Mapping], corpus: stop_corpus.Corpus | None = None) -> dict:
     """The scorecard over ``cards``: each figure in its own denominator, never mixed."""
     verdicts = Counter(card["verdict"] for card in cards)
     decided = verdicts[SUCCEEDED] + verdicts[NEEDS_HUMAN]
-    churn_keys = (
-        "relaunches",
-        "corrections",
-        "failed_launches",
-        "timeouts",
-    )
     codes = Counter(card["blocks"]["stop_code"] for card in cards if card["blocks"]["stop_code"])
-    phases: Counter = Counter()
-    for card in cards:
-        phases.update(card["churn"]["launches_by_phase"])
+    phases = sorted(
+        set(SUMMARY_PHASES).union(*(card["churn"]["launches_by_phase"] for card in cards))
+    )
+    stops = [card["blocks"]["blocked_stops"] for card in cards]
     return {
         "schema": SCHEMA,
         "runs": len(cards),
@@ -406,15 +465,30 @@ def summarize(cards: Sequence[Mapping], corpus: stop_corpus.Corpus | None = None
             "rate": verdicts[SUCCEEDED] / decided if decided else None,
         },
         "churn": {
-            key: _round_summary([card["churn"][key] for card in cards]) for key in ROUND_MEASURES
+            key: _count_summary([card["churn"][key] for card in cards])
+            for key in ROUND_MEASURES + LAUNCH_MEASURES
         }
-        | {key: _count_summary([card["churn"][key] for card in cards]) for key in churn_keys}
-        | {"launches_by_phase": dict(sorted(phases.items()))},
+        | {
+            "launches_by_phase": {
+                phase: _count_summary([_phase_launches(card, phase) for card in cards])
+                for phase in phases
+            }
+        },
         "blocks": {
-            "blocked_stops": sum(card["blocks"]["blocked_stops"] for card in cards),
-            "unblocks_applied": sum(card["blocks"]["unblocks_applied"] for card in cards),
+            "blocked_stops": _count_summary(stops),
+            "unblocks_applied": _count_summary(
+                [card["blocks"]["unblocks_applied"] for card in cards]
+            ),
             "runs_ending_blocked": sum(card["blocks"]["ends_blocked"] for card in cards),
-            "runs_with_a_block": sum(card["blocks"]["blocked_stops"] > 0 for card in cards),
+            # The runs known to have had a block, and apart the runs whose blocks are unknown
+            # and none of them known: whether those had one, nothing on record says.
+            "runs_with_a_block": sum(
+                ((s["value"] if s.get("value") is not None else s.get("known_part", 0)) or 0) > 0
+                for s in stops
+            ),
+            "runs_with_a_block_unknown": sum(
+                s.get("value") is None and not s.get("known_part") for s in stops
+            ),
             "stop_codes_needing_human": dict(sorted(codes.items())),
         },
         "latency": {
@@ -460,6 +534,14 @@ def _figure(measure: Mapping, unit: str = "", digits: int = 2) -> str:
     return text
 
 
+def _tally(measure: Mapping) -> str:
+    """A summed count: the bare total when every run established it, otherwise
+    :func:`_figure`'s established part and the unknown runs' known part, apart."""
+    if not measure["runs_unknown"]:
+        return "-" if measure["total_measured"] is None else str(measure["total_measured"])
+    return _figure(measure, "", 0)
+
+
 def _rate(success: Mapping) -> str:
     rate = success["rate"]
     return "-" if rate is None else f"{rate:.0%}"
@@ -492,19 +574,21 @@ def summary_rows(summary: Mapping) -> list[tuple[str, str]]:
         ("FIX rounds", _figure(churn_["fix_rounds"], "", 0)),
         (
             "REVIEW / FIX launches",
-            f"{churn_['launches_by_phase'].get('REVIEW', 0)} / "
-            f"{churn_['launches_by_phase'].get('FIX', 0)} (launches, never rounds)",
+            f"{_tally(churn_['launches_by_phase']['REVIEW'])} / "
+            f"{_tally(churn_['launches_by_phase']['FIX'])} (launches, never rounds; all "
+            f"launches: {_tally(churn_['launches'])})",
         ),
         (
             "rework",
-            f"{churn_['relaunches']['total']} relaunch(es), {churn_['corrections']['total']} "
-            f"correction(s), {churn_['failed_launches']['total']} failed launch(es), "
-            f"{churn_['timeouts']['total']} timeout(s)",
+            f"relaunches: {_tally(churn_['relaunches'])}; corrections: "
+            f"{_tally(churn_['corrections'])}; failed launches: "
+            f"{_tally(churn_['failed_launches'])}; timeouts: {_tally(churn_['timeouts'])}",
         ),
         (
             "manual BLOCKED stops",
-            f"{blocks['blocked_stops']} ({blocks['unblocks_applied']} ended by unblock, "
-            f"{blocks['runs_ending_blocked']} still blocked)",
+            f"{_tally(blocks['blocked_stops'])} (ended by unblock: "
+            f"{_tally(blocks['unblocks_applied'])}; still blocked: "
+            f"{blocks['runs_ending_blocked']})",
         ),
         ("agent time", _figure(latency["agent_seconds"], "s")),
         ("feedback (controller commands)", _figure(latency["feedback_seconds"], "s")),
@@ -529,7 +613,7 @@ def _most(measure: Mapping) -> str:
     return "-" if measure["max_per_run"] is None else str(measure["max_per_run"])
 
 
-def _rounds(measure: Mapping) -> str:
+def _cell(measure: Mapping) -> str:
     if measure.get("value") is not None:
         return str(measure["value"])
     return f"unknown ({measure.get('known_part', 0)} known)"
@@ -547,9 +631,9 @@ def _run_row(card: Mapping) -> list[str]:
         card["run_id"],
         f"{card['outcome']}:{card['code']}",
         card["verdict"],
-        _rounds(churn_["review_rounds"]),
-        _rounds(churn_["fix_rounds"]),
-        str(card["blocks"]["blocked_stops"]),
+        _cell(churn_["review_rounds"]),
+        _cell(churn_["fix_rounds"]),
+        _cell(card["blocks"]["blocked_stops"]),
         value(latency["agent_seconds"], "{:.1f}s"),
         value(latency["feedback_seconds"], "{:.1f}s"),
         value(cost["cost_usd"], "${:.4f}"),

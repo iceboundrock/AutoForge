@@ -41,7 +41,7 @@ how to record one at the same pin.
   every file the baseline is computed from (`src/autoforge/`, the fixture
   harness, `tests/stop_corpus.py` and the scorecard itself; `BASELINE_INPUTS`
   in `tests/run_scorecard.py`):
-  `inputs_sha256` `091d084ee63d41d220c1fd96624ced7c93b563dbed02b1e89672d82c5f761458`.
+  `inputs_sha256` `a6cf6bf4a2783199ed9be1552d985ce023c2c1e8a4287baca4b6c6c4fe2746a7`.
 
 ## The recorded figures
 
@@ -78,6 +78,16 @@ launches name another PR, or whose log lost a line, are `unknown`, with the
 current PR's apart. The fixture has none: each run's rounds are established,
 7 in all.
 
+The launch counts and the blocked stops are read from the run log, so they
+are established only when the log is complete. A line the log lost or
+refused could be any launch, or an applied `unblock`, so on such a log, or
+with no log at all, each launch count (by phase, relaunches, corrections,
+failed launches, timeouts) and the applied unblocks and blocked stops are
+`unknown`, never a total or a zero. What the admitted lines show is their
+known part; for the applied unblocks it is the larger of those lines and the
+state's `unblock_history` entries, where the engine records each applied
+unblock too. The fixture's logs are complete, so its counts are established.
+
 The gap between 4 verified and 5 stops by design is the point of keeping
 both measures: a stop by design is what a scorecard can read from any run,
 and only a task with hidden tests can say the candidate was right.
@@ -103,13 +113,13 @@ Recorded over 5 plays on CPython 3.14.10, Linux x86_64, 8 CPUs (medians, in seco
 
 | run | validation commands | feedback | agent | wall clock |
 |---|---|---|---|---|
-| fx-retry seed 1 | 2 | 0.1030 | 0.0141 | 0.4764 |
-| fx-retry seed 2 | 2 | 0.1030 | 0.0209 | 0.5586 |
-| fx-reviewer-misses seed 1 | 1 | 0.0564 | 0.0070 | 0.3082 |
-| fx-reviewer-misses seed 2 | 0 | 0.0000 | 0.0001 | 0.0801 |
-| fx-slugify seed 1 | 1 | 0.0560 | 0.0070 | 0.3051 |
-| fx-slugify seed 2 | 2 | 0.1131 | 0.0142 | 0.6202 |
-| all six | | 0.4329 | 0.0635 | 2.3577 |
+| fx-retry seed 1 | 2 | 0.1035 | 0.0140 | 0.4772 |
+| fx-retry seed 2 | 2 | 0.1031 | 0.0209 | 0.5589 |
+| fx-reviewer-misses seed 1 | 1 | 0.0562 | 0.0070 | 0.3050 |
+| fx-reviewer-misses seed 2 | 0 | 0.0000 | 0.0001 | 0.0802 |
+| fx-slugify seed 1 | 1 | 0.0567 | 0.0070 | 0.3034 |
+| fx-slugify seed 2 | 2 | 0.1127 | 0.0142 | 0.6208 |
+| all six | | 0.4325 | 0.0633 | 2.3470 |
 
 Seconds compare well only on a like host. `--compare-latency` prints both
 environments when they differ, and the ratio of each median.
@@ -167,9 +177,12 @@ once, by one state file). For each run, and over all of them, it reports:
   final state; the most REVIEW rounds one run's PR took; and, apart, the
   REVIEW and FIX launches, relaunches, correction launches, failed launches
   and timeouts. A launch is never attributed to a round, and the rounds of a
-  PR the state no longer holds are `unknown`, never zero.
+  PR the state no longer holds are `unknown`, never zero, as is every launch
+  count of a run whose log is incomplete or absent.
 - **blocks**: each BLOCKED stop a human ended with an applied `unblock`, and
-  the BLOCKED a run still holds, with its reason code.
+  the BLOCKED a run still holds, with its reason code. A run log that lost a
+  line leaves the count `unknown`, with what is known of it apart, and the
+  summary counts apart the runs where whether there was a block is unknown.
 - **latency**: the seconds the agents ran, the seconds the controller's own
   commands ran (validation and pre-merge verification: the deterministic
   feedback), and the wall clock.
