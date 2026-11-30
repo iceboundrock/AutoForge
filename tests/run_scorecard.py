@@ -508,7 +508,9 @@ def read_runs(paths: Iterable[Path]) -> tuple[stop_corpus.Corpus, list[Card]]:
     be read as one state and one log: states that differ leave the run without
     a final state, and logs that differ leave its log incomplete.
     """
-    discovery = stop_corpus.discover(paths)
+    # Every state directory below the paths: no depth cut and none nested in another left out,
+    # so the cards are all the runs the paths hold and no total is exact over fewer.
+    discovery = stop_corpus.discover(paths, None, within_state_dirs=True)
     scans = [stop_corpus.scan_state_dir(found) for found in discovery.state_dirs]
     corpus = stop_corpus.build_corpus(scans, discovery)
     states: dict[str, AutoForgeState] = {}
@@ -1297,20 +1299,60 @@ def render_html(document: Mapping) -> str:
 # -- the command -----------------------------------------------------------------------------
 
 
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The file a path names, whatever name it is reached by: its device and inode."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
 def _refuse_read_path(target: Path, inputs: Sequence[Path]) -> None:
-    """Refuse a page onto or inside a path this run reads: those are never written."""
+    """Refuse a page onto or inside a path this run reads: those are never written.
+
+    A path is compared by name, once resolved, and by the file it names, so a
+    second name for an input or for a directory above the page (a hard link, a
+    bind mount) is refused as the input itself would be. A hard link to a file
+    *inside* an input is no input's name; :func:`_write_html` never writes into
+    a file that exists, so such a link is replaced and the input keeps its bytes.
+    """
     resolved = target.resolve()
+    read = {identity for given in inputs if (identity := _identity(given)) is not None}
     for given in inputs:
         root = given.resolve()
         if resolved == root or root in resolved.parents:
             raise ScorecardError(f"--html {target} is or lies inside {given}, which is only read")
+    for path in (resolved, *resolved.parents):
+        if _identity(path) in read:
+            raise ScorecardError(
+                f"--html {target} is or lies inside another name for a path that is only read"
+            )
 
 
 def _write_html(target: Path, document: Mapping) -> None:
+    """Write the page as a new file and rename it onto ``target``, never into a file.
+
+    A file already at ``target`` is replaced, not truncated: whatever else names
+    that file (a hard link to a state file or a run log) keeps its bytes.
+    """
+    resolved = target.resolve()
+    temporary = None
     try:
-        target.resolve().write_text(render_html(document), encoding="utf-8")
+        handle, name = tempfile.mkstemp(prefix=f".{resolved.name}.", dir=resolved.parent)
+        temporary = Path(name)
+        with os.fdopen(handle, "w", encoding="utf-8") as page:
+            page.write(render_html(document))
+        mask = os.umask(0)
+        os.umask(mask)
+        os.chmod(temporary, 0o666 & ~mask)
+        os.replace(temporary, resolved)
+        temporary = None
     except OSError as exc:
         raise ScorecardError(f"--html {target} cannot be written ({type(exc).__name__})") from None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

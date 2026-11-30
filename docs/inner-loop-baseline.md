@@ -139,9 +139,14 @@ uv run python -m tests.run_scorecard report STATE_DIR... --json > before.json
 uv run python -m tests.run_scorecard report STATE_DIR... --against before.json --html card.html
 ```
 
-A path is a state directory or a parent of several, found as `tests/stop_corpus.py` finds them:
-each run id counts once. It reads state files and run logs and nothing else, launches nothing, and
-writes only the page `--html` names, which it refuses to put onto or inside a path it reads. With `--json`,
+A path is a state directory or a parent of several, found as `tests/stop_corpus.py` finds them but
+at any depth and inside another state directory too (a scheduler's states lie under
+`.git/autoforge/scheduler/issues/<number>/state`), links unfollowed: each run id counts once. It
+reads state files and run logs and nothing else, launches nothing, and writes only the page `--html`
+names, which it refuses to put onto or inside a path it reads, by name or by another name for the
+same file or directory (a hard link, a bind mount). The page is written as a new file renamed onto
+that name, never into a file already there, so a hard link to a state file or a run log is replaced
+and the artifact keeps its bytes. With `--json`,
 stdout is one `autoforge.run-scorecard/1` document, the comparison included. `--against` lists what
 moved in the summary since an earlier `--json` document.
 

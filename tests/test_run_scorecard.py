@@ -749,6 +749,27 @@ def test_what_could_not_be_read_leaves_every_total_a_part(tmp_path):
     assert sc.scorecard([state_dir, torn])["unidentified_states"] == 1
 
 
+def test_every_state_directory_below_a_path_is_a_run_however_deep_or_nested(tmp_path):
+    """R1-F2: a scheduler's states lie below the common dir past stop_corpus's depth, and
+    a state directory can hold another: neither is left out of a scorecard that then
+    reads as the whole input."""
+    root = tmp_path / "repo"
+    issues = root / ".git" / "autoforge" / "scheduler" / "issues"
+    deep = _write_run(issues / "7", _state("seven", Phase.READY_FOR_MERGE), [], run="state")
+    assert len(deep.relative_to(root).parts) > sc.stop_corpus.MAX_DEPTH
+    outer = _write_run(root, _state("outer", Phase.DONE), [], run="outer")
+    inner = _write_run(outer, _state("inner", Phase.REVIEW, current_pr_url=PR), [], run="inner")
+    document = sc.scorecard([root])
+    assert sorted(card["run_id"] for card in document["runs"]) == sorted(
+        _id(name) for name in ("seven", "outer", "inner")
+    )
+    found = {path for card in document["runs"] for path in card["state_dirs"]}
+    assert found == {str(path.resolve()) for path in (deep, outer, inner)}
+    assert document["input_incomplete"] is False
+    runs = document["summary"]["runs"]
+    assert (runs["found"], runs["success"], runs["open"]) == (3, exact(2), exact(1))
+
+
 def test_a_breakdown_says_none_only_for_a_known_zero(tmp_path):
     """Beside a total that is not known, no phase and no reason code reads as none."""
     quiet = _state("quiet", Phase.BLOCKED, block_reason="b", stop_code="agent-blocked")
@@ -810,6 +831,68 @@ def test_a_page_onto_or_inside_a_path_that_is_read_is_refused(tmp_path, capsys):
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err.count("is only read") == 4
     assert state_tree(tmp_path) == before
+
+
+def test_a_page_onto_another_name_for_what_is_read_never_writes_into_it(tmp_path, capsys):
+    """R1-F1: a hard link outside the input to a state file or a run log is no input's
+    name, so the page goes there, as a new file renamed onto it: the input keeps its
+    bytes. A second name for an input itself, or for a directory above the page, is
+    refused as the input is."""
+    state_dir = _whole_run(tmp_path / "runs")
+    journal = next(state_dir.glob("logs/*/events.jsonl"))
+    out = tmp_path / "out"
+    out.mkdir()
+    aliases = {out / "state.html": state_dir / "state.json", out / "log.html": journal}
+    for alias, original in aliases.items():
+        alias.hardlink_to(original)
+    before = state_tree(tmp_path / "runs")
+    saved = {original: original.read_bytes() for original in aliases.values()}
+    for alias in aliases:
+        assert sc.main(["report", str(state_dir), "--html", str(alias)]) == 0
+        assert alias.read_text(encoding="utf-8").startswith("<!doctype html>")
+    assert {original: original.read_bytes() for original in aliases.values()} == saved
+    assert state_tree(tmp_path / "runs") == before
+    assert all(original.stat().st_nlink == 1 for original in aliases.values())
+    assert sorted(entry.name for entry in out.iterdir()) == ["log.html", "state.html"]
+    capsys.readouterr()
+
+    earlier = tmp_path / "before.json"
+    earlier.write_text(json.dumps(sc.scorecard([state_dir])), encoding="utf-8")
+    (out / "before.html").hardlink_to(earlier)
+    command = ["report", str(state_dir), "--against", str(earlier), "--html"]
+    assert sc.main([*command, str(out / "before.html")]) == 2
+    assert earlier.read_bytes() == (out / "before.html").read_bytes()
+    assert "another name for a path that is only read" in capsys.readouterr().err
+
+
+def test_a_page_whose_directory_is_another_name_for_an_input_is_refused(tmp_path, monkeypatch):
+    """A directory reached by a name no resolution undoes (a bind mount) is the input by
+    what it is: compared by device and inode, its page is refused."""
+    state_dir = _whole_run(tmp_path / "runs")
+    mounted = tmp_path / "mounted"
+    mounted.mkdir()
+    real = sc._identity
+
+    def as_if_bound(path: Path):
+        return real(state_dir) if Path(path) == mounted.resolve() else real(path)
+
+    monkeypatch.setattr(sc, "_identity", as_if_bound)
+    before = state_tree(tmp_path)
+    assert sc.main(["report", str(state_dir), "--html", str(mounted / "card.html")]) == 2
+    assert state_tree(tmp_path) == before
+
+
+def test_a_failed_page_leaves_no_file_behind(tmp_path, monkeypatch):
+    state_dir = _whole_run(tmp_path / "runs")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    def refuse(*_args):
+        raise PermissionError
+
+    monkeypatch.setattr(sc.os, "replace", refuse)
+    assert sc.main(["report", str(state_dir), "--html", str(out / "card.html")]) == 2
+    assert list(out.iterdir()) == []
 
 
 def test_json_output_is_one_document_whatever_else_is_asked(tmp_path, capsys):

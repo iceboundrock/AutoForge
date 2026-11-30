@@ -250,12 +250,23 @@ def _is_state_dir(directory: Path, discovery: Discovery) -> bool:
     return False
 
 
-def discover(paths: Iterable[Path], max_depth: int = MAX_DEPTH) -> Discovery:
+def discover(
+    paths: Iterable[Path],
+    max_depth: int | None = MAX_DEPTH,
+    *,
+    within_state_dirs: bool = False,
+) -> Discovery:
     """Every state directory at or below each path, links unfollowed, each once, sorted.
 
     A path given that does not exist, is a link (never followed) or is no
     directory, and a directory on the way down that cannot be listed, is
     reported with why; every other path is still searched.
+
+    By default the search goes ``max_depth`` levels down and not into a state
+    directory it found. ``max_depth=None`` bounds it by nothing but the tree
+    (links are never followed, so it ends), and ``within_state_dirs`` searches
+    a state directory's own subdirectories too: together they find every state
+    directory below the paths, so no run is left out by where it lies.
     """
     discovery = Discovery()
     found: set[Path] = set()
@@ -272,12 +283,14 @@ def discover(paths: Iterable[Path], max_depth: int = MAX_DEPTH) -> Discovery:
             discovery.failed(given, "not a directory")
             continue
         level = [given]
-        for depth in range(max_depth + 1):
+        depth = 0
+        while level:
             below: list[Path] = []
             for directory in level:
                 if _is_state_dir(directory, discovery):
                     found.add(directory.resolve())
-                    continue
+                    if not within_state_dirs:
+                        continue
                 if depth == max_depth or str(directory) in discovery.errors:
                     continue
                 try:
@@ -290,11 +303,12 @@ def discover(paths: Iterable[Path], max_depth: int = MAX_DEPTH) -> Discovery:
                     continue
                 below += [Path(child) for child in children]
             level = below
+            depth += 1
     discovery.state_dirs = sorted(found)
     return discovery
 
 
-def find_state_dirs(paths: Iterable[Path], max_depth: int = MAX_DEPTH) -> list[Path]:
+def find_state_dirs(paths: Iterable[Path], max_depth: int | None = MAX_DEPTH) -> list[Path]:
     """Every state directory at or below each path (:func:`discover`, its errors dropped)."""
     return discover(paths, max_depth).state_dirs
 

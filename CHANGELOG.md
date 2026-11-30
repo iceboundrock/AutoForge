@@ -21,7 +21,10 @@ reported. A number the artifacts cannot establish (a run log that lost a
 line, an earlier PR of the run, a launch that reported no cost, a state that
 does not load, copies of a run that disagree, a path that cannot be read) is
 `unknown` with its known part, in every total and denominator too. `--json` prints one document, `--against` lists what moved
-since an earlier one, and `--html` writes one self-contained page.
+since an earlier one, and `--html` writes one self-contained page, as a new
+file renamed onto the name given and never onto or inside a path read, by
+any name. Every state directory below a path given is read, at any depth and
+inside another.
 `... baseline` records the same figures for the #318 fixture's single-agent
 group; `tests/fixtures/inner_loop_baseline/baseline.json` is that record at
 `main` `17c0d549`, before #575 to #579, with its latency samples and the host
