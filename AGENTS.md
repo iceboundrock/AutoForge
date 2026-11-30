@@ -49,9 +49,11 @@ ADR amendments it needs are implemented.
 AutoForge is a single-machine client tool, not a distributed service. One
 controller process runs on an operator's machine against a local checkout,
 driving that machine's `git`, `gh`, and agent CLIs under that user's
-credentials. There is no server, no exposed API, no scheduler, no broker, no
-shared database, and no multi-tenancy; `.autoforge/` is local, per-checkout
-runtime state belonging to one operator.
+credentials. There is no server, no exposed API, no always-on scheduling
+service (the bounded scheduler of ADR 0008 runs only inside a command the
+operator starts), no broker, no shared database, and no multi-tenancy;
+`.autoforge/` is local, per-checkout runtime state belonging to one
+operator.
 
 - Concurrency is bounded by OS-level file locking on one host, keyed by the
   git common dir so linked worktrees of one checkout contend for the same

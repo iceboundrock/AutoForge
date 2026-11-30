@@ -1,12 +1,14 @@
 # ADR 0016. Positioning: small slices, evidence the agent cannot forge, and human decisions where change is expensive
 
-- **Status:** the positioning (D1 to D3) is accepted by the maintainer;
-  the acceptance is recorded on the pull request that adds this record,
-  whose [architecture review](https://github.com/iceboundrock/AutoForge/pull/621#issuecomment-7273342087)
-  set the boundaries D4 to D10 now state. D4 to D10 are the technical direction that follows from it. Each is
-  implemented by its own issue, behind its own review, and none is
-  implemented by this record. §7 lists what the maintainer has not
-  decided yet.
+- **Status:** the positioning (D1 to D3) is accepted by the maintainer,
+  recorded by merging the pull request that adds this record. D4 to D10
+  are the technical direction that follows from it. Their boundaries
+  were tightened in that pull request's
+  [architecture reviews](https://github.com/iceboundrock/AutoForge/pull/621#issuecomment-7273342087),
+  which are review opinion, not authorization. Each item is implemented
+  and authorized through its own issue and the ADR amendments it needs;
+  none is implemented by this record. §7 lists what the maintainer has
+  not decided yet.
 - **Written at:** `main` `17c0d54` (2026-11-29). Every figure in §1.2 not
   attributed to the local audit was measured there.
 - **Changes no code, configuration key, state field, protocol number,
@@ -19,9 +21,10 @@
   codes, needed before D5's budget or D4's drift check may stop a run),
   ADR 0015 (D7.5's independent verification and its `checker-altered`
   outcome, which D6 makes a first-class check; D14's fresh sessions,
-  which §7.3 keeps); #184 (the roadmap), #255 (Public Alpha), #548 to
-  #552 (risk floor, tiers, plan binding, decision packet, drift), #595
-  (WIP and admission pacing), #616 (admission exclusion), #574
+  which §7.3 keeps); #184 (the roadmap), #255 (the Public Alpha,
+  cancelled; §5), #548 to #552 (risk floor, tiers, plan binding,
+  decision packet, drift), #520 (the review packet), #524 (post-merge
+  outcomes), #595 (WIP and admission pacing), #616 (admission exclusion), #574
   (architecture audit), #576 (engine decomposition), #617 (run
   scorecard), #318 and #582 (evaluation of EPIC #315).
 
@@ -233,8 +236,9 @@ that; they do not close it.
 
 - Not a lights-out factory. Unattended merging is not a goal; a human
   merges. The controller-owned `MERGE` stays behind `safety.allow_merge`
-  as it is; whether its rehearsal (#618) stays on the Alpha's critical
-  path is §7.8.
+  as it is. Its rehearsal (#618) was a gate of the Public Alpha; with
+  that Alpha cancelled (§5) it gates nothing, and #184 decides whether
+  it is kept.
 - Not a competitor on implementation quality. The agent CLIs implement;
   AutoForge does not build a better harness around them, and does not
   try to make the models smarter.
@@ -311,12 +315,15 @@ Four parts, owned by #548 to #551 and the minimal part of #552:
    #548), with its monotonic escalation and independent obligations; D4
    adds no second classifier.
 
-   **Autonomy is extended by the maintainer, on data.** When #617 shows
-   a kind of issue (D4's path-contract kinds first) approved without
-   edits and merged without rework or a later fix over a configured
-   number of runs, the maintainer may lower its threshold by a policy
-   change reviewed like any other. Nothing lowers a tier automatically,
-   and no record lowers a risk factor's obligations.
+   **Autonomy is extended by the maintainer, on data.** A clean record
+   in #617 for a kind of issue (D4's path-contract kinds first) may
+   justify proposing a scoped policy reassessment. It does not by itself
+   establish that an approval requirement is unnecessary: the record may
+   be clean because the requirement worked. Relaxing a discretionary
+   threshold needs a bounded evaluation, the maintainer's explicit
+   approval and a versioned rollback path under #594. Nothing lowers a
+   tier automatically, and mandatory risk floors and authorization
+   obligations stay unchanged.
 
    **A path contract per kind of issue.** An issue's kind, from its
    labels, carries a deterministic contract on the paths a candidate may
@@ -336,7 +343,9 @@ Four parts, owned by #548 to #551 and the minimal part of #552:
    worktree's HEAD did not move and its tree is clean. Its reply is a
    typed block parsed as strictly as `CONTROL_RESULT`. The controller
    renders it and posts it as an issue comment with a marker and the
-   content's digest.
+   content's digest, as #551's decision packet: the question, a
+   recommendation, the verified facts, the uncertainty and the
+   consequences, with the detail on demand.
 3. **Approval.** A plan approval is a claim kind of its own. K10's
    `OPERATOR_COMMENT` decoder (`src/autoforge/claims.py`) requires a PR,
    a review round and a finding, which a plan made before any code does
@@ -432,9 +441,11 @@ and each runs in shadow (a finding for REVIEW) before it may gate:
   trusted checks, with the changed paths. That covers an addition that
   changes what the checks discover or how they run (runner
   configuration, a plugin, a `conftest.py`) without editing an old file.
-  Nothing implements the outcome yet. For Python, deleted `assert`
-  lines, a new bare `# type: ignore` and a new `except` that only passes
-  are reported alongside;
+  Nothing implements the outcome yet. The evidence contracts are
+  language-agnostic, built on commands the repository declares;
+  diff-hygiene heuristics are opt-in rule packs reported alongside, the
+  first for Python (deleted `assert` lines, a new bare `# type: ignore`,
+  a new `except` that only passes);
 - **candidate-authored tests as supplemental evidence:** the trusted
   checks still run from the base's inputs. Separately, the candidate's
   new tests run on the merge base and on the candidate under the
@@ -498,7 +509,8 @@ finding or FIX resolution is shown as the claim it was, with whether
 anything verified it. The agent need not reconstruct what happened, and
 nothing agent-proposed is presented as fact.
 
-**The review packet** (#551) sets two things side by side: the agent's
+**The review packet** (#520), the post-code counterpart of D4's decision
+packet, sets two things side by side: the agent's
 account of the change (a structured summary in its result: intent, what
 changed, what was deliberately left alone) and what the controller
 verified (diff statistics, files against the plan, the evidence above).
@@ -567,18 +579,25 @@ with its stop code as an event and counts as an intervention only
 through the human action that follows it. Review-specific metrics stay
 with #360.
 
-Two further signals are recorded. **What each ask of the human led
-to:** a plan approved without edits or an `unblock` that changed nothing
-cost attention and changed nothing; a plan edited before approval,
-rework requested after `READY_FOR_MERGE` or a PR closed unmerged show
-the ask was needed. A ready PR nobody acts on is recorded as silence,
-never as approval. **Outcomes after the merge:** a revert, or a fix to
-the same lines within a configured window, recorded against the run
-that produced the change. These are the lagging signal of
-maintainability that a per-PR review cannot give (§1.2), and the costly
-case of a missed signal. The scorecard also records each launch's duration, so that
-the idle timeout, launch timeout and step budgets are set from measured percentiles rather
-than from what a model generation did once, and each D3 workaround's
+Two further signals follow. **What each ask of the human led to:**
+approval with or without edits, rejection, rework, continuation or no
+response. An unchanged approval is not evidence that the approval was
+unnecessary, since it may discharge a mandatory authorization, and an
+edit is not by itself evidence that the interruption was necessary.
+Mandatory authorizations are kept apart from discretionary requests for
+attention, and avoidable interventions are assessed separately, with
+the uncertainty explicit. Silence is never approval. **Outcomes after
+the merge:** a revert or a later change to the same code is a candidate
+outcome signal, not proof of a defect or of a missed human decision;
+normal evolution produces the same signal. #524 owns collecting and
+attributing them, with observation windows and uncertainty, once its
+stale split note pointing at the withdrawn #607 is cleaned up. #617's
+minimal baseline does not depend on them; these are the lagging signal
+of maintainability a per-PR review cannot give (§1.2).
+
+The scorecard also records each launch's duration, so that the idle
+timeout, launch timeout and step budgets are set from measured
+percentiles rather than from what a model generation did once, and each D3 workaround's
 counter. It records which provider and model served each role (writer,
 reviewer, fixer), so that routing by role is decided on data: TraceTune
 reports that writing needs the stronger model and checking against
@@ -601,9 +620,12 @@ their own (they are not ADR 0012's advisor, which acts on a stop):
 - **a periodic improvement report**: recurring finding classes, the
   most frequent stop codes, the slowest checks, workarounds that have
   stopped firing. Counting is deterministic; a model may group and
-  phrase. A class becomes a proposal only once it recurs across distinct
-  issues, so a single correction is not promoted into a rule. Every
-  proposal in it goes through D7's human-reviewed route.
+  phrase. Recurrence across distinct issues is the default signal for
+  proposing a generalized guardrail, so a single correction is not
+  promoted into a rule; a single independently verified high-impact
+  defect, or repeated failure within one issue (#451), may also justify
+  a scoped proposal. Proposing authorizes nothing: every proposal goes
+  through D7's human-reviewed route and #519, #566 and #594.
 
 ### D9. What stops
 
@@ -669,11 +691,14 @@ This record approves neither.
   machine with its own crash-safe state and journals, and its records
   are already typed and linked, so the change brief of D6 needs no
   database.
-- **A proactive, event-driven agent** (one that reacts to GitHub events
-  or schedules its own work toward a goal). Rejected: AutoForge has no
-  server or scheduler by design (`AGENTS.md`, runtime model), and D2
-  excludes an agent given a goal to optimize. The human pulls D8's
-  operational status; AutoForge does not push.
+- **A proactive, goal-driven agent** (an always-on agent that creates
+  or schedules its own work, or reacts to GitHub events). Rejected:
+  AutoForge remains an operator-initiated local controller with its
+  existing bounded scheduler (ADR 0008), not an always-on scheduling
+  service, and D2 excludes an agent given a goal to optimize.
+  Read-only observations and operator-triggered reports, such as D8's
+  operational status, are not autonomous execution and grant no
+  authority.
 - **An LLM judge as the first quality layer.** Rejected: Duolingo's
   pipeline, the closest in shape to AutoForge, puts a deterministic path
   contract first and its judge after it; D4's contract and D6's checks
@@ -709,16 +734,18 @@ This record approves neither.
   baseline cut must carry it, and every refactor of the engine has to
   route around it.
 
-## 5. Sequencing (a proposal; #184 owns the queue)
+## 5. Sequencing (#184 owns the queue)
 
-1. Now: this record; the changed-lines budget in shadow; D9's freezes
-   proposed on #184.
-2. Public Alpha (#255): its current scope and gates as approved, until
-   the maintainer amends them on #184. Proposed for that decision:
-   #617's scorecard records D8's fields before the Alpha, D5's WIP limit
-   does not block it, and #618 is §7.8. The Alpha does not wait for the
-   plan gate.
-3. Then: #574's audit, which also decides D10; #576 part A; D4's path
+On 2026-11-30 the maintainer cancelled the Public Alpha planned on the
+earlier direction (#255). Work goes straight to this record's direction,
+and a release is planned again once that direction has something to
+show; until then no Alpha gate holds any item below.
+
+1. Now: this record; D9's freezes applied on #184; #617 at its minimal
+   baseline (run outcomes, review and fix churn, `BLOCKED` events, the
+   duration and cost available, explicit missingness), with the rest of
+   D8 following incrementally; the changed-lines budget in shadow.
+2. Then: #574's audit, which also decides D10; #576 part A; D4's path
    contracts; D6's checks in shadow, starting with `checker-altered` and
    the shared ADR 0006 amendment for the pre-patch failure and named
    promises; the controller-rendered verification section and the change
@@ -737,9 +764,9 @@ This record approves neither.
    delta the controller measures. The pilot exercises D4 to D6 end to
    end before the plan gate is built, and gates on nothing until D6's
    amendments are accepted.
-4. Alpha + 1: D4 (#548 to #551, with the review packet) and D5's slice
+3. Next: D4 (#548 to #551, with #551's decision packet) and D5's slice
    chain v1.
-5. Later: D7's rule proposals for the target repository; D8's
+4. Later: D7's rule proposals for the target repository; D8's
    improvement report; a smaller persisted state, once #574's audit says
    what cannot be re-derived from git and GitHub.
 
@@ -764,8 +791,9 @@ maintainer decides.
    roles. It is also an append-only record of agent-proposed text, the
    pattern §1.1 reports as accumulating without anyone cleaning it up.
    Proposed: Memory is removed by default, with its `state.json` fields
-   going in the protocol baseline cut, unless #318's real run ends in a
-   go before then. D6's change brief carries what a later launch needs
+   going in the protocol baseline cut, unless the opt-in real-model
+   evaluation of #318's protocol (`docs/evaluation-protocol.md`) ends in
+   a go before then. D6's change brief carries what a later launch needs
    to know of earlier ones from controller-observed facts only. The one
    source of §1.1 that runs such a distillation reports that it first
    kept every correction, and that maintaining memory, not recording
@@ -816,8 +844,3 @@ maintainer decides.
    product writes in a user's repository. Whether a controller-opened PR
    says it was agent-produced, and in what words, is the maintainer's
    decision.
-8. **The `MERGE` and `UPDATE_EPIC` rehearsal (#618).** Under D2 a human
-   merges, so a recorded rehearsal of the controller's `MERGE` proves a
-   path the position does not rely on. #184 lists it as P0 beside the
-   Alpha. Proposed: it leaves the Alpha's critical path; until the
-   maintainer amends #184 it stays where it is.

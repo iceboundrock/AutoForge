@@ -298,9 +298,10 @@ vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## Current maturity
 
-AutoForge is pre-Alpha (`0.x`). The Public Alpha is tracked in
-[#255](https://github.com/iceboundrock/AutoForge/issues/255) and has not
-shipped. The default test suite runs against an in-memory GitHub and
+AutoForge is pre-Alpha (`0.x`). The Public Alpha planned on the earlier
+direction ([#255](https://github.com/iceboundrock/AutoForge/issues/255))
+was cancelled in favour of ADR 0016's direction; no release is scheduled
+yet. The default test suite runs against an in-memory GitHub and
 scripted agents. It never calls a real model and never merges a real PR.
 
 | Capability | Status |
