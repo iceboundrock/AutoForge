@@ -1,8 +1,9 @@
 # ADR 0016. Positioning: small slices, evidence the agent cannot forge, and human decisions where change is expensive
 
 - **Status:** the positioning (D1 to D3) is accepted by the maintainer;
-  the acceptance is recorded on the pull request that adds this record.
-  D4 to D10 are the technical direction that follows from it. Each is
+  the acceptance is recorded on the pull request that adds this record,
+  whose [architecture review](https://github.com/iceboundrock/AutoForge/pull/621#issuecomment-7273342087)
+  set the boundaries D4 to D10 now state. D4 to D10 are the technical direction that follows from it. Each is
   implemented by its own issue, behind its own review, and none is
   implemented by this record. §7 lists what the maintainer has not
   decided yet.
@@ -19,7 +20,8 @@
   ADR 0015 (D7.5's independent verification and its `checker-altered`
   outcome, which D6 makes a first-class check; D14's fresh sessions,
   which §7.3 keeps); #184 (the roadmap), #255 (Public Alpha), #548 to
-  #552 (risk floor, tiers, plan binding, decision packet, drift), #574
+  #552 (risk floor, tiers, plan binding, decision packet, drift), #595
+  (WIP and admission pacing), #616 (admission exclusion), #574
   (architecture audit), #576 (engine decomposition), #617 (run
   scorecard), #318 and #582 (evaluation of EPIC #315).
 
@@ -29,7 +31,9 @@
 
 Nine pieces of practitioner evidence from 2026, mostly talks from the
 same conference season, were read for this record. They disagree on how
-far autonomy can go, and the disagreement is informative.
+far autonomy can go, and the disagreement is informative. The figures
+in this section are the speakers' own and were not verified here; those
+of §1.2 were measured on this repository.
 
 The case for keeping humans in the loop at the right places:
 
@@ -146,17 +150,18 @@ is the rule D4 and D6 encode.
 | Prompt templates | `review.md` 3,485 words, `fix.md` 2,813, `analyze_execute.md` 959; prohibitions ("never", "must", "do not" and the like) 37, 33 and 17 | `wc -w`; `grep -o -i -w` |
 | PRs merged since 2026-10-01 | 165, of which 149 from `autoforge/*` branches | `gh pr list --state merged` |
 | Their size (additions + deletions) | p25 619, **median 1,710**, p75 3,637, p90 5,992; 10% at 200 lines or fewer, 39% at 1,000 or fewer | same |
-| Tests | 6,626 test functions; 6 distinct `autoforge.engine.*` names referenced by them | `grep` over `tests/` |
+| Tests | 6,626 test functions; 6 module-level `autoforge.engine.*` names patched; 24 of 134 test files reference 76 private engine members, 383 times | `grep` over `tests/`; the private-member count is lexical (`(engine\|eng\|self\.engine)\._[a-z_]+`), an order of magnitude |
 
-Most of this code was produced through AutoForge's own loop, and a
+Most of this code was produced through AutoForge's own loop. A
 read-only audit of the maintainer's local runtime state on 2026-11-30
-(60 runs) found 83% of them reaching `READY_FOR_MERGE`. That audit is
-local and has a selection bias (cleaned-up runs are invisible); the PR
-figures above are GitHub's. Read together: each PR's review converged on
-clean, while the sum of the PRs produced a 20,852-line class and a
-protocol that changed every four days. A per-PR review judges local
-correctness. It does not judge whether the codebase stays changeable,
-and adding rounds to it does not change what it can see.
+found 50 of 60 runs reaching `READY_FOR_MERGE`; it is local, has a
+selection bias (cleaned-up runs are invisible) and recorded no cost. The
+PR figures above are GitHub's. They show the size and origin of what was
+merged, not that every merged PR had a clean review, and not that REVIEW
+and FIX caused the engine's growth. What they support is narrower: a
+review of each change's local correctness has not, on its own, kept the
+codebase changeable, and adding rounds to that review does not change
+what it can see.
 
 The most recent work raised that floor further: #452 to #456 teach
 REVIEW and FIX to recognise a recurring failure class and stop on it.
@@ -195,11 +200,30 @@ attention budget the controller enforces, and human decisions bound to
 a SHA or a digest and verified on GitHub. The kernel's crash safety and
 authority boundary are what make that discipline trustworthy.
 
+**What "could not forge" means.** It is a claim about provenance, not a
+proof against manipulation. A reviewer is shown five kinds of statement,
+each labelled with its kind:
+
+- an agent's claim (its summary, its `tests` field, a FIX resolution):
+  recorded, never evidence;
+- controller-observed execution: a command the controller ran on the
+  exact candidate, with its status and output;
+- trusted-definition validation: a check whose definition and inputs come
+  from the base, not the candidate (ADR 0006, ADR 0015 D7.5);
+- an independent oracle: such a check that also predates the change;
+- a human's judgment, bound to a digest or a SHA and verified on GitHub.
+
+The candidate's code still runs inside every check, so it can still
+influence a test, a report or a benchmark. Frozen checker definitions
+and inputs, report integrity and binding to the exact candidate narrow
+that; they do not close it.
+
 ### D2. What AutoForge is not
 
 - Not a lights-out factory. Unattended merging is not a goal; a human
   merges. The controller-owned `MERGE` stays behind `safety.allow_merge`
-  as it is, and its rehearsal is no longer on the critical path.
+  as it is; whether its rehearsal (#618) stays on the Alpha's critical
+  path is §7.8.
 - Not a competitor on implementation quality. The agent CLIs implement;
   AutoForge does not build a better harness around them, and does not
   try to make the models smarter.
@@ -231,7 +255,9 @@ point. From this record on:
   and versions it answers, a test that shows the behaviour it compensates
   for still occurs, and a counter in #617's scorecard. A workaround that
   has not fired in a configured number of real runs becomes a removal
-  candidate. Its test is what proves it is still needed.
+  candidate. Its test is what proves it is still needed. Inactivity is
+  a signal, not proof: a mechanism for a rare failure, such as a crash
+  window, is not removed because it has not fired.
 
 ### D4. A plan gate before code, sized by a deterministic tier
 
@@ -255,16 +281,32 @@ Four parts, owned by #548 to #551 and the minimal part of #552:
    | Short spec | intent-changing, or any risk factor | one page: intent, non-goals, file-tree diff, validation | configurable, off by default |
    | Full | intent-changing and large, or touching the protocol, the state machine or a public API | the above, plus call-stack diff, key types and signatures, slice plan | required |
 
-   Promise-keeping work with a strong oracle needs no product or design
-   approval however large it is, but it is still sliced (D5) and still
-   carries D6's evidence. Promise-keeping work with a weak oracle is
-   treated as intent-changing.
+   **Risk obligations dominate oracle strength.** A risk factor's
+   obligations (Full for the protocol, the state machine or a public
+   API; a protected path's review) apply whatever the kind of change and
+   however strong the oracle: a refactor of transition code can pass
+   every existing test and still lose crash or authorization semantics.
+   Oracle strength relieves only intent approval: promise-keeping work
+   with a strong oracle and no risk factor needs no product approval
+   however large it is, but it is still sliced (D5) and still carries
+   D6's evidence. Promise-keeping work with a weak oracle is treated as
+   intent-changing.
+
+   **Every candidate is assessed again,** Direct included, from trusted
+   policy and the paths it actually changed. A candidate assessed above
+   its approval stops before review and needs the missing approval before
+   it goes further; a risk that cannot be assessed counts as the highest.
+   The assessment is #549's single shared classifier (decision S2 on
+   #548), with its monotonic escalation and independent obligations; D4
+   adds no second classifier.
 
    **A path contract per kind of issue.** An issue's kind, from its
    labels, carries a deterministic contract on the paths a candidate may
    change, checked at `_gate_producer` before any review: *tests only*
-   (test paths and test doubles), *refactor* (no checker input that
-   existed at the base, so no `checker-altered`), *dependency upgrade*
+   (test files and test doubles, not runner configuration, plugins or
+   hook files that change how checks are discovered or run), *refactor*
+   (no checker input changed, added or removed, so no
+   `checker-altered`), *dependency upgrade*
    (manifests, lockfiles and the code that adapts to them), *docs only*.
    A candidate outside its contract is a stop, not a finding: it is the
    cheapest check there is and it runs first. The contract is narrower
@@ -277,21 +319,29 @@ Four parts, owned by #548 to #551 and the minimal part of #552:
    typed block parsed as strictly as `CONTROL_RESULT`. The controller
    renders it and posts it as an issue comment with a marker and the
    content's digest.
-3. **Approval.** A maintainer's comment naming the digest, verified by
-   the existing K10 operator-comment mechanism (`OPERATOR_COMMENT`,
-   `src/autoforge/claims.py`): write permission, after the plan comment,
-   the same digest. A changed plan has a new digest and voids the
-   approval.
+3. **Approval.** A plan approval is a claim kind of its own. K10's
+   `OPERATOR_COMMENT` decoder (`src/autoforge/claims.py`) requires a PR,
+   a review round and a finding, which a plan made before any code does
+   not have. The approval reuses K10's authorization and read-back
+   (write permission, posted after the plan comment, verified on GitHub)
+   and binds the repository, the issue, the plan digest, the approved
+   scope, the base revision and the policy identity. A change to any of
+   them voids it.
 4. **Binding and drift.** `run` refuses a Full-tier issue without a valid
    approval and hands the plan to ANALYZE_EXECUTE. `_gate_producer`
    (`src/autoforge/engine.py:7937`) checks that the files changed are a
    subset of the plan's file-tree diff.
 
-The approval lives on GitHub only, read back and verified at each run
-start, and v1 adds no field to `state.json`. That keeps the plan gate out
-of the pre-Release protocol window and is the constraint #548's ADR must
-confirm or explain away. The gate is not a new phase and does not change
-`LEGAL_EDGES`.
+The approval's durability is #548's and #550's to define: across `run`,
+`step`, `resume`, `unblock`, worker admission, takeover and replan, and
+for an approval edited, deleted or revoked, a material change of plan or
+policy, and GitHub being unavailable. One rule is fixed here: recovery
+never substitutes a newly approved plan for the one that governs an
+existing candidate. Keeping the approval on GitHub with no `state.json`
+field, and adding no phase or edge, are preferences that would keep the
+gate out of the pre-Release protocol window. They do not outrank durable
+binding or crash safety; #548 chooses the minimum persistence that holds
+both.
 
 ### D5. Slices are native sub-issues, every slice has a budget, and output waits for attention
 
@@ -309,14 +359,32 @@ alternative of several ANALYZE rounds inside one PR was rejected: it
 needs a new edge, a protocol bump and a change to certificate binding,
 and still ends with one large PR to merge.
 
+The budget is a reviewability heuristic, not a universal cap; §1.1's
+100 to 200 lines are Dex Horthy's figure, not a limit this record sets.
+Mechanical moves, generated files and lockfiles are counted apart or
+covered by an authorized exception, so the budget does not reward
+cutting one coherent change into fragments. A slice has one intent, its
+own verification, and is safe to merge alone.
+
 **A review WIP limit.** Production is rate-matched to the maintainer's
 attention, which is the one point every source of §1.1 that measured it
-agrees on. When the number of the repository's runs at `READY_FOR_MERGE`
-awaiting a human reaches a configured limit, the scheduler admits no new
-issue or slice, and a standalone `run` says so and refuses unless told
-otherwise. `scheduler.max_parallel` bounds concurrent work; this bounds
-finished work nobody has looked at. The count is read from GitHub (open
-PRs carrying a run's marker), so it needs no state field.
+agrees on. `scheduler.max_parallel` bounds concurrent work; this bounds
+finished work nobody has looked at. #595 owns it inside ADR 0008's
+scheduler, and this record adds no admission logic of its own. Its
+boundaries:
+
+- What it counts is named exactly. The `ai-implementation` marker says
+  which issue and run own a PR, not that the PR is at `READY_FOR_MERGE`:
+  PRs in REVIEW, FIX or `BLOCKED` carry it too. A limit counted from the
+  marker alone is an open-implementation-PR limit and is called that. A
+  verified-backlog limit takes its count from the run's state, its
+  current valid certificate and candidate, and the PR's live status.
+  Active work, open PRs, the verified backlog, waiting human decisions
+  and stale or unknown observations are reported apart.
+- It refuses admission of new work only, never the continuation,
+  resumption or recovery of an existing run.
+- Admission capacity is reserved under the scheduler's existing locking,
+  so two concurrent admissions cannot both take the last place.
 
 **A lifecycle after `READY_FOR_MERGE`.** Today a run stops managing its
 PR once it is ready, so a PR nobody reviews holds a WIP place forever.
@@ -326,8 +394,10 @@ pass:
 - a PR unreviewed for a configured time is marked stale in the
   operational status (D8), and the maintainer decides whether to close
   it;
-- when a human closes a run's PR unmerged, its issue enters a
-  configured cool-down in which the scheduler does not admit it again;
+- when a human closes a run's PR unmerged, its issue is kept out of
+  admission for a configured cool-down, through #616's admission
+  exclusion rather than a second mechanism; #595 and #616 decide whether
+  the close sets it or only proposes it;
 - a reviewer may be requested from `CODEOWNERS` or from the most
   frequent author of the changed lines, through a new controller-owned
   typed effect (ADR 0004), since requesting a review is a GitHub write.
@@ -338,15 +408,24 @@ The checks below are run by the controller, from inputs no agent wrote,
 and each runs in shadow (a finding for REVIEW) before it may gate:
 
 - the changed-lines budget (D5) and plan drift (D4);
-- **checker inputs left alone:** a candidate that changed a test or
-  validation input that existed at its base is reported as
-  `checker-altered` with the changed paths, the outcome ADR 0015 D7.5
-  already defines but nothing implements; for Python, deleted `assert`
+- **checker inputs left alone:** ADR 0015 D7.5's contract is kept as
+  written. A candidate that changed, removed or added any checker input,
+  a new test included, is `inconclusive` (`checker-altered`) for the
+  trusted checks, with the changed paths. That covers an addition that
+  changes what the checks discover or how they run (runner
+  configuration, a plugin, a `conftest.py`) without editing an old file.
+  Nothing implements the outcome yet. For Python, deleted `assert`
   lines, a new bare `# type: ignore` and a new `except` that only passes
   are reported alongside;
-- **a pre-patch failure:** for an issue the controller can verify is a
-  bug, the candidate's new or changed tests are run on the merge base and
-  must fail there (the `[QG-C2]` proposal);
+- **candidate-authored tests as supplemental evidence:** the trusted
+  checks still run from the base's inputs. Separately, the candidate's
+  new tests run on the merge base and on the candidate under the
+  controller's inputs. For an issue the controller can verify is a bug,
+  a relevant behavioural failure on the base and a pass on the candidate
+  is expected (the `[QG-C2]` proposal); for a characterization backfill,
+  a pass on both. An import, collection or environment failure on the
+  base proves nothing about behaviour. These tests join the trusted
+  checks only once merged through a human-reviewed PR (D7);
 - **named promises, judged against the base:** the repository declares
   its promises as named checks with a direction (tests pass; a benchmark
   does not slow by more than a stated margin; a bundle does not grow; an
@@ -357,10 +436,12 @@ and each runs in shadow (a finding for REVIEW) before it may gate:
 - the target repository's own lint and complexity ratchet, when it has
   one.
 
-The pre-patch failure and the named promises are the first validation
-definitions that read the base, so both need the same amendment of ADR
-0006 D2.5: their evidence key includes the merge base, and a moved base
-voids them alone.
+The supplemental evidence and the named promises are the first
+validation definitions that read the base. They need an amendment of ADR
+0006 D2.5 (their evidence key includes the merge base, and a moved base
+voids them alone) and of ADR 0015 D7.5 (supplemental evidence as a
+category beside `checker-altered`). Neither gates before those
+amendments are accepted, and this record narrows neither contract.
 
 Evidence is only as usable as it is cheap and repeatable. `doctor`
 should say whether the configured checks run under
@@ -391,9 +472,11 @@ a disagreement is shown to REVIEW. Changing the template follows
 launches get a deterministic brief: diff statistics, the files changed
 against the plan or the path contract, the evidence above, and the PR's
 earlier findings with how each was resolved. `validation_evidence.md`
-is its starting point. Every line in it is a fact the controller
-observed, with its source, so the agent need not reconstruct what
-happened, and nothing in it is agent-proposed text that could pile up.
+is its starting point. Every line carries its source and its kind (D1):
+what the controller ran and observed is stated as such, and an earlier
+finding or FIX resolution is shown as the claim it was, with whether
+anything verified it. The agent need not reconstruct what happened, and
+nothing agent-proposed is presented as fact.
 
 **The review packet** (#551) sets two things side by side: the agent's
 account of the change (a structured summary in its result: intent, what
@@ -422,9 +505,14 @@ such a human-reviewed PR, never by the agent's own write.
 This repository follows the same rule, because every source of §1.1
 that discussed prose found it accumulates and is never deleted:
 
-- A "must" or "never" in `docs/agent-guides/` either names the test or
-  import contract that enforces it or is a candidate for deletion. The
-  guides' word count may only go down.
+- Guidance is biased toward concise, relevant, non-duplicated text, not
+  held to a quota. A recurring failure a check can detect objectively
+  becomes a check, and a "must" or "never" in `docs/agent-guides/` that
+  a test or import contract already enforces names it instead of
+  restating it. Judgment and operational instructions no check can
+  replace stay. Retiring a rule goes through #594's policy lifecycle and
+  promoting a failure to a check through #519 and #566; neither relaxes
+  a mandatory gate or a safety invariant.
 - An ADR whose dated amendments have accumulated is consolidated into a
   current text; the history stays in git.
 - A prompt template states what the controller enforces and verifies,
@@ -442,12 +530,18 @@ that discussed prose found it accumulates and is never deleted:
 
 ### D8. The scorecard measures human leverage, and the factory reports on itself
 
-#617's run scorecard records, per merged PR: changed lines, tier, review
-rounds, token cost and, as the primary measure, **human interventions**:
-`unblock`, operator comments, rework a human requested after
-`READY_FOR_MERGE`, an interrupted run, and each `BLOCKED` with its stop
-code. It also records each launch's duration, so that the idle timeout,
-launch timeout and step budgets are set from measured percentiles rather
+#617's run scorecard records every launched run and attempt, including
+failed, canceled, blocked, abandoned and no-PR outcomes, with missing
+data marked as missing; counting only merged PRs would measure the
+survivors. Per run: changed lines, tier, review rounds and token cost,
+with total cost and rework attributed to verified outcomes separately.
+The primary measure is **human interventions**, counted as actions a
+human took: `unblock`, operator comments, rework requested after
+`READY_FOR_MERGE`, an interrupted run resumed. A `BLOCKED` is recorded
+with its stop code as an event and counts as an intervention only
+through the human action that follows it. Review-specific metrics stay
+with #360. The scorecard also records each launch's duration, so that
+the idle timeout, launch timeout and step budgets are set from measured percentiles rather
 than from what a model generation did once, and each D3 workaround's
 counter. It records which provider and model served each role (writer,
 reviewer, fixer), so that routing by role is decided on data: TraceTune
@@ -478,8 +572,15 @@ their own (they are not ADR 0012's advisor, which acts on a stop):
 - New elaboration of the REVIEW/FIX loop after #452 to #456.
 - The review layers queued after #352 (#184's Phase 4), until #617's data
   shows review, not size or intent, is the bottleneck.
-- EPIC #315's multi-agent work (#319 to #322, #332) and EPIC #353's task
-  DAG planner, which D4 and D5 replace with a plan a human approved.
+- EPIC #315's multi-agent expansion (#319, #321, #322, and the
+  multi-agent parts of #320 and #332) and EPIC #353's task DAG planner,
+  which D4 and D5 replace with a plan a human approved. The freeze does
+  not reach single-agent correctness, crash safety, credential isolation
+  or evidence integrity. ADR 0015 D5.3 assigns #332 the closing of the
+  clean-exit window for the single-agent path too; that obligation stays
+  and is scoped on its own, without the reducer. #320 and its PR #533 are
+  audited for parts justified without the reducer; neither is assumed to
+  land whole, and #184 records the dispositions.
 - The container backend (#266), already frozen.
 
 Issue Working Memory and the SDK providers are open questions (§7), not
@@ -488,15 +589,18 @@ decisions of this record.
 ### D10. The engine's decomposition may be a re-implementation
 
 #576 part A was planned as behaviour-preserving moves of methods into
-mixins, then explicit phase handlers. A second option is open: a new
-implementation of the phases as handlers with explicit dependencies,
-held to the existing test suite **unchanged**, which is the oracle
-condition Jarred Sumner names and D6's `checker-altered` rule applied to
-AutoForge itself. The suite references only 6 `autoforge.engine.*` names,
-so the oracle can stay fixed. The risk is behaviour the suite does not
-cover, and the safety invariants make that risk expensive. #574's audit
-decides between the two by measuring what the suite covers of the
-engine's safety behaviour; this record decides neither.
+mixins, then explicit phase handlers, and incremental decomposition
+stays the default. A re-implementation of the phases as handlers with
+explicit dependencies, held to the existing test suite **unchanged** (the
+oracle condition Jarred Sumner names), is an option only once evidence
+supports it, and today it does not. Only 6 module-level
+`autoforge.engine.*` names are patched, but 24 of 134 test files reach
+into 76 private engine members (§1.2), and limited patch coupling never
+showed that the suite covers the engine's behaviour. #574 maps the
+safety invariants, crash windows, external-effect ordering and recovery
+behaviour to the tests that hold them, names the gaps and sets an
+independent characterization baseline before either option is chosen.
+This record approves neither.
 
 ## 3. Alternatives considered
 
@@ -513,9 +617,10 @@ engine's safety behaviour; this record decides neither.
   local data offers no sign that convergence inside an issue is the
   bottleneck, and the harness tricks of a year ago are the ones newer
   models made unnecessary.
-- **A new PLAN phase in `LEGAL_EDGES`.** Rejected for v1: a precondition
-  at `run` and a check at `_gate_producer` give the same guarantee
-  without a state-machine change or a protocol bump.
+- **A new PLAN phase in `LEGAL_EDGES`.** Not preferred for v1: a
+  precondition at `run` and a check at `_gate_producer` may give the
+  same guarantee without a state-machine change or a protocol bump. If
+  #548 finds that durable binding (D4) needs one, binding wins.
 - **A separate agent-speed work tracker** (beads and the like).
   Rejected: GitHub is the source of truth, and slices are native
   sub-issues so the scheduler and the human read the same graph.
@@ -559,11 +664,12 @@ engine's safety behaviour; this record decides neither.
 ## 5. Sequencing (a proposal; #184 owns the queue)
 
 1. Now: this record; the changed-lines budget in shadow; D9's freezes
-   applied on #184.
-2. Public Alpha (#255): its current scope, plus #617's scorecard
-   recording D8's fields and D5's review WIP limit. The Alpha is
-   described by D1 and does not wait for the plan gate, which needs no
-   protocol field (D4).
+   proposed on #184.
+2. Public Alpha (#255): its current scope and gates as approved, until
+   the maintainer amends them on #184. Proposed for that decision:
+   #617's scorecard records D8's fields before the Alpha, D5's WIP limit
+   does not block it, and #618 is §7.8. The Alpha does not wait for the
+   plan gate.
 3. Then: #574's audit, which also decides D10; #576 part A; D4's path
    contracts; D6's checks in shadow, starting with `checker-altered` and
    the shared ADR 0006 amendment for the pre-patch failure and named
@@ -576,11 +682,13 @@ engine's safety behaviour; this record decides neither.
    existing code, on a target repository with low coverage, are the
    work with the strongest oracle and the lowest risk, and each merged
    one strengthens the oracle for later promise-keeping work. Every piece
-   of their evidence is deterministic: the *tests only* contract, the new
-   tests passing on both the base and the candidate (the opposite of a
-   bug fix's pre-patch failure), and a coverage delta the controller
-   measures. The pilot exercises D4 to D6 end to end before the plan gate
-   is built.
+   of their evidence is deterministic: the *tests only* contract, the
+   trusted checks still passing from the base's inputs, the new tests
+   passing on both the base and the candidate as supplemental evidence
+   (D6, the opposite of a bug fix's expected failure), and a coverage
+   delta the controller measures. The pilot exercises D4 to D6 end to
+   end before the plan gate is built, and gates on nothing until D6's
+   amendments are accepted.
 4. Alpha + 1: D4 (#548 to #551, with the review packet) and D5's slice
    chain v1.
 5. Later: D7's rule proposals for the target repository; D8's
@@ -595,6 +703,10 @@ contracts, and every accepted ADR. Where a later issue under D3 to D10
 needs one of those to change, it amends that record, not this one.
 
 ## 7. Open questions for the maintainer
+
+The [review on PR #621](https://github.com/iceboundrock/AutoForge/pull/621#issuecomment-7273342087)
+records a recommendation for each; they stay recommendations until the
+maintainer decides.
 
 1. **Issue Working Memory (#317, #333, #324).** It was built to carry
    lessons between the fresh launches of one issue, so an agent would not
@@ -653,3 +765,8 @@ needs one of those to change, it amends that record, not this one.
    product writes in a user's repository. Whether a controller-opened PR
    says it was agent-produced, and in what words, is the maintainer's
    decision.
+8. **The `MERGE` and `UPDATE_EPIC` rehearsal (#618).** Under D2 a human
+   merges, so a recorded rehearsal of the controller's `MERGE` proves a
+   path the position does not rely on. #184 lists it as P0 beside the
+   Alpha. Proposed: it leaves the Alpha's critical path; until the
+   maintainer amends #184 it stays where it is.
