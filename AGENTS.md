@@ -31,6 +31,15 @@ credential, and every GitHub write is the controller's. Agent output is a
 claim, never authoritative state: GitHub is the source of truth and every
 important claim is independently re-verified.
 
+The position this serves (ADR 0016): AutoForge turns an issue into a
+chain of small pull requests, each carrying evidence the agent could not
+forge, and asks the maintainer only for the decisions that are expensive
+to change later. A human merges. Quality comes first from controller-run
+evidence and a plan a human approved, and only then from LLM review; new
+capability goes into a module the engine calls, not into
+`ControllerEngine`; and a correction is answered with a check, not with
+more prose.
+
 ## Runtime model
 
 AutoForge is a single-machine client tool, not a distributed service. One
@@ -242,7 +251,12 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        verification, four memory layers and their
                                        trust boundary, Memory inside state.json, the
                                        commit order and crash windows, fresh-context
-                                       proofs, the first scope)
+                                       proofs, the first scope);
+                                       the positioning (accepted): small
+                                       slices, evidence the agent cannot forge,
+                                       human decisions where change is
+                                       expensive, the plan gate and its tiers,
+                                       slices as native sub-issues, what stops)
 docs/README.md                         human-oriented documentation index, by intent
 docs/non-code-rules.md                 writing and publishing rules for every non-code artifact
 docs/getting-started.md                operator guide: a first run from nothing, step by step, and the
@@ -365,6 +379,11 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   a launch is shown of earlier launches or how an adapter starts a fresh
   session, read `docs/adr/0015-task-state-issue-memory-and-crash-order.md`
   in addition to `docs/evaluation-protocol.md`.
+- Before starting new capability work, or work on the REVIEW/FIX loop,
+  multi-agent roles, Issue Working Memory, the SDK providers or a sandbox
+  backend, read
+  `docs/adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md`:
+  its D9 says which of those lines stop.
 - If adding or changing tests, or changing behaviour in a high-priority
   coverage area, read `tests/AGENTS.md` and `docs/agent-guides/testing.md`.
 - If changing `tests/evaluation.py`, `tests/evaluation_fixture.py` or

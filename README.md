@@ -321,6 +321,12 @@ The supported path keeps the merge gate closed: a human reviews and merges
 every PR. `doctor` checks which branch rules require CI, but the merge gate
 itself does not consult them yet.
 
+**Where it is going.** [ADR 0016](docs/adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md)
+sets the direction: an issue becomes a chain of small pull requests, each
+carrying evidence the agent could not forge, with the maintainer deciding
+only where change is expensive (a plan gate before code, a size budget per
+slice). None of that is implemented yet; the table above is what exists.
+
 ## Documentation
 
 The [documentation index](docs/README.md) lists everything by intent.
