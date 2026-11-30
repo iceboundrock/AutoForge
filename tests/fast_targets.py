@@ -221,13 +221,15 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/credential_fake.py": (),
     "tests/dist_check.py": (),
     "tests/epic_cli.py": ("test_epic_recovery",),
-    "tests/evaluation.py": ("test_evaluation_fixture",),
-    "tests/evaluation_fixture.py": (),
+    # the run scorecard reads runs through both and plays the fixture (#617)
+    "tests/evaluation.py": ("test_evaluation_fixture", "test_run_scorecard"),
+    "tests/evaluation_fixture.py": ("test_run_scorecard",),
     "tests/review_eval.py": (),
     "tests/review_corpus.py": (),
     "tests/memory_retrieval_bench.py": ("test_memory_retrieval_bench",),
     "tests/fast_targets.py": (),
-    "tests/stop_corpus.py": (),
+    "tests/stop_corpus.py": ("test_run_scorecard",),
+    "tests/run_scorecard.py": (),
     "tests/live_pi.py": (),
     "tests/operator_comment_fidelity.py": (),
     "tests/parallel_bench.py": ("test_suite_performance_audit",),  # via suite_comparison
@@ -238,7 +240,13 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/scheduler_worker.py": ("test_scheduler", "test_epic_commands", "test_epic_recovery"),
     "tests/suite_comparison.py": (),
     # The evaluation protocol's pinned tasks, thresholds and fixtures (#318)
-    "tests/fixtures/evaluation/": ("test_evaluation", "test_evaluation_fixture"),
+    "tests/fixtures/evaluation/": (
+        "test_evaluation",
+        "test_evaluation_fixture",
+        "test_run_scorecard",
+    ),
+    # the inner loop's recorded baseline (#617)
+    "tests/fixtures/inner_loop_baseline/": ("test_run_scorecard",),
     "tests/fixtures/review_eval/": ("test_review_eval",),
     "tests/fixtures/review_corpus/": ("test_review_corpus",),
     "tests/fixtures/memory_retrieval/": ("test_memory_retrieval_bench",),

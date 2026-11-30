@@ -296,6 +296,19 @@ read it before adding tests for a listed area.
   holds one. `tests/test_evaluation.py` uses synthetic records and
   `tests/test_evaluation_fixture.py` the fixtures. A change to a pinned file moves
   a digest the protocol registers; see its section 11.
+- `tests/run_scorecard.py` is no test either: the local run scorecard and
+  the inner loop's baseline tool (#617, `docs/inner-loop-baseline.md`).
+  `report` reads state directories as `tests/stop_corpus.py` finds them and
+  run logs as `tests/evaluation.py` admits them, and writes only the page
+  `--html` names; `baseline` plays the #318 fixture's single-agent group and
+  compares it with `tests/fixtures/inner_loop_baseline/baseline.json`, the
+  record made at the pinned `main`. Every number it prints is a `Figure`,
+  and a number read from a run log leaves `RunLog` only as one, so a new
+  count or total cannot be exact where the log is incomplete: add one
+  through `RunLog` and `total`, never from the lines. The record is not
+  re-recorded once `src/autoforge` has moved; until then a change to the
+  tool or to what it runs on (`INSTRUMENT`) that moves a figure fails the
+  record's test, and is undone or re-recorded with `--pin`.
 - `watched_fifo(path)` makes a FIFO and yields the list of times
   something opened it to read (a watchdog releases the reader, so a read
   that follows a planted link records itself instead of hanging the
@@ -624,6 +637,17 @@ the evaluation protocol (#318)        test_evaluation.py (the pins, what arms ho
                                       runs in CI; the protocol held to its files),
                                       test_evaluation_fixture.py (the baseline on the real engine,
                                       its reproducibility, the negative fixtures, the oracle)
+the run scorecard and the inner-loop  test_run_scorecard.py (synthetic runs: rounds from the final
+baseline (#617)                       state whatever the launches returned, earlier PRs and short
+                                      histories unknown, every figure of an incomplete run log
+                                      unknown in the card, the totals and both renderings, blocks
+                                      from the state's history, outcome counts unknown beside an
+                                      unclassified run, copies of a run that disagree, totals a
+                                      part beside input that could not be read, a breakdown's
+                                      "none" only for a known zero, one JSON document under
+                                      --json, nothing written but the page; the record: pinned,
+                                      its seconds and host kept, equal to a fresh baseline while
+                                      src/autoforge is the pinned one, the doc held to it)
 troubleshooting guide (#260)          test_troubleshooting_guide.py (every scenario row names
                                       a test that exists; the guide's links and the links
                                       into it resolve)

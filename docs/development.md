@@ -99,6 +99,23 @@ to a threshold, a task or the pinned configuration changes the digests the
 protocol registers, in the same reviewed change, so tests fail until
 [its amendment log](evaluation-protocol.md#11-amendments) has it.
 
+## The inner-loop baseline and the run scorecard
+
+[The inner-loop baseline](inner-loop-baseline.md) is EPIC #573's reference
+point (#617): the #318 fixture's single-agent group, recorded at a pinned
+`main` before the EPIC's remediation, with its latency samples.
+`uv run python -m tests.run_scorecard baseline --against
+tests/fixtures/inner_loop_baseline/baseline.json` plays the fixture again and
+lists what moved since the record. It is a report, never a gate, and no CI
+job runs it. `uv run python -m tests.run_scorecard report PATH...` is the
+local scorecard of real runs: it reads the state directories under each path
+and reports outcomes, recorded REVIEW/FIX rounds, launches, manual `BLOCKED`
+stops, latency and cost, with whatever the artifacts cannot show as `unknown`.
+It reads only and launches nothing. `baseline` runs the fixture as
+`make eval-fixture` does, in a temporary directory: the engine, scripted
+agents, local git and the fixture's own validation commands, with no model
+and no credential.
+
 ## The operator-comment byte-fidelity capture
 
 Exact evidence for an operator action (K10, #243) rests on a premise no

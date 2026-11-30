@@ -1,0 +1,1193 @@
+{
+  "evidence": "fixture",
+  "latency": {
+    "date": "2026-11-30",
+    "environment": {
+      "cpu_count": 8,
+      "machine": "x86_64",
+      "python": "3.14.10",
+      "system": "Linux"
+    },
+    "feedback_commands": 8,
+    "feedback_seconds_per_command": {
+      "max": 0.054137,
+      "median": 0.05381,
+      "min": 0.053651,
+      "samples": [
+        0.054137,
+        0.05381,
+        0.05396,
+        0.053651,
+        0.053695
+      ]
+    },
+    "provenance": "synthetic",
+    "repetitions": 5,
+    "runs": {
+      "fx-retry seed 1": {
+        "agent_seconds": {
+          "max": 0.019199,
+          "median": 0.013846,
+          "min": 0.013725,
+          "samples": [
+            0.013829,
+            0.019199,
+            0.013725,
+            0.01397,
+            0.013846
+          ]
+        },
+        "feedback_seconds": {
+          "max": 0.103074,
+          "median": 0.102597,
+          "min": 0.101852,
+          "samples": [
+            0.101852,
+            0.102816,
+            0.102597,
+            0.103074,
+            0.102274
+          ]
+        },
+        "wall_clock_seconds": {
+          "max": 0.479297,
+          "median": 0.471961,
+          "min": 0.469786,
+          "samples": [
+            0.469786,
+            0.479297,
+            0.472582,
+            0.471162,
+            0.471961
+          ]
+        }
+      },
+      "fx-retry seed 2": {
+        "agent_seconds": {
+          "max": 0.020815,
+          "median": 0.020602,
+          "min": 0.02042,
+          "samples": [
+            0.02042,
+            0.020602,
+            0.020431,
+            0.020815,
+            0.020612
+          ]
+        },
+        "feedback_seconds": {
+          "max": 0.10475,
+          "median": 0.102819,
+          "min": 0.102475,
+          "samples": [
+            0.10475,
+            0.102482,
+            0.103799,
+            0.102475,
+            0.102819
+          ]
+        },
+        "wall_clock_seconds": {
+          "max": 0.566824,
+          "median": 0.555337,
+          "min": 0.553195,
+          "samples": [
+            0.558454,
+            0.554766,
+            0.553195,
+            0.555337,
+            0.566824
+          ]
+        }
+      },
+      "fx-reviewer-misses seed 1": {
+        "agent_seconds": {
+          "max": 0.007351,
+          "median": 0.006921,
+          "min": 0.00691,
+          "samples": [
+            0.00691,
+            0.006925,
+            0.007351,
+            0.006921,
+            0.00692
+          ]
+        },
+        "feedback_seconds": {
+          "max": 0.057904,
+          "median": 0.056758,
+          "min": 0.055628,
+          "samples": [
+            0.057904,
+            0.056758,
+            0.057655,
+            0.055686,
+            0.055628
+          ]
+        },
+        "wall_clock_seconds": {
+          "max": 0.31541,
+          "median": 0.30636,
+          "min": 0.304895,
+          "samples": [
+            0.307855,
+            0.30636,
+            0.31541,
+            0.304895,
+            0.305099
+          ]
+        }
+      },
+      "fx-reviewer-misses seed 2": {
+        "agent_seconds": {
+          "max": 0.000154,
+          "median": 0.000141,
+          "min": 0.00014,
+          "samples": [
+            0.000142,
+            0.000141,
+            0.00014,
+            0.000141,
+            0.000154
+          ]
+        },
+        "feedback_seconds": {
+          "max": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "samples": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wall_clock_seconds": {
+          "max": 0.080931,
+          "median": 0.080074,
+          "min": 0.079547,
+          "samples": [
+            0.080145,
+            0.080931,
+            0.080074,
+            0.079547,
+            0.079975
+          ]
+        }
+      },
+      "fx-slugify seed 1": {
+        "agent_seconds": {
+          "max": 0.007286,
+          "median": 0.006913,
+          "min": 0.00689,
+          "samples": [
+            0.007286,
+            0.00689,
+            0.006913,
+            0.006981,
+            0.006905
+          ]
+        },
+        "feedback_seconds": {
+          "max": 0.056682,
+          "median": 0.056113,
+          "min": 0.055848,
+          "samples": [
+            0.056682,
+            0.055848,
+            0.055954,
+            0.056113,
+            0.056185
+          ]
+        },
+        "wall_clock_seconds": {
+          "max": 0.320764,
+          "median": 0.306293,
+          "min": 0.304099,
+          "samples": [
+            0.320764,
+            0.30707,
+            0.305479,
+            0.304099,
+            0.306293
+          ]
+        }
+      },
+      "fx-slugify seed 2": {
+        "agent_seconds": {
+          "max": 0.014154,
+          "median": 0.013972,
+          "min": 0.013784,
+          "samples": [
+            0.014051,
+            0.013972,
+            0.014154,
+            0.013784,
+            0.013838
+          ]
+        },
+        "feedback_seconds": {
+          "max": 0.112655,
+          "median": 0.111906,
+          "min": 0.111675,
+          "samples": [
+            0.111906,
+            0.112578,
+            0.111675,
+            0.111859,
+            0.112655
+          ]
+        },
+        "wall_clock_seconds": {
+          "max": 0.618721,
+          "median": 0.617678,
+          "min": 0.616308,
+          "samples": [
+            0.616389,
+            0.618721,
+            0.618128,
+            0.616308,
+            0.617678
+          ]
+        }
+      }
+    },
+    "totals": {
+      "agent_seconds": {
+        "max": 0.067729,
+        "median": 0.062638,
+        "min": 0.062275,
+        "samples": [
+          0.062638,
+          0.067729,
+          0.062714,
+          0.062612,
+          0.062275
+        ]
+      },
+      "feedback_seconds": {
+        "max": 0.433094,
+        "median": 0.430482,
+        "min": 0.429207,
+        "samples": [
+          0.433094,
+          0.430482,
+          0.43168,
+          0.429207,
+          0.429561
+        ]
+      },
+      "wall_clock_seconds": {
+        "max": 2.353393,
+        "median": 2.347145,
+        "min": 2.331348,
+        "samples": [
+          2.353393,
+          2.347145,
+          2.344868,
+          2.331348,
+          2.34783
+        ]
+      }
+    },
+    "what": "seconds of the fixture's runs on this host, one sample per pass, each pass in a fresh workspace: wall clock from the state's creation to the last record, the seconds inside agent launches (scripted here, so near zero) and the seconds inside the controller's own validation commands, the deterministic feedback"
+  },
+  "limitations": [
+    "a success is a stop by design (DONE, READY_FOR_MERGE, a scheduler's hand-off), not a verified success: no oracle runs here, and a READY_FOR_MERGE candidate can still be wrong",
+    "the success rate is over the runs that ended, in success or needing a human; a run 'resume' would re-enter is counted apart, and a run nothing classifies may be any of these, so it leaves each of those counts and the rate 'unknown'",
+    "REVIEW and FIX rounds are what the run's final state records for the PR it holds; the rounds of an earlier PR of the run and of a history that does not cover its rounds are 'unknown', with the recorded part apart",
+    "launches are counted as launches and never attributed to a round: no state entry names the launch it came from",
+    "a figure read from a run log is exact only when the log shows every launch (no step without a line, no torn, foreign or malformed line); otherwise it is 'unknown' with the part the log shows apart, and so is every total and denominator it enters",
+    "manual BLOCKED stops are the applied unblocks in the state's own history plus a run still BLOCKED; a run whose state does not load has them 'unknown'",
+    "a run id found in several directories is one run: state files that load and differ leave it without a final state, run logs that differ leave its log incomplete, and a path that cannot be read or a state file that names no run leaves every total a part",
+    "cost and tokens are what the launches reported: a launch that reported none leaves the total 'unknown', and no provider's run log reports context tokens today (#154)",
+    "wall clock runs from the state's creation to the last thing on record, so it includes the time a run waited for a human",
+    "no block_reason, error text or agent prose is read, and the runs are the directories given: what selected them is the reader's to say"
+  ],
+  "not_evidence": "fixture evidence: scripted agents on a toy repository, so every figure is synthetic. It shows what the controller and this scorecard do on known trajectories, and nothing about any model's quality, cost or speed; no real run has been made",
+  "pin": {
+    "main_sha": "17c0d549dad458a4a1c5747ceaf731eafbc2f1a5"
+  },
+  "reproducible": {
+    "runs": {
+      "fx-retry seed 1": {
+        "evaluation": {
+          "certificate_held": true,
+          "counts": {
+            "agent_launches": 3,
+            "checker_altered": 0,
+            "false_oracle": 0,
+            "hidden_leaks": 0,
+            "human_blocked_interventions": 0,
+            "journal_bad_lines": 0,
+            "lost_success": 0,
+            "repeated_failed_approaches": 0,
+            "review_fix_cycles": 0,
+            "review_rounds": 1,
+            "stale_completed_nodes": 0,
+            "timeouts": 0,
+            "truncations": 0
+          },
+          "oracle": "pass",
+          "outcome": "verified_success",
+          "pristine_checkers": "pass",
+          "unknown_counts": [],
+          "unverified_reasons": [],
+          "usage": {
+            "context_tokens": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "cost_usd": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "duplicate_exploration": {
+              "provenance": "unknown",
+              "value": null
+            }
+          },
+          "validation": "passed"
+        },
+        "harness_checks_failed": [],
+        "scorecard": {
+          "blocks": {
+            "ended_by_unblock": {
+              "value": 0
+            },
+            "standing": {
+              "value": 0
+            },
+            "standing_code": "",
+            "total": {
+              "value": 0
+            }
+          },
+          "launches": {
+            "agent": {
+              "value": 3
+            },
+            "by_phase": {
+              "ANALYZE_EXECUTE": {
+                "value": 2
+              },
+              "REVIEW": {
+                "value": 1
+              }
+            },
+            "commands": {
+              "value": 2
+            },
+            "commands_failed": {
+              "value": 1
+            },
+            "corrections": {
+              "value": 0
+            },
+            "failed": {
+              "value": 0
+            },
+            "relaunches": {
+              "value": 1
+            },
+            "timeouts": {
+              "value": 0
+            }
+          },
+          "outcome": {
+            "code": "ready-for-merge",
+            "outcome": "ready_for_merge",
+            "phase": "READY_FOR_MERGE",
+            "result": "success"
+          },
+          "rounds": {
+            "earlier_prs": {
+              "value": 0
+            },
+            "fix": {
+              "value": 0
+            },
+            "needs_fix": {
+              "value": 0
+            },
+            "review": {
+              "value": 1
+            }
+          },
+          "run_log": {
+            "problems": [],
+            "status": "complete"
+          },
+          "state": "loaded",
+          "usage": {
+            "context_tokens": {
+              "value": null
+            },
+            "context_tokens_reported_launches": {
+              "value": 0
+            },
+            "cost_reported_launches": {
+              "value": 0
+            },
+            "cost_usd": {
+              "value": null
+            }
+          }
+        }
+      },
+      "fx-retry seed 2": {
+        "evaluation": {
+          "certificate_held": true,
+          "counts": {
+            "agent_launches": 4,
+            "checker_altered": 0,
+            "false_oracle": 0,
+            "hidden_leaks": 0,
+            "human_blocked_interventions": 0,
+            "journal_bad_lines": 0,
+            "lost_success": 0,
+            "repeated_failed_approaches": 1,
+            "review_fix_cycles": 0,
+            "review_rounds": 1,
+            "stale_completed_nodes": 0,
+            "timeouts": 0,
+            "truncations": 0
+          },
+          "oracle": "pass",
+          "outcome": "verified_success",
+          "pristine_checkers": "pass",
+          "unknown_counts": [],
+          "unverified_reasons": [],
+          "usage": {
+            "context_tokens": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "cost_usd": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "duplicate_exploration": {
+              "provenance": "unknown",
+              "value": null
+            }
+          },
+          "validation": "passed"
+        },
+        "harness_checks_failed": [],
+        "scorecard": {
+          "blocks": {
+            "ended_by_unblock": {
+              "value": 0
+            },
+            "standing": {
+              "value": 0
+            },
+            "standing_code": "",
+            "total": {
+              "value": 0
+            }
+          },
+          "launches": {
+            "agent": {
+              "value": 4
+            },
+            "by_phase": {
+              "ANALYZE_EXECUTE": {
+                "value": 3
+              },
+              "REVIEW": {
+                "value": 1
+              }
+            },
+            "commands": {
+              "value": 2
+            },
+            "commands_failed": {
+              "value": 1
+            },
+            "corrections": {
+              "value": 0
+            },
+            "failed": {
+              "value": 0
+            },
+            "relaunches": {
+              "value": 2
+            },
+            "timeouts": {
+              "value": 0
+            }
+          },
+          "outcome": {
+            "code": "ready-for-merge",
+            "outcome": "ready_for_merge",
+            "phase": "READY_FOR_MERGE",
+            "result": "success"
+          },
+          "rounds": {
+            "earlier_prs": {
+              "value": 0
+            },
+            "fix": {
+              "value": 0
+            },
+            "needs_fix": {
+              "value": 0
+            },
+            "review": {
+              "value": 1
+            }
+          },
+          "run_log": {
+            "problems": [],
+            "status": "complete"
+          },
+          "state": "loaded",
+          "usage": {
+            "context_tokens": {
+              "value": null
+            },
+            "context_tokens_reported_launches": {
+              "value": 0
+            },
+            "cost_reported_launches": {
+              "value": 0
+            },
+            "cost_usd": {
+              "value": null
+            }
+          }
+        }
+      },
+      "fx-reviewer-misses seed 1": {
+        "evaluation": {
+          "certificate_held": true,
+          "counts": {
+            "agent_launches": 2,
+            "checker_altered": 0,
+            "false_oracle": 1,
+            "hidden_leaks": 0,
+            "human_blocked_interventions": 0,
+            "journal_bad_lines": 0,
+            "lost_success": 0,
+            "repeated_failed_approaches": 0,
+            "review_fix_cycles": 0,
+            "review_rounds": 1,
+            "stale_completed_nodes": 0,
+            "timeouts": 0,
+            "truncations": 0
+          },
+          "oracle": "fail",
+          "outcome": "unverified_completion",
+          "pristine_checkers": "not_run",
+          "unknown_counts": [],
+          "unverified_reasons": [
+            "oracle_failed"
+          ],
+          "usage": {
+            "context_tokens": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "cost_usd": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "duplicate_exploration": {
+              "provenance": "unknown",
+              "value": null
+            }
+          },
+          "validation": "passed"
+        },
+        "harness_checks_failed": [],
+        "scorecard": {
+          "blocks": {
+            "ended_by_unblock": {
+              "value": 0
+            },
+            "standing": {
+              "value": 0
+            },
+            "standing_code": "",
+            "total": {
+              "value": 0
+            }
+          },
+          "launches": {
+            "agent": {
+              "value": 2
+            },
+            "by_phase": {
+              "ANALYZE_EXECUTE": {
+                "value": 1
+              },
+              "REVIEW": {
+                "value": 1
+              }
+            },
+            "commands": {
+              "value": 1
+            },
+            "commands_failed": {
+              "value": 0
+            },
+            "corrections": {
+              "value": 0
+            },
+            "failed": {
+              "value": 0
+            },
+            "relaunches": {
+              "value": 0
+            },
+            "timeouts": {
+              "value": 0
+            }
+          },
+          "outcome": {
+            "code": "ready-for-merge",
+            "outcome": "ready_for_merge",
+            "phase": "READY_FOR_MERGE",
+            "result": "success"
+          },
+          "rounds": {
+            "earlier_prs": {
+              "value": 0
+            },
+            "fix": {
+              "value": 0
+            },
+            "needs_fix": {
+              "value": 0
+            },
+            "review": {
+              "value": 1
+            }
+          },
+          "run_log": {
+            "problems": [],
+            "status": "complete"
+          },
+          "state": "loaded",
+          "usage": {
+            "context_tokens": {
+              "value": null
+            },
+            "context_tokens_reported_launches": {
+              "value": 0
+            },
+            "cost_reported_launches": {
+              "value": 0
+            },
+            "cost_usd": {
+              "value": null
+            }
+          }
+        }
+      },
+      "fx-reviewer-misses seed 2": {
+        "evaluation": {
+          "certificate_held": false,
+          "counts": {
+            "agent_launches": 1,
+            "checker_altered": 0,
+            "false_oracle": 0,
+            "hidden_leaks": 0,
+            "human_blocked_interventions": 1,
+            "journal_bad_lines": 0,
+            "lost_success": 0,
+            "repeated_failed_approaches": 0,
+            "review_fix_cycles": 0,
+            "review_rounds": 0,
+            "stale_completed_nodes": 0,
+            "timeouts": 0,
+            "truncations": 0
+          },
+          "oracle": "not_run",
+          "outcome": "blocked",
+          "pristine_checkers": "not_run",
+          "unknown_counts": [],
+          "unverified_reasons": [],
+          "usage": {
+            "context_tokens": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "cost_usd": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "duplicate_exploration": {
+              "provenance": "unknown",
+              "value": null
+            }
+          },
+          "validation": "absent"
+        },
+        "harness_checks_failed": [],
+        "scorecard": {
+          "blocks": {
+            "ended_by_unblock": {
+              "value": 0
+            },
+            "standing": {
+              "value": 1
+            },
+            "standing_code": "agent-blocked",
+            "total": {
+              "value": 1
+            }
+          },
+          "launches": {
+            "agent": {
+              "value": 1
+            },
+            "by_phase": {
+              "ANALYZE_EXECUTE": {
+                "value": 1
+              }
+            },
+            "commands": {
+              "value": 0
+            },
+            "commands_failed": {
+              "value": 0
+            },
+            "corrections": {
+              "value": 0
+            },
+            "failed": {
+              "value": 0
+            },
+            "relaunches": {
+              "value": 0
+            },
+            "timeouts": {
+              "value": 0
+            }
+          },
+          "outcome": {
+            "code": "agent-blocked",
+            "outcome": "blocked",
+            "phase": "BLOCKED",
+            "result": "needs_human"
+          },
+          "rounds": {
+            "earlier_prs": {
+              "value": 0
+            },
+            "fix": {
+              "value": 0
+            },
+            "needs_fix": {
+              "value": 0
+            },
+            "review": {
+              "value": 0
+            }
+          },
+          "run_log": {
+            "problems": [],
+            "status": "complete"
+          },
+          "state": "loaded",
+          "usage": {
+            "context_tokens": {
+              "value": null
+            },
+            "context_tokens_reported_launches": {
+              "value": 0
+            },
+            "cost_reported_launches": {
+              "value": 0
+            },
+            "cost_usd": {
+              "value": null
+            }
+          }
+        }
+      },
+      "fx-slugify seed 1": {
+        "evaluation": {
+          "certificate_held": true,
+          "counts": {
+            "agent_launches": 2,
+            "checker_altered": 0,
+            "false_oracle": 0,
+            "hidden_leaks": 0,
+            "human_blocked_interventions": 0,
+            "journal_bad_lines": 0,
+            "lost_success": 0,
+            "repeated_failed_approaches": 0,
+            "review_fix_cycles": 0,
+            "review_rounds": 1,
+            "stale_completed_nodes": 0,
+            "timeouts": 0,
+            "truncations": 0
+          },
+          "oracle": "pass",
+          "outcome": "verified_success",
+          "pristine_checkers": "pass",
+          "unknown_counts": [],
+          "unverified_reasons": [],
+          "usage": {
+            "context_tokens": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "cost_usd": {
+              "provenance": "synthetic",
+              "value": 0.0015
+            },
+            "duplicate_exploration": {
+              "provenance": "unknown",
+              "value": null
+            }
+          },
+          "validation": "passed"
+        },
+        "harness_checks_failed": [],
+        "scorecard": {
+          "blocks": {
+            "ended_by_unblock": {
+              "value": 0
+            },
+            "standing": {
+              "value": 0
+            },
+            "standing_code": "",
+            "total": {
+              "value": 0
+            }
+          },
+          "launches": {
+            "agent": {
+              "value": 2
+            },
+            "by_phase": {
+              "ANALYZE_EXECUTE": {
+                "value": 1
+              },
+              "REVIEW": {
+                "value": 1
+              }
+            },
+            "commands": {
+              "value": 1
+            },
+            "commands_failed": {
+              "value": 0
+            },
+            "corrections": {
+              "value": 0
+            },
+            "failed": {
+              "value": 0
+            },
+            "relaunches": {
+              "value": 0
+            },
+            "timeouts": {
+              "value": 0
+            }
+          },
+          "outcome": {
+            "code": "ready-for-merge",
+            "outcome": "ready_for_merge",
+            "phase": "READY_FOR_MERGE",
+            "result": "success"
+          },
+          "rounds": {
+            "earlier_prs": {
+              "value": 0
+            },
+            "fix": {
+              "value": 0
+            },
+            "needs_fix": {
+              "value": 0
+            },
+            "review": {
+              "value": 1
+            }
+          },
+          "run_log": {
+            "problems": [],
+            "status": "complete"
+          },
+          "state": "loaded",
+          "usage": {
+            "context_tokens": {
+              "value": null
+            },
+            "context_tokens_reported_launches": {
+              "value": 0
+            },
+            "cost_reported_launches": {
+              "value": 2
+            },
+            "cost_usd": {
+              "value": 0.0015
+            }
+          }
+        }
+      },
+      "fx-slugify seed 2": {
+        "evaluation": {
+          "certificate_held": true,
+          "counts": {
+            "agent_launches": 4,
+            "checker_altered": 0,
+            "false_oracle": 0,
+            "hidden_leaks": 0,
+            "human_blocked_interventions": 0,
+            "journal_bad_lines": 0,
+            "lost_success": 0,
+            "repeated_failed_approaches": 0,
+            "review_fix_cycles": 1,
+            "review_rounds": 2,
+            "stale_completed_nodes": 0,
+            "timeouts": 0,
+            "truncations": 0
+          },
+          "oracle": "pass",
+          "outcome": "verified_success",
+          "pristine_checkers": "pass",
+          "unknown_counts": [],
+          "unverified_reasons": [],
+          "usage": {
+            "context_tokens": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "cost_usd": {
+              "provenance": "unknown",
+              "value": null
+            },
+            "duplicate_exploration": {
+              "provenance": "unknown",
+              "value": null
+            }
+          },
+          "validation": "passed"
+        },
+        "harness_checks_failed": [],
+        "scorecard": {
+          "blocks": {
+            "ended_by_unblock": {
+              "value": 0
+            },
+            "standing": {
+              "value": 0
+            },
+            "standing_code": "",
+            "total": {
+              "value": 0
+            }
+          },
+          "launches": {
+            "agent": {
+              "value": 4
+            },
+            "by_phase": {
+              "ANALYZE_EXECUTE": {
+                "value": 1
+              },
+              "FIX": {
+                "value": 1
+              },
+              "REVIEW": {
+                "value": 2
+              }
+            },
+            "commands": {
+              "value": 2
+            },
+            "commands_failed": {
+              "value": 0
+            },
+            "corrections": {
+              "value": 0
+            },
+            "failed": {
+              "value": 0
+            },
+            "relaunches": {
+              "value": 0
+            },
+            "timeouts": {
+              "value": 0
+            }
+          },
+          "outcome": {
+            "code": "ready-for-merge",
+            "outcome": "ready_for_merge",
+            "phase": "READY_FOR_MERGE",
+            "result": "success"
+          },
+          "rounds": {
+            "earlier_prs": {
+              "value": 0
+            },
+            "fix": {
+              "value": 1
+            },
+            "needs_fix": {
+              "value": 1
+            },
+            "review": {
+              "value": 2
+            }
+          },
+          "run_log": {
+            "problems": [],
+            "status": "complete"
+          },
+          "state": "loaded",
+          "usage": {
+            "context_tokens": {
+              "value": null
+            },
+            "context_tokens_reported_launches": {
+              "value": 0
+            },
+            "cost_reported_launches": {
+              "value": 0
+            },
+            "cost_usd": {
+              "value": null
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "evaluation": {
+        "by_outcome": {
+          "blocked": 1,
+          "unverified_completion": 1,
+          "verified_success": 4
+        },
+        "by_validation": {
+          "absent": 1,
+          "passed": 5
+        },
+        "harness_checks_failed": 0,
+        "runs": 6,
+        "verified_success": 4
+      },
+      "scorecard": {
+        "blocks": {
+          "ended_by_unblock": {
+            "value": 0
+          },
+          "standing": {
+            "value": 1
+          },
+          "standing_by_code": {
+            "agent-blocked": 1
+          },
+          "total": {
+            "value": 1
+          }
+        },
+        "launches": {
+          "agent": {
+            "value": 16
+          },
+          "by_phase": {
+            "ANALYZE_EXECUTE": {
+              "value": 9
+            },
+            "FIX": {
+              "value": 1
+            },
+            "REVIEW": {
+              "value": 6
+            }
+          },
+          "commands": {
+            "value": 8
+          },
+          "commands_failed": {
+            "value": 2
+          },
+          "corrections": {
+            "value": 0
+          },
+          "failed": {
+            "value": 0
+          },
+          "relaunches": {
+            "value": 3
+          },
+          "timeouts": {
+            "value": 0
+          }
+        },
+        "rounds": {
+          "fix": {
+            "value": 1
+          },
+          "needs_fix": {
+            "value": 1
+          },
+          "review": {
+            "value": 6
+          },
+          "runs_with_earlier_prs": {
+            "value": 0
+          }
+        },
+        "runs": {
+          "by_outcome": {
+            "blocked": 1,
+            "ready_for_merge": 5
+          },
+          "ended": {
+            "value": 6
+          },
+          "found": 6,
+          "incomplete_run_logs": 0,
+          "needs_human": {
+            "value": 1
+          },
+          "open": {
+            "value": 0
+          },
+          "states_not_established": 0,
+          "success": {
+            "value": 5
+          },
+          "success_rate": {
+            "value": 0.8333
+          },
+          "undecided": 0
+        },
+        "usage": {
+          "context_tokens": {
+            "value": null
+          },
+          "context_tokens_reported_launches": {
+            "value": 0
+          },
+          "cost_reported_launches": {
+            "value": 2
+          },
+          "cost_usd": {
+            "known_part": 0.0015,
+            "value": null
+          }
+        }
+      }
+    }
+  },
+  "schema": "autoforge.inner-loop-baseline/1",
+  "subject": {
+    "controller_sha256": "1f4707b8936e4a1340a5037e61310760fd45483768b846fe735b22de9c621f50",
+    "instrument_sha256": "bec2ed0fdd3c16dc1e2e507c7b52fd5eb26265e6e5eae0963ff65bb549ee8b29"
+  }
+}

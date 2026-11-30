@@ -272,6 +272,12 @@ docs/evaluation-protocol.md            the pre-registered evaluation of Issue Me
                                        execution (#318): arms, pinned tasks, what is held equal and
                                        measured, the go/no-go decision, the control-plane test list,
                                        fixture mode and the opt-in real-run procedure; no result yet
+docs/inner-loop-baseline.md            the pre-remediation inner-loop baseline (#617): the #318
+                                       fixture's single-agent group at a pinned main, recorded with
+                                       its latency samples and compared as a report, never a gate;
+                                       the local run scorecard over .autoforge/ (outcomes, recorded
+                                       rounds, launches, blocks, latency, cost, and what is unknown);
+                                       fixture evidence only, no real run
 docs/test-suite-performance-audit.md   EPIC #338's exit audit: the suite at the EPIC's baseline and on
                                        main, measured on one host; each exit criterion and invariant
                                        with its verdict and tests; what only GitHub holds

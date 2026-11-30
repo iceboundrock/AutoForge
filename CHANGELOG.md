@@ -5,6 +5,29 @@ so.
 
 ## Unreleased
 
+### A pre-remediation inner-loop baseline and a local run scorecard (#617)
+
+Test-side tooling and a document; nothing about a run changes, and no state
+field, protocol version or service is added.
+`uv run python -m tests.run_scorecard report PATH...` reads existing
+`.autoforge/` state directories, read only, and reports how the runs ended
+and the success rate over those that ended; the REVIEW rounds, the rounds
+that asked for a fix and the FIX rounds each run's final state records;
+launches by phase, relaunches, correction launches, failed launches and
+timeouts, counted as launches and never attributed to a round; manual
+`BLOCKED` stops; wall clock and the seconds inside agent launches and inside
+the controller's own commands; and the cost and context tokens the launches
+reported. A number the artifacts cannot establish (a run log that lost a
+line, an earlier PR of the run, a launch that reported no cost, a state that
+does not load, copies of a run that disagree, a path that cannot be read) is
+`unknown` with its known part, in every total and denominator too. `--json` prints one document, `--against` lists what moved
+since an earlier one, and `--html` writes one self-contained page.
+`... baseline` records the same figures for the #318 fixture's single-agent
+group; `tests/fixtures/inner_loop_baseline/baseline.json` is that record at
+`main` `17c0d549`, before #575 to #579, with its latency samples and the host
+they were measured on. It is fixture evidence, not a model's: see
+[the inner-loop baseline](docs/inner-loop-baseline.md).
+
 ### The REVIEW/FIX loop stops on a failure class that recurs under new wording (#454)
 
 A new loop rule, `workflow.stagnation_class_rounds` (**default 3**; 0
