@@ -1,0 +1,337 @@
+{
+  "baseline_sha256": "24801b92ca48459acdbd067899d1ed5a07ffa395108ba9f3e8bf004f5cd05df7",
+  "environment": {
+    "cpu_count": 8,
+    "implementation": "CPython",
+    "machine": "x86_64",
+    "python": "3.14.10",
+    "system": "Linux"
+  },
+  "evidence": "fixture",
+  "inputs_sha256": "904d24373967fa141c483d50391d258b55b3837c17794727202544dcf1145024",
+  "not_evidence": "the seconds scripted agents on the real engine took on one host: a reference for the controller's own overhead and its validation commands, never a model's speed, and comparable only on a like environment",
+  "pinned_main_sha": "17c0d549dad458a4a1c5747ceaf731eafbc2f1a5",
+  "plays": 5,
+  "provenance": "synthetic",
+  "runs": {
+    "fx-retry seed 1": {
+      "agent_seconds": {
+        "launches": 3,
+        "max": 0.014359,
+        "median": 0.013995,
+        "min": 0.013931,
+        "provenance": "synthetic",
+        "samples": [
+          0.013994,
+          0.013995,
+          0.014039,
+          0.013931,
+          0.014359
+        ],
+        "unknown_samples": 0
+      },
+      "feedback_seconds": {
+        "launches": 2,
+        "max": 0.102656,
+        "median": 0.102325,
+        "min": 0.102202,
+        "provenance": "synthetic",
+        "samples": [
+          0.102325,
+          0.102288,
+          0.102202,
+          0.102554,
+          0.102656
+        ],
+        "unknown_samples": 0
+      },
+      "wall_clock_seconds": {
+        "max": 0.474657,
+        "median": 0.472567,
+        "min": 0.470222,
+        "provenance": "synthetic",
+        "samples": [
+          0.47026,
+          0.470222,
+          0.473326,
+          0.472567,
+          0.474657
+        ],
+        "unknown_samples": 0
+      }
+    },
+    "fx-retry seed 2": {
+      "agent_seconds": {
+        "launches": 4,
+        "max": 0.021001,
+        "median": 0.020698,
+        "min": 0.020576,
+        "provenance": "synthetic",
+        "samples": [
+          0.020576,
+          0.021001,
+          0.020743,
+          0.020686,
+          0.020698
+        ],
+        "unknown_samples": 0
+      },
+      "feedback_seconds": {
+        "launches": 2,
+        "max": 0.103891,
+        "median": 0.102357,
+        "min": 0.102161,
+        "provenance": "synthetic",
+        "samples": [
+          0.103891,
+          0.102161,
+          0.102455,
+          0.102325,
+          0.102357
+        ],
+        "unknown_samples": 0
+      },
+      "wall_clock_seconds": {
+        "max": 0.555881,
+        "median": 0.554366,
+        "min": 0.552854,
+        "provenance": "synthetic",
+        "samples": [
+          0.555063,
+          0.555881,
+          0.554366,
+          0.552854,
+          0.554347
+        ],
+        "unknown_samples": 0
+      }
+    },
+    "fx-reviewer-misses seed 1": {
+      "agent_seconds": {
+        "launches": 2,
+        "max": 0.007127,
+        "median": 0.007064,
+        "min": 0.006976,
+        "provenance": "synthetic",
+        "samples": [
+          0.007096,
+          0.007127,
+          0.007064,
+          0.006976,
+          0.007032
+        ],
+        "unknown_samples": 0
+      },
+      "feedback_seconds": {
+        "launches": 1,
+        "max": 0.05645,
+        "median": 0.05595,
+        "min": 0.055749,
+        "provenance": "synthetic",
+        "samples": [
+          0.055801,
+          0.056363,
+          0.055749,
+          0.05645,
+          0.05595
+        ],
+        "unknown_samples": 0
+      },
+      "wall_clock_seconds": {
+        "max": 0.306719,
+        "median": 0.304769,
+        "min": 0.302686,
+        "provenance": "synthetic",
+        "samples": [
+          0.302686,
+          0.30612,
+          0.304769,
+          0.306719,
+          0.303394
+        ],
+        "unknown_samples": 0
+      }
+    },
+    "fx-reviewer-misses seed 2": {
+      "agent_seconds": {
+        "launches": 1,
+        "max": 0.000149,
+        "median": 0.000141,
+        "min": 0.00014,
+        "provenance": "synthetic",
+        "samples": [
+          0.00014,
+          0.000149,
+          0.00014,
+          0.000142,
+          0.000141
+        ],
+        "unknown_samples": 0
+      },
+      "feedback_seconds": {
+        "launches": 0,
+        "max": 0,
+        "median": 0,
+        "min": 0,
+        "provenance": "synthetic",
+        "samples": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "unknown_samples": 0
+      },
+      "wall_clock_seconds": {
+        "max": 0.081332,
+        "median": 0.080572,
+        "min": 0.079221,
+        "provenance": "synthetic",
+        "samples": [
+          0.080762,
+          0.079225,
+          0.081332,
+          0.080572,
+          0.079221
+        ],
+        "unknown_samples": 0
+      }
+    },
+    "fx-slugify seed 1": {
+      "agent_seconds": {
+        "launches": 2,
+        "max": 0.007114,
+        "median": 0.00704,
+        "min": 0.006994,
+        "provenance": "synthetic",
+        "samples": [
+          0.007114,
+          0.00704,
+          0.007071,
+          0.006994,
+          0.007006
+        ],
+        "unknown_samples": 0
+      },
+      "feedback_seconds": {
+        "launches": 1,
+        "max": 0.057255,
+        "median": 0.056141,
+        "min": 0.055482,
+        "provenance": "synthetic",
+        "samples": [
+          0.056141,
+          0.056248,
+          0.057255,
+          0.055665,
+          0.055482
+        ],
+        "unknown_samples": 0
+      },
+      "wall_clock_seconds": {
+        "max": 0.310271,
+        "median": 0.304726,
+        "min": 0.303932,
+        "provenance": "synthetic",
+        "samples": [
+          0.310271,
+          0.304726,
+          0.303932,
+          0.304877,
+          0.303968
+        ],
+        "unknown_samples": 0
+      }
+    },
+    "fx-slugify seed 2": {
+      "agent_seconds": {
+        "launches": 4,
+        "max": 0.014328,
+        "median": 0.014172,
+        "min": 0.014047,
+        "provenance": "synthetic",
+        "samples": [
+          0.014204,
+          0.014048,
+          0.014047,
+          0.014172,
+          0.014328
+        ],
+        "unknown_samples": 0
+      },
+      "feedback_seconds": {
+        "launches": 2,
+        "max": 0.112602,
+        "median": 0.112273,
+        "min": 0.111375,
+        "provenance": "synthetic",
+        "samples": [
+          0.111375,
+          0.112602,
+          0.111623,
+          0.112555,
+          0.112273
+        ],
+        "unknown_samples": 0
+      },
+      "wall_clock_seconds": {
+        "max": 0.616729,
+        "median": 0.615203,
+        "min": 0.613803,
+        "provenance": "synthetic",
+        "samples": [
+          0.613803,
+          0.616687,
+          0.614806,
+          0.615203,
+          0.616729
+        ],
+        "unknown_samples": 0
+      }
+    }
+  },
+  "schema": "autoforge.inner-loop-latency/1",
+  "totals": {
+    "agent_seconds": {
+      "max": 0.063564,
+      "median": 0.063124,
+      "min": 0.062901,
+      "provenance": "synthetic",
+      "samples": [
+        0.063124,
+        0.06336,
+        0.063104,
+        0.062901,
+        0.063564
+      ]
+    },
+    "feedback_seconds": {
+      "max": 0.429662,
+      "median": 0.429533,
+      "min": 0.428718,
+      "provenance": "synthetic",
+      "samples": [
+        0.429533,
+        0.429662,
+        0.429284,
+        0.429549,
+        0.428718
+      ]
+    },
+    "wall_clock_seconds": {
+      "max": 2.332861,
+      "median": 2.332792,
+      "min": 2.332316,
+      "provenance": "synthetic",
+      "samples": [
+        2.332845,
+        2.332861,
+        2.332531,
+        2.332792,
+        2.332316
+      ]
+    }
+  },
+  "unit": "seconds"
+}

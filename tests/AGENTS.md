@@ -302,9 +302,9 @@ read it before adding tests for a listed area.
   log lines `tests/evaluation.py` admits, typed fields only, and writes
   nothing but the HTML page `--html` names, outside what it reads.
   `baseline` plays the #318 fixture's `baseline` group and records
-  `tests/fixtures/scorecard/inner_loop_baseline.json`. Never re-record that
-  file to make a comparison clean: it is the reference from before #575 to
-  #579. `tests/test_run_scorecard.py` uses synthetic runs and the fixture.
+  `tests/fixtures/scorecard/inner_loop_baseline.json`, with its seconds
+  apart in `inner_loop_latency.json`. Never re-record either file to make a
+  comparison clean: they are the reference from before #575 to #579. `tests/test_run_scorecard.py` uses synthetic runs and the fixture.
 - `watched_fifo(path)` makes a FIFO and yields the list of times
   something opened it to read (a watchdog releases the reader, so a read
   that follows a planted link records itself instead of hanging the
@@ -638,7 +638,10 @@ baseline (#617)                       zero, a lost or foreign line marks the run
                                       the success denominator, nothing written but the escaped
                                       HTML outside what it reads; the recorded baseline pinned,
                                       reproduced byte for byte while its inputs are unchanged,
-                                      and quoted by docs/inner-loop-baseline.md)
+                                      and quoted by docs/inner-loop-baseline.md; blocked,
+                                      failure, refused and unsettled results never rounds; the
+                                      latency record bound to the baseline; --json stdout one
+                                      document)
 troubleshooting guide (#260)          test_troubleshooting_guide.py (every scenario row names
                                       a test that exists; the guide's links and the links
                                       into it resolve)

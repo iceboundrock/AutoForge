@@ -108,7 +108,10 @@ the launches reported, with every figure a launch did not report kept
 `unknown` rather than zero. `--json` prints the document and `--html FILE`
 writes a single self-contained page. `baseline` reproduces the pre-remediation
 reference recorded in `tests/fixtures/scorecard/inner_loop_baseline.json` at a
-pinned `main`, and `baseline --compare` lists what moved since. See
+pinned `main`, with its seconds in `inner_loop_latency.json` beside it, and
+`baseline --compare` (`--compare-latency` for the seconds) lists what moved
+since. With `--json`, stdout holds only the document and each comparison
+goes to stderr. See
 [the baseline and scorecard](inner-loop-baseline.md). Neither runs in CI;
 `tests/test_run_scorecard.py` is an ordinary test of `make check`.
 

@@ -22,12 +22,17 @@ given, read only, and reports for each run and over all of them:
     uv run python -m tests.run_scorecard report --json RUN_DIR [RUN_DIR ...] > card.json
     uv run python -m tests.run_scorecard report --html card.html RUN_DIR
     uv run python -m tests.run_scorecard baseline [--json] [--out FILE] [--compare FILE]
+        [--latency-out FILE] [--compare-latency FILE] [--latency-samples N]
 
 ``report`` writes nothing but the one HTML file ``--html`` names, which may not
 lie inside a path it reads. ``baseline`` plays the evaluation fixture's
 single-agent baseline (``tests/evaluation_fixture.py``, #318) through the real
 engine in a temporary directory and scores it twice, by the #318 harness and by
 this scorecard: the pre-remediation baseline of ``docs/inner-loop-baseline.md``.
+Its seconds vary from play to play, so they are kept apart, in a latency record
+taken over several plays with the host's environment (``--latency-out``), and
+compared as a report (``--compare-latency``). With ``--json``, stdout is the one
+JSON document, and every comparison goes to stderr.
 
 **Conventions it keeps (#318).** A value is ``measured`` only when every launch
 it sums is on record and reported it; otherwise it is ``unknown``, with what is
@@ -49,6 +54,8 @@ import argparse
 import hashlib
 import html
 import json
+import os
+import platform
 import statistics
 import sys
 import tempfile
@@ -71,16 +78,23 @@ from tests.evaluation import (
     read_journal,
     run_log_problems,
 )
-from tests.stop_corpus import launch_kind, operator_kind
+from tests.stop_corpus import bookkeeping_kind, launch_kind, operator_kind
 
 SCHEMA = "autoforge.run-scorecard/1"
 BASELINE_SCHEMA = "autoforge.inner-loop-baseline/1"
+LATENCY_SCHEMA = "autoforge.inner-loop-latency/1"
 
 # The default branch's head the pre-remediation baseline is pinned to: main
 # before any of #575 to #579 landed (docs/inner-loop-baseline.md).
 PINNED_MAIN_SHA = "17c0d549dad458a4a1c5747ceaf731eafbc2f1a5"
 REPO = Path(__file__).resolve().parent.parent
 BASELINE_FILE = REPO / "tests" / "fixtures" / "scorecard" / "inner_loop_baseline.json"
+# The seconds the same baseline took, kept apart from it (R1-F1 of PR #619): they are
+# the host's speed, so they vary between two plays and would make the baseline file
+# unreproducible, but a later evaluation compares latency against them.
+LATENCY_FILE = REPO / "tests" / "fixtures" / "scorecard" / "inner_loop_latency.json"
+LATENCY_SAMPLES = 5
+LATENCY_MEASURES = ("agent_seconds", "feedback_seconds", "wall_clock_seconds")
 # What a fixture baseline is computed from: the controller, the fixture harness
 # and this scorecard. Equal digests mean a fresh baseline must equal the recorded
 # one byte for byte; a moved digest makes a comparison a report, never a gate.
@@ -109,8 +123,12 @@ LIMITATIONS = (
     "verified_success needs a task with hidden tests",
     "the success rate's denominator is the runs that stopped (succeeded or needs a human); "
     "a run still open and one whose stop cannot be decided are counted apart",
-    "a REVIEW or FIX round is a launch whose result the controller accepted; a refused or "
-    "failed launch is a relaunch, never a round",
+    "a REVIEW or FIX round is a result the controller accepted: status success, parsed "
+    "from a clean exit, or delivered by a failed launch and then settled accepted by the "
+    "step's own delivered-result record (#479); a blocked or failure result, a partial FIX "
+    "included, and a refused or not-accepted reply are counted as not completed, a "
+    "provisional reply no record settles as uncertain, apart from the rounds; a failed "
+    "launch with no result is a relaunch, never a round",
     "a blocked stop is an applied unblock in the run log, or the BLOCKED the run still "
     "holds; a refused unblock ends nothing, and no block_reason text is read",
     "latency is from each launch's own started_at and finished_at; a launch without "
@@ -168,22 +186,92 @@ def usage(
     return out
 
 
-def _accepted(line: Mapping) -> bool:
-    return isinstance(line.get("parsed_result"), dict)
+# What became of one REVIEW or FIX result (R1-F2 of PR #619): the controller accepted it
+# as a completed round; it is not one (a blocked or failure status, a reply the
+# controller refused or did not accept); or the typed record cannot say.
+ACCEPTED, NOT_COMPLETED, UNCERTAIN = "accepted", "not_completed", "uncertain"
+ROUND_PHASES = {"REVIEW": "review", "FIX": "fix"}
 
 
-def churn(agents: Sequence[Mapping]) -> dict:
-    """Round churn, from the agent launches' typed fields alone."""
+def _settlements(lines: Sequence[Mapping]) -> dict[str, set[str]]:
+    """Each launch step's settlement, from the controller-only ``<PHASE>-delivered-result``
+    lines (#479): what the step did with a reply its failed launch delivered."""
+    out: dict[str, set[str]] = {}
+    for line in lines:
+        if bookkeeping_kind(dict(line)) != "other":
+            continue
+        if not str(line.get("phase", "")).endswith("-delivered-result"):
+            continue
+        record = line.get("delivered_result")
+        step = record.get("launch_step") if isinstance(record, Mapping) else None
+        if isinstance(step, str) and step:
+            out.setdefault(step, set()).add(str(record.get("outcome", "")))
+    return out
+
+
+def round_result(line: Mapping, settlements: Mapping[str, set[str]]) -> str | None:
+    """A REVIEW or FIX launch's result: :data:`ACCEPTED`, :data:`NOT_COMPLETED` or
+    :data:`UNCERTAIN`; ``None`` for a launch that returned no parsed result (a failed
+    launch, which a relaunch follows, never a round).
+
+    A parsed result is accepted only when its status is ``success`` and nothing after
+    the parse withheld it: a clean exit's reply is parsed only once every check of the
+    reply passed, while a reply a failed launch delivered is ``provisional`` until the
+    step's own ``delivered-result`` record says it was ``accepted`` (#479). A
+    ``blocked`` or ``failure`` status (a partial FIX included), a ``refused`` or
+    ``not-accepted`` reply is no completed round; a provisional reply with no
+    settlement, or with conflicting ones, and a status or outcome the record does not
+    type, are uncertain.
+    """
+    parsed = line.get("parsed_result")
+    if not isinstance(parsed, Mapping):
+        return None
+    status = parsed.get("status")
+    if status in ("blocked", "failure"):
+        return NOT_COMPLETED
+    if status != "success":
+        return UNCERTAIN
+    delivered = line.get("delivered_result")
+    if not delivered:
+        return ACCEPTED
+    outcome = delivered.get("outcome") if isinstance(delivered, Mapping) else None
+    if outcome == "refused":
+        return NOT_COMPLETED
+    if outcome != "provisional":
+        return UNCERTAIN
+    log_dir = line.get("log_dir")
+    settled = settlements.get(Path(log_dir).name, set()) if isinstance(log_dir, str) else set()
+    if settled == {"accepted"}:
+        return ACCEPTED
+    if settled == {"not-accepted"}:
+        return NOT_COMPLETED
+    return UNCERTAIN
+
+
+def churn(agents: Sequence[Mapping], lines: Sequence[Mapping] = ()) -> dict:
+    """Round churn, from the agent launches' typed fields and the run log's settlements."""
     phases = Counter(str(line.get("phase", "")) for line in agents)
-    reviews = [line for line in agents if line.get("phase") == "REVIEW" and _accepted(line)]
+    settlements = _settlements(lines)
+    results: dict[str, Counter] = {name: Counter() for name in ROUND_PHASES.values()}
+    reviews = []
+    for line in agents:
+        name = ROUND_PHASES.get(str(line.get("phase", "")))
+        verdict = round_result(line, settlements) if name else None
+        if name is None or verdict is None:
+            continue
+        results[name][verdict] += 1
+        if name == "review" and verdict == ACCEPTED:
+            reviews.append(line)
     per_pr = Counter(str(line.get("pr_url", "")) for line in reviews)
-    needs_fix = sum(
-        (line["parsed_result"] or {}).get("needs_fix_round") is True for line in reviews
-    )
+    needs_fix = sum(line["parsed_result"].get("needs_fix_round") is True for line in reviews)
     return {
-        "review_rounds": len(reviews),
+        "review_rounds": results["review"][ACCEPTED],
         "review_rounds_needing_fix": needs_fix,
-        "fix_rounds": sum(line.get("phase") == "FIX" and _accepted(line) for line in agents),
+        "review_results_not_completed": results["review"][NOT_COMPLETED],
+        "review_results_uncertain": results["review"][UNCERTAIN],
+        "fix_rounds": results["fix"][ACCEPTED],
+        "fix_results_not_completed": results["fix"][NOT_COMPLETED],
+        "fix_results_uncertain": results["fix"][UNCERTAIN],
         "max_review_rounds_per_pr": max(per_pr.values(), default=0),
         "relaunches": sum(
             isinstance(line.get("attempt"), int) and line["attempt"] > 1 for line in agents
@@ -231,7 +319,7 @@ def score_run(
         "code": report.final.code.value,
         "verdict": verdict,
         "issues": len(issues),
-        "churn": churn(agents),
+        "churn": churn(agents, lines),
         "blocks": {
             "unblocks_applied": applied,
             "ends_blocked": blocked,
@@ -304,7 +392,11 @@ def summarize(cards: Sequence[Mapping], corpus: stop_corpus.Corpus | None = None
     churn_keys = (
         "review_rounds",
         "review_rounds_needing_fix",
+        "review_results_not_completed",
+        "review_results_uncertain",
         "fix_rounds",
+        "fix_results_not_completed",
+        "fix_results_uncertain",
         "max_review_rounds_per_pr",
         "relaunches",
         "corrections",
@@ -381,6 +473,15 @@ def _rate(success: Mapping) -> str:
     return "-" if rate is None else f"{rate:.0%}"
 
 
+def _apart(churn_: Mapping, name: str) -> str:
+    """The results of a phase that are not established rounds, when there are any."""
+    done = churn_[f"{name}_results_not_completed"]["total"]
+    unsure = churn_[f"{name}_results_uncertain"]["total"]
+    if not done and not unsure:
+        return ""
+    return f"; apart: {done} result(s) not completed, {unsure} uncertain"
+
+
 def summary_rows(summary: Mapping) -> list[tuple[str, str]]:
     """The scorecard's headline rows, shared by the text and the HTML rendering."""
     success, blocks, churn_, latency, cost = (
@@ -402,9 +503,10 @@ def summary_rows(summary: Mapping) -> list[tuple[str, str]]:
         (
             "REVIEW rounds",
             f"{churn_['review_rounds']['total']} ({churn_['review_rounds_needing_fix']['total']} "
-            f"needing a fix; most in one PR {churn_['max_review_rounds_per_pr']['max_per_run']})",
+            f"needing a fix; most in one PR {churn_['max_review_rounds_per_pr']['max_per_run']})"
+            + _apart(churn_, "review"),
         ),
-        ("FIX rounds", str(churn_["fix_rounds"]["total"])),
+        ("FIX rounds", str(churn_["fix_rounds"]["total"]) + _apart(churn_, "fix")),
         (
             "rework",
             f"{churn_['relaunches']['total']} relaunch(es), {churn_['corrections']['total']} "
@@ -435,6 +537,11 @@ def summary_rows(summary: Mapping) -> list[tuple[str, str]]:
     ]
 
 
+def _rounds(churn_: Mapping, name: str) -> str:
+    unsure = churn_[f"{name}_results_uncertain"]
+    return str(churn_[f"{name}_rounds"]) + (f" (+{unsure} uncertain)" if unsure else "")
+
+
 def _run_row(card: Mapping) -> list[str]:
     churn_, latency, cost = card["churn"], card["latency"], card["cost"]
 
@@ -447,8 +554,8 @@ def _run_row(card: Mapping) -> list[str]:
         card["run_id"],
         f"{card['outcome']}:{card['code']}",
         card["verdict"],
-        str(churn_["review_rounds"]),
-        str(churn_["fix_rounds"]),
+        _rounds(churn_, "review"),
+        _rounds(churn_, "fix"),
         str(card["blocks"]["blocked_stops"]),
         value(latency["agent_seconds"], "{:.1f}s"),
         value(latency["feedback_seconds"], "{:.1f}s"),
@@ -584,14 +691,20 @@ def _quality(record: Mapping) -> dict:
     }
 
 
-def fixture_baseline(workspace: Path) -> dict:
-    """The single-agent baseline of the #318 fixture, scored by both harnesses."""
+def play_baseline(workspace: Path) -> tuple[dict, dict[str, dict]]:
+    """One play of the #318 fixture's single-agent baseline, scored by both harnesses.
+
+    Returns the baseline document, which holds nothing that differs between two
+    plays of the same inputs, and each run's latency measures as this play
+    established them (seconds, kept apart: :func:`latency_record`).
+    """
     # Imported here: it patches the engine's process-wide hooks while it runs,
     # which `report` never needs.
     from tests import evaluation_fixture
 
     records, checks = evaluation_fixture.run_all(workspace, groups=("baseline",))
     runs: dict[str, dict] = {}
+    latency: dict[str, dict] = {}
     all_cards = []
     for record in records:
         name = f"{record['task']} seed {record['seed']}"
@@ -601,13 +714,14 @@ def fixture_baseline(workspace: Path) -> dict:
         if len(cards) != 1:
             raise SystemExit(f"{name}: {len(cards)} runs found where one was played")
         all_cards += cards
+        latency[name] = cards[0]["latency"]
         runs[name] = {
             "quality": _quality(record),
             "scorecard": deterministic_card(cards[0]),
             "harness_checks_pass": all(checks[name].values()),
         }
     outcomes = Counter(record["outcome"] for record in records)
-    return {
+    document = {
         "schema": BASELINE_SCHEMA,
         "pinned_main_sha": PINNED_MAIN_SHA,
         "evidence": "fixture",
@@ -617,6 +731,7 @@ def fixture_baseline(workspace: Path) -> dict:
         ),
         "inputs_sha256": inputs_digest(),
         "arm": evaluation_fixture.BASELINE_ARM,
+        "latency_record": LATENCY_FILE.relative_to(REPO).as_posix(),
         "quality": {
             "runs": len(records),
             "outcomes": dict(sorted(outcomes.items())),
@@ -627,10 +742,141 @@ def fixture_baseline(workspace: Path) -> dict:
         "scorecard": deterministic_summary(summarize(all_cards)),
         "runs": runs,
     }
+    return document, latency
+
+
+def fixture_baseline(workspace: Path) -> dict:
+    """The single-agent baseline of the #318 fixture, scored by both harnesses."""
+    return play_baseline(workspace)[0]
+
+
+def environment() -> dict:
+    """What the seconds of a latency record depend on, besides the inputs: the host's
+    kind, never its name, user or paths."""
+    return {
+        "python": platform.python_version(),
+        "implementation": platform.python_implementation(),
+        "system": platform.system(),
+        "machine": platform.machine(),
+        "cpu_count": os.cpu_count(),
+    }
+
+
+def _spread(values: Sequence[float]) -> dict:
+    """``values`` and their median, min and max, to the microsecond the stamps hold."""
+    return {
+        "samples": [round(v, 6) for v in values],
+        "median": round(statistics.median(values), 6),
+        "min": round(min(values), 6),
+        "max": round(max(values), 6),
+    }
+
+
+def latency_record(document: Mapping, plays: Sequence[Mapping[str, Mapping]]) -> dict:
+    """The seconds ``plays`` of the baseline ``document`` took, per run and measure.
+
+    Each play is :func:`play_baseline`'s latency; a measure keeps every play's
+    value (``samples``) and their median, min and max, and its launch counts,
+    which are the baseline document's. A measure a play left ``unknown`` is
+    counted in ``unknown_samples``, never a zero. Every figure is ``synthetic``:
+    the agents are scripted, so ``agent_seconds`` is the engine's own handling of
+    a launch, while ``feedback_seconds`` is the controller's real validation
+    commands and ``wall_clock_seconds`` the whole run, on this host.
+    """
+    runs: dict[str, dict] = {}
+    for name in sorted(document["runs"]):
+        measures = {}
+        for key in LATENCY_MEASURES:
+            taken = [play[name][key] for play in plays]
+            values = [m["value"] for m in taken if m.get("value") is not None]
+            entry: dict = {
+                "provenance": SYNTHETIC if values else UNKNOWN,
+                "unknown_samples": len(taken) - len(values),
+            }
+            if "launches" in taken[0]:
+                entry["launches"] = taken[0]["launches"]
+            if values:
+                entry |= _spread(values)
+            measures[key] = entry
+        runs[name] = measures
+    totals = {}
+    for key in LATENCY_MEASURES:
+        per_play = [
+            sum(play[name][key]["value"] for name in document["runs"])
+            for play in plays
+            if all(play[name][key].get("value") is not None for name in document["runs"])
+        ]
+        totals[key] = (
+            {"provenance": SYNTHETIC} | _spread(per_play) if per_play else {"provenance": UNKNOWN}
+        )
+    return {
+        "schema": LATENCY_SCHEMA,
+        "pinned_main_sha": document["pinned_main_sha"],
+        "inputs_sha256": document["inputs_sha256"],
+        "baseline_sha256": hashlib.sha256(baseline_bytes(document)).hexdigest(),
+        "evidence": "fixture",
+        "provenance": SYNTHETIC,
+        "not_evidence": (
+            "the seconds scripted agents on the real engine took on one host: a reference "
+            "for the controller's own overhead and its validation commands, never a "
+            "model's speed, and comparable only on a like environment"
+        ),
+        "environment": environment(),
+        "plays": len(plays),
+        "unit": "seconds",
+        "totals": totals,
+        "runs": runs,
+    }
+
+
+def measure_latency(document: Mapping, first: Mapping, workspace: Path, samples: int) -> dict:
+    """:func:`latency_record` over ``samples`` plays: ``first``, and more played under
+    ``workspace``. A play whose document differs from ``document`` is no sample of it."""
+    plays = [first]
+    for n in range(1, samples):
+        again, seconds = play_baseline(workspace / f"play-{n}")
+        if baseline_bytes(again) != baseline_bytes(document):
+            raise SystemExit(f"play {n + 1} of the baseline differs from the first")
+        plays.append(seconds)
+    return latency_record(document, plays)
+
+
+def compare_latency(recorded: Mapping, fresh: Mapping) -> list[str]:
+    """Each run and measure's median, recorded against fresh, with their ratio. A report:
+    seconds move with the host, so a ratio is read beside the two environments."""
+    out = []
+    if recorded.get("environment") != fresh.get("environment"):
+        out.append(
+            f"environment: {json.dumps(recorded.get('environment'), sort_keys=True)} -> "
+            f"{json.dumps(fresh.get('environment'), sort_keys=True)} (seconds compare poorly)"
+        )
+    if recorded.get("inputs_sha256") != fresh.get("inputs_sha256"):
+        out.append("inputs: changed since the latency was recorded")
+    sides = [("totals", recorded.get("totals", {}), fresh.get("totals", {}))] + [
+        (name, recorded.get("runs", {}).get(name, {}), fresh.get("runs", {}).get(name, {}))
+        for name in sorted(set(recorded.get("runs", {})) | set(fresh.get("runs", {})))
+    ]
+    for name, old, new in sides:
+        for key in LATENCY_MEASURES:
+            a, b = (old.get(key) or {}).get("median"), (new.get(key) or {}).get("median")
+            if a is None and b is None:
+                continue
+            ratio = f" (x{b / a:.2f})" if a and b is not None else ""
+            fa = "unknown" if a is None else f"{a:.4f}s"
+            fb = "unknown" if b is None else f"{b:.4f}s"
+            out.append(f"{name} {key} median: {fa} -> {fb}{ratio}")
+    return out
 
 
 def baseline_bytes(document: Mapping) -> bytes:
     return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
 
 
 def _flatten(value: object, prefix: str = "") -> dict[str, object]:
@@ -669,6 +915,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     base.add_argument("--json", action="store_true", help=f"print the {BASELINE_SCHEMA} document")
     base.add_argument("--out", type=Path, help="write the baseline document here")
     base.add_argument("--compare", type=Path, help="report how it differs from this baseline")
+    base.add_argument(
+        "--latency-out", type=Path, help=f"write the {LATENCY_SCHEMA} record of its seconds here"
+    )
+    base.add_argument(
+        "--compare-latency", type=Path, help="report how its seconds differ from this record"
+    )
+    base.add_argument(
+        "--latency-samples",
+        type=_positive,
+        default=LATENCY_SAMPLES,
+        help=f"plays a latency record is taken over (default {LATENCY_SAMPLES})",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "report":
@@ -681,8 +939,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.html.write_text(render_html(summary), encoding="utf-8")
         return 0
 
+    # With --json, stdout is the one document; every report beside it goes to stderr
+    # (R1-F3 of PR #619).
+    prose = sys.stderr if args.json else sys.stdout
+    want_latency = args.latency_out is not None or args.compare_latency is not None
     with tempfile.TemporaryDirectory(prefix="autoforge-scorecard-") as workspace:
-        document = fixture_baseline(Path(workspace))
+        document, seconds = play_baseline(Path(workspace) / "play-0")
+        latency = (
+            measure_latency(document, seconds, Path(workspace), args.latency_samples)
+            if want_latency
+            else None
+        )
     data = baseline_bytes(document)
     if args.json:
         print(data.decode("utf-8"), end="")
@@ -698,16 +965,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_bytes(data)
+    if latency is not None and args.latency_out is not None:
+        args.latency_out.parent.mkdir(parents=True, exist_ok=True)
+        args.latency_out.write_bytes(baseline_bytes(latency))
     if args.compare is not None:
         recorded = json.loads(args.compare.read_text(encoding="utf-8"))
         same_inputs = recorded.get("inputs_sha256") == document["inputs_sha256"]
         differences = compare(recorded, document)
         print(
             f"compared with {args.compare}: {len(differences)} difference(s); inputs "
-            + ("unchanged" if same_inputs else "changed since it was recorded")
+            + ("unchanged" if same_inputs else "changed since it was recorded"),
+            file=prose,
         )
         for line in differences:
-            print(f"  {line}")
+            print(f"  {line}", file=prose)
+    if latency is not None and args.compare_latency is not None:
+        recorded = json.loads(args.compare_latency.read_text(encoding="utf-8"))
+        print(
+            f"seconds compared with {args.compare_latency} over {latency['plays']} play(s) "
+            "(a report, never a gate):",
+            file=prose,
+        )
+        for line in compare_latency(recorded, latency):
+            print(f"  {line}", file=prose)
     harness = all(run["harness_checks_pass"] for run in document["runs"].values())
     return 0 if harness else 1
 

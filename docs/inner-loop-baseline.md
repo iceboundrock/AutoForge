@@ -41,7 +41,7 @@ how to record one at the same pin.
   every file the baseline is computed from (`src/autoforge/`, the fixture
   harness, `tests/stop_corpus.py` and the scorecard itself; `BASELINE_INPUTS`
   in `tests/run_scorecard.py`):
-  `inputs_sha256` `15fef2f5cd6544295432de4526bd6a0d8d67f0a172d50996c36be41bd2a410ec`.
+  `inputs_sha256` `904d24373967fa141c483d50391d258b55b3837c17794727202544dcf1145024`.
 
 ## The recorded figures
 
@@ -61,14 +61,50 @@ its candidate fails the hidden tests), one `BLOCKED` stop
 (`agent-blocked`) that no `unblock` ended, 6 REVIEW and 1 FIX rounds.
 Cost is known for 1 run of 6 (2 of 16 launches reported one, synthetic), and
 no launch reports context tokens, so both totals are `unknown` rather than
-zero. Every seconds figure (agent time, the controller's validation
-commands, wall clock) is established for every run, but its value is left
-out of the recorded file: it is the host's speed, not the fixture's, and
-would make the file unreproducible.
+zero.
+
+A REVIEW or FIX round is a result the controller accepted: status `success`,
+parsed from a clean exit, or delivered by a failed launch and then settled
+`accepted` by the step's own `<PHASE>-delivered-result` record (#479). A
+`blocked` or `failure` result (a partial FIX included) and a reply refused or
+not accepted are counted apart as not completed. A provisional reply that no
+record settles is counted apart as uncertain. The fixture has none of either.
 
 The gap between 4 verified and 5 stops by design is the point of keeping
 both measures: a stop by design is what a scorecard can read from any run,
 and only a task with hidden tests can say the candidate was right.
+
+### The recorded latency
+
+Every seconds figure is established for every run. The figures are the
+host's speed, so they differ from one play to the next and are kept out of
+the byte-reproducible file. They are recorded beside it, in
+`tests/fixtures/scorecard/inner_loop_latency.json`
+(`autoforge.inner-loop-latency/1`, named by the baseline's `latency_record`).
+That file holds each run's agent, feedback and wall-clock seconds over
+several plays: every sample, and their median, min and max. It also holds
+the launch counts, the `inputs_sha256` and `baseline_sha256` of the baseline
+it was taken with, and the environment it ran in (Python version and
+implementation, system, machine, CPU count; no host name, user or path).
+Every figure is `synthetic`. The agents are scripted, so `agent_seconds` is
+the engine's own handling of a launch, not a model's time. `feedback_seconds`
+is the controller's real validation commands: this is the deterministic
+feedback latency. `wall_clock_seconds` is the whole run.
+
+Recorded over 5 plays on CPython 3.14.10, Linux x86_64, 8 CPUs (medians, in seconds):
+
+| run | validation commands | feedback | agent | wall clock |
+|---|---|---|---|---|
+| fx-retry seed 1 | 2 | 0.1023 | 0.0140 | 0.4726 |
+| fx-retry seed 2 | 2 | 0.1024 | 0.0207 | 0.5544 |
+| fx-reviewer-misses seed 1 | 1 | 0.0559 | 0.0071 | 0.3048 |
+| fx-reviewer-misses seed 2 | 0 | 0.0000 | 0.0001 | 0.0806 |
+| fx-slugify seed 1 | 1 | 0.0561 | 0.0070 | 0.3047 |
+| fx-slugify seed 2 | 2 | 0.1123 | 0.0142 | 0.6152 |
+| all six | | 0.4295 | 0.0631 | 2.3328 |
+
+Seconds compare well only on a like host. `--compare-latency` prints both
+environments when they differ, and the ratio of each median.
 
 ## Reproducing and comparing
 
@@ -77,7 +113,18 @@ uv run python -m tests.run_scorecard baseline                       # the summar
 uv run python -m tests.run_scorecard baseline --json                # the document
 uv run python -m tests.run_scorecard baseline \
     --compare tests/fixtures/scorecard/inner_loop_baseline.json     # what moved
+uv run python -m tests.run_scorecard baseline \
+    --compare-latency tests/fixtures/scorecard/inner_loop_latency.json  # the seconds
+uv run python -m tests.run_scorecard baseline \
+    --out tests/fixtures/scorecard/inner_loop_baseline.json \
+    --latency-out tests/fixtures/scorecard/inner_loop_latency.json  # record both
 ```
+
+With `--json`, stdout is the baseline document and nothing else. Each
+comparison goes to stderr, so a JSON tool reading stdout gets one valid
+document. A latency record is taken over `--latency-samples` plays
+(default 5). Each play must yield the same baseline document, or nothing is
+recorded.
 
 The baseline is byte-reproducible. While its inputs are unchanged a fresh
 run equals the recorded file, and `tests/test_run_scorecard.py` holds that.
@@ -86,6 +133,10 @@ run is compared with the recorded one, and `--compare` lists each figure
 that moved. The comparison is a report, never a gate. Do not re-record the
 file to make a comparison clean: it is the reference from before the
 changes. The test then checks only that two fresh runs still agree.
+Re-record the two files together, and only while `src/autoforge` is still
+the pin's tree (`dd589c269104a0bcc151ff0bb1bf81ffe58a656b`): that is, when the
+scorecard's own output changed, never the controller. The tests hold the
+latency file to the baseline it was taken with.
 
 ## The scorecard
 
@@ -105,7 +156,10 @@ once, by one state file). For each run, and over all of them, it reports:
   denominator is the runs that stopped.
 - **round churn**: accepted REVIEW results and those that asked for a fix,
   accepted FIX results, the most REVIEW rounds one PR took, relaunches,
-  correction launches, failed launches and timeouts.
+  correction launches, failed launches and timeouts. REVIEW and FIX results
+  that are not completed rounds (`blocked`, `failure`, a reply refused or not
+  accepted) and those whose acceptance the run log cannot establish (a
+  provisional reply with no settlement) are counted apart, never as rounds.
 - **blocks**: each BLOCKED stop a human ended with an applied `unblock`, and
   the BLOCKED a run still holds, with its reason code.
 - **latency**: the seconds the agents ran, the seconds the controller's own

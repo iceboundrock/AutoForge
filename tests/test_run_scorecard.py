@@ -11,6 +11,7 @@ reads.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import asdict
@@ -62,7 +63,8 @@ class Run:
     def add(self, phase: str, began: int | None, ended: int | None, **kw) -> dict:
         self.seq += 1
         attempt = kw.get("attempt", 1)
-        (self.logs / f"{self.seq:03d}-{phase.lower()}-{attempt}").mkdir()
+        step = self.logs / f"{self.seq:03d}-{phase.lower()}-{attempt}"
+        step.mkdir()
         record = asdict(
             ExecutionRecord(
                 run_id=self.run_id,
@@ -71,6 +73,7 @@ class Run:
                 issue_url=ISSUE,
                 started_at=_stamp(began) if began is not None else "",
                 finished_at=_stamp(ended) if ended is not None else "",
+                log_dir=str(step),
                 **kw,
             )
         )
@@ -103,6 +106,21 @@ class Run:
             metadata={"applied": applied},
         )
 
+    def settle(self, phase: str, at: int, launch: dict, outcome: str) -> dict:
+        """The step's own record of what became of the reply ``launch`` delivered (#479)."""
+        return self.add(
+            f"{phase}-delivered-result",
+            at,
+            at,
+            profile="(the reply a failed launch delivered; no agent)",
+            delivered_result={
+                "outcome": outcome,
+                "launch_step": Path(launch["log_dir"]).name,
+                "kept_across_restart": False,
+                "applied_before_restart": False,
+            },
+        )
+
     def write(self) -> None:
         data = "".join(json.dumps(line, sort_keys=True) + "\n" for line in self.lines)
         (self.logs / "events.jsonl").write_text(data)
@@ -128,14 +146,24 @@ def _loop_run(tmp_path: Path) -> Run:
     run.agent("ANALYZE_EXECUTE", 0, 100, parsed_result={"status": "success"})
     run.command("ANALYZE_EXECUTE-candidate-validation", 100, 110)
     run.agent(
-        "REVIEW", 110, 150, pr_url=PR, review_round=0, parsed_result={"needs_fix_round": True}
+        "REVIEW",
+        110,
+        150,
+        pr_url=PR,
+        review_round=0,
+        parsed_result={"status": "success", "needs_fix_round": True},
     )
     run.agent("FIX", 150, 160, pr_url=PR, exit_code=1, error="exited 1")
     run.unblock(170)
     run.agent("FIX", 180, 200, pr_url=PR, attempt=2, parsed_result={"status": "success"})
     run.command("FIX-candidate-validation", 200, 215)
     run.agent(
-        "REVIEW", 215, 245, pr_url=PR, review_round=1, parsed_result={"needs_fix_round": False}
+        "REVIEW",
+        215,
+        245,
+        pr_url=PR,
+        review_round=1,
+        parsed_result={"status": "success", "needs_fix_round": False},
     )
     return run
 
@@ -153,7 +181,11 @@ def test_a_run_is_scored_from_its_typed_fields(tmp_path):
     assert card["churn"] == {
         "review_rounds": 2,
         "review_rounds_needing_fix": 1,
+        "review_results_not_completed": 0,
+        "review_results_uncertain": 0,
         "fix_rounds": 1,  # the failed FIX is a relaunch, never a round
+        "fix_results_not_completed": 0,
+        "fix_results_uncertain": 0,
         "max_review_rounds_per_pr": 2,
         "relaunches": 1,
         "corrections": 0,
@@ -196,10 +228,141 @@ def test_a_run_is_scored_from_its_typed_fields(tmp_path):
     assert summary["blocks"]["blocked_stops"] == 1
 
 
+def _rounds(card: dict) -> dict:
+    keys = (
+        "review_rounds",
+        "review_rounds_needing_fix",
+        "review_results_not_completed",
+        "review_results_uncertain",
+        "fix_rounds",
+        "fix_results_not_completed",
+        "fix_results_uncertain",
+        "max_review_rounds_per_pr",
+    )
+    return {key: card["churn"][key] for key in keys}
+
+
+def test_a_blocked_or_failed_result_is_parsed_but_never_a_round(tmp_path):
+    """R1-F2 of PR #619: a valid result whose status is blocked or failure has a
+    parsed_result, and is no completed REVIEW or FIX round."""
+    run = Run(tmp_path, "blocked-results", Phase.BLOCKED, block_reason="x")
+    run.agent("ANALYZE_EXECUTE", 0, 10, parsed_result={"status": "success"})
+    run.agent(
+        "REVIEW", 10, 20, pr_url=PR, parsed_result={"status": "success", "needs_fix_round": True}
+    )
+    run.agent("FIX", 20, 30, pr_url=PR, parsed_result={"status": "failure", "message": "m"})
+    # A partial FIX: blocked, offering the commits it made (#433).
+    run.agent(
+        "FIX",
+        30,
+        40,
+        pr_url=PR,
+        attempt=2,
+        parsed_result={"status": "blocked", "message": "m", "unresolved": []},
+    )
+    run.agent(
+        "REVIEW", 40, 50, pr_url=PR, parsed_result={"status": "blocked", "needs_fix_round": True}
+    )
+    (card,) = _score(tmp_path)["run_cards"]
+    assert _rounds(card) == {
+        "review_rounds": 1,
+        "review_rounds_needing_fix": 1,  # the blocked REVIEW's verdict is not counted
+        "review_results_not_completed": 1,
+        "review_results_uncertain": 0,
+        "fix_rounds": 0,
+        "fix_results_not_completed": 2,
+        "fix_results_uncertain": 0,
+        "max_review_rounds_per_pr": 1,
+    }
+
+
+def test_a_reply_a_failed_launch_delivered_is_a_round_only_once_settled_accepted(tmp_path):
+    """R1-F2 of PR #619: a reply a failed launch delivered is recorded provisionally,
+    with its parsed result, before the step's own checks decide on it (#479)."""
+    run = Run(tmp_path, "delivered", Phase.REVIEW)
+    provisional = {"outcome": "provisional", "process_end": "killed", "limit": "idle"}
+    ok = {"status": "success", "needs_fix_round": True}
+    fix_ok = {"status": "success"}
+    accepted = run.agent(
+        "REVIEW", 0, 10, pr_url=PR, timed_out=True, parsed_result=ok, delivered_result=provisional
+    )
+    run.settle("REVIEW", 11, accepted, "accepted")
+    dropped = run.agent(
+        "FIX", 20, 30, pr_url=PR, timed_out=True, parsed_result=fix_ok, delivered_result=provisional
+    )
+    run.settle("FIX", 31, dropped, "not-accepted")
+    # Provisional, and the run log holds no settlement: the step never concluded.
+    run.agent(
+        "REVIEW", 40, 50, pr_url=PR, timed_out=True, parsed_result=ok, delivered_result=provisional
+    )
+    # Refused by the delivered-reply rule or the checks.
+    run.agent(
+        "FIX",
+        60,
+        70,
+        pr_url=PR,
+        attempt=2,
+        exit_code=1,
+        parsed_result=fix_ok,
+        delivered_result={"outcome": "refused", "reason": "checks"},
+    )
+    # Settled twice, in contradiction: what became of it is not established.
+    contested = run.agent(
+        "FIX",
+        80,
+        90,
+        pr_url=PR,
+        attempt=3,
+        timed_out=True,
+        parsed_result=fix_ok,
+        delivered_result=provisional,
+    )
+    run.settle("FIX", 91, contested, "accepted")
+    run.settle("FIX", 92, contested, "not-accepted")
+    summary = _score(tmp_path)
+    (card,) = summary["run_cards"]
+    assert _rounds(card) == {
+        "review_rounds": 1,
+        "review_rounds_needing_fix": 1,
+        "review_results_not_completed": 0,
+        "review_results_uncertain": 1,
+        "fix_rounds": 0,
+        "fix_results_not_completed": 2,
+        "fix_results_uncertain": 1,
+        "max_review_rounds_per_pr": 1,
+    }
+    # The settlement lines are the controller's bookkeeping, never launches.
+    assert card["churn"]["launches_by_phase"] == {"FIX": 3, "REVIEW": 2}
+    text = run_scorecard.render(summary)
+    assert "apart: 0 result(s) not completed, 1 uncertain" in text
+    assert "apart: 2 result(s) not completed, 1 uncertain" in text
+    assert "1 (+1 uncertain)" in text
+
+
+def test_a_result_without_a_typed_status_is_uncertain_never_a_round(tmp_path):
+    run = Run(tmp_path, "untyped", Phase.REVIEW)
+    run.agent("REVIEW", 0, 10, pr_url=PR, parsed_result={"needs_fix_round": False})
+    run.agent("FIX", 10, 20, pr_url=PR, parsed_result={"status": "SUCCESS"})
+    # A delivered reply whose outcome the record does not type.
+    run.agent(
+        "REVIEW",
+        20,
+        30,
+        pr_url=PR,
+        parsed_result={"status": "success"},
+        delivered_result={"outcome": "kept"},
+    )
+    (card,) = _score(tmp_path)["run_cards"]
+    assert (card["churn"]["review_rounds"], card["churn"]["review_results_uncertain"]) == (0, 2)
+    assert (card["churn"]["fix_rounds"], card["churn"]["fix_results_uncertain"]) == (0, 1)
+
+
 def test_a_launch_that_reported_no_cost_leaves_the_total_unknown_never_zero(tmp_path):
     run = Run(tmp_path, "cost", Phase.READY_FOR_MERGE)
     run.agent("ANALYZE_EXECUTE", 0, 10, cost=2500, parsed_result={})
-    run.agent("REVIEW", 10, 20, cost=None, parsed_result={"needs_fix_round": False})
+    run.agent(
+        "REVIEW", 10, 20, cost=None, parsed_result={"status": "success", "needs_fix_round": False}
+    )
     (card,) = _score(tmp_path)["run_cards"]
     assert card["cost"]["cost_usd"] == {
         "value": None,
@@ -291,7 +454,9 @@ def test_a_run_found_twice_is_scored_once(tmp_path):
 def test_report_writes_nothing_but_the_html_it_was_told_to(tmp_path, capsys):
     corpus = tmp_path / "corpus"
     run = _loop_run(corpus)
-    run.agent("REVIEW", 250, 260, pr_url=PR, parsed_result={"needs_fix_round": False})
+    run.agent(
+        "REVIEW", 250, 260, pr_url=PR, parsed_result={"status": "success", "needs_fix_round": False}
+    )
     before = state_tree(corpus)
     page = tmp_path / "out" / "card.html"
     page.parent.mkdir()
@@ -335,13 +500,21 @@ def test_an_unreadable_path_is_reported_never_counted(tmp_path):
 
 
 @pytest.fixture(scope="module")
-def fresh_baseline(tmp_path_factory) -> bytes:
-    workspace = tmp_path_factory.mktemp("baseline")
-    return run_scorecard.baseline_bytes(run_scorecard.fixture_baseline(workspace))
+def fresh_play(tmp_path_factory) -> tuple[dict, dict]:
+    return run_scorecard.play_baseline(tmp_path_factory.mktemp("baseline"))
+
+
+@pytest.fixture(scope="module")
+def fresh_baseline(fresh_play) -> bytes:
+    return run_scorecard.baseline_bytes(fresh_play[0])
 
 
 def _recorded() -> dict:
     return json.loads(run_scorecard.BASELINE_FILE.read_text(encoding="utf-8"))
+
+
+def _recorded_latency() -> dict:
+    return json.loads(run_scorecard.LATENCY_FILE.read_text(encoding="utf-8"))
 
 
 def test_the_recorded_baseline_is_pinned_to_main_before_the_remediation():
@@ -400,3 +573,131 @@ def test_the_baseline_document_states_the_pin_and_the_recorded_file():
     assert f"`inputs_sha256` `{recorded['inputs_sha256']}`" in text
     for name, run in recorded["runs"].items():
         assert f"| {name} | {run['quality']['outcome']} |" in text
+
+
+# -- the recorded latency (R1-F1 of PR #619) ---------------------------------------------------
+
+
+def test_the_recorded_latency_is_the_recorded_baselines_with_its_environment():
+    recorded, latency = _recorded(), _recorded_latency()
+    assert recorded["latency_record"] == "tests/fixtures/scorecard/inner_loop_latency.json"
+    assert latency["schema"] == run_scorecard.LATENCY_SCHEMA
+    # Taken with the recorded baseline, at the same pin and from the same inputs.
+    assert latency["pinned_main_sha"] == run_scorecard.PINNED_MAIN_SHA
+    assert latency["inputs_sha256"] == recorded["inputs_sha256"]
+    assert (
+        latency["baseline_sha256"]
+        == hashlib.sha256(run_scorecard.BASELINE_FILE.read_bytes()).hexdigest()
+    )
+    assert latency["evidence"] == "fixture" and latency["provenance"] == "synthetic"
+    assert "never a model's speed" in latency["not_evidence"]
+    assert set(latency["environment"]) == {
+        "python",
+        "implementation",
+        "system",
+        "machine",
+        "cpu_count",
+    }
+    assert latency["plays"] >= 2 and latency["unit"] == "seconds"
+    assert set(latency["runs"]) == set(recorded["runs"])
+    for name, measures in latency["runs"].items():
+        card = recorded["runs"][name]["scorecard"]["latency"]
+        for key in run_scorecard.LATENCY_MEASURES:
+            measure = measures[key]
+            # Every seconds value the baseline file leaves out is here, from every play.
+            assert measure["provenance"] == "synthetic" and measure["unknown_samples"] == 0
+            assert len(measure["samples"]) == latency["plays"]
+            assert all(v >= 0 for v in measure["samples"])
+            assert measure["min"] <= measure["median"] <= measure["max"]
+            assert measure.get("launches") == card[key].get("launches")
+        # The deterministic feedback: established, and above zero, where a command ran.
+        if card["feedback_seconds"]["launches"]:
+            assert measures["feedback_seconds"]["min"] > 0
+    for key in run_scorecard.LATENCY_MEASURES:
+        assert len(latency["totals"][key]["samples"]) == latency["plays"]
+
+
+def test_a_latency_record_keeps_every_play_and_an_unknown_apart(fresh_play):
+    document, first = fresh_play
+    unknown = json.loads(json.dumps(first))
+    name = sorted(unknown)[0]
+    unknown[name]["feedback_seconds"] = {"value": None, "provenance": "unknown", "launches": 1}
+    record = run_scorecard.latency_record(document, [first, unknown])
+    assert record["plays"] == 2
+    assert (
+        record["baseline_sha256"]
+        == hashlib.sha256(run_scorecard.baseline_bytes(document)).hexdigest()
+    )
+    feedback = record["runs"][name]["feedback_seconds"]
+    assert feedback["unknown_samples"] == 1 and len(feedback["samples"]) == 1
+    # A total is established only over the plays where every run's measure is.
+    assert len(record["totals"]["feedback_seconds"]["samples"]) == 1
+    assert len(record["totals"]["agent_seconds"]["samples"]) == 2
+
+
+def test_a_latency_comparison_reports_each_median_and_the_environment():
+    recorded = _recorded_latency()
+    moved = json.loads(json.dumps(recorded))
+    name = sorted(moved["runs"])[0]
+    moved["runs"][name]["feedback_seconds"]["median"] *= 2
+    moved["environment"]["machine"] = "elsewhere"
+    lines = run_scorecard.compare_latency(recorded, moved)
+    assert lines[0].startswith("environment: ")
+    assert any(
+        line.startswith(f"{name} feedback_seconds median: ") and line.endswith("(x2.00)")
+        for line in lines
+    )
+
+
+def _canned_play(monkeypatch) -> None:
+    """``baseline`` without the engine: the recorded document, and the recorded medians
+    as its play's seconds."""
+    recorded, latency = _recorded(), _recorded_latency()
+    seconds = {
+        name: {
+            key: {"value": m["median"], "provenance": "synthetic"}
+            | ({"launches": m["launches"]} if "launches" in m else {})
+            for key, m in measures.items()
+        }
+        for name, measures in latency["runs"].items()
+    }
+    monkeypatch.setattr(run_scorecard, "play_baseline", lambda workspace: (recorded, seconds))
+
+
+def test_baseline_json_stays_one_document_when_a_comparison_is_asked_for(monkeypatch, capsys):
+    """R1-F3 of PR #619: with --json, stdout is the document alone; both comparisons
+    go to stderr."""
+    _canned_play(monkeypatch)
+    argv = [
+        "baseline",
+        "--json",
+        "--compare",
+        str(run_scorecard.BASELINE_FILE),
+        "--compare-latency",
+        str(run_scorecard.LATENCY_FILE),
+        "--latency-samples",
+        "1",
+    ]
+    assert run_scorecard.main(argv) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == _recorded()
+    assert out.encode("utf-8") == run_scorecard.BASELINE_FILE.read_bytes()
+    assert "compared with" in err and "0 difference(s); inputs unchanged" in err
+    assert "seconds compared with" in err and "feedback_seconds median" in err
+
+
+def test_baseline_text_prints_its_comparison_on_stdout(monkeypatch, capsys):
+    _canned_play(monkeypatch)
+    assert run_scorecard.main(["baseline", "--compare", str(run_scorecard.BASELINE_FILE)]) == 0
+    out, err = capsys.readouterr()
+    assert "compared with" in out and "compared with" not in err
+
+
+def test_the_baseline_document_quotes_the_recorded_latency():
+    text = DOC.read_text(encoding="utf-8")
+    latency = _recorded_latency()
+    assert "tests/fixtures/scorecard/inner_loop_latency.json" in text
+    assert f"over {latency['plays']} plays" in text
+    for name, measures in latency["runs"].items():
+        feedback = measures["feedback_seconds"]
+        assert f"| {name} | {feedback['launches']} | {feedback['median']:.4f} |" in text

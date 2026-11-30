@@ -1,7 +1,8 @@
 {
   "arm": "single_agent_no_memory",
   "evidence": "fixture",
-  "inputs_sha256": "15fef2f5cd6544295432de4526bd6a0d8d67f0a172d50996c36be41bd2a410ec",
+  "inputs_sha256": "904d24373967fa141c483d50391d258b55b3837c17794727202544dcf1145024",
+  "latency_record": "tests/fixtures/scorecard/inner_loop_latency.json",
   "not_evidence": "scripted agents on the real engine: a check that the single-agent path and its scoring hold, never a measure of any model's quality",
   "pinned_main_sha": "17c0d549dad458a4a1c5747ceaf731eafbc2f1a5",
   "quality": {
@@ -54,6 +55,8 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
+          "fix_results_not_completed": 0,
+          "fix_results_uncertain": 0,
           "fix_rounds": 0,
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 2,
@@ -61,6 +64,8 @@
           },
           "max_review_rounds_per_pr": 1,
           "relaunches": 1,
+          "review_results_not_completed": 0,
+          "review_results_uncertain": 0,
           "review_rounds": 1,
           "review_rounds_needing_fix": 0,
           "timeouts": 0
@@ -145,6 +150,8 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
+          "fix_results_not_completed": 0,
+          "fix_results_uncertain": 0,
           "fix_rounds": 0,
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 3,
@@ -152,6 +159,8 @@
           },
           "max_review_rounds_per_pr": 1,
           "relaunches": 2,
+          "review_results_not_completed": 0,
+          "review_results_uncertain": 0,
           "review_rounds": 1,
           "review_rounds_needing_fix": 0,
           "timeouts": 0
@@ -238,6 +247,8 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
+          "fix_results_not_completed": 0,
+          "fix_results_uncertain": 0,
           "fix_rounds": 0,
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 1,
@@ -245,6 +256,8 @@
           },
           "max_review_rounds_per_pr": 1,
           "relaunches": 0,
+          "review_results_not_completed": 0,
+          "review_results_uncertain": 0,
           "review_rounds": 1,
           "review_rounds_needing_fix": 0,
           "timeouts": 0
@@ -329,12 +342,16 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
+          "fix_results_not_completed": 0,
+          "fix_results_uncertain": 0,
           "fix_rounds": 0,
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 1
           },
           "max_review_rounds_per_pr": 0,
           "relaunches": 0,
+          "review_results_not_completed": 0,
+          "review_results_uncertain": 0,
           "review_rounds": 0,
           "review_rounds_needing_fix": 0,
           "timeouts": 0
@@ -419,6 +436,8 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
+          "fix_results_not_completed": 0,
+          "fix_results_uncertain": 0,
           "fix_rounds": 0,
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 1,
@@ -426,6 +445,8 @@
           },
           "max_review_rounds_per_pr": 1,
           "relaunches": 0,
+          "review_results_not_completed": 0,
+          "review_results_uncertain": 0,
           "review_rounds": 1,
           "review_rounds_needing_fix": 0,
           "timeouts": 0
@@ -510,6 +531,8 @@
         "churn": {
           "corrections": 0,
           "failed_launches": 0,
+          "fix_results_not_completed": 0,
+          "fix_results_uncertain": 0,
           "fix_rounds": 1,
           "launches_by_phase": {
             "ANALYZE_EXECUTE": 1,
@@ -518,6 +541,8 @@
           },
           "max_review_rounds_per_pr": 2,
           "relaunches": 0,
+          "review_results_not_completed": 0,
+          "review_results_uncertain": 0,
           "review_rounds": 2,
           "review_rounds_needing_fix": 1,
           "timeouts": 0
@@ -585,6 +610,16 @@
         "median_per_run": 0.0,
         "total": 0
       },
+      "fix_results_not_completed": {
+        "max_per_run": 0,
+        "median_per_run": 0.0,
+        "total": 0
+      },
+      "fix_results_uncertain": {
+        "max_per_run": 0,
+        "median_per_run": 0.0,
+        "total": 0
+      },
       "fix_rounds": {
         "max_per_run": 1,
         "median_per_run": 0.0,
@@ -599,6 +634,16 @@
         "max_per_run": 2,
         "median_per_run": 0.0,
         "total": 3
+      },
+      "review_results_not_completed": {
+        "max_per_run": 0,
+        "median_per_run": 0.0,
+        "total": 0
+      },
+      "review_results_uncertain": {
+        "max_per_run": 0,
+        "median_per_run": 0.0,
+        "total": 0
       },
       "review_rounds": {
         "max_per_run": 2,
