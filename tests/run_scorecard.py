@@ -138,8 +138,8 @@ LIMITATIONS = (
     "every directory below a path given that holds a state file or a run log is read, "
     "whatever its name: nothing is taken for unrelated by what it lacks, so a state.json "
     "that names no run (a damaged state, a fixture, another tool's file) leaves every total "
-    "a part; only a directory named with --exclude is left out, with all below it, and the "
-    "document lists it",
+    "a part; only a directory named with --exclude is left out, with all below it however "
+    "it is reached (a path given below it, a run log in it), and the document lists it",
     "cost and tokens are what the launches reported: a launch that reported none leaves the "
     "total 'unknown', and no provider's run log reports context tokens today (#154)",
     "wall clock runs from the state's creation to the last thing on record, so it includes "
@@ -533,7 +533,7 @@ def read_runs(
     # way out of the figures is an exclusion the reader named, and the document lists it.
     excluded = sorted({Path(path).resolve() for path in exclude})
     discovery = stop_corpus.discover(paths, None, within_state_dirs=True, exclude=excluded)
-    scans = [stop_corpus.scan_state_dir(found) for found in discovery.state_dirs]
+    scans = [stop_corpus.scan_state_dir(found, excluded) for found in discovery.state_dirs]
     corpus = stop_corpus.build_corpus(scans, discovery)
     corpus.excluded = [str(path) for path in excluded]
     states: dict[str, AutoForgeState] = {}

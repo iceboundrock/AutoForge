@@ -930,6 +930,61 @@ def test_an_exclusion_names_a_directory_or_is_refused(tmp_path, capsys):
     assert document["runs"] == [] and document["input_incomplete"] is False
 
 
+def test_an_exclusion_covers_every_path_below_it_however_given(tmp_path):
+    """An exclusion leaves out its directory and all below it: a descendant given directly,
+    or overlapping another path given, is not read, nor is a run log inside the exclusion."""
+    root = tmp_path / "root"
+    _write_run(root, _state("kept", Phase.DONE), [_agent(1)], run="kept")
+    excluded = root / "excluded"
+    nested = excluded / "nested"
+    _write_run(nested, _state("hidden", Phase.DONE), [_agent(1)], run="hidden")
+    (nested / "tool").mkdir()
+    (nested / "tool" / "state.json").write_text("{}", encoding="utf-8")
+    unreadable = nested / "missing"  # given, but under the exclusion: no error either
+    inputs = (
+        [root, nested],
+        [nested, root],
+        [nested],
+        [excluded],
+        [root, excluded, nested / "hidden"],
+        [root, unreadable],
+    )
+    for paths in inputs:
+        document = sc.scorecard(paths, [excluded])
+        reached = [p for p in paths if not str(p.resolve()).startswith(str(excluded.resolve()))]
+        expected = [_id("kept")] if reached else []
+        assert [card["run_id"] for card in document["runs"]] == expected, paths
+        assert document["unidentified_state_files"] == [], paths
+        assert document["unreadable"] == [] and document["input_incomplete"] is False, paths
+        assert document["excluded"] == [str(excluded.resolve())]
+    # Given through a different spelling (a `..` hop) it is still below the exclusion.
+    around = nested / ".." / "nested"
+    assert sc.scorecard([around], [excluded])["runs"] == []
+    # Without the exclusion the same overlapping paths read the nested run once.
+    document = sc.scorecard([root, nested])
+    assert sorted(card["run_id"] for card in document["runs"]) == sorted(
+        [_id("kept"), _id("hidden")]
+    )
+    assert document["unidentified_states"] == 1
+
+    # A run log directory inside an exclusion is no evidence, even below a state directory
+    # that is read: the run keeps its state and has no log; one only logged is not found.
+    state_dir = _write_run(tmp_path / "logged", _state("half", Phase.DONE), [_agent(1)], run="half")
+    other = state_dir / "logs" / _id("only-logged")
+    other.mkdir()
+    (other / "events.jsonl").write_bytes(b"")
+    document = sc.scorecard([state_dir], [state_dir / "logs" / _id("half"), other])
+    (card,) = document["runs"]
+    assert card["run_id"] == _id("half")
+    assert card["state"] == "loaded" and card["run_log"]["status"] == "absent"
+    # The whole logs directory excluded: a state directory with nothing else is none.
+    logs_only = tmp_path / "logs-only"
+    (logs_only / "logs" / _id("ghost")).mkdir(parents=True)
+    (logs_only / "logs" / _id("ghost") / "events.jsonl").write_bytes(b"")
+    assert sc.scorecard([logs_only])["runs"] != []
+    assert sc.scorecard([logs_only], [logs_only / "logs"])["runs"] == []
+
+
 def test_a_breakdown_says_none_only_for_a_known_zero(tmp_path):
     """Beside a total that is not known, no phase and no reason code reads as none."""
     quiet = _state("quiet", Phase.BLOCKED, block_reason="b", stop_code="agent-blocked")

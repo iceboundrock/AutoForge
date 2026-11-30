@@ -147,8 +147,10 @@ tells a damaged state under a configured name (a torn `state.json`, its log gone
 fixture or another tool's file, so none is taken for unrelated by what it lacks. A `state.json`
 that names no run leaves the input incomplete and every total a part, and "Input" lists its path.
 The one way to leave a directory out is to name it: `--exclude DIR` (repeatable) leaves out that
-directory and everything below it, and the document lists it under `excluded`, so every figure's
-scope is the paths given without those. Reading a repository root for its scheduler's states, say:
+directory and everything below it however it is reached: a path given at or below it is not
+read either (`report ROOT ROOT/excluded/nested --exclude ROOT/excluded` reads `ROOT` without
+`excluded`), nor is a run log directory inside it below a state directory that is read. The
+document lists it under `excluded`, so every figure's scope is the paths given without those. Reading a repository root for its scheduler's states, say:
 
 ```bash
 uv run python -m tests.run_scorecard report . --exclude tests/fixtures

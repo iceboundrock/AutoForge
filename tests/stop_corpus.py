@@ -211,11 +211,41 @@ class Discovery:
         self.errors.setdefault(str(path), why)
 
 
-def _is_state_dir(directory: Path, discovery: Discovery) -> bool:
+def _located(path: Path | str) -> Path:
+    """Where ``path`` is, absolute: its parent resolved, its own last component not followed.
+
+    For a directory that is no link it is ``path.resolve()``; a link is
+    placed where it lies, not where it points.
+    """
+    given = Path(path)
+    if given.name in ("", ".", ".."):
+        return given.resolve()
+    return given.parent.resolve() / given.name
+
+
+def excluded_at(path: Path | str, excluded: Iterable[Path]) -> bool:
+    """Whether ``path`` (:func:`_located`) is an excluded directory or lies below one.
+
+    ``excluded`` holds resolved directories. An exclusion covers the
+    directory and everything below it, however the path below it is reached:
+    found on the way down, or given directly.
+    """
+    excluded = set(excluded)
+    if not excluded:
+        return False
+    where = _located(path)
+    return where in excluded or any(parent in excluded for parent in where.parents)
+
+
+def _is_state_dir(
+    directory: Path, discovery: Discovery, excluded: frozenset[Path] = frozenset()
+) -> bool:
     """Whether ``directory`` holds a state file or a run log; nothing in it is opened.
 
     What cannot be listed or looked at (the directory, its ``logs``, a run's
     log directory) is reported on ``discovery``, never taken for an absence.
+    A ``logs`` or run log directory at or below an exclusion is not looked
+    at: it is no evidence.
     """
     try:
         names = os.listdir(directory)
@@ -227,6 +257,8 @@ def _is_state_dir(directory: Path, discovery: Discovery) -> bool:
     if LOGS_DIRNAME not in names:
         return False
     logs = directory / LOGS_DIRNAME
+    if excluded_at(logs, excluded):
+        return False
     try:
         if not stat.S_ISDIR(os.lstat(logs).st_mode):
             return False
@@ -236,6 +268,8 @@ def _is_state_dir(directory: Path, discovery: Discovery) -> bool:
         return False
     problems: list[tuple[Path, str]] = []
     for name in runs:
+        if excluded_at(logs / name, excluded):
+            continue
         try:
             os.lstat(logs / name / JOURNAL_NAME)
         except (FileNotFoundError, NotADirectoryError):
@@ -270,15 +304,20 @@ def discover(
     directory below the paths, so no run is left out by where it lies.
 
     ``exclude`` names directories the caller leaves out: one at or below an
-    excluded directory (compared resolved) is neither looked at nor listed, so
-    nothing it holds is found and nothing in it that cannot be read is an
-    error. Nothing else is left out: what is found is never judged by what it
-    holds.
+    excluded directory (compared resolved, :func:`excluded_at`) is neither
+    looked at nor listed, so nothing it holds is found and nothing in it that
+    cannot be read is an error. That holds for a path given as well as one
+    found on the way down: a path given at or below an exclusion is skipped
+    whole, and so is a state directory's ``logs`` or run log directory that
+    is (:func:`scan_state_dir` reads none of them either). Nothing else is
+    left out: what is found is never judged by what it holds.
     """
     discovery = Discovery()
     found: set[Path] = set()
-    excluded = {Path(path).resolve() for path in exclude}
+    excluded = frozenset(Path(path).resolve() for path in exclude)
     for given in paths:
+        if excluded_at(given, excluded):
+            continue
         try:
             mode = os.lstat(given).st_mode
         except OSError as exc:
@@ -295,9 +334,9 @@ def discover(
         while level:
             below: list[Path] = []
             for directory in level:
-                if excluded and directory.resolve() in excluded:
+                if excluded_at(directory, excluded):
                     continue
-                if _is_state_dir(directory, discovery):
+                if _is_state_dir(directory, discovery, excluded):
                     found.add(directory.resolve())
                     if not within_state_dirs:
                         continue
@@ -658,12 +697,17 @@ def _logged_run_ids(root: SafeRoot) -> list[str]:
         return sorted(name for name in os.listdir(logs.fd) if _run_id_name(name))
 
 
-def scan_state_dir(state_dir: Path) -> DirScan:
+def scan_state_dir(state_dir: Path, exclude: Iterable[Path] = ()) -> DirScan:
     """Every state file and run log of one state directory, read only.
 
     One that cannot be read is classified or flagged, never fatal: the
     directory's other runs, and every other directory, are still counted.
+    A run log whose directory (``logs/<run id>``, or ``logs`` itself) is at
+    or below a directory ``exclude`` names (resolved) is not read: a run
+    whose log is excluded has none here.
     """
+    excluded = frozenset(Path(path).resolve() for path in exclude)
+    logs = Path(state_dir) / LOGS_DIRNAME
     scan = DirScan(state_dir=str(state_dir), scheduler=state_dir_view(state_dir))
     try:
         with _open_dir(state_dir) as root:
@@ -671,9 +715,11 @@ def scan_state_dir(state_dir: Path) -> DirScan:
                 kind = state_file_kind(name)
                 if kind is not None:
                     scan.states.append(_read_state(root, state_dir, name, kind, scan.scheduler))
-            logged = set(_logged_run_ids(root))
+            logged = set() if excluded_at(logs, excluded) else set(_logged_run_ids(root))
             named = {s.run_id for s in scan.states if s.run_id}
             for run_id in sorted(logged | named):
+                if excluded_at(logs / run_id, excluded):
+                    continue
                 scan.journals.append(_read_journal(root, state_dir, run_id))
     except Exception as exc:  # noqa: BLE001 - one directory never stops the corpus
         scan.error = type(exc).__name__
