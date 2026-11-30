@@ -35,10 +35,14 @@ The position this serves (ADR 0016): AutoForge turns an issue into a
 chain of small pull requests, each carrying evidence the agent could not
 forge, and asks the maintainer only for the decisions that are expensive
 to change later. A human merges. Quality comes first from controller-run
-evidence and a plan a human approved, and only then from LLM review; new
-capability goes into a module the engine calls, not into
-`ControllerEngine`; and a correction is answered with a check, not with
-more prose.
+evidence and risk-proportional planning, with human approval where
+policy requires it, and then from LLM review. New capabilities belong in
+modules with explicit interfaces rather than in `ControllerEngine`.
+Prefer deterministic prevention for objectively detectable recurring
+failures, and keep concise guidance where judgment or operational
+knowledge is needed. ADR 0016 records the direction; a proposed
+capability changes no runtime contract until its owning work and the
+ADR amendments it needs are implemented.
 
 ## Runtime model
 

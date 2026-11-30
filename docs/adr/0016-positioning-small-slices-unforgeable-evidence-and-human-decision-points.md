@@ -525,8 +525,13 @@ that discussed prose found it accumulates and is never deleted:
   reading with the instruction to delete, since the agent that wrote a
   passage is the one least willing to remove it.
 - Checks are pruned too. A validation command or lint rule is kept for
-  the problems it catches, measured by #617 against the rework it causes;
-  one that mostly produces churn is removed or made auto-fixable.
+  the problems it catches, measured by #617 against the rework it causes.
+  One that mostly produces churn becomes a candidate for refinement,
+  retirement or an authorized deterministic fix, subject to #594's
+  policy lifecycle, a risk assessment, and the preservation of mandatory
+  safety and quality gates. Low frequency or churn alone never retires a
+  safety-critical check, and this authorizes no controller-run code
+  modification (§7.6).
 
 ### D8. The scorecard measures human leverage, and the factory reports on itself
 
@@ -606,15 +611,17 @@ This record approves neither.
 
 - **Keep the position and move up the autonomy ladder** (a real
   controller `MERGE`, `UPDATE_EPIC`, unattended EPIC runs). Rejected: the
-  evidence of §1.2 is that the unattended part already converges; what
-  it converges on is not maintainable, and removing the human from the
-  merge removes the one point where that is seen. Cognition's results
-  do not contradict this: where they report autonomy working, a strong
+  retained local sample shows 50 of 60 runs reaching `READY_FOR_MERGE`,
+  which does not establish universal review convergence or identify the
+  primary bottleneck, and successful review of local correctness has not
+  on its own kept the codebase changeable (§1.2). Removing the human
+  from the merge removes the one point where that is seen. Cognition's
+  results do not contradict this: where they report autonomy working, a strong
   oracle existed first.
 - **Compete inside the harness** (SDK-level control, memory,
   multi-agent roles). Rejected as the main line: it is the layer where
-  vendors who train inside their own harness hold the advantage, the
-  local data offers no sign that convergence inside an issue is the
+  vendors who train inside their own harness hold the advantage, no
+  local measurement identifies convergence inside an issue as the
   bottleneck, and the harness tricks of a year ago are the ones newer
   models made unnecessary.
 - **A new PLAN phase in `LEGAL_EDGES`.** Not preferred for v1: a
@@ -639,9 +646,12 @@ This record approves neither.
 - More, smaller PRs mean more context switches for the reviewer. That
   small, clean PRs are faster to review in total is the practitioners'
   experience, not something measured on this repository; D8 measures it.
-- A plan gate adds latency. The tier keeps it to Full-tier work; if
-  #617 shows most work lands as Full, the thresholds are wrong, not the
-  gate.
+- Planning adds latency in the Short spec and Full tiers, with
+  mandatory human approval for Full and configurable approval for Short
+  spec. If most work needs Full-tier treatment, #617's data should show
+  whether that reflects the actual distribution of risk or thresholds
+  that are needlessly conservative. Mandatory risk obligations stay
+  unchanged either way.
 - D5's WIP limit lowers throughput whenever the maintainer is slow to
   review. That is its purpose, but it will be felt, and the limit must
   be easy to see and to change.
