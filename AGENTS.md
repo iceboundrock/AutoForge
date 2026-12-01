@@ -295,6 +295,11 @@ docs/evaluation-protocol.md            the pre-registered evaluation of Issue Me
 docs/test-suite-performance-audit.md   EPIC #338's exit audit: the suite at the EPIC's baseline and on
                                        main, measured on one host; each exit criterion and invariant
                                        with its verdict and tests; what only GitHub holds
+docs/architecture-audit.md             #574's audit of main at fdee87e: module graph, boundaries and
+                                       their enforcement, test coupling to the engine and the D10
+                                       recommendation, each safety invariant and crash window with
+                                       its tests and gaps, controller-only persisted state, the
+                                       protocol baseline cut, ranked remediations
 docs/recovery-mvp-evaluation.md        EPIC #354's deterministic recovery MVP evaluated (#375): the
                                        before/after matrix of 17 real-engine stops, each gold
                                        resolution held by the controller's read-back, the safety
