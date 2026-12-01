@@ -170,7 +170,8 @@ patched". Its own regex,
 `grep -rlE '(engine|eng|self\.engine)\._[a-z_]+' tests`, matches **42**
 `tests/test_*.py` files, not 24; the 383 references are right. An AST
 reading that follows every receiver bound to a `ControllerEngine` and
-string-target patches (`monkeypatch.setattr(eng, "_x", ...)`) finds more:
+string-target patches (`monkeypatch.setattr(eng, "_x", ...)`) finds more
+(Appendix A gives the script and its definitions):
 
 | Measure | ADR 0016 | At the pin |
 |---|---|---|
@@ -182,7 +183,9 @@ string-target patches (`monkeypatch.setattr(eng, "_x", ...)`) finds more:
 `_save` is a class-level alias of the public `save` (`engine.py:4339`) and
 accounts for 150 of the 448 references; it is a rename, not coupling.
 
-Each private name was classified by what its tests need:
+Each private name was then classified by hand, by what its tests need.
+The classification is a reading, not recorded per name, and not a
+measurement a later tree can repeat (§8):
 
 | Class | Names | References | What it means for a refactor |
 |---|---|---|---|
@@ -957,10 +960,11 @@ audit records the structural one at `fdee87e`, for #582 to compare after
 | `src/autoforge` Python lines; `engine.py`; `ControllerEngine` | 112,827; 22,851; 20,852 lines, 489 methods |
 | Methods over 300 lines; over 150 lines | 2; 17 |
 | Function-local package imports; top-level import cycles | 10 edges in 7 modules; 0 |
-| Test files reaching a private engine member; distinct members; references | 42; 89; 448 |
+| Test files reaching a private engine member; distinct members; references | 42; 89; 448 (217 calls, 154 patches, 77 reads) |
+| Private engine members a test patches | 49 |
 | `autoforge.engine` names patched by tests | 16 |
-| F-class names with no public seam | 38 (162 references) |
-| Engine-driving test files with no private reference and no module patch | 18 of 63 |
+| F-class names with no public seam † | 38 (162 references) |
+| Engine-driving test files with no private reference and no module patch † | 18 of 63 |
 | Statement and branch coverage, package and `engine.py` | 93% and 89.8%; 93.3% and 91.1% (one host, §2.4) |
 | `state.py` lines in the migration chain | 1,337 of 3,417 |
 | Controller-only top-level state fields | 38 of 63 |
@@ -973,6 +977,16 @@ audit records the structural one at `fdee87e`, for #582 to compare after
 
 Branch coverage is covered branches over all branches (14,250 of 15,876
 for the package, 2,686 of 2,950 for the engine).
+
+The rows of private members and module patches come from Appendix A's
+script, which #582 runs unchanged on both trees. The rows marked † are a
+hand reading of each test (§3) whose per-name and per-file assignments
+were not recorded; they are context for D10, not a baseline. #582 should
+not compare against them: a different reading would show a change that is
+only a change of reader. The mechanical stand-in for "fault seams the
+tests use" is the patched-member row, 49 here; it counts every patched
+member, seamed or not, so it is larger than the F class's 45 and is not
+the same quantity.
 
 ## 9. What this audit preserves, and its limits
 
@@ -994,7 +1008,9 @@ owning issue.
   coverage is not a duration baseline.
 - §3's B, F and I classes are a reading of each test, not a rewrite of
   it; whether every B test can be driven through a public entry point was
-  not tried.
+  not tried. The reading is not recorded per name, so it cannot be
+  repeated with the same assignments (§8 marks the figures that depend on
+  it).
 - §5.2's test counts come from a heuristic over names, literals and
   helpers.
 - Nothing here measures cost, latency or the frequency of any stop: no run
@@ -1042,7 +1058,128 @@ uv run --with 'pytest-cov==6.0.0' --with 'coverage==7.6.10' \
   --cov=autoforge --cov-branch --cov-report=json:cov.json --cov-report=term
 ```
 
-The AST reading of §3 follows each receiver to a `ControllerEngine` (the
-`engine` fixture, `make_engine`, or a helper returning one) and adds
-`monkeypatch.setattr(<engine or ControllerEngine>, "_name", ...)`; it was
-run as throwaway scripts, which are not part of the repository.
+The AST reading of §3 is the script below, run from the repository root
+over `tests/test_*.py` and `tests/conftest.py`. The audit's figures were
+first taken with throwaway scripts; this one was written afterwards, in
+review, to fix the definitions in the repository, and reproduces every
+figure of §3's first table at `fdee87e`. A *private member* is a
+name starting with one underscore that `ControllerEngine` defines in its
+class body or assigns on `self`. A *receiver* is `engine`, `eng`,
+`self.engine`, a parameter annotated `ControllerEngine`, a name assigned
+from a call to `ControllerEngine` or to a function those files define
+that is annotated to return one or named `*engine` (`make_engine`,
+`_drift_engine`), or the class itself, also through a module alias. A
+reference is a *patch* when it is stored to or is the string target of
+`setattr`, `patch.object` or `patch`, a *call* when it is called, and a
+*read* otherwise. A *module patch* is a name of `autoforge.engine` set
+through a module alias or a dotted `"autoforge.engine.X..."` string; a
+dotted target counts as its first component. At `fdee87e` it prints 42,
+89, 448 (217 calls, 154 patches, 77 reads), 49 and 16; `--names` adds one
+tab-separated line per member (name, calls, patches, reads), the per-name
+table #582 diffs against the same output at `fdee87e`
+(`git archive fdee87e | tar -x -C <dir>` and run it there). The script
+keys on `ControllerEngine`: a member moved to another class leaves the
+count, which is the change #582 is measuring, and a test that reaches the
+moved code through a new receiver name is not seen until the receiver
+rule is extended, which #582 states when it does so.
+
+The B, F and I classes, the 38 unseamed fault seams, the 63
+engine-driving files and the 18 of them with no private reference were
+read by hand from each test and are not recorded per name; §8 marks them.
+
+```python
+import ast
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+MODULE = "autoforge.engine"
+
+
+def name_of(call):
+    f = call.func
+    return f.id if isinstance(f, ast.Name) else getattr(f, "attr", "")
+
+
+def members():
+    """Private names ControllerEngine defines in its body or assigns on self."""
+    tree = ast.parse(Path("src/autoforge/engine.py").read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ControllerEngine")
+    names = set()
+    for node in cls.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+    for node in ast.walk(cls):
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) and ast.unparse(node.value) == "self":
+            names.add(node.attr)
+    return {n for n in names if n.startswith("_") and not n.startswith("__")}
+
+
+def factories(trees):
+    """Callables that return an engine: ControllerEngine, or annotated or named so."""
+    found = {"ControllerEngine"}
+    for tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                returns = ast.unparse(node.returns) if node.returns else ""
+                if "ControllerEngine" in returns or node.name.endswith("engine"):
+                    found.add(node.name)
+    return found
+
+
+def measure(tree, private, makers):
+    modules = set()  # local names bound to autoforge.engine
+    receivers = {"engine", "eng", "self.engine", "ControllerEngine"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {a.asname for a in node.names if a.name == MODULE and a.asname}
+        elif isinstance(node, ast.ImportFrom) and node.module == "autoforge":
+            modules |= {a.asname or a.name for a in node.names if a.name == "engine"}
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and name_of(node.value) in makers:
+            receivers |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+        elif isinstance(node, ast.arg) and node.annotation and "ControllerEngine" in ast.unparse(node.annotation):
+            receivers.add(node.arg)
+    receivers |= {f"{m}.ControllerEngine" for m in modules}
+    parent = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+    refs, patched = [], set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and name_of(node) in {"setattr", "object", "patch"} and node.args:
+            target = node.args[0]
+            attr = node.args[1] if len(node.args) > 1 else None
+            if isinstance(target, ast.Constant) and str(target.value).startswith(MODULE + "."):
+                patched.add(target.value.removeprefix(MODULE + ".").split(".")[0])  # dotted target
+            elif isinstance(attr, ast.Constant) and isinstance(attr.value, str):
+                if ast.unparse(target) in receivers and attr.value in private:
+                    refs.append((attr.value, "patch"))  # monkeypatch.setattr(eng, "_x", ...)
+                elif ast.unparse(target) in modules:
+                    patched.add(attr.value)  # monkeypatch.setattr(engine_module, "X", ...)
+        elif isinstance(node, ast.Attribute) and node.attr in private and ast.unparse(node.value) in receivers:
+            up = parent.get(node)
+            kind = "patch" if isinstance(node.ctx, ast.Store) else "call" if isinstance(up, ast.Call) and up.func is node else "read"
+            refs.append((node.attr, kind))
+    return refs, patched
+
+
+files = sorted([*Path("tests").glob("test_*.py"), Path("tests/conftest.py")])
+trees = {p: ast.parse(p.read_text()) for p in files}
+private, makers = members(), factories(trees.values())
+reaching, kinds, by_name, patched = [], Counter(), defaultdict(Counter), set()
+for path, tree in trees.items():
+    refs, names = measure(tree, private, makers)
+    patched |= names
+    if refs and path.name != "conftest.py":
+        reaching.append(path)
+    for name, kind in refs:
+        kinds[kind] += 1
+        by_name[name][kind] += 1
+print("test files reaching a private member:", len(reaching))
+print("distinct private members:", len(by_name))
+print("references:", sum(kinds.values()), dict(sorted(kinds.items())))
+print("private members patched at least once:", sum(1 for c in by_name.values() if c["patch"]))
+print("autoforge.engine names patched:", len(patched), sorted(patched))
+if "--names" in sys.argv:
+    for name, c in sorted(by_name.items(), key=lambda kv: (-kv[1].total(), kv[0])):
+        print(f"{name}\t{c['call']}\t{c['patch']}\t{c['read']}")
+```

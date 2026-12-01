@@ -8,7 +8,9 @@ map. These tests fail when
   renamed or deleted test takes the map with it instead of leaving it citing
   coverage the suite no longer has;
 - a finding is not numbered in order from F1, or lacks its label (Confirmed
-  or Hypothesis) or its severity (High, Medium or Low).
+  or Hypothesis) or its severity (High, Medium or Low);
+- Appendix A's coupling script no longer runs on the tree, so #582 could not
+  repeat §8's structural baseline with the audit's own definitions.
 
 Whether each named test passes is the suite's own business: they run in it.
 The audit's figures are measurements at its pin and are not re-checked here.
@@ -85,3 +87,29 @@ def test_every_finding_is_labelled_and_has_a_severity(number):
     severity = _SEVERITY.search(body)
     assert severity, f"F{number} has no severity"
     assert severity.group("severity") in {"High", "Medium", "Low"}, f"F{number}"
+
+
+def _coupling_script() -> str:
+    appendix = _audit().split("## Appendix A.", 1)[1]
+    blocks = re.findall(r"^```python\n(.*?)^```", appendix, re.MULTILINE | re.DOTALL)
+    assert len(blocks) == 1, "Appendix A should hold exactly one python block"
+    return blocks[0]
+
+
+def test_the_coupling_script_measures_the_tree(monkeypatch, capsys):
+    monkeypatch.chdir(REPO_ROOT)
+    monkeypatch.setattr("sys.argv", ["coupling", "--names"])
+    exec(compile(_coupling_script(), "appendix-a-coupling", "exec"), {"__name__": "__main__"})
+    out = capsys.readouterr().out
+    figures = dict(re.findall(r"^([a-z][a-z. ]+): (\d+)", out, re.MULTILINE))
+    assert set(figures) == {
+        "test files reaching a private member",
+        "distinct private members",
+        "references",
+        "private members patched at least once",
+        "autoforge.engine names patched",
+    }
+    assert all(int(value) > 0 for value in figures.values())
+    rows = [line.split("\t") for line in out.splitlines() if "\t" in line]
+    assert len(rows) == int(figures["distinct private members"])
+    assert sum(int(n) for row in rows for n in row[1:]) == int(figures["references"])
