@@ -541,7 +541,9 @@ the architecture audit (#574)         test_architecture_audit.py (every test
                                       docs/architecture-audit.md names exists, so its map of
                                       invariants and crash windows to tests cannot cite a test
                                       the suite lost; each finding numbered in order, labelled
-                                      Confirmed or Hypothesis, with a severity)
+                                      Confirmed or Hypothesis, with a severity; Appendix A's
+                                      coupling script runs and its totals match its rows, a
+                                      decoupled tree's zeros included)
 tmp_path retention (#396)             test_tmp_path_retention.py (a synthetic suite in a pytest
                                       process of its own, wired as conftest.py wires this one)
 packaging, built artifacts (#256)     test_packaging.py (metadata, license, version, declared package

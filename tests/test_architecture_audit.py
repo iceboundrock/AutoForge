@@ -9,11 +9,13 @@ map. These tests fail when
   coverage the suite no longer has;
 - a finding is not numbered in order from F1, or lacks its label (Confirmed
   or Hypothesis) or its severity (High, Medium or Low);
-- Appendix A's coupling script no longer runs on the tree, so #582 could not
-  repeat §8's structural baseline with the audit's own definitions.
+- Appendix A's coupling script no longer runs on the tree, or its output's
+  totals stop agreeing with its rows, so #582 could not repeat §8's
+  structural baseline with the audit's own definitions.
 
 Whether each named test passes is the suite's own business: they run in it.
-The audit's figures are measurements at its pin and are not re-checked here.
+The audit's figures are measurements at its pin and are not re-checked here;
+any count, zero included, is accepted, since #576 exists to lower them.
 """
 
 from __future__ import annotations
@@ -96,20 +98,84 @@ def _coupling_script() -> str:
     return blocks[0]
 
 
-def test_the_coupling_script_measures_the_tree(monkeypatch, capsys):
-    monkeypatch.chdir(REPO_ROOT)
+_FIGURES = {
+    "test files reaching a private member",
+    "distinct private members",
+    "references",
+    "private members patched at least once",
+    "autoforge.engine names patched",
+}
+
+
+def _run_coupling_script(root: Path, monkeypatch, capsys) -> str:
+    monkeypatch.chdir(root)
     monkeypatch.setattr("sys.argv", ["coupling", "--names"])
     exec(compile(_coupling_script(), "appendix-a-coupling", "exec"), {"__name__": "__main__"})
-    out = capsys.readouterr().out
-    figures = dict(re.findall(r"^([a-z][a-z. ]+): (\d+)", out, re.MULTILINE))
-    assert set(figures) == {
-        "test files reaching a private member",
-        "distinct private members",
-        "references",
-        "private members patched at least once",
-        "autoforge.engine names patched",
-    }
-    assert all(int(value) > 0 for value in figures.values())
+    return capsys.readouterr().out
+
+
+def _check_accounting(out: str) -> dict[str, int]:
+    """The output's shape and its totals agree; any count, zero included, is valid.
+
+    The figures are measurements, and #576 exists to drive them down, so
+    only their consistency is held here, never their size.
+    """
+    figures = {k: int(v) for k, v in re.findall(r"^([a-z][a-z. ]+): (\d+)", out, re.MULTILINE)}
+    assert set(figures) == _FIGURES
+    by_kind = re.search(r"^references: \d+ \{(?P<kinds>[^}]*)\}$", out, re.MULTILINE)
+    assert by_kind, "the references line has no per-kind breakdown"
+    kinds = {k: int(v) for k, v in re.findall(r"'(call|patch|read)': (\d+)", by_kind["kinds"])}
+    assert sum(kinds.values()) == figures["references"]
+    patched = re.search(r"^autoforge\.engine names patched: \d+ \[(?P<names>[^\]]*)\]$", out, re.M)
+    assert patched, "the module-patch line does not list its names"
+    assert (
+        len(re.findall(r"'[^']+'", patched["names"])) == figures["autoforge.engine names patched"]
+    )
     rows = [line.split("\t") for line in out.splitlines() if "\t" in line]
-    assert len(rows) == int(figures["distinct private members"])
-    assert sum(int(n) for row in rows for n in row[1:]) == int(figures["references"])
+    assert all(len(row) == 4 for row in rows)
+    assert len(rows) == figures["distinct private members"]
+    assert sum(int(n) for row in rows for n in row[1:]) == figures["references"]
+    for column, kind in enumerate(("call", "patch", "read"), start=1):
+        assert sum(int(row[column]) for row in rows) == kinds.get(kind, 0)
+    assert sum(1 for row in rows if int(row[2])) == figures["private members patched at least once"]
+    if figures["test files reaching a private member"] == 0:
+        assert figures["references"] == 0
+    return figures
+
+
+def test_the_coupling_script_measures_the_tree(monkeypatch, capsys):
+    _check_accounting(_run_coupling_script(REPO_ROOT, monkeypatch, capsys))
+
+
+def test_the_coupling_script_reports_a_decoupled_tree_as_zero(tmp_path, monkeypatch, capsys):
+    """A tree whose tests reach no private member and patch no engine name.
+
+    It is the outcome #576 works towards, so the script has to report it,
+    and the accounting has to accept it, rather than either failing.
+    """
+    (tmp_path / "src" / "autoforge").mkdir(parents=True)
+    (tmp_path / "src" / "autoforge" / "engine.py").write_text(
+        "class ControllerEngine:\n"
+        "    _limit = 3\n"
+        "\n"
+        "    def __init__(self):\n"
+        "        self._state = None\n"
+        "\n"
+        "    def _step(self):\n"
+        "        return self._state\n"
+        "\n"
+        "    def run(self):\n"
+        "        return self._step()\n"
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "conftest.py").write_text("")
+    (tmp_path / "tests" / "test_public.py").write_text(
+        "from autoforge.engine import ControllerEngine\n"
+        "\n"
+        "\n"
+        "def test_run():\n"
+        "    engine = ControllerEngine()\n"
+        "    assert engine.run() is None\n"
+    )
+    figures = _check_accounting(_run_coupling_script(tmp_path, monkeypatch, capsys))
+    assert set(figures.values()) == {0}
