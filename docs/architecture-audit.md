@@ -5,6 +5,14 @@
   default. Its findings are evidence and proposals. Its answer to ADR 0016
   D10 is a recommendation; choosing between incremental decomposition and a
   re-implementation stays the maintainer's.
+- **Decided since (2026-11-30).** The maintainer's
+  [decision record](https://github.com/iceboundrock/AutoForge/pull/625#issuecomment-7295548787)
+  settles what this audit leaves open: D10 incremental and seam-first, a
+  protocol 23 baseline, Issue Working Memory removed, F14's agent
+  `failure` routed to `BLOCKED`, and F17's dormant container backend
+  retired. It approves the decisions only; none of them is implemented
+  here. The rest of this document is unchanged evidence at the pin, so §7
+  still lists F14 and F17 as open, as they were at `fdee87e`.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.
