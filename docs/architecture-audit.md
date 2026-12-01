@@ -1126,7 +1126,11 @@ def members():
         elif isinstance(node, ast.Assign):
             names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
     for node in ast.walk(cls):
-        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) and ast.unparse(node.value) == "self":
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, ast.Store)
+            and ast.unparse(node.value) == "self"
+        ):
             names.add(node.attr)
     return {n for n in names if n.startswith("_") and not n.startswith("__")}
 
@@ -1151,15 +1155,27 @@ def measure(tree, private, makers):
             modules |= {a.asname for a in node.names if a.name == MODULE and a.asname}
         elif isinstance(node, ast.ImportFrom) and node.module == "autoforge":
             modules |= {a.asname or a.name for a in node.names if a.name == "engine"}
-        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and name_of(node.value) in makers:
+        elif (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and name_of(node.value) in makers
+        ):
             receivers |= {t.id for t in node.targets if isinstance(t, ast.Name)}
-        elif isinstance(node, ast.arg) and node.annotation and "ControllerEngine" in ast.unparse(node.annotation):
+        elif (
+            isinstance(node, ast.arg)
+            and node.annotation
+            and "ControllerEngine" in ast.unparse(node.annotation)
+        ):
             receivers.add(node.arg)
     receivers |= {f"{m}.ControllerEngine" for m in modules}
     parent = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
     refs, patched = [], set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and name_of(node) in {"setattr", "object", "patch"} and node.args:
+        if (
+            isinstance(node, ast.Call)
+            and name_of(node) in {"setattr", "object", "patch"}
+            and node.args
+        ):
             target = node.args[0]
             attr = node.args[1] if len(node.args) > 1 else None
             if isinstance(target, ast.Constant) and str(target.value).startswith(MODULE + "."):
@@ -1169,9 +1185,19 @@ def measure(tree, private, makers):
                     refs.append((attr.value, "patch"))  # monkeypatch.setattr(eng, "_x", ...)
                 elif ast.unparse(target) in modules:
                     patched.add(attr.value)  # monkeypatch.setattr(engine_module, "X", ...)
-        elif isinstance(node, ast.Attribute) and node.attr in private and ast.unparse(node.value) in receivers:
+        elif (
+            isinstance(node, ast.Attribute)
+            and node.attr in private
+            and ast.unparse(node.value) in receivers
+        ):
             up = parent.get(node)
-            kind = "patch" if isinstance(node.ctx, ast.Store) else "call" if isinstance(up, ast.Call) and up.func is node else "read"
+            kind = (
+                "patch"
+                if isinstance(node.ctx, ast.Store)
+                else "call"
+                if isinstance(up, ast.Call) and up.func is node
+                else "read"
+            )
             refs.append((node.attr, kind))
     return refs, patched
 
