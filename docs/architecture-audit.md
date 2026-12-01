@@ -42,9 +42,9 @@ existing, and every finding labelled.
 2. **The first bounded remediations are tests and seams, not code
    motion** (R1, R2, §7): characterization tests at public seams for the
    gaps of §4, starting with the transition check, then named public seams
-   for the faults the crash tests inject and a guard that no module-level
-   patch of `autoforge.engine` can go silent. They are what makes #576 part
-   A's moves checkable.
+   for the faults the crash tests inject, and for each module-level patch
+   of `autoforge.engine` a test that fails when the path it stands in for
+   stops reaching it. They are what makes #576 part A's moves checkable.
 3. **The safety kernel is well held by tests, often through the engine's
    internals, with one real hole** (§4). Every external effect has a
    crash-and-resume test, and mutations of the effect ordering and of the
@@ -577,11 +577,25 @@ reference.
   property (`tests/AGENTS.md`: never push to a real remote); Medium for the
   rest. **Recurrence:** High during #576 part A.
 - **Safeguard today:** none.
-- **Remedy:** part of R2: a test that every name patched in
-  `autoforge.engine`'s namespace is still referenced by `engine.py`, and the
-  offline guard moved to the transport module that performs the push.
-- **Verified by:** moving a patched call into a new module makes the guard
-  test fail.
+- **Remedy:** part of R2. For each of the 16 names, a negative test that
+  drives the path the patch stands in for through a public entry point and
+  fails unless the patched double was reached: for the offline guard, a
+  push to a network remote that must be refused by the guard, not merely
+  not happen; for a spy or crash double, the double's own record of having
+  been called. The offline guard moves to the transport module that
+  performs the push, and every other patch to the module that owns the
+  name once the code that looks it up has moved there. A check that each
+  patched name is still *referenced* by `engine.py` is not this guard:
+  `_git_transport` both annotates its return with `GitTransport` and
+  constructs one, so moving the construction elsewhere keeps the name in
+  `engine.py` while `monkeypatch.setattr(engine_module, "GitTransport",
+  ...)` no longer intercepts it. Such a check catches only a name that
+  leaves the module entirely and may be kept as a tripwire, never as the
+  proof.
+- **Verified by:** a mutation per patch: move the lookup the patch
+  intercepts into another module while leaving another reference to the
+  name in `engine.py` (the `GitTransport` case is the model); the patch's
+  negative test fails.
 - **Non-goals:** banning module patches.
 
 ### F3. ADR 0016's coupling figures understate the coupling
@@ -936,7 +950,7 @@ separate, reviewable change.
 | Rank | Remediation | Findings | Owner | Size |
 |---|---|---|---|---|
 | R1 | **Characterization tests for §4's gaps, at public seams**: the transition check at each completion path (G1) first, then the crash windows held only through private patches (G2, G3), checkout drift in every agent phase (G4), FIX before its plan save (G5), K9 landed-and-lost (G6), dry runs over journaled state (G7), and the uncovered recovery paths of §2.4. Behaviour unchanged. | F20, F1, F5 | #579, with #576 part A | small to medium |
-| R2 | **Test seams before engine moves.** `git_remote=` constructor parameter; the effect persist callback and a named crash point as the injection seams; collaborator injection for the lifecycle journal, candidate source and clock; `_save` → `save` in tests; module patches moved to owning modules; a guard that every `autoforge.engine` name a test patches is still referenced by `engine.py`. Behaviour unchanged. | F1, F2 | #576 part A (its first step) | medium, test-heavy |
+| R2 | **Test seams before engine moves.** `git_remote=` constructor parameter; the effect persist callback and a named crash point as the injection seams; collaborator injection for the lifecycle journal, candidate source and clock; `_save` → `save` in tests; module patches moved to owning modules; for each `autoforge.engine` name a test patches, a negative test that fails when the path it stands in for no longer reaches the double, checked by moving the lookup while another reference stays (F2); name presence in `engine.py` is not that check. Behaviour unchanged. | F1, F2 | #576 part A (its first step) | medium, test-heavy |
 | R3 | **Enforce the unenforced rules of `AGENTS.md`.** AST tests: no `shell=True`, no `os.system`, `subprocess` only in `executor*`; no provider name or CLI flag literal in `engine.py`; a ratchet on `ControllerEngine`'s line and method count; the known importers of `engine`. | F6, F4, F8 | #575 | small |
 | R4 | **Protocol baseline cut** with an older-protocol refusal class, the 22-or-23 choice made explicitly, `MAX_LAUNCH_SEQ` moved out of `memory.py`. | §5.2 | #576 part B; the protocol number coordinated on #23, as #574 requires | medium |
 | R5 | **One field reader for persisted records, one `bounded_redacted`, `safefs`'s fsync policy everywhere.** | F9, F10, F11 | #576 (correctness by construction) | small each |
