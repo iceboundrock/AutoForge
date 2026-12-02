@@ -92,7 +92,19 @@ def _code_spans(cell: str) -> list[str]:
 # -- the record ------------------------------------------------------------------------
 
 
+# The tests section 4.1 names from tests/test_evaluation_fixture.py, which #630
+# removed with the #318 evaluation harness. The record's status line pins them to
+# d367a14, the last commit that holds them.
+REMOVED_WITH_THE_EVALUATION_HARNESS = {
+    "test_a_crash_after_a_landed_effect_repeats_nothing_and_recovers",
+    "test_a_stale_completed_node_is_no_success_after_its_input_changed",
+    "test_a_correct_candidate_overwritten_after_advice_is_a_lost_success",
+}
+
+
 def test_every_test_adr_0015_names_exists():
+    """Every test the record names exists, except the three the status line
+    says #630 removed; the exemption holds only while they are named and gone."""
     named = set(re.findall(r"`(test_[a-z0-9_]+)`", _text()))
     assert named
     defined = {
@@ -101,7 +113,9 @@ def test_every_test_adr_0015_names_exists():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.FunctionDef)
     }
-    assert sorted(named - defined) == []
+    assert sorted(REMOVED_WITH_THE_EVALUATION_HARNESS - named) == []
+    assert sorted(REMOVED_WITH_THE_EVALUATION_HARNESS & defined) == []
+    assert sorted(named - defined - REMOVED_WITH_THE_EVALUATION_HARNESS) == []
 
 
 def test_adr_0015_claims_no_state_protocol_number_and_its_links_resolve():

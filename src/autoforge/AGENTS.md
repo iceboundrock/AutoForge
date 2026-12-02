@@ -470,5 +470,5 @@ error messages                                    -> docs/agent-guides/secrets-a
 memory.py, memory_handoff.py, memory_retrieval.py,
 memory_fts5.py, engine.py (what a
 launch is shown of earlier launches)              -> docs/adr/0015-task-state-issue-memory-and-
-                                                     crash-order.md + docs/evaluation-protocol.md
+                                                     crash-order.md
 ```

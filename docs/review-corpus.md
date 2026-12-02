@@ -2,7 +2,7 @@
 
 **Status:** corpus format version 1, its validator, batched read-only git verifier, and offline scorer, a synthetic fixture, and an **unadjudicated** seed of eight real candidates from this repository (#356). **No label is settled, no reviewer has been run on any case, and no benchmark result exists.** Nothing here changes `src/`, prompts, defaults, state schema, controller authority, `ReviewCertificate`, merge gates, or GitHub effects.
 
-[REV-R0](review-evaluation-protocol.md) replays the controller's REVIEW/FIX loop to evaluate loop changes. Comparing *reviewers* (model, prompt, or effort) requires frozen candidates shown at their exact review-time inputs alongside defects known independently of any reviewer. This document specifies that format (`autoforge-review-corpus` v1) and offline evaluator, reusing REV-R0's severity weights (`critical: 8`, `high: 4`, `medium: 2`, `low: 1`), defect classes, and exclusion reasons, and leaving any future real model runs to [#318](evaluation-protocol.md).
+[REV-R0](review-evaluation-protocol.md) replays the controller's REVIEW/FIX loop to evaluate loop changes. Comparing *reviewers* (model, prompt, or effort) requires frozen candidates shown at their exact review-time inputs alongside defects known independently of any reviewer. This document specifies that format (`autoforge-review-corpus` v1) and offline evaluator, reusing REV-R0's severity weights (`critical: 8`, `high: 4`, `medium: 2`, `low: 1`), defect classes, and exclusion reasons, and leaving any future real model runs to a separately approved protocol (#318's, which #630 removed, is kept at `d367a14`).
 
 ---
 

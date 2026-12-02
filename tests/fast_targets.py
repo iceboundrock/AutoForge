@@ -221,8 +221,6 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/credential_fake.py": (),
     "tests/dist_check.py": (),
     "tests/epic_cli.py": ("test_epic_recovery",),
-    "tests/evaluation.py": ("test_evaluation_fixture",),
-    "tests/evaluation_fixture.py": (),
     "tests/review_eval.py": (),
     "tests/review_corpus.py": (),
     "tests/memory_retrieval_bench.py": ("test_memory_retrieval_bench",),
@@ -236,8 +234,6 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/sandbox_host.py": (),
     "tests/scheduler_worker.py": ("test_scheduler", "test_epic_commands", "test_epic_recovery"),
     "tests/suite_comparison.py": (),
-    # The evaluation protocol's pinned tasks, thresholds and fixtures (#318)
-    "tests/fixtures/evaluation/": ("test_evaluation", "test_evaluation_fixture"),
     "tests/fixtures/review_eval/": ("test_review_eval",),
     "tests/fixtures/review_corpus/": ("test_review_corpus",),
     "tests/fixtures/memory_retrieval/": ("test_memory_retrieval_bench",),

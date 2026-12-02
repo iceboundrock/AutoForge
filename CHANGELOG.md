@@ -810,7 +810,7 @@ fell due. What the CLI writes while it is being stopped counts for nothing.
 
 ### An evaluation protocol for Issue Memory and multi-agent execution, registered before any real run (#318)
 
-[`docs/evaluation-protocol.md`](docs/evaluation-protocol.md) fixes, before
+[`docs/evaluation-protocol.md`](https://github.com/iceboundrock/AutoForge/blob/d367a1495874e436112a184dcf8e56c14fddb326/docs/evaluation-protocol.md) fixes, before
 anyone has seen an outcome, what would count as Issue Memory and multi-agent
 execution earning their cost: the arms, twelve pinned tasks from this
 repository's history with hidden tests and a lesson a Memory arm starts with,

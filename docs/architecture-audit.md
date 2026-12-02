@@ -13,6 +13,17 @@
   retired. It approves the decisions only; none of them is implemented
   here. The rest of this document is unchanged evidence at the pin, so §7
   still lists F14 and F17 as open, as they were at `fdee87e`.
+- **Removed since (2026-12-02).** #630 removed the #318 evaluation
+  harness (`tests/evaluation.py`, `tests/evaluation_fixture.py`, their
+  tests and `docs/evaluation-protocol.md`). §4.2's K2 row no longer cites
+  `test_a_crash_after_a_landed_effect_repeats_nothing_and_recovers` of
+  `tests/test_evaluation_fixture.py`; its other three tests still hold
+  K2, by a landed write on the fake GitHub and by a real SIGKILL. The
+  other mentions of the harness (G2's example and the characterization
+  baseline in §4.5, and F6's `shell=True` scan) are evidence at the pin
+  and are to be read at `d367a14`, the last commit that holds it. With
+  that scan gone, no test scans for `shell=True` at all, which widens
+  F6's gap until R3 lands.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.
@@ -287,7 +298,7 @@ parametrized over K2 to K9, and their K1 counterparts). At the engine level:
 | Effect | Engine-level crash-and-resume tests | Injected at | Verdict |
 |---|---|---|---|
 | K1 push | `tests/test_engine.py::test_fix_crash_window_resumes_from_the_journal_and_writes_each_effect_once`, `tests/test_partial_fix.py::test_a_crash_after_the_push_reconciles_it_once_as_the_controllers` | `_persist_effect` | Held; private |
-| K2 implementation PR | `tests/test_engine.py::test_analyze_a_crash_after_a_landed_pr_gh_prints_otherwise_resumes_without_side_effects`, `tests/test_engine.py::test_analyze_pr_create_that_never_landed_is_sent_again_by_the_next_process`, `tests/test_epic_recovery.py::test_a_worker_killed_after_opening_its_pr_adopts_it_on_resume`, `tests/test_evaluation_fixture.py::test_a_crash_after_a_landed_effect_repeats_nothing_and_recovers` | fake GitHub; a real SIGKILL | Held; public |
+| K2 implementation PR | `tests/test_engine.py::test_analyze_a_crash_after_a_landed_pr_gh_prints_otherwise_resumes_without_side_effects`, `tests/test_engine.py::test_analyze_pr_create_that_never_landed_is_sent_again_by_the_next_process`, `tests/test_epic_recovery.py::test_a_worker_killed_after_opening_its_pr_adopts_it_on_resume` | fake GitHub; a real SIGKILL | Held; public |
 | K3 adopt PR | `tests/test_engine.py::test_analyze_adoption_crash_after_the_write_before_its_save_is_reconciled_without_a_second_edit` | `_persist_effect` | Held; private |
 | K4 review comment | `tests/test_engine.py::test_k4_create_landed_save_lost_completes_as_an_uninterrupted_round`, `tests/test_engine.py::test_k4_intent_saved_and_write_never_issued_posts_once_without_a_relaunch`, `tests/test_engine.py::test_k4_crash_before_the_plan_is_saved_relaunches_the_reviewer_and_posts_once` | fake GitHub; `_persist_effect`; `_apply_review` | Held; partly public |
 | K5, K6 follow-up issue and append | the FIX crash matrix above, six windows | `_persist_effect` | Held; private only |

@@ -44,7 +44,6 @@ description of how AutoForge behaves.
 | Document | Read it for |
 |---|---|
 | [Development](development.md) | `make` targets, fast feedback while working, CI and its pinned actions, the CI duration report and its regression policy, the built-distribution check, and what a green `ci` does and does not prove |
-| [Evaluation protocol](evaluation-protocol.md) | the pre-registered evaluation of Issue Memory and multi-agent execution: the arms, twelve pinned real tasks with hidden tests, what is held equal and measured, the go/no-go thresholds, margins, sample and cost ceilings fixed before any real run, the control-plane test list, the reproducible fixture baseline and its negative fixtures, the opt-in real-run procedure, and why no `GO` is possible yet. No real run has been made |
 | [Review evaluation protocol](review-evaluation-protocol.md) | the current REVIEW/FIX baseline, independent defect labels, paired scoring and an offline synthetic replay (#355); no real benchmark |
 | [Review corpus and offline benchmark](review-corpus.md) | corpus format v1, offline git verifier, Option 3A scorer, synthetic fixture, and unadjudicated seed (#356); no settled labels or real benchmark |
 | [Issue Working Memory retrieval](memory-retrieval.md) | the optional controller read API, the launch-local FTS5 projection and its fallback limits, the judged fixture and the LTSearch no-go |
