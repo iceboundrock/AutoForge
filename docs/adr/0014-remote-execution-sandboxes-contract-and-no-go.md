@@ -19,8 +19,9 @@
     state field, protocol number, launch class, prompt or default
     changes, and no provider is declared supported. The prototype of §6
     is test code: `tests/remote_sandbox_prototype.py`, exercised by
-    `tests/test_remote_sandbox_prototype.py`. Four tests in that file
-    keep this record honest. They check that every test it names exists
+    `tests/test_remote_sandbox_prototype.py`. Until #631 removed them,
+    four tests in that file kept this record honest. They checked that
+    every test it names exists
     (`test_adr_0014_names_only_tests_that_exist`), that it claims no
     state protocol number and its links resolve
     (`test_adr_0014_claims_no_state_protocol_number_and_its_links_resolve`),
@@ -28,6 +29,18 @@
     (`test_adr_0014s_no_go_and_adr_0013s_refusal_of_a_remote_endpoint_agree`),
     and that the package never imports the prototype
     (`test_the_package_never_imports_the_prototype`).
+  - *Prototype removed* on 2026-12-02 (#631). Both files left the test
+    suite, the four checks above with them. Nothing in the package
+    changed, and the decision stands as signed off. The prototype tested
+    a design that will not ship, ran in every `make check` and CI run,
+    had to be kept current whenever the code it touches changed, and
+    read to agents as a live pattern. `main` at `9babbd6`
+    (`9babbd69e1de33ca6dc636564e8964db27b9897e`) is the last commit that
+    contains it; all 73 of its test cases passed there when #631 ran
+    them before the removal. Every file and test §4 and §6 name is to be read at that
+    commit. If §5's conditions are met, the prototype is restored from it
+    (`git checkout 9babbd6 -- tests/remote_sandbox_prototype.py
+    tests/test_remote_sandbox_prototype.py`); nothing else depends on it.
   - *Recorded here:* the provider comparison (§3), the contract any
     remote backend must meet (§4, R1 to R10), the decision and its
     reasons (§2), what reopens it (§5), and what the prototype shows and
@@ -543,6 +556,10 @@ B3 and B4 still apply, and such a reopening still needs item 2's probe
 and a record of its own.
 
 ## 6. The prototype
+
+*Removed from the test suite on 2026-12-02 (#631).* This section, and
+every test it names, describes the prototype as it stands at `9babbd6`,
+the last commit that contains it (see the status line).
 
 `tests/remote_sandbox_prototype.py` holds the prototype and a fake
 provider, `FakeRemote`. It is test code because a no-go ships nothing. A
