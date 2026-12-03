@@ -2569,8 +2569,12 @@ from the `claude-sdk` transport that applies it (#151, below). Keep covered:
 - every option outside its closed set is a `ConfigurationError` naming the
   key and never quoting an `extra_args` value. That includes the SDKs' own
   names (`permission_mode`, `setting_sources`, `settings`, `mcp_servers`,
-  `plugins`, `extra_args`), `pause`, an `ask_tools` without `prompt`, and
-  a `credential_env` that is not a `*_API_KEY` name;
+  `plugins`, `extra_args`), an `ask_tools` without `prompt`, and
+  a `credential_env` that is not a `*_API_KEY` name. `interaction_policy:
+  pause` is refused as an unknown value, with the same message as any
+  other, both by `interaction_settings` and, for a configuration file in
+  every format, by the profile validation every command runs
+  (`tests/test_sdk_profiles.py`, #632);
 - the inventories per profile, and the PreToolUse disposition. Every
   unlisted tool, every `mcp__*` name and every unknown built-in is `deny`;
 - the start fields close every escape hatch: no setting source, strict MCP
@@ -2751,9 +2755,11 @@ their own boundaries (`tests/test_interaction.py`). Keep covered:
   the wait limit and the invocation's limit, delivers only an offered and
   fitting decision, and fails on no terminal, end of input, expiry, a late
   decision, a resolver error, no live capability or the aggregate limit.
-  An expiry the invocation's limit caused is never a pause, a pause needs
-  both `pause_available` and the kind's capability, a request is handled
+  An expiry the invocation's limit caused says so, a request is handled
   once and only as it was minted, and Ctrl-C propagates;
+- there is no pause or continuation (ADR 0016 §7.3, #632): no `paused`
+  lifecycle, `pause` policy, `Pause` directive, `durable_replay` or
+  `continuation_recovery` capability, and no session identity;
 - the run-log record keeps no answer text, guidance or modified input, and
   no more than `max_interactions` entries and the first one past them, however
   often a provider asks after its interactions ended;

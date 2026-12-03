@@ -362,9 +362,7 @@ class InteractionRequiredError(ExecutionError):
 
     Raised by the engine for an invocation whose
     ``AgentExecutionResult.interaction`` ended ``failed``: its policy is
-    ``fail``, or a live wait could not be answered and no pause is
-    available. Raised too for a ``paused`` one while no pending-interaction
-    record exists to pause into (#126): nothing is pending. Never corrected
+    ``fail``, or a live wait could not be answered. Never corrected
     and never relaunched as transient, since a relaunch would ask again; the
     phase is unchanged, and what was saved before the launch (the attempt
     counter) stands.

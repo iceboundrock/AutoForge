@@ -1062,13 +1062,13 @@ def _interaction_end(
     D7.6, D7.7), or ``None`` when they did not end it.
 
     The broker's own account and the adapter's ``interaction`` are both read,
-    and the stronger wins: a failure (either says so) over a pause over an
-    interrupted turn. A completed launch, or one without a broker and
+    and the stronger wins: a failure (either says so) over an interrupted
+    turn. A completed launch, or one without a broker and
     without an outcome, ends no other way than by its exit.
     """
     claimed = result.interaction.lifecycle if result.interaction is not None else None
     ended = broker.outcome().lifecycle if broker is not None else None
-    for lifecycle in (Lifecycle.FAILED, Lifecycle.PAUSED, Lifecycle.INTERRUPTED):
+    for lifecycle in (Lifecycle.FAILED, Lifecycle.INTERRUPTED):
         if lifecycle in (claimed, ended):
             return lifecycle
     return None
@@ -1086,11 +1086,6 @@ def _interaction_text(
             or "the agent asked for a decision it did not get"
         )
         return f"failed: {reason}. Not relaunched: it would ask again (ADR 0007 D7.6)"
-    if lifecycle is Lifecycle.PAUSED:
-        return (
-            "paused for a decision, but no pending-interaction record exists to pause into "
-            "(#126): nothing is pending and nothing was answered"
-        )
     detail = f": {result.provider_failure}" if result.provider_failure else ""
     return f"was interrupted before its turn ended{detail}"
 
@@ -17198,13 +17193,11 @@ class ControllerEngine:
             self._launch_log = step_log.path
             # One broker per launch (ADR 0007 D5.2): a correction or a
             # transient relaunch is a new logical invocation, counted afresh.
-            # No pending record exists to pause into until #126 lands.
             broker = (
                 InteractionBroker(
                     interaction_settings,
                     provider.interaction_capabilities(profile),
                     self.interaction_resolver or Unattended(),
-                    pause_available=False,
                 )
                 if interaction_settings is not None
                 else None

@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import fcntl
+import inspect
 import io
 import json
 import os
@@ -52,16 +53,13 @@ from autoforge.interaction import (
     InteractionBroker,
     InteractionDecision,
     InteractionOutcome,
+    InteractionPolicy,
     InteractionRequest,
     Lifecycle,
-    Pause,
     Question,
     QuestionOption,
     QuestionResponse,
-    RemoteBinding,
     RequestKind,
-    SessionIdentity,
-    Unattended,
     Unavailable,
     UnavailableReason,
     decision_problem,
@@ -87,7 +85,6 @@ DIGEST = input_digest({"command": "make test"}, "a test input")
 LIVE = Capabilities(live_questions=True, live_permissions=True)
 PROMPT = InteractionSettings(policy="prompt")
 FAIL = InteractionSettings(policy="fail")
-PAUSE = InteractionSettings(policy="pause")
 NOW = 1000.0
 FAR = NOW + 3600.0
 
@@ -132,13 +129,10 @@ def question(*labels: str, text: str = "Which database?", header: str = "Databas
     )
 
 
-def broker(settings=PROMPT, capabilities=LIVE, *outcomes, clock=None, pause=False, takes=0.0):
+def broker(settings=PROMPT, capabilities=LIVE, *outcomes, clock=None, takes=0.0):
     clock = clock or Clock()
     resolver = Scripted(*outcomes, clock=clock, takes=takes)
-    return (
-        InteractionBroker(settings, capabilities, resolver, pause_available=pause, clock=clock),
-        resolver,
-    )
+    return InteractionBroker(settings, capabilities, resolver, clock=clock), resolver
 
 
 def permission(b: InteractionBroker, tool: str = "Bash", **kw) -> InteractionRequest:
@@ -395,70 +389,32 @@ def test_offers_follow_the_declared_capabilities():
         Capabilities(live_questions=1)  # type: ignore[arg-type]
 
 
-def test_a_pause_needs_the_kinds_live_capability_and_a_way_back_to_the_session():
-    assert not LIVE.can_pause(RequestKind.QUESTION)
-    replay = Capabilities(live_questions=True, durable_replay=True)
-    assert replay.can_pause(RequestKind.QUESTION) and not replay.can_pause(RequestKind.PERMISSION)
-    message = Capabilities(live_questions=True, live_permissions=True, continuation_recovery=True)
-    assert message.can_pause(RequestKind.PERMISSION)
+def test_there_is_no_pause_or_continuation_in_the_contract():
+    """ADR 0016 §7.3 (#632): no paused lifecycle, no pause directive or
+    policy, no replay or continuation capability, and no session identity
+    for a continuation to bind."""
+    assert {str(lifecycle) for lifecycle in Lifecycle} == {"completed", "failed", "interrupted"}
+    assert {str(policy) for policy in InteractionPolicy} == {"fail", "prompt"}
+    for value in ("paused", "pause"):
+        with pytest.raises(ValueError):
+            Lifecycle(value)
+        with pytest.raises(ValueError):
+            InteractionPolicy(value)
+    for flag in ("durable_replay", "continuation_recovery"):
+        with pytest.raises(TypeError):
+            Capabilities(**{flag: True})
+    for name in ("Pause", "SessionIdentity", "RemoteBinding"):
+        assert not hasattr(interaction_module, name)
+    assert "pause_available" not in inspect.signature(InteractionBroker).parameters
 
 
-def test_an_outcome_carries_a_pending_request_on_a_pause_and_only_then():
+def test_an_outcome_carries_its_lifecycle_and_nothing_pending():
     b, _ = broker()
-    perm = permission(b)
-    assert InteractionOutcome(Lifecycle.PAUSED, perm).pending == perm
     assert InteractionOutcome("completed").lifecycle is Lifecycle.COMPLETED
-    with pytest.raises(InteractionDataError):
-        InteractionOutcome(Lifecycle.PAUSED)
-    with pytest.raises(InteractionDataError):
-        InteractionOutcome(Lifecycle.FAILED, perm)
-
-
-def _identity(**kw) -> SessionIdentity:
-    fields = dict(
-        provider="sdk-a",
-        sdk_version="0.2.163",
-        runtime_version="2.1.286",
-        policy_digest="a" * 64,
-        profile="analyze_execute",
-        profile_digest="b" * 64,
-        cwd="/work/tree",
-        session_root="/state/sdk/a",
-        session_id="1b4e28ba-2fa1-11d2-883f-0016d3cca427",
-        workflow=RemoteBinding("owner/repo", 134, "ANALYZE_EXECUTE", 1, 0),
-    )
-    fields.update(kw)
-    return SessionIdentity(**fields)
-
-
-def test_a_session_identity_is_equal_only_to_one_that_binds_the_same_session():
-    """D8.4: a continuation launches only when the current launch would
-    produce an identical identity; any one field apart refuses it."""
-    assert _identity() == _identity()
-    for change in (
-        {"runtime_version": "2.1.300"},
-        {"policy_digest": "c" * 64},
-        {"session_root": "/state/sdk/b"},
-        {"workflow": RemoteBinding("owner/repo", 134, "ANALYZE_EXECUTE", 2, 0)},
-    ):
-        assert _identity(**change) != _identity()
-
-
-@pytest.mark.parametrize(
-    "build, rule",
-    [
-        (lambda: _identity(policy_digest="A" * 64), "not a SHA-256"),
-        (lambda: _identity(cwd="relative/tree"), "absolute path"),
-        (lambda: _identity(session_id=TOKEN), "credential-shaped"),
-        (lambda: _identity(workflow={"issue": 1}), "no known mode"),
-        (lambda: RemoteBinding("owner/repo", 0, "FIX", 1, 0), "at least 1"),
-        (lambda: RemoteBinding("o/r", 1, "FIX", 1, 0, head_sha="abc"), "full commit id"),
-    ],
-)
-def test_a_session_identity_that_could_not_be_compared_exactly_is_refused(build, rule):
-    with pytest.raises(InteractionDataError, match=rule) as excinfo:
-        build()
-    assert TOKEN not in str(excinfo.value)
+    with pytest.raises(ValueError):
+        InteractionOutcome("paused")
+    with pytest.raises(TypeError):
+        InteractionOutcome(Lifecycle.FAILED, permission(b))  # type: ignore[call-arg]
 
 
 def test_the_contract_names_no_provider_and_imports_no_transport():
@@ -518,12 +474,10 @@ def test_prompt_asks_the_resolver_until_the_wait_limit_and_delivers_its_decision
     assert entry["waited_seconds"] == 3.0
 
 
-def test_the_wait_ends_at_the_invocations_limit_when_that_comes_first_and_never_pauses():
-    """D7.3: the resolver's deadline is the earlier of the two; only the
-    wait's own expiry is D7.4's, since a ceiling leaves no time to tear down
-    for a pause."""
-    pausable = Capabilities(live_permissions=True, durable_replay=True)
-    b, resolver = broker(PROMPT, pausable, Unavailable(UnavailableReason.EXPIRED), pause=True)
+def test_the_wait_ends_at_the_invocations_limit_when_that_comes_first():
+    """D7.3: the resolver's deadline is the earlier of the two, and a wait
+    the invocation's limit ended says so."""
+    b, resolver = broker(PROMPT, LIVE, Unavailable(UnavailableReason.EXPIRED))
     directive = b.handle(permission(b), NOW + 30)
     assert resolver.seen[0][1] == NOW + 30
     assert directive == Fail(
@@ -546,51 +500,25 @@ def test_no_time_left_before_the_invocations_limit_fails_without_asking():
         (UnavailableReason.EXPIRED, "no decision came within max_wait_seconds (120s)"),
     ],
 )
-def test_a_live_wait_that_cannot_be_answered_fails_while_no_pause_is_available(reason, text):
-    """D7.4 in this release: #126 has not landed, so the three degradations fail."""
-    pausable = Capabilities(live_permissions=True, durable_replay=True)
-    b, _ = broker(PROMPT, pausable, Unavailable(reason))
+def test_a_live_wait_that_cannot_be_answered_fails(reason, text):
+    """D7.4: each degradation of a live wait fails the invocation; there is
+    no pause to degrade to (ADR 0016 §7.3, #632)."""
+    b, _ = broker(PROMPT, LIVE, Unavailable(reason))
     directive = b.handle(permission(b), FAR)
-    assert directive == Fail(
-        f"the agent asked for a decision (permission: Bash); {text}, and no pause is "
-        "available for it"
-    )
+    assert directive == Fail(f"the agent asked for a decision (permission: Bash); {text}")
+    assert b.outcome() == InteractionOutcome(Lifecycle.FAILED)
     assert b.record()["requests"][0]["unavailable"] == str(reason)
-
-
-@pytest.mark.parametrize("reason", list(UnavailableReason))
-def test_a_live_wait_pauses_where_the_pause_is_available_and_the_kind_can_pause(reason):
-    """D7.4 once #126 lands: the broker's half, ready for it."""
-    pausable = Capabilities(live_permissions=True, live_questions=True, durable_replay=True)
-    b, _ = broker(PROMPT, pausable, Unavailable(reason), pause=True)
-    request = permission(b)
-    assert b.handle(request, FAR) == Pause(request)
-    assert b.outcome() == InteractionOutcome(Lifecycle.PAUSED, request)
-    # The kind whose decision the provider cannot carry live never pauses.
-    replay_questions = Capabilities(live_questions=True, durable_replay=True)
-    b, _ = broker(PROMPT, replay_questions, Unavailable(reason), pause=True)
-    assert isinstance(b.handle(permission(b), FAR), Fail)
 
 
 def test_prompt_without_a_live_capability_fails_and_nothing_else_degrades():
     """Every adapter declares NO_CAPABILITIES in this release: under prompt
     an ask has nothing to offer and fails, before anyone is asked."""
-    b, resolver = broker(PROMPT, NO_CAPABILITIES, Allow(), pause=True)
+    b, resolver = broker(PROMPT, NO_CAPABILITIES, Allow())
     request = b.question("q1", [question()])
     assert request.offers == frozenset()
     directive = b.handle(request, FAR)
     assert "cannot carry a live question decision" in directive.reason
     assert resolver.seen == []
-
-
-def test_pause_pauses_where_it_can_and_fails_otherwise():
-    b, resolver = broker(
-        PAUSE, Capabilities(live_questions=True, continuation_recovery=True), pause=True
-    )
-    request = b.question("q1", [question()])
-    assert b.handle(request, FAR) == Pause(request) and resolver.seen == []
-    b, _ = broker(PAUSE, LIVE, pause=True)
-    assert "interaction_policy is pause, but no pause" in b.handle(permission(b), FAR).reason
 
 
 def test_the_aggregate_limit_counts_every_request_and_fails_the_next():
@@ -677,16 +605,6 @@ def test_the_first_failure_ends_the_invocations_interactions():
     later = b.handle(permission(b, tool="Write"), FAR)
     assert "after an earlier request ended" in later.reason and len(resolver.seen) == 1
     assert b.failure == first.reason
-
-
-def test_a_request_after_a_pause_fails_the_invocation():
-    """A provider that asks again instead of stopping (Claude ignoring a
-    deferral, D9.2) turns the pause into a failure."""
-    caps = Capabilities(live_permissions=True, durable_replay=True)
-    b, _ = broker(PAUSE, caps, pause=True)
-    assert isinstance(b.handle(permission(b), FAR), Pause)
-    assert isinstance(b.handle(permission(b), FAR), Fail)
-    assert b.outcome() == InteractionOutcome(Lifecycle.FAILED)
 
 
 def test_a_resolver_that_fails_fails_the_request_and_ctrl_c_is_no_decision():
@@ -1974,7 +1892,7 @@ def test_prompt_without_a_resolver_has_no_one_to_ask_and_fails(tmp_state_dir, fa
     eng = make_engine(tmp_state_dir, [], github=fake_github, origin=True)
     _install(eng, _Asking(implement, PROMPT))
     eng.step()
-    with pytest.raises(InteractionRequiredError, match="stdin is not a terminal, and no pause"):
+    with pytest.raises(InteractionRequiredError, match="stdin is not a terminal"):
         eng.step()
     assert load_state(eng.paths.state_file).phase == Phase.ANALYZE_EXECUTE
 
@@ -2001,27 +1919,6 @@ def test_a_failure_the_adapter_did_not_report_is_still_the_brokers(tmp_state_dir
     eng.step()
     with pytest.raises(InteractionRequiredError, match="interaction_policy is fail"):
         eng.step()
-
-
-def test_a_pause_with_no_pending_record_to_pause_into_fails_and_leaves_nothing_pending(
-    tmp_state_dir, fake_github
-):
-    eng = make_engine(tmp_state_dir, [], github=fake_github, origin=True)
-    pending = InteractionBroker(PROMPT, LIVE, Unattended()).permission("t", "Bash", "", DIGEST)
-    provider = _Asking(implement, PROMPT, claimed=InteractionOutcome(Lifecycle.PAUSED, pending))
-    _install(eng, provider)
-    eng.interaction_resolver = Scripted(Allow())
-    eng.step()
-    before = eng.paths.state_file.read_text(encoding="utf-8")
-    with pytest.raises(InteractionRequiredError, match="nothing is pending"):
-        eng.step()
-    assert len(provider.calls) == 1
-    assert load_state(eng.paths.state_file).phase == Phase.ANALYZE_EXECUTE
-    # The step's entry was persisted before the launch, as for any step; no
-    # record of the ask, pending or answered, was (#126 owns one).
-    after = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
-    assert set(after) == set(json.loads(before))
-    assert "toolu" not in json.dumps(after) and after["attempt"] == 1
 
 
 def test_an_interrupted_turn_is_a_failed_launch_and_not_relaunched(tmp_state_dir, fake_github):

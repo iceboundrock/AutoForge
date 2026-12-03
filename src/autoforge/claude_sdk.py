@@ -44,9 +44,9 @@ record                    direction   fields
 ``failure``               helper      ``reason``: before a non-zero exit
 ========================  ==========  ==================================================
 
-End of file on the helper's stdin is the shutdown request; ``pause`` and a
-continuation (``mode: continue``, the ``defer`` directive) are #126's and
-not part of this release's protocol 1 (ADR 0007 D7.5, D9.2-D9.4).
+End of file on the helper's stdin is the shutdown request. There is no
+pause and no continuation (``mode: continue``, the ``defer`` directive): ADR
+0016 §7.3 (#632) does not pursue them, so protocol 1 has neither.
 
 The outcome (ADR 0007 D10.3, D10.4):
 
@@ -861,8 +861,7 @@ class ClaudeSdkSession:
             return  # the stream fails it with its facts
         if result.get("deferred_tool_use") is not None:
             self._fail(
-                "claude-sdk: the result deferred a tool call, which this release never asks "
-                "for (a pause is #126's)",
+                "claude-sdk: the result deferred a tool call, which AutoForge never asks for",
                 "claude-sdk: an unrequested deferral",
             )
             return

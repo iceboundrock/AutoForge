@@ -379,8 +379,8 @@ PERMISSION_ENDED = (
 QUESTION_ENDED = (
     "opencode: the agent asked for an answer to a question, which an unattended run cannot "
     "give; OpenCode refused it and exited 1 with no error of its own. Change the issue so the "
-    "agent need not ask; a question cannot be answered until #126 lands. 'resume' starts a "
-    f"fresh session, which may ask again {GUIDE}"
+    "agent need not ask. 'resume' starts a fresh session, which may ask again "
+    f"{GUIDE}"
 )
 
 
@@ -437,7 +437,7 @@ def test_opencode_names_a_cancelled_question_and_every_kind_it_refused():
         "opencode: the agent asked for an answer to a question and 1 more request, which "
         "an unattended run cannot give; OpenCode refused them and exited 1"
     )
-    assert "options.auto_approve: true" in both and "until #126 lands" in both
+    assert "options.auto_approve: true" in both and "#126" not in both
 
 
 @pytest.mark.parametrize("stderr", [OC_READ_ENV_RUN, OC_QUESTION_RUN])

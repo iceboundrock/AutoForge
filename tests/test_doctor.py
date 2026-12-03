@@ -2883,7 +2883,7 @@ def test_a_claude_sdk_profile_gets_distinct_rows_and_can_launch(tmp_path, monkey
     assert interactions.ok and not interactions.required
     assert "analyze_execute fail" in interactions.detail
     assert "live_questions, live_permissions, interrupt" in interactions.detail
-    assert "no pause (#126)" in interactions.detail
+    assert "pause" not in interactions.detail and "#126" not in interactions.detail
     # No generic `--version` row for the interpreter: the probe is the row.
     assert not any(name.startswith(f"agent '{SDK_PYTHON}'") for name in rows)
 

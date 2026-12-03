@@ -2438,8 +2438,8 @@ rule only grants on approval, or an answer to a question, the agent CLI
 refuses the request itself and, on the versions below, tells the agent to
 go on without it. The `claude-sdk` provider (#151) can put either to you
 live, under `interaction_policy: prompt` ([Configuration](configuration.md#sdk-profiles-claude-sdk-opencode-sdk));
-the CLI providers cannot, and no provider can pause for a decision until
-#126 lands.
+the CLI providers cannot, and no provider can pause for a decision: a
+pause is not pursued (ADR 0016 §7.3, #632).
 
 | CLI (version; how this is known) | A permission that needs approval | A question |
 |---|---|---|

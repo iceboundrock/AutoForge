@@ -1008,6 +1008,25 @@ def test_a_list_for_an_sdk_executable_or_option_is_refused_never_passed_on(
         validate_profile(cfg.profile("fix"))
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("name", ["analyze_execute", "review_round_1"])
+def test_a_config_that_still_names_pause_is_refused_at_validation(
+    tmp_path, monkeypatch, backend, name
+):
+    """#632: ``interaction_policy: pause`` was removed with the pause it
+    needed (ADR 0016 §7.3). An existing configuration that names it still
+    loads as text and is then refused by the profile validation every
+    command runs before a launch, as an unknown value, never accepted as
+    ``fail`` or ``prompt``."""
+    data = json.loads(json.dumps(SWITCH))
+    profile = data["profiles"][name]
+    profile["options"] = {**profile.get("options", {}), "interaction_policy": "pause"}
+    cfg = _load(tmp_path, data, backend, monkeypatch)
+    assert cfg.profile(name).options["interaction_policy"] == "pause"
+    with pytest.raises(ConfigurationError, match=rf"profile '{name}'.*got 'pause'"):
+        validate_required_profiles(cfg, REQUIRED_PROFILES)
+
+
 # -- the commented example ------------------------------------------------------------
 def _example_with_the_sdk_block() -> tuple[str, str]:
     """The example with the SDK block uncommented in place of the active

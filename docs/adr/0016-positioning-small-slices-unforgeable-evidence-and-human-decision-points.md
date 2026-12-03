@@ -816,7 +816,12 @@ maintainer decides.
    part of it. #126 is reopened if #617 shows the work lost to
    interrupted launches (count times duration) is material, and only in a
    form that keeps ADR 0015 D14's fresh session for every verifying
-   launch.
+   launch. **Accepted with #632** (2026-12-03), recorded by merging its
+   pull request: the pause-only scaffolding of ADR 0007 (the `paused`
+   lifecycle and its engine branch, `durable_replay` and
+   `continuation_recovery`, the session identity a continuation would
+   bind, and `interaction_policy: pause`) is removed, and `pause` is
+   refused as an unknown value. The reopening condition above stands.
 4. **Pi as the model-neutral reference harness.** Pi's harness is small,
    stable over a year, and reaches several model vendors, which fits D1
    and could mean less per-provider workaround code (D3). Nothing has
