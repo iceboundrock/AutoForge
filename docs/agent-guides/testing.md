@@ -1558,7 +1558,11 @@ a stated reason it has none. The coverage that must keep working:
   directory before the strict import (it exports after it), and anything
   but a full commit id are not materializable; a replacement object changes
   nothing; the directory is removed after a pass, a failure and an
-  exception. `materialize_into()`'s caller check runs on every directory
+  exception. One test characterizes a known limitation rather than a
+  guarantee: in a blobless partial clone, `materialize()` still fetches a
+  missing blob lazily from its recording promisor remote, which it
+  contacts (#505; moved from the retired staging tests in #628, and turned
+  around to assert no connection when the path is fixed). `materialize_into()`'s caller check runs on every directory
   the writer uses (the root, each tree and gitlink), on its descriptor,
   empty and before its mode is set, and one it refuses is left empty with
   its `mkdir`'s mode, nothing written past it (PR #504 R2-F1). Its comparison of a working tree with a commit

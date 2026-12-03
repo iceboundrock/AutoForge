@@ -843,7 +843,12 @@ measurement, #270), `container_auth.py` with every adapter's
 #290), `seed_pack.py` and `source_staging.py` (the seed and the staged
 source, #292), the `sandbox.container` configuration section that only
 the seed read, and `safefs.is_temporary_name()`, which only the staging
-root called. Their tests went with them. None of them wrote a persisted
+root called. Their tests went with them, except
+`test_the_materialize_path_still_fetches_a_partial_clones_blob_lazily`,
+which characterized the retained `materialize()` path rather than the
+container's: it moved to `tests/test_materialize.py` and still records
+the known limitation #505 investigates (a partial clone's missing blob is
+fetched lazily from its promisor remote). None of them wrote a persisted
 record. Two production modules outside that set imported them, and both
 imports were dormant: `config.py` imported `seed_pack`'s `SeedSettings`,
 history depth and seed bounds only to parse and validate
@@ -875,7 +880,8 @@ What stays, and why:
   alike: `child_env.undoes_isolation()` and `credential_looking_word()`,
   `sandbox.NetworkPosition` and `check_declared_path()`,
   `sandbox_policy`'s `AuthItem`, `AuthMode`, `LaunchClass` and
-  `ProviderRequirements`, `materialize`, `agent_worktree.alternate_entry()`,
+  `ProviderRequirements`, `materialize` (with its partial-clone
+  characterization, #505), `agent_worktree.alternate_entry()`,
   `git_transport`'s local requests, `locking.SharedGitLock` and `safefs`.
 
 #### Launch routing (ADR 0005, #168)
