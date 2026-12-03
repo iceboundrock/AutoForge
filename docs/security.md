@@ -398,8 +398,10 @@ issue; the severities are the maintainer's
 ([findings](https://github.com/iceboundrock/AutoForge/issues/257#issuecomment-6347159802),
 [#289 and #291](https://github.com/iceboundrock/AutoForge/issues/257#issuecomment-6370644928)).
 The Critical and High ones block any public release until they are
-fixed ([Releasing: security preflight](releasing.md#security-preflight));
-until then, apply the mitigation in the last column. A row marked *Fixed in
+fixed, unless a reviewed containment that actually prevents the affected
+unsafe path exists and is recorded on the issue
+([Releasing: security preflight](releasing.md#security-preflight));
+until a fix, apply the mitigation in the last column. A row marked *Fixed in
 `0.1.0a0`* describes `main` after its fix, which every release from
 `0.1.0a0` on carries; its last column says what still applies. A row
 marked *Fixed after `0.1.0a0`* describes `main` after a fix that no

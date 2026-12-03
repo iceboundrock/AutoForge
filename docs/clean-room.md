@@ -104,9 +104,9 @@ not know, and the guide of another revision describes another program.
 | after a release is published | `v<version>`, the release's tag ([Releasing](releasing.md#version-scheme)), for example `v0.1.0a1` | the guide's PyPI command with the exact version, `autoforge-cli==<version>` in place of `autoforge-cli` | the guide's `curl` with that tag |
 
 The PyPI row works only once the version is on PyPI (step 7 of the
-[release procedure](releasing.md#procedure)); before that, the tag is not
-pushed yet and nothing of the version can be installed from the index, so
-a check before the upload uses the row before it. The two install the
+[release procedure](releasing.md#procedure)); before that, nothing of the
+version can be installed from the index, even after step 6 has pushed the
+tag, so a check before the upload uses the row before it. The two install the
 same source: the tag names that commit, and the release build makes its
 files from it.
 
