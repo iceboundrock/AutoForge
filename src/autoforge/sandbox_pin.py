@@ -50,10 +50,12 @@ The record
 ----------
 
 ``{"schema": 1, "mode": ..., "source": ..., "recorded_at": ...}``, or
-``{}`` for a run loaded from a state file written before the pin (protocol
-11 or older): such a run is not checked, and its first ``step``, ``resume``
-or ``unblock`` pins the mode it runs under (``upgraded``), saved with that
-command's next save.
+``{}`` for a run created without one: such a run is not checked, and its
+first ``step``, ``resume`` or ``unblock`` pins the mode it runs under
+(``upgraded``), saved with that command's next save. ``run`` and a
+scheduler's worker pin every run they create before its first save; the
+empty record stays loadable because the engine's run creation does not
+require the pin (#637).
 
 A later sandbox fact (the backend of a REMOTE run, #273) is added to this
 record under a new schema whose parser still reads schema 1, the new fact
@@ -75,8 +77,8 @@ from .errors import ConfigurationError, StateError
 PIN_SCHEMA = 1
 
 #: How the pin came to be: ``created`` by ``run`` (or a scheduler's worker);
-#: ``upgraded`` by the first command that found a state file written before
-#: #280 without one; ``strengthened`` by a command under a stronger mode;
+#: ``upgraded`` by the first command that found a run without one;
+#: ``strengthened`` by a command under a stronger mode;
 #: ``accepted`` by an operator's ``--accept-config-change`` under a weaker one.
 SOURCE_CREATED = "created"
 SOURCE_UPGRADED = "upgraded"

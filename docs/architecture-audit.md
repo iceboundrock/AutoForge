@@ -24,6 +24,20 @@
   and are to be read at `d367a14`, the last commit that holds it. With
   that scan gone, no test scans for `shell=True` at all, which widens
   F6's gap until R3 lands.
+- **Removed since (2026-12-03).** #637 implemented two of the decisions
+  above (R4): the state file is protocol 23, a baseline that reads its own
+  label alone and migrates nothing, and Issue Working Memory is removed
+  (`memory*.py`, the `memory` configuration, the `issue_memory` state
+  field, the prompt section and their tests). The mentions of either
+  below (§2.3's "Memory never decides" boundary, the two Memory-off
+  failures of §2.4's run, the protocol-12 migration in §4.4's "A state
+  file of another protocol" row, §5.2's migration chain, and every
+  figure that counts those modules, branches or tests) are evidence at
+  the pin and are to be read at `4bcda83`, the last commit that holds
+  them. An older run's file is now refused by its label, which
+  `tests/test_protocol_compat.py::test_an_older_label_is_refused_as_an_older_autoforges_and_left_unchanged`
+  holds, and "Upgrading to protocol 23" in `docs/usage.md` is the
+  operator's procedure.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.

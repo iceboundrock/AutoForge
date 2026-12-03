@@ -6,7 +6,10 @@ map. These tests fail when
 
 - a test the audit names is no longer a test function of its module, so a
   renamed or deleted test takes the map with it instead of leaving it citing
-  coverage the suite no longer has;
+  coverage the suite no longer has. The tests #637 removed with Issue
+  Working Memory and the state migrations are the one exception: the audit's
+  status note pins them to the last commit that holds them, and the
+  exemption holds only while each stays named and stays gone;
 - a finding is not numbered in order from F1, or lacks its label (Confirmed
   or Hypothesis) or its severity (High, Medium or Low);
 - Appendix A's coupling script no longer runs on the tree, or its output's
@@ -66,10 +69,47 @@ def test_the_audit_names_tests():
     assert len(_named_tests()) > 100
 
 
-@pytest.mark.parametrize(("module", "function"), _named_tests())
+# The tests the audit names that #637 removed: Issue Working Memory's, and the
+# one of the protocol-12 migration, which the protocol-23 baseline ended. The
+# audit's status note pins them to 4bcda83, the last commit that holds them.
+REMOVED_WITH_THE_PROTOCOL_23_BASELINE = {
+    (
+        "tests/test_memory_handoff.py",
+        "test_a_memory_off_run_renders_and_saves_what_the_release_before_did_but_its_label",
+    ),
+    (
+        "tests/test_memory_handoff.py",
+        "test_no_module_that_decides_imports_memory_and_its_importers_are_known",
+    ),
+    (
+        "tests/test_state.py",
+        "test_a_protocol_12_file_loads_in_every_phase_and_is_relabelled_without_the_local_fields",
+    ),
+}
+
+
+def _defined(module: str, function: str) -> bool:
+    return (REPO_ROOT / module).is_file() and function in _test_functions(module)
+
+
+@pytest.mark.parametrize(
+    ("module", "function"),
+    [ref for ref in _named_tests() if ref not in REMOVED_WITH_THE_PROTOCOL_23_BASELINE],
+)
 def test_every_named_test_exists(module, function):
     assert (REPO_ROOT / module).is_file(), f"{module} does not exist"
     assert function in _test_functions(module), f"{module} has no test {function}"
+
+
+def test_the_tests_637_removed_stay_named_and_gone_and_the_audit_says_so():
+    """The exemption is exact: each exempted test is still named by the audit
+    and is no test of the suite, and the status note pins the removal."""
+    removed = REMOVED_WITH_THE_PROTOCOL_23_BASELINE
+    assert sorted(removed - set(_named_tests())) == []
+    assert sorted(ref for ref in removed if _defined(*ref)) == []
+    status = _audit().split("\n## ", 1)[0]
+    assert "- **Removed since (2026-12-03).** #637 " in status
+    assert "`4bcda83`" in status
 
 
 def test_the_findings_are_numbered_in_order_from_f1():

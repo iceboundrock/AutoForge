@@ -1,9 +1,8 @@
 """State: serialize/deserialize, atomic save/load, corruption, idempotency."""
 
+import dataclasses
 import errno
-import hashlib
 import json
-from pathlib import Path
 
 import pytest
 
@@ -14,7 +13,6 @@ from autoforge.claims import (
     render_review_marker,
 )
 from autoforge.effects import (
-    LABEL_AGENT_PUBLISHES,
     LABEL_CONTROLLER_PUBLISHES,
     LABEL_NONE,
     MAX_CONFLICT_REASON_CHARS,
@@ -36,7 +34,7 @@ from autoforge.effects import (
     review_comment_body,
     sha256_text,
 )
-from autoforge.errors import StateError
+from autoforge.errors import StateError, StateProtocolError
 from autoforge.replan_txn import ReplanAttestation, render_marker
 from autoforge.result_parser import MAX_OPERATOR_ACTIONS_PER_FIX, Finding, ReviewResult
 from autoforge.state import (
@@ -53,149 +51,6 @@ from autoforge.state import (
 from autoforge.transitions import Phase, WorkflowMode
 
 from .conftest import DECODER_LIMIT_RECORDS, GOOGLE_API_KEY, LOCAL_STATE_FIELDS
-
-# Protocol 10's own fields (#172): no older label wrote any of them.
-_VALIDATION_KEYS = (
-    "validation_records",
-    "validation_attempt",
-    "review_evidence",
-    "review_certificate",
-    "producer_validation_failure",
-    "validation_override_seq",
-)
-
-
-def _drop_validation(d: dict) -> dict:
-    """``d`` without protocol 10's fields, as an older controller wrote it."""
-    for key in _VALIDATION_KEYS:
-        del d[key]
-    return d
-
-
-# Protocol 11's own field (#243): no older label wrote it.
-_OPERATOR_KEYS = ("operator_comment_outcomes",)
-
-
-def _drop_operator(d: dict) -> dict:
-    """``d`` without protocol 11's operator-action state, as an older controller wrote it.
-
-    The field itself, and the keys protocol 11 added inside older fields: a
-    FIX entry observation's ``operator_targets``, a FIX context resolution's
-    ``operator_sources`` and a REMOTE ``last_fix_resolutions`` entry's
-    ``operator_evidence``.
-    """
-    for key in _OPERATOR_KEYS:
-        del d[key]
-    _drop_pin(d)  # no label before protocol 12 wrote it either (#280)
-    observation = d.get("entry_observation")
-    if isinstance(observation, dict):
-        observation.pop("operator_targets", None)
-    context = d.get("completion_context")
-    for r in context.get("resolutions", []) if isinstance(context, dict) else ():
-        r.pop("operator_sources", None)
-    for r in d.get("last_fix_resolutions", []):
-        r.pop("operator_evidence", None)
-    return d
-
-
-# Protocol 12's own field (#280): no older label wrote it.
-_PIN_KEYS = ("sandbox_pin",)
-
-
-def _drop_pin(d: dict) -> dict:
-    """``d`` without protocol 12's sandbox pin, as an older controller wrote it."""
-    for key in _PIN_KEYS:
-        d.pop(key, None)
-    _drop_pr_body(d)  # no label before protocol 15 wrote it either (#423)
-    return d
-
-
-# Protocol 15's own field (#423): no older label wrote it.
-_PR_BODY_KEYS = ("pr_body_outcomes",)
-
-
-# Protocol 16's own field (#374): no older label wrote it.
-_STOP_KEYS = ("stop_code",)
-
-
-def _drop_stop_code(d: dict) -> dict:
-    """``d`` without protocol 16's stop code, as an older controller wrote it."""
-    for key in _STOP_KEYS:
-        d.pop(key, None)
-    _drop_partial_fix(d)  # no label before protocol 17 wrote it either (#433)
-    return d
-
-
-# Protocol 17's own field (#433): no older label wrote it.
-_PARTIAL_FIX_KEYS = ("partial_fix",)
-
-
-def _drop_partial_fix(d: dict) -> dict:
-    """``d`` without protocol 17's partial fix state, as an older controller wrote it.
-
-    The field itself, and the keys protocol 17 added to a FIX completion
-    context: ``unresolved`` and ``message``.
-    """
-    for key in _PARTIAL_FIX_KEYS:
-        d.pop(key, None)
-    context = d.get("completion_context")
-    if isinstance(context, dict):
-        context.pop("unresolved", None)
-        context.pop("message", None)
-    _drop_auto_recovery(d)  # no label before protocol 18 wrote it either (#434)
-    return d
-
-
-# Protocol 18's own field (#434): no older label wrote it.
-_AUTO_RECOVERY_KEYS = ("auto_recovery",)
-
-
-def _drop_auto_recovery(d: dict) -> dict:
-    """``d`` without protocol 18's automatic-recovery journal, as an older controller wrote it."""
-    for key in _AUTO_RECOVERY_KEYS:
-        d.pop(key, None)
-    _drop_delivered_reply(d)  # no label before protocol 19 wrote it either (#479)
-    return d
-
-
-# Protocol 19's own field (#479): no older label wrote it.
-_DELIVERED_REPLY_KEYS = ("delivered_reply",)
-_MEMORY_KEYS = ("issue_memory", "launch_seq")
-
-
-def _drop_delivered_reply(d: dict) -> dict:
-    """``d`` without protocol 19's delivered reply, as an older controller wrote it."""
-    for key in (*_DELIVERED_REPLY_KEYS, *_MEMORY_KEYS):
-        d.pop(key, None)
-    return d
-
-
-def _fix_rounds_unknown(history: list[dict]) -> list[dict]:
-    """``history`` as a file before protocol 22 loads (#453): each needs_fix round's
-    FIX resolutions marked unknown."""
-    return [
-        {**entry, "fix_resolutions_unknown": True} if entry.get("result") == "needs_fix" else entry
-        for entry in history
-    ]
-
-
-def _drop_pr_body(d: dict) -> dict:
-    """``d`` without protocol 15's PR body state, as an older controller wrote it.
-
-    The field itself, and the keys protocol 15 added inside older fields: a FIX
-    context resolution's ``pr_body_source`` and a ``last_fix_resolutions``
-    entry's ``pr_body_update``; and protocol 16's stop code, which no label
-    before protocol 15 wrote either (#374).
-    """
-    _drop_stop_code(d)
-    for key in _PR_BODY_KEYS:
-        d.pop(key, None)
-    context = d.get("completion_context")
-    for r in context.get("resolutions", []) if isinstance(context, dict) else ():
-        r.pop("pr_body_source", None)
-    for r in d.get("last_fix_resolutions", []):
-        r.pop("pr_body_update", None)
-    return d
 
 
 def make_state(**kw):
@@ -302,39 +157,21 @@ def test_load_past_the_decoders_limits_is_corrupt_state_and_does_not_clobber(
 
 def test_load_unknown_phase_raises(tmp_path):
     p = tmp_path / "state.json"
-    p.write_text(json.dumps({"phase": "TELEPORT", "run_id": "x"}), encoding="utf-8")
-    with pytest.raises(StateError, match="[Uu]nknown phase"):
+    d = make_state().to_dict()
+    d["phase"] = "TELEPORT"
+    p.write_text(json.dumps(d), encoding="utf-8")
+    with pytest.raises(StateError, match="[Uu]nknown phase 'TELEPORT'"):
         load_state(p)
 
 
-def test_load_missing_required_field_raises(tmp_path):
+@pytest.mark.parametrize("field", ["run_id", "created_at", "updated_at", "repository", "epic_url"])
+def test_load_refuses_an_empty_identity_field(tmp_path, field):
+    """Present is not enough for the fields that say whose run this is."""
     p = tmp_path / "state.json"
-    # The effect fields every current-protocol save writes, at their empty values.
-    effects = {
-        "effect_records": [],
-        "entry_observation": {},
-        "completion_context": {},
-        "launch_label": "",
-        "acceptance_outcomes": [],
-        "config_fingerprint": {},
-        "validation_records": [],
-        "validation_attempt": {},
-        "review_evidence": {},
-        "review_certificate": {},
-        "producer_validation_failure": {},
-        "validation_override_seq": None,
-        "operator_comment_outcomes": [],
-        "sandbox_pin": {},
-        "pr_body_outcomes": [],
-        "stop_code": "",
-        "partial_fix": {},
-        "auto_recovery": {},
-        "delivered_reply": {},
-        "issue_memory": {},
-        "launch_seq": 0,
-    }
-    p.write_text(json.dumps({"phase": "REVIEW", **effects}), encoding="utf-8")
-    with pytest.raises(StateError, match="run_id"):
+    d = make_state().to_dict()
+    d[field] = ""
+    p.write_text(json.dumps(d), encoding="utf-8")
+    with pytest.raises(StateError, match=f"missing required field '{field}'"):
         load_state(p)
 
 
@@ -391,33 +228,6 @@ def test_load_rejects_wrong_list_element_types(tmp_path, field, bad):
     p.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(StateError, match=field):
         load_state(p)
-
-
-def test_state_without_next_issue_rejections_loads_with_empty_list(tmp_path):
-    p = tmp_path / "state.json"
-    d = make_state().to_dict()
-    del d["next_issue_rejections"]
-    p.write_text(json.dumps(d), encoding="utf-8")
-    assert load_state(p).next_issue_rejections == []
-
-
-def test_state_without_prior_findings_loads_with_empty_list(tmp_path):
-    """A protocol-3 file written before the carry existed has nothing to
-    re-check; it loads with the old behaviour, not as corruption."""
-    p = tmp_path / "state.json"
-    d = make_state().to_dict()
-    del d["prior_findings"]
-    p.write_text(json.dumps(d), encoding="utf-8")
-    assert load_state(p).prior_findings == []
-
-
-def test_state_without_unblock_history_loads_with_empty_list(tmp_path):
-    """A file written before `unblock` existed was never unblocked."""
-    p = tmp_path / "state.json"
-    d = make_state().to_dict()
-    del d["unblock_history"]
-    p.write_text(json.dumps(d), encoding="utf-8")
-    assert load_state(p).unblock_history == []
 
 
 def test_unblock_history_roundtrips_and_survives_an_issue_switch(tmp_path):
@@ -477,16 +287,14 @@ def test_review_history_roundtrip_and_validation(tmp_path):
             "result": "needs_fix",
             "finding_count": 1,
             "fingerprint": "abc",
+            "resolutions": ["d0"],
+            "resolutions_truncated": False,
         }
     ]
     s = make_state(review_history=hist, step_count=7)
     back = AutoForgeState.from_dict(json.loads(json.dumps(s.to_dict())))
     assert back.review_history == hist and back.step_count == 7
     p = tmp_path / "state.json"
-    d = make_state().to_dict()
-    del d["review_history"]  # state written before this field existed
-    p.write_text(json.dumps(d), encoding="utf-8")
-    assert load_state(p).review_history == []
     for field, bad in (("review_history", "oops"), ("step_count", "3"), ("review_round", True)):
         d = make_state().to_dict()
         d[field] = bad
@@ -510,11 +318,19 @@ def test_load_rejects_malformed_review_history_entries(tmp_path):
     d = make_state(review_history=[good]).to_dict()
     p.write_text(json.dumps(d), encoding="utf-8")
     assert load_state(p).review_history == [good]
-    # a *missing* resolutions key still loads (count-only stagnation rule)
-    legacy = {k: v for k, v in good.items() if not k.startswith("resolutions")}
-    p.write_text(json.dumps(make_state(review_history=[legacy]).to_dict()), encoding="utf-8")
-    assert load_state(p).review_history == [legacy]
     for bad, match in (
+        # #637: every recorded round holds its digests and their marker; an
+        # entry without them was only ever an older protocol's.
+        (
+            {k: v for k, v in good.items() if not k.startswith("resolutions")},
+            "is missing 'resolutions', 'resolutions_truncated'",
+        ),
+        ({k: v for k, v in good.items() if k != "resolutions_truncated"}, "is missing"),
+        ({k: v for k, v in good.items() if k != "fingerprint"}, "is missing 'fingerprint'"),
+        # ... and no key the controller does not write, the mark an older
+        # file's migration left on a round included.
+        ({**good, "fix_resolutions_unknown": True}, "unknown key.*'fix_resolutions_unknown'"),
+        ({**good, "resolution": ["d0"]}, "unknown key.*'resolution'"),
         ({**good, "resolutions": "d0"}, "resolutions must be a list"),
         ({**good, "resolutions": {"d0": 1}}, "resolutions must be a list"),
         ({**good, "resolutions": [None]}, "non-empty digest strings"),
@@ -537,88 +353,6 @@ def test_reset_for_new_issue_clears_review_history_but_keeps_step_budget():
     assert s.step_count == 9  # cumulative budget survives the switch
 
 
-def test_replan_state_defaults_and_reset_are_backward_compatible(tmp_path):
-    s = make_state(
-        execution_attempt=2,
-        escalation_count=1,
-        superseded_prs=[{"pr_url": "https://github.com/owner/repo/pull/42"}],
-        replan_transaction={"stage": "prepared", "transaction_id": "a" * 32},
-    )
-    # An in-flight transaction belongs to the issue it was opened for: moving
-    # to a new issue must not leave one behind for REPLAN_REEXECUTE to replay.
-    s.reset_for_new_issue("https://github.com/owner/repo/issues/3")
-    assert s.execution_attempt == 1 and s.escalation_count == 0
-    assert s.superseded_prs == [] and s.replan_transaction == {}
-    data = make_state().to_dict()
-    for field in (
-        "execution_attempt",
-        "escalation_count",
-        "superseded_prs",
-        "replan_transaction",
-        "verification_failures",
-    ):
-        del data[field]
-    path = tmp_path / "state.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    loaded = load_state(path)
-    assert (loaded.execution_attempt, loaded.escalation_count, loaded.superseded_prs) == (1, 0, [])
-    assert loaded.replan_transaction == {}
-
-
-def test_protocol_1_is_migrated_only_without_a_replan_in_flight(tmp_path, local_fields):
-    """#66 R7-F1: the 1 -> 2 protocol change is confined to the replan journal.
-
-    A protocol-1 file with an empty or terminal journal loads and is
-    relabelled (to the current protocol; the 2 -> 3 rule of #68 is
-    checked by ``test_protocol_2_is_migrated_only_outside_the_merge_phases``);
-    one with a replan in flight is refused at the boundary with the
-    transaction described; any other label is unsupported as before.
-    """
-    path = tmp_path / "state.json"
-    base = make_state().to_dict()
-    assert base["protocol_version"] == "22"
-    local_fields(base)  # protocol 1 wrote none, some or all of LOCAL's (ADR 0009 D8)
-    del base["acceptance_outcomes"]  # protocol 8's own field (#211)
-    del base["config_fingerprint"]  # protocol 9's own field (#219)
-    _drop_validation(base)  # protocol 10's own fields (#172)
-    _drop_operator(base)  # protocol 11's own field (#243)
-    for journal in ({}, {"stage": "rejected", "rejection_reason": "refused by verification"}):
-        data = dict(base, protocol_version="1", replan_transaction=journal)
-        path.write_text(json.dumps(data), encoding="utf-8")
-        loaded = load_state(path)
-        assert loaded.protocol_version == "22" and loaded.replan_transaction == journal
-        save_state(loaded, path)
-        assert json.loads(path.read_text())["protocol_version"] == "22"
-    in_flight = {
-        "stage": "prepared",
-        "transaction_id": "a" * 32,
-        "source_pr_url": "https://github.com/owner/repo/pull/42",
-    }
-    data = dict(base, protocol_version="1", replan_transaction=in_flight)
-    data["controller_version"] = "0.1.0"
-    raw = json.dumps(data)
-    path.write_text(raw, encoding="utf-8")
-    with pytest.raises(StateError) as info:
-        load_state(path)
-    message = str(info.value)
-    assert "written by controller 0.1.0 under protocol_version '1'" in message
-    assert "stage 'prepared'" in message and "pull/42" in message
-    assert "replacement PR (none)" in message
-    assert "corrupt" not in message
-    assert path.read_text(encoding="utf-8") == raw
-    data["protocol_version"] = "6"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(StateError, match="unsupported protocol_version '6'"):
-        load_state(path)
-    # The type check still owns a journal that is not an object, whatever
-    # the label says.
-    data["protocol_version"] = "1"
-    data["replan_transaction"] = ["prepared"]
-    path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(StateError, match="'replan_transaction' must be an object"):
-        load_state(path)
-
-
 PR42 = "https://github.com/owner/repo/pull/42"
 
 
@@ -636,324 +370,6 @@ def _clean_review_state(**kw):
         review_round=2,
         **kw,
     )
-
-
-@pytest.mark.parametrize("phase", [Phase.READY_FOR_MERGE, Phase.MERGE])
-def test_protocol_2_is_refused_in_the_merge_phases(tmp_path, phase, local_fields):
-    """#68: protocol 2 did not record which PR and base the clean review was
-    posted on. A file parked before MERGE cannot be bound after the fact --
-    filling the binding from ``current_pr_url`` would be exactly the trust
-    the binding exists to remove -- so it is refused at the boundary, left
-    unchanged, with the PR and HEAD named so the operator can look."""
-    path = tmp_path / "state.json"
-    data = local_fields(_clean_review_state(phase=phase).to_dict())
-    data["protocol_version"] = "2"
-    data["controller_version"] = "0.2.0"
-    for missing in ("reviewed_pr_url", "reviewed_base_ref", "current_base_ref"):
-        del data[missing]
-    raw = json.dumps(data)
-    path.write_text(raw, encoding="utf-8")
-    with pytest.raises(StateError) as info:
-        load_state(path)
-    message = str(info.value)
-    assert "written by controller 0.2.0 under protocol_version '2'" in message
-    assert f"phase {phase.value}" in message and "pull/42" in message
-    assert ("a" * 40) in message and "did not record which PR and base branch" in message
-    assert "Nothing was merged or counted" in message and "corrupt" not in message
-    assert path.read_text(encoding="utf-8") == raw
-    # The same rule when the label is 1 (a 1 -> 3 jump): the journal rule
-    # first, then the binding rule.
-    data["protocol_version"] = "1"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(StateError, match="did not record which PR and base branch"):
-        load_state(path)
-
-
-@pytest.mark.parametrize("phase", [Phase.READY_FOR_MERGE, Phase.MERGE])
-def test_protocol_1_is_refused_in_the_merge_phases(tmp_path, phase, local_fields):
-    """ADR 0009 D8 (#385): protocol 1 recorded no more of the clean review's
-    binding than protocol 2 did, so a protocol-1 file parked before MERGE is
-    refused the same way, left unchanged, with the PR and HEAD named. The
-    file is what protocol 1 wrote: none of the binding protocols 3 and 4
-    added and none of the fields protocols 7 to 12 added. Its journal is
-    empty, terminal or absent, so the journal rule lets it through and the
-    binding rule decides."""
-    path = tmp_path / "state.json"
-    base = local_fields(_clean_review_state(phase=phase).to_dict())
-    base["protocol_version"] = "1"
-    base["controller_version"] = "0.1.0"
-    for missing in (
-        "reviewed_pr_url",
-        "reviewed_base_ref",
-        "current_base_ref",
-        "reviewed_merge_base_sha",
-        "current_merge_base_sha",
-        *_EFFECT_KEYS,
-        "acceptance_outcomes",
-        "config_fingerprint",
-        *_VALIDATION_KEYS,
-        *_OPERATOR_KEYS,
-        *_PIN_KEYS,
-        *_PR_BODY_KEYS,
-        *_STOP_KEYS,
-        *_PARTIAL_FIX_KEYS,
-        *_AUTO_RECOVERY_KEYS,
-        *_DELIVERED_REPLY_KEYS,
-        *_MEMORY_KEYS,
-    ):
-        del base[missing]
-    rejected = {"stage": "rejected", "rejection_reason": "refused by verification"}
-    for journal in ({}, rejected, None):
-        data = dict(base, replan_transaction=journal)
-        if journal is None:
-            del data["replan_transaction"]
-        raw = json.dumps(data)
-        path.write_text(raw, encoding="utf-8")
-        with pytest.raises(StateError) as info:
-            load_state(path)
-        message = str(info.value)
-        assert "written by controller 0.1.0 under protocol_version '1'" in message
-        assert f"phase {phase.value}" in message and "pull/42" in message
-        assert ("a" * 40) in message
-        assert "protocol '1' did not record which PR and base branch that review was" in message
-        assert "Nothing was merged or counted" in message and "corrupt" not in message
-        assert path.read_text(encoding="utf-8") == raw
-
-
-@pytest.mark.parametrize(
-    "phase",
-    [p for p in Phase if p not in (Phase.READY_FOR_MERGE, Phase.MERGE)],
-)
-def test_protocol_2_is_relabelled_outside_the_merge_phases(tmp_path, phase):
-    """Everywhere else the next review writes the binding, so a protocol-2
-    file is a current file with an old label and an empty binding."""
-    path = tmp_path / "state.json"
-    data = _clean_review_state(phase=phase).to_dict()
-    data["protocol_version"] = "2"
-    for missing in (
-        "reviewed_pr_url",
-        "reviewed_base_ref",
-        "current_base_ref",
-        "reviewed_merge_base_sha",
-        "current_merge_base_sha",
-        "acceptance_outcomes",
-        "config_fingerprint",
-        *_VALIDATION_KEYS,
-        *_OPERATOR_KEYS,
-        *_PIN_KEYS,
-        *_PR_BODY_KEYS,
-        *_STOP_KEYS,
-        *_PARTIAL_FIX_KEYS,
-        *_AUTO_RECOVERY_KEYS,
-        *_DELIVERED_REPLY_KEYS,
-        *_MEMORY_KEYS,
-    ):
-        del data[missing]
-    path.write_text(json.dumps(data), encoding="utf-8")
-    loaded = load_state(path)
-    assert loaded.protocol_version == "22" and loaded.phase == phase
-    assert (loaded.reviewed_pr_url, loaded.reviewed_base_ref, loaded.current_base_ref) == (
-        "",
-        "",
-        "",
-    )
-    assert (loaded.reviewed_merge_base_sha, loaded.current_merge_base_sha) == ("", "")
-    assert loaded.reviewed_head_sha == "a" * 40  # what protocol 2 did record is kept
-    save_state(loaded, path)
-    assert json.loads(path.read_text())["protocol_version"] == "22"
-
-
-@pytest.mark.parametrize("phase", [Phase.READY_FOR_MERGE, Phase.MERGE])
-def test_protocol_3_is_refused_in_the_merge_phases(tmp_path, phase, local_fields):
-    """#96: protocol 3 bound the clean review to its PR and base name but
-    not to the merge base its diff was computed from. A file parked before
-    MERGE cannot be bound after the fact -- reading the merge base now would
-    bind the review to whatever the base is now, the rewrite the field
-    exists to catch -- so it is refused at the boundary, left unchanged,
-    with the PR and HEAD named. The journal rule applies first, as for
-    every earlier protocol: a protocol-3 journal that is empty or rejected
-    is not in flight, so the binding rule decides."""
-    path = tmp_path / "state.json"
-    data = local_fields(_clean_review_state(phase=phase).to_dict())
-    data["protocol_version"] = "3"
-    data["controller_version"] = "0.3.0"
-    for missing in ("reviewed_merge_base_sha", "current_merge_base_sha"):
-        del data[missing]
-    raw = json.dumps(data)
-    path.write_text(raw, encoding="utf-8")
-    with pytest.raises(StateError) as info:
-        load_state(path)
-    message = str(info.value)
-    assert "written by controller 0.3.0 under protocol_version '3'" in message
-    assert f"phase {phase.value}" in message and "pull/42" in message
-    assert ("a" * 40) in message and "did not record which merge base" in message
-    assert "Nothing was merged or counted" in message and "corrupt" not in message
-    assert path.read_text(encoding="utf-8") == raw
-    data["replan_transaction"] = {"stage": "rejected", "rejection_reason": "refused"}
-    path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(StateError, match="did not record which merge base"):
-        load_state(path)
-
-
-@pytest.mark.parametrize(
-    "phase",
-    [p for p in Phase if p not in (Phase.READY_FOR_MERGE, Phase.MERGE)],
-)
-def test_protocol_3_is_relabelled_outside_the_merge_phases(tmp_path, phase):
-    """#96: everywhere else the next review writes the merge base, so a
-    protocol-3 file with no replan in flight is a current file with an
-    old label, an empty merge base and the rest of the binding kept."""
-    path = tmp_path / "state.json"
-    rejected = {"stage": "rejected", "rejection_reason": "refused by verification"}
-    for journal in ({}, rejected):
-        data = _clean_review_state(phase=phase, replan_transaction=journal).to_dict()
-        data["protocol_version"] = "3"
-        for missing in (
-            "reviewed_merge_base_sha",
-            "current_merge_base_sha",
-            "acceptance_outcomes",
-            "config_fingerprint",
-            *_VALIDATION_KEYS,
-            *_OPERATOR_KEYS,
-            *_PIN_KEYS,
-            *_PR_BODY_KEYS,
-            *_STOP_KEYS,
-            *_PARTIAL_FIX_KEYS,
-            *_AUTO_RECOVERY_KEYS,
-            *_DELIVERED_REPLY_KEYS,
-            *_MEMORY_KEYS,
-        ):
-            del data[missing]
-        path.write_text(json.dumps(data), encoding="utf-8")
-        loaded = load_state(path)
-        assert loaded.protocol_version == "22" and loaded.phase == phase
-        assert (loaded.reviewed_merge_base_sha, loaded.current_merge_base_sha) == ("", "")
-        assert loaded.reviewed_pr_url == PR42 and loaded.reviewed_base_ref == "main"
-        assert loaded.replan_transaction == journal
-        save_state(loaded, path)
-        assert json.loads(path.read_text())["protocol_version"] == "22"
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-def test_protocol_3_is_refused_with_a_replan_in_flight(tmp_path, phase, local_fields):
-    """#96: protocol 3 did not record the merge base the replan decision was
-    bound to, so a protocol-3 file with a replan in flight is refused in
-    every phase the way a protocol-1 or protocol-2 one is -- never migrated
-    by reading the merge base GitHub reports now, and never handed to the
-    journal loader to be called corrupt. The journal rule runs before the
-    review-binding rule, so it decides even in the merge phases."""
-    path = tmp_path / "state.json"
-    in_flight = {
-        "stage": "prepared",
-        "transaction_id": "a" * 32,
-        "source_pr_url": PR42,
-    }
-    data = local_fields(_clean_review_state(phase=phase, replan_transaction=in_flight).to_dict())
-    data["protocol_version"] = "3"
-    data["controller_version"] = "0.3.0"
-    for missing in ("reviewed_merge_base_sha", "current_merge_base_sha"):
-        del data[missing]
-    raw = json.dumps(data)
-    path.write_text(raw, encoding="utf-8")
-    with pytest.raises(StateError) as info:
-        load_state(path)
-    message = str(info.value)
-    assert "written by controller 0.3.0 under protocol_version '3'" in message
-    assert "replan in flight" in message and "stage 'prepared'" in message
-    assert "pull/42" in message and "replacement PR (none)" in message
-    assert "did not record the merge base the review that decided the replan was bound to" in (
-        message
-    )
-    assert "does not reconstruct it from the merge base GitHub reports now" in message
-    assert "did not record which merge base" not in message
-    assert "corrupt" not in message
-    assert path.read_text(encoding="utf-8") == raw
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-def test_protocol_4_is_relabelled_in_every_phase_without_a_replan_past_the_write(tmp_path, phase):
-    """#69: the 4 -> 5 step added the closed-event watermark and the attempt
-    count to the replan close intent and changed nothing about the review
-    binding, so a protocol-4 file is loaded in every phase -- the merge
-    phases included -- when its journal is empty, terminal, or still before
-    the write (a protocol-4 journal at PENDING, PREPARED or VERIFIED is
-    byte-for-byte what protocol 5 writes there). The label is rewritten on
-    the next save."""
-    path = tmp_path / "state.json"
-    rejected = {"stage": "rejected", "rejection_reason": "refused by verification"}
-    in_flight_before_the_write = {
-        "stage": "prepared",
-        "transaction_id": "a" * 32,
-        "issue_url": "https://github.com/owner/repo/issues/7",
-        "decision_pr_url": PR42,
-        "decision_head_sha": "a" * 40,
-        "decision_branch": "autoforge/7",
-        "decision_base_ref": "main",
-        "decision_merge_base_sha": "b" * 40,
-        "source_pr_url": PR42,
-        "source_branch": "autoforge/7",
-        "source_head_sha": "a" * 40,
-        "source_base_ref": "main",
-        "source_merge_base_sha": "b" * 40,
-        "base_branch": "main",
-        "evidence_finding_count": 1,
-        "rendered_findings": "- R1-F1",
-        "rendered_observations": "(none)",
-        "rendered_verification_failures": "(none)",
-        "preexisting_pr_urls": [PR42],
-        "pr_number_watermark": 42,
-        "expected_execution_attempt": 2,
-        "escalation": {"trigger": "hard_review_round_threshold"},
-    }
-    for journal in ({}, rejected, in_flight_before_the_write):
-        data = _clean_review_state(phase=phase, replan_transaction=journal).to_dict()
-        data["protocol_version"] = "4"
-        data["controller_version"] = "0.4.0"
-        del data["acceptance_outcomes"]  # protocol 8's own field (#211)
-        del data["config_fingerprint"]  # protocol 9's own field (#219)
-        _drop_validation(data)  # protocol 10's own fields (#172)
-        _drop_operator(data)  # protocol 11's own field (#243)
-        path.write_text(json.dumps(data), encoding="utf-8")
-        loaded = load_state(path)
-        assert loaded.protocol_version == "22" and loaded.phase == phase
-        assert loaded.replan_transaction == journal
-        assert loaded.reviewed_merge_base_sha == "d" * 40  # the binding is kept whole
-        save_state(loaded, path)
-        assert json.loads(path.read_text())["protocol_version"] == "22"
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-@pytest.mark.parametrize("stage", ["supersede_intent", "compensating", "superseded"])
-def test_protocol_4_is_refused_with_a_replan_past_the_write(tmp_path, phase, stage, local_fields):
-    """#69: protocol 4 did not record, with the close intent, the source PR's
-    closed-event count or the number of close attempts, so a protocol-4 file
-    whose replan has reached the write is refused in every phase -- never
-    migrated by reading the count GitHub reports now (that would record the
-    very close the watermark exists to detect as if it predated the intent),
-    and never handed to the journal loader to be called corrupt."""
-    path = tmp_path / "state.json"
-    in_flight = {
-        "stage": stage,
-        "transaction_id": "a" * 32,
-        "source_pr_url": PR42,
-        "replacement_pr_url": "https://github.com/owner/repo/pull/43",
-        "close_intent_at": "2026-01-01T00:00:00+00:00",
-    }
-    data = local_fields(_clean_review_state(phase=phase, replan_transaction=in_flight).to_dict())
-    data["protocol_version"] = "4"
-    data["controller_version"] = "0.4.0"
-    raw = json.dumps(data)
-    path.write_text(raw, encoding="utf-8")
-    with pytest.raises(StateError) as info:
-        load_state(path)
-    message = str(info.value)
-    assert "written by controller 0.4.0 under protocol_version '4'" in message
-    assert "replan in flight" in message and f"stage {stage!r}" in message
-    assert "pull/42" in message and "pull/43" in message
-    assert "did not record the source PR's closed-event count and the number of close" in message
-    assert "does not reconstruct them from the events GitHub reports now" in message
-    assert "merge base" not in message and "corrupt" not in message
-    assert path.read_text(encoding="utf-8") == raw
 
 
 def test_review_binding_round_trips_and_is_validated_on_load(tmp_path):
@@ -1761,20 +1177,14 @@ def test_the_engine_holds_its_state_root_and_refuses_a_replacement(tmp_path):
         _ = first.fd
 
 
-def test_premerge_verification_pass_round_trips_and_is_optional(tmp_path):
-    """#42: the pass is bound to a HEAD and a command list; an old state has neither."""
+def test_premerge_verification_pass_round_trips(tmp_path):
+    """#42: the pass is bound to a HEAD and a command list."""
     p = tmp_path / "state.json"
     s = make_state(premerge_verified_head_sha="a" * 40, premerge_verified_commands=[["make"]])
     save_state(s, p)
     loaded = load_state(p)
     assert loaded.premerge_verified_head_sha == "a" * 40
     assert loaded.premerge_verified_commands == [["make"]]
-    d = s.to_dict()
-    del d["premerge_verified_head_sha"]
-    del d["premerge_verified_commands"]
-    p.write_text(json.dumps(d), encoding="utf-8")
-    loaded = load_state(p)
-    assert loaded.premerge_verified_head_sha == "" and loaded.premerge_verified_commands == []
 
 
 # -- block_reason bound (#88) --------------------------------------------------------------------
@@ -2056,7 +1466,7 @@ def _fix_state(**kw):
         review_round=1,
         open_findings=[dict(f) for f in FIX_FINDINGS],
         attempt=1,
-        launch_label=LABEL_AGENT_PUBLISHES,
+        launch_label=LABEL_CONTROLLER_PUBLISHES,
         effect_records=[r.to_dict() for r in _fix_plan()],
         entry_observation=_observation(
             Phase.FIX, refs={FIX_REF: BASE_SHA}, base_sha=BASE_SHA, objects=markers
@@ -2266,17 +1676,6 @@ def _effect_fields(source):
 # -- round trips under the current protocol --------------------------------------------
 
 
-def test_the_controller_speaks_protocol_13():
-    """ADR 0004 D13.1: #160 is protocol 7, #211 (the acceptance comment, K9) is 8,
-    #219 (the recorded configuration) is 9, #172 (validation evidence) is 10,
-    #243 (operator actions, K10) is 11, #280 (the sandbox pin) is 12, #388
-    (LOCAL's twelve fields removed, ADR 0009 D8) is 13; 6 is skipped for
-    good."""
-    from autoforge import __protocol_version__
-
-    assert __protocol_version__ == "22"
-
-
 @pytest.mark.parametrize(
     ("stage", "phase"),
     [
@@ -2299,7 +1698,7 @@ def test_effect_state_round_trips_in_every_record_stage_under_the_current_protoc
     save_state(s, p)
 
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22"
+    assert raw["protocol_version"] == "23"
     assert raw["effect_records"][0]["stage"] == stage.value
     loaded = load_state(p)
     assert loaded == s
@@ -2800,18 +2199,24 @@ _NO_OBSERVATION: dict = {}
         (
             [],
             _observation(Phase.UPDATE_EPIC, objects={_progress_marker(): None}),
-            "must be saved with the one progress-comment record of its marker",
+            "UPDATE_EPIC completion context must be saved with the one progress-comment "
+            "record of its marker",
         ),
         (
             [],
             _NO_OBSERVATION,
-            "is persisted without the entry observation read before its launch",
+            "UPDATE_EPIC completion context is persisted without the entry observation read "
+            "before its launch",
         ),
         (
             [],
             _observation(Phase.UPDATE_EPIC),
-            "has an entry observation that does not record its progress marker",
+            "UPDATE_EPIC completion context has an entry observation that does not record "
+            "its progress marker",
         ),
+        # An UPDATE_EPIC entry launches only when no comment carries its
+        # marker, so an observation recording a comment is refused (#637),
+        # whatever marker it is under and whether or not a record is planned.
         (
             [],
             _observation(
@@ -2822,25 +2227,37 @@ _NO_OBSERVATION: dict = {}
                     ): EPIC_COMMENT
                 },
             ),
-            "has an entry observation that does not record its progress marker",
+            "entry_observation.objects records a progress comment at an UPDATE_EPIC entry",
         ),
-        # The entry adopted a legacy comment, so it plans none of its own.
         (
             [_progress_record(Stage.INTENDED).to_dict()],
             _observation(Phase.UPDATE_EPIC, objects={_progress_marker(): EPIC_COMMENT}),
-            f"plans a progress comment beside the adopted {EPIC_COMMENT}",
+            "entry_observation.objects records a progress comment at an UPDATE_EPIC entry",
+        ),
+        (
+            [],
+            _observation(Phase.UPDATE_EPIC, objects={_progress_marker(): EPIC_COMMENT}),
+            "entry_observation.objects records a progress comment at an UPDATE_EPIC entry",
         ),
     ],
-    ids=["empty-plan", "no-observation", "no-marker", "another-pr-marker", "plan-and-adoption"],
+    ids=[
+        "empty-plan",
+        "no-observation",
+        "no-marker",
+        "another-pr-marker",
+        "plan-and-adoption",
+        "adoption-without-plan",
+    ],
 )
 def test_update_epic_context_without_its_progress_comment_is_refused(
     tmp_path, phase, records, observation, needle
 ):
     """D2.2, D4.6, D13.7: UPDATE_EPIC completes from its context and publishes
     only what its plan holds, so the context is loaded only beside the K8
-    record of its marker (the entry saw no comment) or an empty plan whose
-    entry observation adopted the one legacy comment. An emptied plan is not
-    "nothing left to publish": it is refused, and the file left unchanged."""
+    record of its marker, with an entry observation that saw no comment. An
+    emptied plan is not "nothing left to publish", and an observation that
+    records a comment (what an older controller's adoption saved, #637) is
+    not a publication: both are refused, and the file left unchanged."""
     s = _update_epic_state(
         Stage.INTENDED, phase=phase, effect_records=records, entry_observation=observation
     )
@@ -2848,28 +2265,9 @@ def test_update_epic_context_without_its_progress_comment_is_refused(
     before = p.read_bytes()
     with pytest.raises(StateError) as exc:
         load_state(p)
-    assert f"UPDATE_EPIC completion context {needle}" in str(exc.value)
+    assert needle in str(exc.value)
     assert p.read_bytes() == before
-
-
-@pytest.mark.parametrize("phase", [Phase.UPDATE_EPIC, Phase.BLOCKED])
-def test_update_epic_context_of_an_adopted_legacy_comment_loads_with_no_record(tmp_path, phase):
-    """D13.7: the one legacy progress comment the entry observation adopted is
-    the phase's publication; its context is saved with no record and loads."""
-    s = _update_epic_state(
-        phase=phase,
-        effect_records=[],
-        entry_observation=_observation(
-            Phase.UPDATE_EPIC, objects={_progress_marker(): EPIC_COMMENT}
-        ),
-    )
-    p = tmp_path / "state.json"
-    save_state(s, p)
-    effects = load_state(p).phase_effects()
-    assert effects.records == () and effects.published
-    assert effects.observation is not None
-    assert effects.observation.objects == {_progress_marker(): EPIC_COMMENT}
-    assert isinstance(effects.context, UpdateEpicContext)
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["state.json"]
 
 
 # The REVIEW context and its review comment (#162): REVIEW completes from its
@@ -3388,7 +2786,7 @@ def _big_fix_state(count):
             for i in range(count)
         ],
         attempt=1,
-        launch_label=LABEL_AGENT_PUBLISHES,
+        launch_label=LABEL_CONTROLLER_PUBLISHES,
         effect_records=[r.to_dict() for r in records],
         completion_context=context.to_dict(),
     )
@@ -3417,456 +2815,12 @@ def test_effect_state_over_the_total_character_bound_is_refused(tmp_path):
     ) in str(exc.value)
 
 
-# -- LOCAL mode carries no effect state ----------------------------------------------------
-
-
-# -- protocol migration (D13.1, D13.2) ---------------------------------------------------
-
-
-def _legacy(protocol, **kw):
-    """The dict an older controller wrote: no protocol-7, -8, -9, -10, -11 or -12 field at all."""
-    d = make_state(**kw).to_dict()
-    d["protocol_version"] = protocol
-    for key in (
-        *_EFFECT_KEYS,
-        "acceptance_outcomes",
-        "config_fingerprint",
-        *_VALIDATION_KEYS,
-        *_OPERATOR_KEYS,
-        *_PIN_KEYS,
-        *_PR_BODY_KEYS,
-        *_STOP_KEYS,
-        *_PARTIAL_FIX_KEYS,
-        *_AUTO_RECOVERY_KEYS,
-        *_DELIVERED_REPLY_KEYS,
-        *_MEMORY_KEYS,
-    ):
-        del d[key]
-    return d
-
-
-@pytest.mark.parametrize("protocol", ["1", "2", "3", "4", "5"])
-def test_a_legacy_file_loads_with_no_effect_state_and_is_relabelled_on_save(tmp_path, protocol):
-    """D13.2: protocol 5 (the label before effects) and the older legacy labels
-    load with no records, no observation and no context, and the next save writes
-    the current protocol with the four fields at their empty values."""
-    p = _write(
-        tmp_path / "state.json",
-        _legacy(protocol, phase=Phase.REVIEW, current_pr_url=PR42, review_round=1),
-    )
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22"
-    assert loaded.phase_effects().empty
-    assert _effect_fields(loaded) == {
-        "effect_records": [],
-        "entry_observation": {},
-        "completion_context": {},
-        "launch_label": LABEL_NONE,
-    }
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22"
-    assert raw["acceptance_outcomes"] == [] and raw["config_fingerprint"] == {}
-    assert raw["validation_records"] == [] and raw["validation_override_seq"] is None
-    assert raw["operator_comment_outcomes"] == []
-    assert _effect_fields(raw) == _effect_fields(loaded)
-    assert load_state(p) == loaded
-
-
-@pytest.mark.parametrize(
-    ("phase", "attempt", "label"),
-    [
-        (Phase.UPDATE_EPIC, 1, LABEL_AGENT_PUBLISHES),
-        (Phase.FIX, 2, LABEL_AGENT_PUBLISHES),
-        (Phase.REVIEW, 1, LABEL_AGENT_PUBLISHES),
-        (Phase.ANALYZE_EXECUTE, 1, LABEL_AGENT_PUBLISHES),
-        (Phase.REPLAN_REEXECUTE, 1, LABEL_AGENT_PUBLISHES),
-        (Phase.UPDATE_EPIC, 0, LABEL_NONE),
-        (Phase.INITIALIZING, 1, LABEL_NONE),
-        (Phase.BLOCKED, 1, LABEL_NONE),
-        (Phase.DONE, 1, LABEL_NONE),
-    ],
-)
-def test_a_legacy_remote_resume_is_labelled_by_the_contract_it_launched_under(
-    tmp_path, phase, attempt, label
-):
-    """D13.2/D13.3: a protocol-5 REMOTE file with ``attempt >= 1`` in a publishing
-    phase launched under the agent-publishing contract and is labelled
-    ``agent_publishes``; before a launch, or outside a publishing phase, it gets
-    no label. The label survives the save that relabels the file. A legacy
-    re-entry is one into a phase the controller now publishes for: UPDATE_EPIC
-    (#160), ANALYZE_EXECUTE (#161), REVIEW (#162), FIX (#163) and
-    REPLAN_REEXECUTE (#164)."""
-    from autoforge.effects import is_legacy_reentry
-
-    p = _write(
-        tmp_path / "state.json",
-        _legacy("5", phase=phase, attempt=attempt, current_pr_url=PR42),
-    )
-    loaded = load_state(p)
-    assert loaded.launch_label == label
-    assert loaded.phase_effects().empty
-    assert is_legacy_reentry(loaded.phase, loaded.attempt, loaded.launch_label) == (
-        phase
-        in (
-            Phase.ANALYZE_EXECUTE,
-            Phase.REVIEW,
-            Phase.FIX,
-            Phase.REPLAN_REEXECUTE,
-            Phase.UPDATE_EPIC,
-        )
-        and attempt >= 1
-    )
-    save_state(loaded, p)
-    assert json.loads(p.read_text(encoding="utf-8"))["launch_label"] == label
-    assert load_state(p).launch_label == label
-
-
-@pytest.mark.parametrize("protocol", ["4", "5"])
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("effect_records", [_progress_record().to_dict()]),
-        ("effect_records", None),
-        ("entry_observation", _observation(Phase.UPDATE_EPIC)),
-        ("completion_context", {"phase": "UPDATE_EPIC"}),
-        ("launch_label", LABEL_AGENT_PUBLISHES),
-        ("launch_label", LABEL_CONTROLLER_PUBLISHES),
-    ],
-)
-def test_a_legacy_file_carrying_effect_state_is_refused_and_left_unchanged(
-    tmp_path, protocol, field, value, local_fields
-):
-    """D13.2: a legacy label never wrote effect state, so a legacy file carrying
-    any non-empty effect field is a hand edit or a foreign file: refused, never
-    merged, and the file is not rewritten."""
-    d = local_fields(_legacy(protocol, phase=Phase.UPDATE_EPIC, attempt=1, current_pr_url=PR42))
-    d[field] = value
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert f"labelled protocol_version {protocol!r}, which never wrote {field!r}" in str(exc.value)
-    assert p.read_bytes() == before
-
-
-@pytest.mark.parametrize(
-    ("protocol", "missing"),
-    [("7", key) for key in _EFFECT_KEYS]
-    + [("8", key) for key in (*_EFFECT_KEYS, "acceptance_outcomes")],
-)
-@pytest.mark.parametrize("stage", [Stage.INTENDED, Stage.ATTEMPTED])
-def test_a_protocol_7_or_8_file_missing_an_effect_field_is_refused_and_left_unchanged(
-    tmp_path, protocol, missing, stage, local_fields
-):
-    """D13.2 loads only a legacy label with no effect state. A protocol-7 save
-    writes all four fields, and a protocol-8 one ``acceptance_outcomes`` too
-    (#211), so one that is absent is corruption: read as its empty default, a
-    missing ``effect_records`` would turn a pending progress comment into no
-    plan at all, and the phase would complete from its context without
-    publishing it."""
-    d = _update_epic_state(stage).to_dict()
-    assert d["protocol_version"] == "22"
-    d["protocol_version"] = protocol
-    del d["config_fingerprint"]  # protocol 9's own field (#219)
-    _drop_validation(d)  # protocol 10's own fields (#172)
-    _drop_operator(d)  # protocol 11's own field (#243)
-    if protocol == "7":
-        del d["acceptance_outcomes"]
-    del d[missing]
-    p = _write(tmp_path / "state.json", local_fields(d))
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    needle = f"labelled protocol_version {protocol!r} but is missing required field(s) {missing!r}"
-    assert needle in str(exc.value)
-    assert p.read_bytes() == before
-
-
-def test_an_unlabelled_file_missing_an_effect_field_is_refused(tmp_path, local_fields):
-    """Every controller has written ``protocol_version``; a file without one is
-    read as the current protocol, so deleting the label as well as
-    ``effect_records`` does not turn a pending progress comment into no plan."""
-    d = _update_epic_state(Stage.INTENDED).to_dict()
-    del d["protocol_version"], d["effect_records"]
-    p = _write(tmp_path / "state.json", local_fields(d))
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert "is missing required field(s) 'effect_records'" in str(exc.value)
-
-
-def test_a_legacy_file_with_effect_fields_at_their_empty_values_loads(tmp_path):
-    """D13.2: the label decides, not the shape -- empty values are no effect state."""
-    d = _legacy("5", phase=Phase.UPDATE_EPIC, attempt=1, current_pr_url=PR42)
-    d.update(effect_records=[], entry_observation={}, completion_context={}, launch_label="")
-    loaded = load_state(_write(tmp_path / "state.json", d))
-    assert loaded.protocol_version == "22"
-    assert loaded.phase_effects().empty
-    assert loaded.launch_label == LABEL_AGENT_PUBLISHES
-
-
-@pytest.mark.parametrize(
-    "protocol", ["6", "23", 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
-)
-def test_protocol_6_and_other_unknown_labels_are_refused_and_left_unchanged(
-    tmp_path, protocol, local_fields
-):
-    """D13.1: protocol 6 is skipped for good (it was once reserved for #126) and
-    was never written by any released controller, so it is not a legacy label
-    this controller migrates; it is refused exactly like a future label (and a
-    non-string label), and the file is not rewritten. Pinned so that adopting 6
-    is a deliberate change."""
-    d = local_fields(make_state().to_dict())
-    d["protocol_version"] = protocol
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert f"unsupported protocol_version {protocol!r} (controller speaks '22')" in str(exc.value)
-    assert p.read_bytes() == before
-
-
-_EVERY_LABEL = [*(str(n) for n in range(1, 16)), None]
-
-
-@pytest.mark.parametrize("label", _EVERY_LABEL, ids=lambda label: f"label-{label}")
-@pytest.mark.parametrize(
-    "mode", ["SATELLITE", "LOCAL", "remote", "", None, 1, ["REMOTE"]], ids=repr
-)
-def test_a_mode_other_than_remote_is_refused_under_every_label_and_left_unchanged(
-    tmp_path, mode, label, local_fields
-):
-    """ADR 0009 D4 and D8 step 1 (#385): ``mode`` absent or ``"REMOTE"`` loads,
-    and any other value, a non-string one included, is refused with the
-    loader's own error. The mode is read before the label, so it decides
-    under every label: one that loads today, 6, one no controller wrote yet
-    (``14``) and none."""
-    d = local_fields(make_state(phase=Phase.REVIEW).to_dict())
-    d["mode"] = mode
-    if label is None:
-        del d["protocol_version"]
-    else:
-        d["protocol_version"] = label
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert str(exc.value) == f"state file has unknown mode {mode!r}"
-    assert p.read_bytes() == before
-
-
-@pytest.mark.parametrize("label", _EVERY_LABEL, ids=lambda label: f"label-{label}")
-def test_a_local_runs_own_state_is_refused_under_every_label_and_left_unchanged(tmp_path, label):
-    """ADR 0009 D4 and D8 step 1 (#387, #388): LOCAL is removed, so the state a
-    LOCAL run saved, its contract, specification and fingerprint included, is
-    an unknown mode like any other, under every label LOCAL wrote, the current
-    one (13), one no controller wrote yet and none. Nothing of it is read past
-    the mode, nor is the file touched: no migration, no relabel, no
-    ``.corrupt-*`` file."""
-    d = _local_run_file()
-    assert d["mode"] == "LOCAL" and d["local_run_contract"]
-    if label is None:
-        del d["protocol_version"]
-    else:
-        d["protocol_version"] = label
-    p = _write(tmp_path / "state.json", d)
-    before = (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns)
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert str(exc.value) == "state file has unknown mode 'LOCAL'"
-    assert (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) == before
-    assert sorted(x.name for x in tmp_path.iterdir()) == ["state.json"]
-    # The enum has no LOCAL member to hand the loader any more (#388).
-    assert [m.value for m in WorkflowMode] == ["REMOTE"]
-
-
-def test_the_local_fields_are_the_twelve_the_loader_drops_and_no_save_writes():
-    """``conftest.LOCAL_STATE_FIELDS`` names exactly LOCAL's twelve fields
-    (ADR 0009 §1.1) at the value every protocol-12 REMOTE save wrote, which
-    is the set and the values the loader's D8 step drops
-    (``state._LOCAL_FIELDS``), type included; so the pins that run with and
-    without them (#385) test the file a REMOTE run had on `main`. Protocol
-    13 removed them: the state has no such field, and a save writes none."""
-    from dataclasses import fields
-
-    from autoforge.state import _LOCAL_FIELDS
-
-    assert _LOCAL_FIELDS == LOCAL_STATE_FIELDS
-    assert [type(v) for v in _LOCAL_FIELDS.values()] == [
-        type(v) for v in LOCAL_STATE_FIELDS.values()
-    ]
-    assert list(_LOCAL_FIELDS) == list(LOCAL_STATE_FIELDS)
-    assert len(LOCAL_STATE_FIELDS) == 12
-    assert not {f.name for f in fields(AutoForgeState)} & set(LOCAL_STATE_FIELDS)
-    assert not set(make_state().to_dict()) & set(LOCAL_STATE_FIELDS)
-
-
-def test_saved_state_without_a_mode_field_loads_as_remote(tmp_path):
-    """Pre-LOCAL state files have no 'mode': they are REMOTE runs (ADR 0009 D4)."""
-    paths = StatePaths.from_state_dir(tmp_path / ".autoforge")
-    save_state(make_state(phase=Phase.REVIEW), paths.state_file)
-    raw = json.loads(paths.state_file.read_text(encoding="utf-8"))
-    raw.pop("mode")
-    paths.state_file.write_text(json.dumps(raw), encoding="utf-8")
-    loaded = load_state(paths.state_file)
-    assert loaded.mode == WorkflowMode.REMOTE
-    assert loaded.phase == Phase.REVIEW
-
-
-@pytest.mark.parametrize("mode", ["HYBRID", "LOCAL"])
-def test_unknown_mode_fails_loudly(tmp_path, mode):
-    """LOCAL among them since it was removed (ADR 0009 D4, #387, #388)."""
-    paths = StatePaths.from_state_dir(tmp_path / ".autoforge")
-    save_state(make_state(phase=Phase.REVIEW), paths.state_file)
-    raw = json.loads(paths.state_file.read_text(encoding="utf-8"))
-    raw["mode"] = mode
-    paths.state_file.write_text(json.dumps(raw), encoding="utf-8")
-    with pytest.raises(StateError, match=f"^state file has unknown mode '{mode}'$"):
-        load_state(paths.state_file)
-
-
-# -- protocol 13: LOCAL's twelve fields leave the state file (#388, ADR 0009 D8) -------------
-
-# The keys every protocol-12 save on `main` wrote (7df9917, ``AutoForgeState.to_dict``),
-# captured once: protocol 13's keys and LOCAL's twelve. The protocol-12 files
-# below are built from this protocol's state plus the twelve, so this pins
-# them to the shape `main` saved.
-_PROTOCOL_12_KEYS = frozenset(
-    {
-        "acceptance_outcomes",
-        "attempt",
-        "base_branch",
-        "base_head_sha",
-        "baseline_dirty_paths",
-        "block_reason",
-        "completion_context",
-        "config_fingerprint",
-        "controller_version",
-        "counted_merged_prs",
-        "created_at",
-        "current_base_ref",
-        "current_branch",
-        "current_head_sha",
-        "current_issue_url",
-        "current_merge_base_sha",
-        "current_pr_url",
-        "effect_records",
-        "entry_observation",
-        "epic_url",
-        "escalation_count",
-        "execution_attempt",
-        "feature_spec_path",
-        "feature_spec_sha256",
-        "last_fix_resolutions",
-        "last_review_comment_url",
-        "last_review_needs_fix",
-        "last_review_result",
-        "launch_label",
-        "local_fix_rounds",
-        "local_pending_attempts",
-        "local_pending_fingerprint",
-        "local_pending_phase",
-        "local_run_contract",
-        "merged_since_epic_update",
-        "mode",
-        "next_issue_rejections",
-        "open_findings",
-        "operator_comment_outcomes",
-        "phase",
-        "premerge_verified_commands",
-        "premerge_verified_head_sha",
-        "prior_findings",
-        "producer_validation_failure",
-        "prompt_version",
-        "protocol_version",
-        "replan_transaction",
-        "repository",
-        "review_certificate",
-        "review_evidence",
-        "review_history",
-        "review_round",
-        "reviewed_base_ref",
-        "reviewed_head_sha",
-        "reviewed_merge_base_sha",
-        "reviewed_pr_url",
-        "reviewed_workspace_fingerprint",
-        "run_id",
-        "sandbox_pin",
-        "step_count",
-        "superseded_prs",
-        "unblock_history",
-        "updated_at",
-        "validation_attempt",
-        "validation_override_seq",
-        "validation_records",
-        "verification_failures",
-        "workspace_fingerprint",
-    }
-)
-
-# A value only LOCAL code ever wrote into each of the twelve: not the empty one.
-_LOCAL_FIELD_VALUES = {
-    "feature_spec_path": "features/add-filter.md",
-    "feature_spec_sha256": "a" * 64,
-    "base_head_sha": "c" * 40,
-    "base_branch": "main",
-    "local_run_contract": _LOCAL_RUN_CONTRACT,
-    "workspace_fingerprint": "b" * 64,
-    "reviewed_workspace_fingerprint": "b" * 64,
-    "local_fix_rounds": 1,
-    "local_pending_phase": "FIX",
-    "local_pending_fingerprint": "b" * 64,
-    "local_pending_attempts": 1,
-    "baseline_dirty_paths": ["notes.txt"],
-}
-
-# Every label this controller loads but its own, oldest first (6 never existed).
-_OLDER_LABELS = ["1", "2", "3", "4", "5", "7", "8", "9", "10", "11", "12"]
-
-
-def _with_local_fields(d: dict) -> dict:
-    """``d`` with LOCAL's twelve fields at the empty value a REMOTE save wrote them with."""
-    d.update({name: type(empty)() for name, empty in LOCAL_STATE_FIELDS.items()})
-    return d
-
-
-def _as_label(state: AutoForgeState, label: str) -> dict:
-    """``state`` as the controller of ``label`` saved it, LOCAL's twelve included.
-
-    Only the fields the label wrote: a legacy label (1 to 5) none of
-    protocol 7's and later ones, 7 to 10 :func:`_as_protocol`'s, 11 no
-    sandbox pin, 12 all of this protocol's. Every label from 2 on wrote all
-    twelve LOCAL fields, empty in a REMOTE run (protocol 1 is the one that
-    may lack some; :func:`test_a_protocol_1_file_with_none_or_some_of_the_local_fields_loads`).
-    """
-    d = state.to_dict()
-    if label in ("1", "2", "3", "4", "5"):
-        d["protocol_version"] = label
-        for key in (
-            *_EFFECT_KEYS,
-            "acceptance_outcomes",
-            "config_fingerprint",
-            *_VALIDATION_KEYS,
-            *_OPERATOR_KEYS,
-            *_PIN_KEYS,
-            *_PR_BODY_KEYS,
-            *_STOP_KEYS,
-            *_PARTIAL_FIX_KEYS,
-            *_AUTO_RECOVERY_KEYS,
-            *_DELIVERED_REPLY_KEYS,
-            *_MEMORY_KEYS,
-        ):
-            del d[key]
-    elif label in ("7", "8", "9", "10"):
-        _as_protocol(d, label)
-    elif label == "11":
-        d["protocol_version"] = "11"
-        _drop_pin(d)
-    else:
-        assert label == "12", label
-        d["protocol_version"] = "12"
-        _drop_pr_body(d)
-    return _with_local_fields(d)
+# -- protocol 23: the baseline (#637) ----------------------------------------------------
+#
+# The loader reads the label it writes and no other, and a file of that
+# label holds every field of the dataclass and nothing else. What it decides
+# from the label alone, and what each refusal tells the operator, is in
+# tests/test_protocol_compat.py; here are the file-level rules.
 
 
 def _refused_unchanged(p, *needles: str) -> str:
@@ -3887,329 +2841,248 @@ def _refused_unchanged(p, *needles: str) -> str:
     return message
 
 
-# What a save writes now: protocol 12's keys less LOCAL's twelve (protocol 13)
-# plus protocol 15's own field (#423), protocol 16's (#374), protocol 17's (#433),
-# protocol 18's (#434) and protocol 19's (#479).
-_CURRENT_KEYS = (
-    (_PROTOCOL_12_KEYS - set(LOCAL_STATE_FIELDS))
-    | set(_PR_BODY_KEYS)
-    | set(_STOP_KEYS)
-    | set(_PARTIAL_FIX_KEYS)
-    | set(_AUTO_RECOVERY_KEYS)
-    | set(_DELIVERED_REPLY_KEYS)
-    | set(_MEMORY_KEYS)
-)
+_STATE_FIELDS = [f.name for f in dataclasses.fields(AutoForgeState)]
 
 
-def test_a_protocol_12_file_is_the_shape_main_saved():
-    """The protocol-12 files these tests build hold exactly the keys `main`'s
-    save wrote; protocol 13 writes the same keys less LOCAL's twelve."""
-    assert set(_as_label(make_state(), "12")) == _PROTOCOL_12_KEYS
-    assert set(make_state().to_dict()) == _CURRENT_KEYS
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-def test_a_protocol_12_file_loads_in_every_phase_and_is_relabelled_without_the_local_fields(
-    tmp_path, phase, local_fields
-):
-    """ADR 0009 D8 step 3: a protocol-12 REMOTE file, every LOCAL field empty
-    (as every REMOTE save wrote it) or absent, loads in every phase with them
-    dropped and nothing else changed; the load writes nothing, and the next
-    save writes label 13 and none of the twelve. A built file, so that the
-    absent variant is covered too; the files `main` itself saved are the
-    captures below."""
-    state = _clean_review_state(phase=phase)
-    d = local_fields(_drop_pr_body(state.to_dict()))
-    d["protocol_version"] = "12"
-    p = _write(tmp_path / "state.json", d)
-    written = p.read_bytes()
-    loaded = load_state(p)
-    assert p.read_bytes() == written  # a load writes nothing
-    assert loaded.protocol_version == "22" and loaded.phase == phase
-    assert loaded == state
-    save_state(loaded, p)
+@pytest.mark.parametrize("phase", list(Phase), ids=lambda phase: phase.value)
+def test_a_protocol_23_state_round_trips_in_every_phase(tmp_path, phase):
+    """A save writes the label and every field of the dataclass, nothing
+    else; the file loads as the state that was saved, and saving what was
+    loaded writes the same bytes: nothing is added, dropped or relabelled on
+    the way but the time of the save."""
+    p = tmp_path / "state.json"
+    s = make_state(phase=phase, review_round=2, step_count=5, launch_seq=5, attempt=1)
+    save_state(s, p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22"
-    assert not set(raw) & set(LOCAL_STATE_FIELDS)
-    assert set(raw) == _CURRENT_KEYS
+    assert raw["protocol_version"] == "23" and raw["phase"] == phase.value
+    assert sorted(raw) == sorted(_STATE_FIELDS)
+    loaded = load_state(p)
+    assert loaded == s
+    save_state(loaded, p)
+    again = json.loads(p.read_text(encoding="utf-8"))
+    assert again.pop("updated_at") and raw.pop("updated_at")  # a save stamps its time
+    assert again == raw
 
 
-# -- protocol 12 as `main` saved it: captured, never rebuilt (ADR 0009 S3, #388 R1-F2) ------
+@pytest.mark.parametrize("field", _STATE_FIELDS)
+def test_a_protocol_23_file_missing_a_field_is_refused_and_left_unchanged(tmp_path, field):
+    """Every save writes every field, each at its empty value when it holds
+    nothing, so an absent one is a truncation or a hand edit and is refused,
+    never read as its default: a missing ``effect_records`` would let a phase
+    complete with a pending effect never performed, a missing
+    ``auto_recovery`` would refill a spent allowance, a missing
+    ``config_fingerprint`` or ``sandbox_pin`` would switch its check off, and
+    a missing ``review_round`` would hand the run its round budget again.
+    The label is one of them: a file without it is not read as protocol 23."""
+    d = make_state(phase=Phase.REVIEW, review_round=3).to_dict()
+    del d[field]
+    p = _write(tmp_path / "state.json", d)
+    message = _refused_unchanged(p, "missing required field", repr(field))
+    assert "unsupported protocol_version" not in message
 
-# State files the controller of `main` (7df9917, protocol 12) saved while its
-# own scripted tests drove it through every phase, copied byte for byte by
-# tests/fixtures/state_protocol_12/capture_protocol_12.py, which also wrote
-# captures.json: the source commit and, per file, the test, the phase and the
-# SHA-256. Nothing here comes from this tree's serializer.
-_CAPTURES = Path(__file__).parent / "fixtures" / "state_protocol_12"
-_CAPTURE_MANIFEST = json.loads((_CAPTURES / "captures.json").read_text(encoding="utf-8"))
-_CAPTURED = [entry["file"] for entry in _CAPTURE_MANIFEST["files"]]
 
-# What the captures of each phase hold between them beyond the fields every
-# phase carries: the state a run persists in that phase, so that the drop step
-# runs over it rather than over a mostly empty state with another phase name.
-_CAPTURED_PHASE_STATE = {
-    Phase.INITIALIZING: {"config_fingerprint", "sandbox_pin"},
-    Phase.ANALYZE_EXECUTE: {
-        "effect_records",
-        "entry_observation",
-        "completion_context",
-        "launch_label",
-        "validation_records",
-        "producer_validation_failure",
-        "validation_override_seq",
-        "unblock_history",
-    },
-    Phase.REVIEW: {
-        "review_evidence",
-        "effect_records",
-        "completion_context",
-        "validation_records",
-        "review_history",
-        "last_fix_resolutions",
-        "operator_comment_outcomes",
-        "superseded_prs",
-        "escalation_count",
-        "prior_findings",
-    },
-    Phase.FIX: {
-        "open_findings",
-        "entry_observation",
-        "effect_records",
-        "review_evidence",
-        "acceptance_outcomes",
-        "producer_validation_failure",
-        "verification_failures",
-    },
-    Phase.REPLAN_REEXECUTE: {
-        "replan_transaction",
-        "open_findings",
-        "effect_records",
-        "validation_records",
-        "validation_attempt",
-    },
-    Phase.READY_FOR_MERGE: {
-        "review_certificate",
-        "review_evidence",
-        "validation_records",
-        "acceptance_outcomes",
-        "unblock_history",
-    },
-    Phase.MERGE: {
-        "review_certificate",
-        "validation_records",
-        "premerge_verified_head_sha",
-        "premerge_verified_commands",
-    },
-    Phase.UPDATE_EPIC: {
-        "counted_merged_prs",
-        "merged_since_epic_update",
-        "effect_records",
-        "entry_observation",
-        "completion_context",
-        "next_issue_rejections",
-        "validation_records",
-    },
-    Phase.DONE: {"counted_merged_prs", "review_certificate"},
-    Phase.BLOCKED: {"block_reason", "open_findings", "replan_transaction", "next_issue_rejections"},
-    Phase.FAILED: {"block_reason", "replan_transaction", "open_findings"},
+def test_a_file_missing_several_fields_names_each_of_them(tmp_path):
+    d = make_state(phase=Phase.REVIEW).to_dict()
+    for field in ("stop_code", "auto_recovery", "launch_seq"):
+        del d[field]
+    p = _write(tmp_path / "state.json", d)
+    _refused_unchanged(
+        p,
+        "labelled protocol_version '23' but is missing required field(s) "
+        "'auto_recovery', 'launch_seq', 'stop_code'",
+        "an absent one is corruption, never its default",
+    )
+
+
+@pytest.mark.parametrize(
+    "protocol", ["6", "0", "023", "23.0", " 23", 6, 22, 23, None, ["23"]], ids=repr
+)
+def test_protocol_6_and_other_unknown_labels_are_refused_and_left_unchanged(
+    tmp_path, protocol, local_fields
+):
+    """D13.1: protocol 6 is skipped for good (it was once reserved for #126) and
+    was never written by any controller, so it is not an older AutoForge's
+    label; it is refused as a label no protocol has, like a malformed or a
+    non-string one, and the file is not rewritten. Pinned so that adopting 6
+    is a deliberate change."""
+    d = local_fields(make_state().to_dict())
+    d["protocol_version"] = protocol
+    p = _write(tmp_path / "state.json", d)
+    message = _refused_unchanged(
+        p,
+        f"unsupported protocol_version {protocol!r} (controller speaks '23')",
+        "no AutoForge protocol has that label",
+    )
+    assert "an older AutoForge wrote it" not in message
+
+
+@pytest.mark.parametrize("label", [str(n) for n in range(1, 23) if n != 6])
+def test_every_older_label_is_refused_and_left_unchanged(tmp_path, label, local_fields):
+    """#637: each label an earlier AutoForge wrote is refused as that, with
+    and without the fields older protocols wrote, and never migrated: the
+    file keeps its bytes, inode and time, and nothing appears beside it."""
+    d = local_fields(make_state(phase=Phase.FIX).to_dict())
+    d["protocol_version"] = label
+    d["issue_memory"] = {}
+    p = _write(tmp_path / "state.json", d)
+    message = _refused_unchanged(
+        p,
+        f"unsupported protocol_version {label!r} (controller speaks '23'): "
+        "an older AutoForge wrote it",
+        "finish the run with the AutoForge version that wrote it",
+        "it is refused and left unchanged",
+    )
+    assert "unknown field" not in message and "missing required" not in message
+    with pytest.raises(StateProtocolError) as exc:
+        load_state(p)
+    assert (exc.value.support, exc.value.older) == ("unsupported-older", label)
+
+
+_EVERY_LABEL = [*(str(n) for n in range(1, 25)), None]
+
+
+@pytest.mark.parametrize("label", _EVERY_LABEL, ids=lambda label: f"label-{label}")
+@pytest.mark.parametrize(
+    "mode", ["SATELLITE", "LOCAL", "remote", "", None, 1, ["REMOTE"]], ids=repr
+)
+def test_a_mode_other_than_remote_is_refused_under_every_label_and_left_unchanged(
+    tmp_path, mode, label, local_fields
+):
+    """ADR 0009 D4 and D8 step 1 (#385): any ``mode`` but ``"REMOTE"``, a
+    non-string one included, is refused with the loader's own error. The
+    mode is read before the label, so it decides under every label: the
+    current one, every older one, 6, one no controller wrote yet (``24``)
+    and none."""
+    d = local_fields(make_state(phase=Phase.REVIEW).to_dict())
+    d["mode"] = mode
+    if label is None:
+        del d["protocol_version"]
+    else:
+        d["protocol_version"] = label
+    p = _write(tmp_path / "state.json", d)
+    before = p.read_bytes()
+    with pytest.raises(StateError) as exc:
+        load_state(p)
+    assert str(exc.value) == f"state file has unknown mode {mode!r}"
+    assert p.read_bytes() == before
+
+
+@pytest.mark.parametrize("label", _EVERY_LABEL, ids=lambda label: f"label-{label}")
+def test_a_local_runs_own_state_is_refused_under_every_label_and_left_unchanged(tmp_path, label):
+    """ADR 0009 D4 and D8 step 1 (#387, #388): LOCAL is removed, so the state a
+    LOCAL run saved, its contract, specification and fingerprint included, is
+    an unknown mode like any other, under every label LOCAL wrote, the current
+    one, one no controller wrote yet and none. Nothing of it is read past
+    the mode, nor is the file touched: no migration, no relabel, no
+    ``.corrupt-*`` file."""
+    d = _local_run_file()
+    assert d["mode"] == "LOCAL" and d["local_run_contract"]
+    if label is None:
+        del d["protocol_version"]
+    else:
+        d["protocol_version"] = label
+    p = _write(tmp_path / "state.json", d)
+    before = (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns)
+    with pytest.raises(StateError) as exc:
+        load_state(p)
+    assert str(exc.value) == "state file has unknown mode 'LOCAL'"
+    assert (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) == before
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["state.json"]
+    # The enum has no LOCAL member to hand the loader any more (#388).
+    assert [m.value for m in WorkflowMode] == ["REMOTE"]
+
+
+@pytest.mark.parametrize("mode", ["HYBRID", "LOCAL"])
+def test_unknown_mode_fails_loudly(tmp_path, mode):
+    """LOCAL among them since it was removed (ADR 0009 D4, #387, #388)."""
+    paths = StatePaths.from_state_dir(tmp_path / ".autoforge")
+    save_state(make_state(phase=Phase.REVIEW), paths.state_file)
+    raw = json.loads(paths.state_file.read_text(encoding="utf-8"))
+    raw["mode"] = mode
+    paths.state_file.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(StateError, match=f"^state file has unknown mode '{mode}'$"):
+        load_state(paths.state_file)
+
+
+# -- fields an older protocol wrote and this one does not ----------------------------------
+
+
+# A value only LOCAL code ever wrote into each of the twelve: not the empty one.
+_LOCAL_FIELD_VALUES = {
+    "feature_spec_path": "features/add-filter.md",
+    "feature_spec_sha256": "a" * 64,
+    "base_head_sha": "c" * 40,
+    "base_branch": "main",
+    "local_run_contract": _LOCAL_RUN_CONTRACT,
+    "workspace_fingerprint": "b" * 64,
+    "reviewed_workspace_fingerprint": "b" * 64,
+    "local_fix_rounds": 1,
+    "local_pending_phase": "FIX",
+    "local_pending_fingerprint": "b" * 64,
+    "local_pending_attempts": 1,
+    "baseline_dirty_paths": ["notes.txt"],
 }
 
 
-def _is_empty(value) -> bool:
-    return value is None or value is False or value in ("", 0, [], {})
+# ``issue_memory`` as a protocol-20 to -22 save wrote it: off, and with a store.
+_REMOVED_FIELD_VALUES = {
+    **{
+        name: (type(empty)(), _LOCAL_FIELD_VALUES[name])
+        for name, empty in LOCAL_STATE_FIELDS.items()
+    },
+    "issue_memory": ({}, {"enabled": True, "run_id": "af-test-1", "events": [], "texts": {}}),
+}
 
 
-def _captured(name: str) -> tuple[bytes, dict]:
-    data = (_CAPTURES / name).read_bytes()
-    return data, json.loads(data)
-
-
-def test_the_protocol_12_captures_are_mains_own_saves_in_every_phase():
-    """The captures are what they claim: protocol-12 REMOTE files in `main`'s
-    save format, unchanged since the capture, with exactly the keys `main`
-    wrote and LOCAL's twelve at their empty values. Between them they cover
-    every phase, each with the state that phase persists, every journal stage
-    REPLAN_REEXECUTE writes, and every field of protocol 13 non-empty at least
-    once."""
-    assert _CAPTURE_MANIFEST["source_commit"] == "7df991782f8d8b918b3d8119baa342d617f783b9"
-    assert _CAPTURE_MANIFEST["protocol_version"] == "12"
-    assert sorted(p.name for p in _CAPTURES.iterdir() if p.name != "__pycache__") == sorted(
-        [*_CAPTURED, "captures.json", "capture_protocol_12.py"]
-    )
-    held: dict[Phase, set[str]] = {phase: set() for phase in Phase}
-    stages = set()
-    for entry in _CAPTURE_MANIFEST["files"]:
-        data, raw = _captured(entry["file"])
-        assert hashlib.sha256(data).hexdigest() == entry["sha256"], entry["file"]
-        assert data == (json.dumps(raw, indent=2, sort_keys=True) + "\n").encode("utf-8")
-        assert raw["protocol_version"] == "12" and raw["mode"] == "REMOTE"
-        assert raw["phase"] == entry["phase"]
-        assert set(raw) == _PROTOCOL_12_KEYS
-        for name, empty in LOCAL_STATE_FIELDS.items():
-            assert raw[name] == empty and type(raw[name]) is type(empty), (entry["file"], name)
-        held[Phase(raw["phase"])] |= {k for k, v in raw.items() if not _is_empty(v)}
-        if raw["phase"] == "REPLAN_REEXECUTE":
-            stages.add(raw["replan_transaction"]["stage"])
-    for phase, fields in _CAPTURED_PHASE_STATE.items():
-        assert fields <= held[phase], (phase, sorted(fields - held[phase]))
-    assert stages == {
-        "pending",
-        "prepared",
-        "verified",
-        "supersede_intent",
-        "superseded",
-        "compensating",
-        "rejected",
-    }
-    assert set().union(*held.values()) == _PROTOCOL_12_KEYS - set(LOCAL_STATE_FIELDS)
-
-
-@pytest.mark.parametrize("name", _CAPTURED)
-def test_a_protocol_12_file_main_saved_loads_without_a_write_and_its_next_save_is_protocol_13(
-    tmp_path, name
-):
-    """ADR 0009 S3's positive exit test on `main`'s own files: each loads in
-    its phase with the twelve LOCAL fields dropped and every other field as
-    `main` saved it; the load writes nothing (bytes, inode and mtime kept, no
-    file beside it); the next save writes label 13, none of the twelve, and
-    the rest unchanged but for its own timestamp; and that file loads again."""
-    data, raw = _captured(name)
-    p = tmp_path / "state.json"
-    p.write_bytes(data)
-    stat = p.stat()
-    before = (p.read_bytes(), stat.st_ino, stat.st_mtime_ns)
-    loaded = load_state(p)
-    stat = p.stat()
-    assert (p.read_bytes(), stat.st_ino, stat.st_mtime_ns) == before
-    assert [x.name for x in tmp_path.iterdir()] == ["state.json"]
-
-    kept = {k: v for k, v in raw.items() if k not in LOCAL_STATE_FIELDS}
-    kept["review_history"] = _fix_rounds_unknown(kept["review_history"])
-    assert loaded.protocol_version == "22"
-    assert loaded.phase == Phase(raw["phase"]) and loaded.mode == WorkflowMode.REMOTE
-    assert _drop_pr_body(loaded.to_dict()) == {**kept, "protocol_version": "22"}
-
-    save_state(loaded, p)
-    saved = json.loads(p.read_text(encoding="utf-8"))
-    assert saved["protocol_version"] == "22"
-    assert (
-        set(saved)
-        == set(kept)
-        | set(_PR_BODY_KEYS)
-        | set(_STOP_KEYS)
-        | set(_PARTIAL_FIX_KEYS)
-        | set(_AUTO_RECOVERY_KEYS)
-        | set(_DELIVERED_REPLY_KEYS)
-        | set(_MEMORY_KEYS)
-        == _CURRENT_KEYS
-    )
-    assert saved["pr_body_outcomes"] == [] and saved["stop_code"] == ""
-    assert load_state(p).to_dict() == saved
-    _drop_pr_body(saved)
-    for key, value in kept.items():
-        if key not in ("protocol_version", "updated_at"):
-            assert saved[key] == value, key
-
-
-@pytest.mark.parametrize("label", _OLDER_LABELS)
-def test_a_file_under_each_older_label_loads_and_is_relabelled_without_the_local_fields(
-    tmp_path, label, local_fields
-):
-    """Every label that loads today still does, with LOCAL's twelve present at
-    their empty values or absent: dropped, never carried into the next save."""
-    d = local_fields(_as_label(make_state(phase=Phase.REVIEW, current_pr_url=PR42), label))
-    p = _write(tmp_path / "state.json", d)
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22" and loaded.phase == Phase.REVIEW
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22"
-    assert not set(raw) & set(LOCAL_STATE_FIELDS)
-
-
-@pytest.mark.parametrize(
-    "present",
-    [
-        (),
-        ("feature_spec_path", "feature_spec_sha256", "base_head_sha", "base_branch"),
-        ("local_run_contract", "workspace_fingerprint", "local_fix_rounds"),
-        ("local_pending_phase", "local_pending_attempts", "baseline_dirty_paths"),
-    ],
-    ids=["none", "spec-and-anchor", "contract-and-fingerprint", "checkpoint-and-baseline"],
-)
-def test_a_protocol_1_file_with_none_or_some_of_the_local_fields_loads(tmp_path, present):
-    """The fields arrived under protocol 1, so a protocol-1 file carries none,
-    some or all of them (ADR 0009 D8 step 3): each set loads, and the next
-    save writes none."""
-    d = _as_label(make_state(phase=Phase.REVIEW, current_pr_url=PR42), "1")
-    for name in LOCAL_STATE_FIELDS:
-        if name not in present:
-            del d[name]
-    p = _write(tmp_path / "state.json", d)
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22"
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and not set(raw) & set(LOCAL_STATE_FIELDS)
-
-
-@pytest.mark.parametrize("label", ["1", "8", "12"])
-@pytest.mark.parametrize("field", list(LOCAL_STATE_FIELDS))
-def test_an_older_file_with_a_local_field_holding_a_value_is_refused_and_left_unchanged(
-    tmp_path, field, label
-):
-    """ADR 0009 D8 step 3: only LOCAL code ever wrote a non-empty LOCAL field,
-    so in a REMOTE file it is a hand edit or a foreign file. It is refused,
-    named, never dropped, and the file is left as it was."""
-    d = _as_label(make_state(phase=Phase.REVIEW, current_pr_url=PR42), label)
-    d[field] = _LOCAL_FIELD_VALUES[field]
-    p = _write(tmp_path / "state.json", d)
-    message = _refused_unchanged(
-        p, f"labelled protocol_version {label!r}", repr(field), "LOCAL mode is removed"
-    )
-    assert all(repr(other) not in message for other in LOCAL_STATE_FIELDS if other != field)
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("local_fix_rounds", False),
-        ("local_fix_rounds", 0.0),
-        ("local_pending_attempts", False),
-        ("feature_spec_path", None),
-        ("workspace_fingerprint", 0),
-        ("local_run_contract", []),
-        ("baseline_dirty_paths", {}),
-        ("baseline_dirty_paths", ""),
-    ],
-    ids=repr,
-)
-def test_a_local_field_is_empty_only_at_the_value_a_remote_save_wrote(tmp_path, field, value):
-    """The empty value is matched by type as well: ``false`` is not ``0``,
-    ``null`` is not ``""``, ``[]`` is not ``{}``. Anything else is a value
-    no REMOTE save wrote, and is refused like one."""
-    d = _as_label(make_state(phase=Phase.REVIEW), "12")
-    d[field] = value
-    _refused_unchanged(_write(tmp_path / "state.json", d), repr(field), "LOCAL mode is removed")
-
-
-@pytest.mark.parametrize("label", ["13", None], ids=["label-13", "unlabelled"])
 @pytest.mark.parametrize("held", ["empty", "value"])
-@pytest.mark.parametrize("field", list(LOCAL_STATE_FIELDS))
-def test_a_protocol_13_or_unlabelled_file_carrying_a_local_field_is_refused(
-    tmp_path, field, held, label
+@pytest.mark.parametrize("field", list(_REMOVED_FIELD_VALUES))
+def test_a_field_an_older_protocol_wrote_is_an_unknown_field_under_protocol_23(
+    tmp_path, field, held
 ):
-    """ADR 0009 D8 step 3: protocol 13 and later never write a LOCAL field,
-    so a file of the current label that carries one, even at its empty value,
-    is refused as an unknown field; so is an unlabelled file, read as the
-    current protocol."""
+    """LOCAL mode's twelve fields left the state with protocol 13 (ADR 0009
+    D8) and ``issue_memory`` with protocol 23 (#637). No save of this
+    protocol writes one, so a protocol-23 file carrying one, even at its
+    empty value, is refused as an unknown field; nothing is dropped from it."""
+    empty, value = _REMOVED_FIELD_VALUES[field]
     d = make_state(phase=Phase.REVIEW).to_dict()
-    d[field] = type(LOCAL_STATE_FIELDS[field])() if held == "empty" else _LOCAL_FIELD_VALUES[field]
-    if label is None:
-        del d["protocol_version"]
+    d[field] = empty if held == "empty" else value
     p = _write(tmp_path / "state.json", d)
-    _refused_unchanged(p, f"unknown field(s) {field!r}", "for protocol_version '22'")
+    _refused_unchanged(p, f"unknown field(s) {field!r}", "for protocol_version '23'")
+
+
+def test_no_save_writes_a_field_an_older_protocol_removed():
+    assert len(LOCAL_STATE_FIELDS) == 12
+    removed = set(_REMOVED_FIELD_VALUES)
+    assert not set(_STATE_FIELDS) & removed
+    assert not set(make_state().to_dict()) & removed
+
+
+def test_the_launch_ordinal_and_its_bound_are_the_states_own(tmp_path):
+    """#637: ``launch_seq`` outlives Issue Working Memory (#622's AttemptID is
+    ``(run_id, launch_seq)``), and its bound lives in ``state``: the loader
+    holds a file to it without importing anything of Memory, which no longer
+    exists."""
+    import importlib.util
+
+    from autoforge import state as state_module
+
+    assert state_module.MAX_LAUNCH_SEQ == 2**63 - 1
+    for name in ("memory", "memory_handoff", "memory_retrieval", "memory_fts5"):
+        assert importlib.util.find_spec(f"autoforge.{name}") is None, name
+    p = tmp_path / "state.json"
+    save_state(make_state(launch_seq=state_module.MAX_LAUNCH_SEQ), p)
+    assert load_state(p).launch_seq == state_module.MAX_LAUNCH_SEQ
+    for bad in (state_module.MAX_LAUNCH_SEQ + 1, -1):
+        d = make_state().to_dict()
+        d["launch_seq"] = bad
+        _refused_unchanged(_write(p, d), "'launch_seq'")
+    for bad in (True, "3", None, 1.0):
+        d = make_state().to_dict()
+        d["launch_seq"] = bad
+        _refused_unchanged(_write(p, d), "'launch_seq' must be int")
+    s = make_state(launch_seq=7, step_count=9)
+    s.reset_for_new_issue("https://github.com/owner/repo/issues/3")
+    assert s.launch_seq == 7  # never reset: an ordinal is the run's
 
 
 # -- record lifetime: settle_phase_effects (D2.4) ------------------------------------------
@@ -4260,12 +3133,12 @@ def test_settling_in_the_entry_phase_keeps_records_and_drops_the_label_only_befo
     assert fresh.completion_context == before["completion_context"]
     assert fresh.launch_label == LABEL_NONE
 
-    bare = make_state(phase=Phase.FIX, attempt=0, launch_label=LABEL_AGENT_PUBLISHES)
+    bare = make_state(phase=Phase.FIX, attempt=0, launch_label=LABEL_CONTROLLER_PUBLISHES)
     bare.settle_phase_effects()
     assert bare.launch_label == LABEL_NONE
-    bare = make_state(phase=Phase.FIX, attempt=1, launch_label=LABEL_AGENT_PUBLISHES)
+    bare = make_state(phase=Phase.FIX, attempt=1, launch_label=LABEL_CONTROLLER_PUBLISHES)
     bare.settle_phase_effects()
-    assert bare.launch_label == LABEL_AGENT_PUBLISHES
+    assert bare.launch_label == LABEL_CONTROLLER_PUBLISHES
 
 
 @pytest.mark.parametrize(
@@ -4288,7 +3161,7 @@ def test_settling_drops_any_piece_naming_another_phase(pieces):
         phase=Phase.UPDATE_EPIC if "effect_records" in pieces else Phase.FIX,
         current_pr_url=PR42,
         attempt=1,
-        launch_label=LABEL_AGENT_PUBLISHES,
+        launch_label=LABEL_CONTROLLER_PUBLISHES,
         **pieces,
     )
     s.settle_phase_effects()
@@ -4342,9 +3215,10 @@ def test_reset_for_new_issue_drops_the_effect_state():
 # -- the launch label (D13.3) --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("label", [LABEL_NONE, LABEL_AGENT_PUBLISHES, LABEL_CONTROLLER_PUBLISHES])
+@pytest.mark.parametrize("label", [LABEL_NONE, LABEL_CONTROLLER_PUBLISHES])
 def test_every_launch_label_in_the_closed_set_round_trips(tmp_path, label):
-    """D13.3: the label is one of exactly three values."""
+    """D13.3: the label is one of exactly two values (#637 removed
+    ``agent_publishes``, the legacy re-entry's label)."""
     p = tmp_path / "state.json"
     save_state(make_state(phase=Phase.UPDATE_EPIC, attempt=1, launch_label=label), p)
     assert load_state(p).launch_label == label
@@ -4353,6 +3227,7 @@ def test_every_launch_label_in_the_closed_set_round_trips(tmp_path, label):
 @pytest.mark.parametrize(
     ("value", "needle"),
     [
+        ("agent_publishes", "state field 'launch_label' must be one of"),
         ("agent", "state field 'launch_label' must be one of"),
         ("AGENT_PUBLISHES", "state field 'launch_label' must be one of"),
         (" agent_publishes", "state field 'launch_label' must be one of"),
@@ -4441,20 +3316,6 @@ def _after_fix(**kw):
     )
 
 
-def _as_protocol_7(d: dict) -> dict:
-    """``d`` as a protocol-7 controller wrote it: no acceptance-action field."""
-    d["protocol_version"] = "7"
-    del d["acceptance_outcomes"]
-    del d["config_fingerprint"]
-    _drop_validation(d)
-    _drop_operator(d)
-    for r in d["completion_context"].get("resolutions", []):
-        del r["acceptance_source"]
-    for r in d["last_fix_resolutions"]:
-        del r["acceptance_comment_url"]
-    return d
-
-
 def test_acceptance_state_round_trips_under_protocol_8(tmp_path):
     p = tmp_path / "state.json"
     save_state(_after_fix(), p)
@@ -4463,84 +3324,6 @@ def test_acceptance_state_round_trips_under_protocol_8(tmp_path):
     assert loaded.last_fix_resolutions[0]["acceptance_comment_url"] == ACCEPTANCE_COMMENT_URL
     assert loaded.unblock_history[0]["action"] == f"approved {ACTION_ID}"
     assert loaded == _after_fix(updated_at=loaded.updated_at)
-
-
-def test_a_protocol_7_file_loads_migrated_and_is_relabelled_on_save(tmp_path):
-    """Protocol 7 loads: its FIX plan's resolutions name no acceptance
-    comment and no operator comment, its recorded resolutions verified none,
-    and it has no outcomes. The next save writes the current protocol with
-    those values."""
-    d = _fix_state().to_dict()
-    d["last_fix_resolutions"] = [dict(FIXED_ENTRY)]
-    p = _write(tmp_path / "state.json", _as_protocol_7(d))
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22" and loaded.acceptance_outcomes == []
-    assert loaded.operator_comment_outcomes == []
-    assert loaded.last_fix_resolutions == [FIXED_ENTRY]
-    context = loaded.phase_effects().context
-    assert isinstance(context, FixContext)
-    assert all(r["acceptance_source"] is None for r in context.resolutions)
-    assert all(r["operator_sources"] is None for r in context.resolutions)
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["acceptance_outcomes"] == []
-    assert load_state(p) == loaded
-
-
-@pytest.mark.parametrize("protocol", ["5", "7"])
-@pytest.mark.parametrize(
-    ("plant", "named"),
-    [
-        (lambda d: d.update(acceptance_outcomes=[_outcome()]), "'acceptance_outcomes'"),
-        (lambda d: d.update(acceptance_outcomes=[]), "'acceptance_outcomes'"),
-        (lambda d: d.update(unblock_history=[dict(UNBLOCK_ENTRY)]), "an 'action' in"),
-        (
-            lambda d: d.update(last_fix_resolutions=[_drop_operator_evidence(ACCEPTED_ENTRY)]),
-            "'acceptance_comment_url' in 'last_fix_resolutions'",
-        ),
-    ],
-)
-def test_an_older_file_carrying_acceptance_state_is_refused_and_left_unchanged(
-    tmp_path, protocol, plant, named
-):
-    """No controller before protocol 8 wrote acceptance-action state, so an
-    older label carrying any is a hand edit or a foreign file: refused, never
-    merged, and the file is not rewritten. The label decides, not the value:
-    ``acceptance_outcomes`` is refused even as the empty list a protocol-8
-    save writes (PR #221 R1-F3)."""
-    if protocol == "7":
-        d = make_state(phase=Phase.REVIEW, current_pr_url=PR42).to_dict()
-        d["protocol_version"] = "7"
-        del d["acceptance_outcomes"], d["config_fingerprint"]
-        _drop_validation(d)
-        _drop_operator(d)
-    else:
-        d = _legacy(protocol, phase=Phase.REVIEW, current_pr_url=PR42)
-    plant(d)
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert f"labelled protocol_version {protocol!r}, which never wrote" in str(exc.value)
-    assert named in str(exc.value)
-    assert p.read_bytes() == before
-
-
-@pytest.mark.parametrize("planted", ["record", "source"])
-def test_a_protocol_7_plan_carrying_an_acceptance_comment_is_refused(
-    tmp_path, planted, local_fields
-):
-    d = local_fields(_as_protocol_7(_fix_state().to_dict()))
-    if planted == "record":
-        d["effect_records"][0]["kind"] = "acceptance_comment"
-        named = "an 'acceptance_comment' effect record"
-    else:
-        d["completion_context"]["resolutions"][0]["acceptance_source"] = 0
-        named = "'acceptance_source' in 'completion_context'"
-    p = _write(tmp_path / "state.json", d)
-    with pytest.raises(StateError, match="labelled protocol_version '7', which never wrote") as e:
-        load_state(p)
-    assert named in str(e.value)
 
 
 @pytest.mark.parametrize(
@@ -4665,98 +3448,8 @@ def test_a_recorded_configuration_round_trips_under_the_current_protocol(tmp_pat
     s = make_state(phase=Phase.REVIEW, config_fingerprint=_recorded_config())
     save_state(s, p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["config_fingerprint"] == _recorded_config()
+    assert raw["protocol_version"] == "23" and raw["config_fingerprint"] == _recorded_config()
     assert load_state(p) == s
-
-
-def test_a_protocol_8_file_loads_with_no_recorded_configuration_and_is_relabelled(tmp_path):
-    """No recorded configuration means "not checked": the file loads in any
-    phase, its own acceptance state untouched (it is protocol 8's, not
-    migrated), and the next save writes the current protocol with ``{}``."""
-    d = _after_fix().to_dict()
-    d["protocol_version"] = "8"
-    del d["config_fingerprint"]
-    _drop_validation(d)
-    _drop_operator(d)
-    p = _write(tmp_path / "state.json", d)
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22" and loaded.config_fingerprint == {}
-    assert loaded.last_fix_resolutions[0]["acceptance_comment_url"] == ACCEPTANCE_COMMENT_URL
-    assert loaded.acceptance_outcomes == _after_fix().acceptance_outcomes
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["config_fingerprint"] == {}
-    assert load_state(p) == loaded
-
-
-@pytest.mark.parametrize("protocol", ["4", "5", "7", "8"])
-@pytest.mark.parametrize("value", [{}, _recorded_config()], ids=["empty", "recorded"])
-def test_an_older_file_carrying_a_recorded_configuration_is_refused_and_left_unchanged(
-    tmp_path, protocol, value
-):
-    """No controller before protocol 9 wrote ``config_fingerprint``: an older
-    label carrying it, even empty, is a hand edit or a foreign file."""
-    if protocol in ("4", "5"):
-        d = _legacy(protocol, phase=Phase.REVIEW, current_pr_url=PR42)
-    else:
-        d = make_state(phase=Phase.REVIEW, current_pr_url=PR42).to_dict()
-        d["protocol_version"] = protocol
-        _drop_validation(d)
-        _drop_operator(d)
-        if protocol == "7":
-            del d["acceptance_outcomes"]
-    d["config_fingerprint"] = value
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert f"labelled protocol_version {protocol!r}, which never wrote 'config_fingerprint'" in str(
-        exc.value
-    )
-    assert p.read_bytes() == before
-
-
-@pytest.mark.parametrize(
-    "protocol", ["9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "22"]
-)
-def test_a_protocol_9_file_missing_its_recorded_configuration_is_refused(
-    tmp_path, protocol, local_fields
-):
-    """Every protocol-9 save writes the field, ``{}`` included, and so does
-    every later one: read as absent it would switch the check off for the
-    rest of the run."""
-    d = make_state(config_fingerprint=_recorded_config()).to_dict()
-    del d["config_fingerprint"]
-    if protocol in ("9", "10"):
-        d["protocol_version"] = protocol
-        _drop_operator(d)
-    if protocol == "11":
-        d["protocol_version"] = protocol
-        _drop_pin(d)
-    if protocol in ("12", "13", "14"):
-        d["protocol_version"] = protocol
-        _drop_pr_body(d)
-    if protocol == "15":
-        d["protocol_version"] = protocol
-        _drop_stop_code(d)
-    if protocol == "16":
-        d["protocol_version"] = protocol
-        _drop_partial_fix(d)
-    if protocol == "17":
-        d["protocol_version"] = protocol
-        _drop_auto_recovery(d)
-    if protocol == "18":
-        d["protocol_version"] = protocol
-        _drop_delivered_reply(d)
-    if protocol == "9":
-        _drop_validation(d)
-    p = _write(tmp_path / "state.json", local_fields(d))
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    message = str(exc.value)
-    assert f"labelled protocol_version {protocol!r}" in message
-    assert "missing required field(s) 'config_fingerprint'" in message
-    assert "not a run with none recorded" in message
 
 
 @pytest.mark.parametrize(
@@ -4840,7 +3533,7 @@ def test_validation_evidence_round_trips_under_the_current_protocol(tmp_path):
     )
     save_state(s, p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22"
+    assert raw["protocol_version"] == "23"
     assert [r["outcome"] for r in raw["validation_records"]] == ["PASS", "FAIL"]
     loaded = load_state(p)
     assert loaded == s
@@ -4856,100 +3549,6 @@ def test_loading_a_pending_marker_is_read_only(tmp_path):
     assert loaded.validation_attempt == _validation_marker()
     assert loaded.validation_records == []
     assert p.read_bytes() == before
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-@pytest.mark.parametrize("protocol", ["5", "7", "8", "9"])
-def test_an_older_file_loads_in_every_phase_with_no_validation_evidence(tmp_path, phase, protocol):
-    """D15.4: a file from before protocol 10 loads with every field at its
-    empty value, fabricating no record, marker, binding or certificate, and
-    the next save writes the current protocol."""
-    if protocol == "5":
-        d = _legacy("5", phase=phase)
-    else:
-        d = _drop_operator(_drop_validation(make_state(phase=phase).to_dict()))
-        d["protocol_version"] = protocol
-        if protocol in ("7", "8"):
-            del d["config_fingerprint"]
-        if protocol == "7":
-            del d["acceptance_outcomes"]
-    p = _write(tmp_path / "state.json", d)
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22" and loaded.phase == phase
-    assert {key: getattr(loaded, key) for key in _VALIDATION_KEYS} == {
-        "validation_records": [],
-        "validation_attempt": {},
-        "review_evidence": {},
-        "review_certificate": {},
-        "producer_validation_failure": {},
-        "validation_override_seq": None,
-    }
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["validation_records"] == []
-
-
-@pytest.mark.parametrize("protocol", ["5", "7", "8", "9"])
-@pytest.mark.parametrize("key", _VALIDATION_KEYS)
-def test_an_older_file_carrying_validation_evidence_is_refused(
-    tmp_path, protocol, key, local_fields
-):
-    """The label decides, not the value: protocol 10's fields are refused in
-    an older file even at their empty values."""
-    if protocol == "5":
-        d = _legacy("5", phase=Phase.REVIEW)
-    else:
-        d = _drop_operator(_drop_validation(make_state(phase=Phase.REVIEW).to_dict()))
-        d["protocol_version"] = protocol
-        if protocol in ("7", "8"):
-            del d["config_fingerprint"]
-        if protocol == "7":
-            del d["acceptance_outcomes"]
-    d[key] = make_state().to_dict()[key]
-    p = _write(tmp_path / "state.json", local_fields(d))
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert f"labelled protocol_version {protocol!r}, which never wrote {key!r}" in str(exc.value)
-    assert p.read_bytes() == before
-
-
-@pytest.mark.parametrize("protocol", ["10", "11", "12", "13", "14", "15", "16", "17", "18", "22"])
-@pytest.mark.parametrize("key", _VALIDATION_KEYS)
-def test_a_protocol_10_file_missing_a_validation_field_is_refused(
-    tmp_path, key, protocol, local_fields
-):
-    """Every protocol-10 save writes all six, and so does every later one."""
-    d = make_state().to_dict()
-    if protocol == "10":
-        d["protocol_version"] = "10"
-        _drop_operator(d)
-    if protocol == "11":
-        d["protocol_version"] = "11"
-        _drop_pin(d)
-    if protocol in ("12", "13", "14"):
-        d["protocol_version"] = protocol
-        _drop_pr_body(d)
-    if protocol == "15":
-        d["protocol_version"] = protocol
-        _drop_stop_code(d)
-    if protocol == "16":
-        d["protocol_version"] = protocol
-        _drop_partial_fix(d)
-    if protocol == "17":
-        d["protocol_version"] = protocol
-        _drop_auto_recovery(d)
-    if protocol == "18":
-        d["protocol_version"] = protocol
-        _drop_delivered_reply(d)
-    del d[key]
-    p = _write(tmp_path / "state.json", local_fields(d))
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    message = str(exc.value)
-    needle = f"labelled protocol_version {protocol!r} but is missing required field(s) {key!r}"
-    assert needle in message
-    assert "not a run with no evidence" in message
 
 
 @pytest.mark.parametrize(
@@ -4985,7 +3584,17 @@ def test_validation_evidence_belongs_to_the_issue_it_was_recorded_for():
         validation_override_seq=1,
     )
     s.reset_for_new_issue("https://github.com/owner/repo/issues/3")
-    assert {key: getattr(s, key) for key in _VALIDATION_KEYS} == {
+    assert {
+        key: getattr(s, key)
+        for key in (
+            "validation_records",
+            "validation_attempt",
+            "review_evidence",
+            "review_certificate",
+            "producer_validation_failure",
+            "validation_override_seq",
+        )
+    } == {
         "validation_records": [],
         "validation_attempt": {},
         "review_evidence": {},
@@ -5082,19 +3691,6 @@ def _after_operator_fix(**kw):
     return make_state(**base)
 
 
-def _as_protocol(d: dict, protocol: str) -> dict:
-    """``d`` as the controller of an older ``protocol`` (7 to 10) wrote it."""
-    if protocol == "7":
-        return _as_protocol_7(d)
-    d["protocol_version"] = protocol
-    _drop_operator(d)  # protocol 11's own field (#243)
-    if protocol in ("8", "9"):
-        _drop_validation(d)  # protocol 10's own fields (#172)
-    if protocol == "8":
-        del d["config_fingerprint"]  # protocol 9's own field (#219)
-    return d
-
-
 def test_every_operator_outcome_round_trips_under_the_current_protocol(tmp_path):
     """A verified action (``exact`` or ``bound`` evidence), a declined, a
     withdrawn and a stale one, and the evidence a resolution names, survive
@@ -5114,7 +3710,7 @@ def test_every_operator_outcome_round_trips_under_the_current_protocol(tmp_path)
     p = tmp_path / "state.json"
     save_state(_after_operator_fix(operator_comment_outcomes=outcomes), p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["operator_comment_outcomes"] == outcomes
+    assert raw["protocol_version"] == "23" and raw["operator_comment_outcomes"] == outcomes
     loaded = load_state(p)
     assert loaded.operator_comment_outcomes == outcomes
     assert loaded.last_fix_resolutions[0]["operator_evidence"] == [_operator_evidence()]
@@ -5122,152 +3718,6 @@ def test_every_operator_outcome_round_trips_under_the_current_protocol(tmp_path)
     assert loaded == _after_operator_fix(
         operator_comment_outcomes=outcomes, updated_at=loaded.updated_at
     )
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-def test_a_protocol_10_file_loads_in_every_phase_with_no_operator_state(tmp_path, phase):
-    """A protocol-10 file is this protocol's shape without the operator-action
-    state: it loads in every phase with no outcome, and the next save writes
-    the current protocol with ``[]``."""
-    d = _as_protocol(make_state(phase=phase, current_pr_url=PR42).to_dict(), "10")
-    assert "operator_comment_outcomes" not in d
-    p = _write(tmp_path / "state.json", d)
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22" and loaded.phase == phase
-    assert loaded.operator_comment_outcomes == []
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["operator_comment_outcomes"] == []
-    assert load_state(p) == loaded
-
-
-def test_a_protocol_10_fix_plan_loads_migrated_and_is_relabelled_on_save(tmp_path):
-    """A protocol-10 FIX entry observed no operator targets, its plan's
-    resolutions name no operator comment and its recorded resolutions
-    verified none: it loads with ``operator_sources: null`` and
-    ``operator_evidence: []``, and offers no operator action."""
-    d = _fix_state().to_dict()
-    d["last_fix_resolutions"] = [dict(FIXED_ENTRY)]
-    p = _write(tmp_path / "state.json", _as_protocol(d, "10"))
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22" and loaded.operator_comment_outcomes == []
-    assert loaded.last_fix_resolutions == [FIXED_ENTRY]
-    effects = loaded.phase_effects()
-    assert isinstance(effects.context, FixContext)
-    assert all(r["operator_sources"] is None for r in effects.context.resolutions)
-    assert effects.observation is not None and effects.observation.operator_targets is None
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["operator_comment_outcomes"] == []
-    assert raw["last_fix_resolutions"][0]["operator_evidence"] == []
-    assert load_state(p) == loaded
-
-
-@pytest.mark.parametrize("protocol", ["5", "7", "8", "9", "10"])
-@pytest.mark.parametrize(
-    ("plant", "named"),
-    [
-        (
-            lambda d: d.update(operator_comment_outcomes=[_operator_outcome()]),
-            "'operator_comment_outcomes'",
-        ),
-        (lambda d: d.update(operator_comment_outcomes=[]), "'operator_comment_outcomes'"),
-        (
-            lambda d: d.update(
-                last_fix_resolutions=[
-                    {k: v for k, v in FIXED_ENTRY.items() if k != "acceptance_comment_url"}
-                ]
-            ),
-            "'operator_evidence' in 'last_fix_resolutions'",
-        ),
-    ],
-    ids=["outcomes", "empty-outcomes", "evidence"],
-)
-def test_an_older_file_carrying_operator_state_is_refused_and_left_unchanged(
-    tmp_path, protocol, plant, named
-):
-    """No controller before protocol 11 wrote operator-action state, so an
-    older label carrying any is a hand edit or a foreign file: refused, never
-    merged, and the file is not rewritten. The label decides, not the value:
-    ``operator_comment_outcomes`` is refused even as the empty list a
-    protocol-11 save writes, and ``operator_evidence`` even as ``[]``."""
-    if protocol == "5":
-        d = _legacy(protocol, phase=Phase.REVIEW, current_pr_url=PR42)
-    else:
-        d = _as_protocol(make_state(phase=Phase.REVIEW, current_pr_url=PR42).to_dict(), protocol)
-    plant(d)
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    message = str(exc.value)
-    assert f"labelled protocol_version {protocol!r}, which never wrote" in message
-    assert named in message and "protocol-11 operator-action state" in message
-    assert p.read_bytes() == before
-
-
-@pytest.mark.parametrize("protocol", ["7", "8", "9", "10"])
-@pytest.mark.parametrize("planted", ["record", "sources", "targets"])
-def test_an_older_fix_plan_carrying_operator_state_is_refused_and_left_unchanged(
-    tmp_path, protocol, planted
-):
-    """A K10 record, a context resolution's ``operator_sources`` (even null)
-    and an entry observation's ``operator_targets`` are protocol 11's too."""
-    d = _as_protocol(_fix_state().to_dict(), protocol)
-    if planted == "record":
-        d["effect_records"][0]["kind"] = "operator_comment"
-        named = "an 'operator_comment' effect record"
-    elif planted == "sources":
-        d["completion_context"]["resolutions"][0]["operator_sources"] = None
-        named = "'operator_sources' in 'completion_context'"
-    else:
-        d["entry_observation"]["operator_targets"] = None
-        named = "'operator_targets' in 'entry_observation'"
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert f"labelled protocol_version {protocol!r}, which never wrote" in str(exc.value)
-    assert named in str(exc.value)
-    assert p.read_bytes() == before
-
-
-def test_a_protocol_11_file_missing_its_operator_outcomes_is_refused(tmp_path, local_fields):
-    """Every protocol-11 save writes the field, ``[]`` included, and so does
-    every later one: read as the empty default, an absent one would drop the
-    round's declined actions and let the same request through again. An
-    unlabelled file is read as the current protocol."""
-    older = local_fields(_drop_pin(_after_operator_fix().to_dict()))
-    older["protocol_version"] = "11"
-    del older["operator_comment_outcomes"]
-    p = _write(tmp_path / "state.json", older)
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    assert (
-        "labelled protocol_version '11' but is missing required field(s) "
-        "'operator_comment_outcomes'"
-    ) in str(exc.value)
-    d = local_fields(_after_operator_fix().to_dict())
-    del d["operator_comment_outcomes"]
-    for value, label in (
-        ("12", "labelled protocol_version '12'"),
-        ("13", "labelled protocol_version '13'"),
-        ("14", "labelled protocol_version '14'"),
-        ("15", "labelled protocol_version '15'"),
-        (None, "no protocol_version label (read as '22')"),
-    ):
-        if value is None:
-            del d["protocol_version"]
-        else:
-            d["protocol_version"] = value
-        p = _write(tmp_path / "state.json", d)
-        before = p.read_bytes()
-        with pytest.raises(StateError) as exc:
-            load_state(p)
-        message = str(exc.value)
-        assert f"{label} but is missing required field(s) 'operator_comment_outcomes'" in message
-        assert "not a PR with none" in message
-        assert p.read_bytes() == before
 
 
 @pytest.mark.parametrize(
@@ -5598,72 +4048,8 @@ def test_a_sandbox_pin_round_trips_under_the_current_protocol(tmp_path):
     p = tmp_path / "state.json"
     save_state(state, p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["sandbox_pin"] == PIN
+    assert raw["protocol_version"] == "23" and raw["sandbox_pin"] == PIN
     assert load_state(p).sandbox_pin == PIN
-
-
-def test_a_protocol_11_file_loads_unpinned_and_is_relabelled(tmp_path):
-    """A protocol-11 file is this protocol's shape without the pin: it loads
-    with ``{}`` (not checked; the next step, resume or unblock pins it), and
-    the next save writes the current protocol."""
-    d = make_state(phase=Phase.REVIEW).to_dict()
-    d["protocol_version"] = "11"
-    _drop_pin(d)
-    p = _write(tmp_path / "state.json", d)
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22" and loaded.sandbox_pin == {}
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["sandbox_pin"] == {}
-    assert load_state(p) == loaded
-
-
-@pytest.mark.parametrize("protocol", ["5", "7", "8", "9", "10", "11"])
-@pytest.mark.parametrize("pin", [PIN, {}], ids=["pin", "empty"])
-def test_an_older_file_carrying_a_sandbox_pin_is_refused_and_left_unchanged(
-    tmp_path, protocol, pin
-):
-    """No controller before protocol 12 wrote ``sandbox_pin``, so an older
-    label carrying one, even ``{}``, is a hand edit or a foreign file."""
-    if protocol == "5":
-        d = _legacy(protocol, phase=Phase.REVIEW, current_pr_url=PR42)
-    elif protocol == "11":
-        d = make_state(phase=Phase.REVIEW, current_pr_url=PR42).to_dict()
-        d["protocol_version"] = "11"
-    else:
-        d = _as_protocol(make_state(phase=Phase.REVIEW, current_pr_url=PR42).to_dict(), protocol)
-    d["sandbox_pin"] = dict(pin)
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    with pytest.raises(StateError) as exc:
-        load_state(p)
-    message = str(exc.value)
-    assert f"labelled protocol_version {protocol!r}, which never wrote 'sandbox_pin'" in message
-    assert "protocol-12 sandbox pin" in message
-    assert p.read_bytes() == before
-
-
-def test_a_protocol_12_file_missing_its_sandbox_pin_is_refused(tmp_path, local_fields):
-    """Every protocol-12 save writes the field, ``{}`` included: read as the
-    empty default, an absent one would switch the check off. An unlabelled
-    file is read as the current protocol."""
-    d = local_fields(make_state(sandbox_pin=dict(PIN)).to_dict())
-    del d["sandbox_pin"]
-    for value, label in (
-        ("12", "labelled protocol_version '12'"),
-        ("13", "labelled protocol_version '13'"),
-        ("14", "labelled protocol_version '14'"),
-        ("15", "labelled protocol_version '15'"),
-        (None, "no protocol_version label (read as '22')"),
-    ):
-        if value is None:
-            del d["protocol_version"]
-        else:
-            d["protocol_version"] = value
-        p = _write(tmp_path / "state.json", d)
-        with pytest.raises(StateError) as exc:
-            load_state(p)
-        assert f"{label} but is missing required field(s) 'sandbox_pin'" in str(exc.value)
 
 
 @pytest.mark.parametrize(
@@ -5693,67 +4079,6 @@ def test_the_sandbox_pin_outlives_a_new_issue():
 
 
 # -- protocol 15 -> 16: the stop's code (#374, ADR 0011 D5 as amended) ----------------------
-
-
-def _older(state: AutoForgeState, label: str) -> dict:
-    """``state`` as the controller of ``label`` saved it, without protocol 16's field."""
-    if label in ("1", "7", "11", "12"):
-        return _as_label(state, label)
-    d = _drop_stop_code(state.to_dict())
-    if label != "15":
-        _drop_pr_body(d)
-    d["protocol_version"] = label
-    return d
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-def test_a_protocol_15_file_loads_in_every_phase_with_no_stop_code_and_is_relabelled(
-    tmp_path, phase
-):
-    """An older stop has no saved code: it loads as ``""`` (classified unknown, as it
-    was), the load writes nothing, and the next save writes protocol 16 with the field."""
-    d = _older(make_state(phase=phase, block_reason="saved by 15"), "15")
-    p = _write(tmp_path / "state.json", d)
-    before = p.read_bytes()
-    loaded = load_state(p)
-    assert p.read_bytes() == before
-    assert (loaded.protocol_version, loaded.phase, loaded.stop_code) == ("22", phase, "")
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["stop_code"] == ""
-
-
-@pytest.mark.parametrize("label", ["15", "14", "13", "12", "11", "7", "1"])
-@pytest.mark.parametrize("value", ["", "review-round-cap"])
-def test_an_older_label_carrying_a_stop_code_is_refused_unchanged(tmp_path, label, value):
-    """No controller before protocol 16 wrote the field: a file that carries it, even
-    empty, is a hand edit or a foreign file."""
-    d = _older(make_state(phase=Phase.BLOCKED, block_reason="x"), label)
-    d["stop_code"] = value
-    p = _write(tmp_path / "state.json", d)
-    _refused_unchanged(p, f"labelled protocol_version {label!r}", "'stop_code'")
-
-
-@pytest.mark.parametrize("label", ["22", "18", "17", "16", None])
-def test_a_protocol_16_file_missing_its_stop_code_is_refused(tmp_path, label):
-    """Every protocol-16 save writes it, ``""`` included, and so does every later one;
-    an unlabelled file is read as the current protocol."""
-    d = make_state(phase=Phase.BLOCKED, block_reason="x").to_dict()
-    del d["stop_code"]
-    if label is None:
-        del d["protocol_version"]
-    elif label == "16":
-        d["protocol_version"] = label
-        _drop_partial_fix(d)
-    elif label == "17":
-        d["protocol_version"] = label
-        _drop_auto_recovery(d)
-    elif label == "18":
-        d["protocol_version"] = label
-        _drop_delivered_reply(d)
-    p = _write(tmp_path / "state.json", d)
-    message = _refused_unchanged(p, "missing required field(s) 'stop_code'")
-    assert "not a stop saved with none" in message
 
 
 @pytest.mark.parametrize(
@@ -5822,61 +4147,6 @@ def test_a_refused_stop_code_quotes_no_part_of_a_credential_crossing_its_bound(t
 # -- protocol 17 -> 18: the automatic-recovery journal (#434) ------------------------------
 
 
-def _protocol_17(state: AutoForgeState) -> dict:
-    """``state`` as a protocol-17 controller saved it: without the recovery journal."""
-    d = _drop_auto_recovery(state.to_dict())
-    d["protocol_version"] = "17"
-    return d
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-def test_a_protocol_17_file_loads_in_every_phase_with_no_recovery_journal(tmp_path, phase):
-    """No decision was taken before protocol 18: the file loads with ``{}`` (every
-    step's allowance unspent), the load writes nothing, and the next save writes
-    protocol 18 with the field."""
-    p = _write(tmp_path / "state.json", _protocol_17(make_state(phase=phase, block_reason="x")))
-    before = p.read_bytes()
-    loaded = load_state(p)
-    assert p.read_bytes() == before
-    assert (loaded.protocol_version, loaded.phase, loaded.auto_recovery) == ("22", phase, {})
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["auto_recovery"] == {}
-
-
-@pytest.mark.parametrize("label", ["17", "16", "15", "13", "12", "7", "1"])
-def test_an_older_label_carrying_a_recovery_journal_is_refused_unchanged(tmp_path, label):
-    """No controller before protocol 18 wrote the field: a file that carries it, even
-    empty, is a hand edit or a foreign file, never merged."""
-    state = make_state(phase=Phase.REVIEW)
-    if label == "17":
-        d = _protocol_17(state)
-    elif label == "16":
-        d = {**_drop_partial_fix(state.to_dict()), "protocol_version": "16"}
-    else:
-        d = _older(state, label)
-    d["auto_recovery"] = {}
-    p = _write(tmp_path / "state.json", d)
-    _refused_unchanged(p, f"labelled protocol_version {label!r}", "'auto_recovery'")
-
-
-@pytest.mark.parametrize("label", ["22", "18", None])
-def test_a_protocol_18_file_missing_its_recovery_journal_is_refused(tmp_path, label):
-    """Every protocol-18 save writes it, ``{}`` included, and so does every later one:
-    read as absent it would refill an allowance a decision already spent. An
-    unlabelled file is read as the current protocol."""
-    d = make_state().to_dict()
-    del d["auto_recovery"]
-    if label is None:
-        del d["protocol_version"]
-    elif label == "18":
-        d["protocol_version"] = label
-        _drop_delivered_reply(d)
-    p = _write(tmp_path / "state.json", d)
-    message = _refused_unchanged(p, "missing required field(s) 'auto_recovery'")
-    assert "not a run that decided nothing" in message
-
-
 @pytest.mark.parametrize(
     ("journal", "needle"),
     [
@@ -5908,63 +4178,6 @@ def test_a_corrupt_recovery_journal_is_refused_unchanged(tmp_path, journal, need
 
 
 # -- protocol 18 -> 19: the reply delivered before a failed launch end (#479) ------------
-
-
-def _protocol_18(state: AutoForgeState) -> dict:
-    """``state`` as a protocol-18 controller saved it: without the delivered reply."""
-    d = _drop_delivered_reply(state.to_dict())
-    d["protocol_version"] = "18"
-    return d
-
-
-@pytest.mark.parametrize("phase", list(Phase))
-def test_a_protocol_18_file_loads_in_every_phase_with_no_delivered_reply(tmp_path, phase):
-    """No reply was kept before protocol 19 (an older controller held one in memory
-    only): the file loads with ``{}``, the load writes nothing, and the next save
-    writes protocol 19 with the field."""
-    p = _write(tmp_path / "state.json", _protocol_18(make_state(phase=phase, block_reason="x")))
-    before = p.read_bytes()
-    loaded = load_state(p)
-    assert p.read_bytes() == before
-    assert (loaded.protocol_version, loaded.phase, loaded.delivered_reply) == ("22", phase, {})
-    save_state(loaded, p)
-    raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "22" and raw["delivered_reply"] == {}
-    assert set(raw) == _CURRENT_KEYS
-
-
-@pytest.mark.parametrize("label", ["18", "17", "16", "15", "13", "12", "7", "1"])
-def test_an_older_label_carrying_a_delivered_reply_is_refused_unchanged(tmp_path, label):
-    """No controller before protocol 19 wrote the field: a file that carries it, even
-    empty, is a hand edit or a foreign file, never merged."""
-    state = make_state(phase=Phase.REVIEW)
-    if label == "18":
-        d = _protocol_18(state)
-    elif label == "17":
-        d = _protocol_17(state)
-    elif label == "16":
-        d = {**_drop_partial_fix(state.to_dict()), "protocol_version": "16"}
-    else:
-        d = _older(state, label)
-    assert "delivered_reply" not in d
-    d["delivered_reply"] = {}
-    p = _write(tmp_path / "state.json", d)
-    message = _refused_unchanged(p, f"labelled protocol_version {label!r}", "'delivered_reply'")
-    assert "which never wrote 'delivered_reply'" in message
-
-
-@pytest.mark.parametrize("label", ["22", None])
-def test_a_protocol_19_file_missing_its_delivered_reply_is_refused(tmp_path, label):
-    """Every protocol-19 save writes it, ``{}`` included: read as absent it would drop
-    a reply the step goes on from and launch the agent again. An unlabelled file is
-    read as the current protocol."""
-    d = make_state().to_dict()
-    del d["delivered_reply"]
-    if label is None:
-        del d["protocol_version"]
-    p = _write(tmp_path / "state.json", d)
-    message = _refused_unchanged(p, "missing required field(s) 'delivered_reply'")
-    assert "not a step with none kept" in message
 
 
 @pytest.mark.parametrize(

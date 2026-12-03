@@ -99,6 +99,7 @@ from .run_namespace import (
     check_binding,
     list_issue_namespaces,
     load_issue_namespace,
+    read_issue_state,
 )
 from .runlog import RUN_ID_RE
 from .safefs import ReadLimitExceeded, SafeRoot, entry_kind
@@ -1353,11 +1354,15 @@ class NamespaceUnreadable:
 
     ``field`` is the identity a :class:`~autoforge.errors.NamespaceMismatch`
     named (a binding of another issue than its directory), else "".
+    ``older_protocol`` is the label of the namespace's state when an older
+    AutoForge wrote it, read on its own (#637), else "": such a state is
+    never offered for archiving, whatever else of the namespace is damaged.
     """
 
     namespace: IssueNamespace
     reason: str
     field: str = ""
+    older_protocol: str = ""
 
 
 @dataclass(frozen=True)
@@ -1389,10 +1394,27 @@ def read_namespace(namespace: IssueNamespace) -> NamespaceRead:
     try:
         lookup = load_issue_namespace(namespace.coordination_root, namespace.issue_number)
     except NamespaceMismatch as exc:
-        lookup = NamespaceUnreadable(namespace, _bounded(str(exc)), exc.field)
+        lookup = NamespaceUnreadable(
+            namespace, _bounded(str(exc)), exc.field, older_state_protocol(namespace)
+        )
     except (StateError, OSError) as exc:
-        lookup = NamespaceUnreadable(namespace, _bounded(str(exc)))
+        lookup = NamespaceUnreadable(
+            namespace, _bounded(str(exc)), older_protocol=older_state_protocol(namespace)
+        )
     return NamespaceRead(namespace, lookup, read_claim_file(namespace))
+
+
+def older_state_protocol(namespace: IssueNamespace) -> str:
+    """The label of the namespace's state when an older AutoForge wrote it, else "" (#637).
+
+    The state file is judged on its own, so a damaged binding or claim does
+    not hide it. A state that cannot be reached or read at all has no label
+    to judge and gives "".
+    """
+    try:
+        return read_issue_state(namespace).older_protocol
+    except (StateError, OSError):
+        return ""
 
 
 @dataclass(frozen=True)

@@ -574,6 +574,28 @@ def test_deprecated_execution_allow_merge_is_a_hard_error(tmp_path, body):
         load_config_file(p)
 
 
+@pytest.mark.parametrize(
+    "memory",
+    [{}, {"enabled": False}, {"enabled": True}, {"enabled": True, "max_events": 5}, None],
+    ids=["empty", "off", "on", "with-a-setting", "null"],
+)
+def test_a_memory_section_is_refused_since_issue_working_memory_was_removed(tmp_path, memory):
+    """#637: Issue Working Memory was removed, so a top-level ``memory``
+    section is refused with what became of it, whatever it holds: not even
+    ``enabled: false`` is tolerated, since a setting nothing reads would
+    look like one that still does something."""
+    p = tmp_path / "cfg.json"
+    p.write_text(json.dumps({"version": 1, "memory": memory}), encoding="utf-8")
+    with pytest.raises(ConfigurationError) as caught:
+        load_config_file(p)
+    assert (
+        "the 'memory' section is no longer supported: Issue Working Memory was removed "
+        "(#637), and no setting of it is read. Remove the section"
+    ) in str(caught.value)
+    assert "unknown key" not in str(caught.value)
+    assert not hasattr(default_config(), "memory")
+
+
 def test_execution_config_has_no_allow_merge_field():
     """The deprecated key cannot survive as an attribute nothing reads or validates."""
     from dataclasses import fields

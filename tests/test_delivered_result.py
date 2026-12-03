@@ -42,10 +42,9 @@ from autoforge.errors import (
     ProviderUsageLimitError,
     StateError,
 )
-from autoforge.memory import MAX_LAUNCH_SEQ
 from autoforge.providers import AgentExecutionResult, ScriptedProvider
 from autoforge.result_parser import BlockShape, reply_block_shape
-from autoforge.state import load_state
+from autoforge.state import MAX_LAUNCH_SEQ, load_state
 from autoforge.transitions import Phase
 
 from .conftest import (

@@ -157,10 +157,8 @@ sandbox_policy.py   which host resources a launch gets by launch class (ADR 0005
                     what a provider's declaration makes writable (declared_writable)
 agent_worktree.py   the agent worktree's git surface in every sandbox.mode: registry
                     binding and listing (D6.4, #223), candidate read through the
-                    common dir (D6.3) and, for Memory, HEAD's id alone with no object
-                    opened, so no git fetches one lazily (#333), the uncommitted-change
-                    reads through the bound admin dir and against the reviewed tree's
-                    bytes (#428), strict import of private objects (D6.5); git only
+                    common dir (D6.3), the uncommitted-change reads through the bound
+                    admin dir and against the reviewed tree's bytes (#428), strict import of private objects (D6.5); git only
                     through the executor's hardened local request (#168)
 github.py           GitHubClient over `gh`, the only holder of a GitHub credential:
                     verification reads, the reads behind an agent's read context, typed
@@ -216,17 +214,8 @@ certificate.py      review certificates: issuance from the review binding, appli
                     and the not-a-merge-permission wording; pure (ADR 0006 D12, D13, #174)
 result_parser.py    CONTROL_RESULT extraction and strict per-phase validation
 state.py            persisted controller state, atomic writes, schema/protocol checks; the
-                    protocol label's classification (protocol_support, #265)
-memory.py           Issue Working Memory (#317, ADR 0015 D9, D10, D12): the store in the
-                    checkpoint, its lifecycle validator and the pure, budgeted projection;
-                    launches nothing and advances nothing
-memory_retrieval.py, memory_fts5.py  the optional next-launch read API (#324): current-store
-                    authorization and BM25 ranking, with disposable in-memory FTS5
-                    candidate generations; no import from a launcher or decision module
-memory_handoff.py   Memory's single-agent handoff (#333, ADR 0015 D11 to D13): the
-                    projection of an ANALYZE_EXECUTE launch, the controller's validation-
-                    failure observation and an accepted result's proposals; decides no
-                    phase, write, budget or merge, and reads no file or network
+                    protocol label's classification (protocol_support, #265): protocol 23
+                    is a baseline, read alone, every field required, nothing migrated (#637)
 provenance.py       the running controller's identity (imported package file, interpreter,
                     version, protocol) and the protocol-mismatch diagnostic the CLI prints;
                     reads and writes nothing (#265)
@@ -467,8 +456,7 @@ recovery_package.py, engine.py (unblock_preview) -> docs/adr/0011-typed-stop-cla
                                                      and-advisor-gates.md for the package)
 redaction.py, runlog.py, doctor.py (env rows),
 error messages                                    -> docs/agent-guides/secrets-and-logging.md
-memory.py, memory_handoff.py, memory_retrieval.py,
-memory_fts5.py, engine.py (what a
-launch is shown of earlier launches)              -> docs/adr/0015-task-state-issue-memory-and-
+engine.py (what a launch is shown of earlier
+launches)                                         -> docs/adr/0015-task-state-issue-memory-and-
                                                      crash-order.md
 ```

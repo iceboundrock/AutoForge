@@ -8,6 +8,15 @@
   `main` `d6283cc` (2026-11-18), where every reference below was read. §4.1
   holds two corrections to the package's advice that review round 2 of the
   pull request found after the decision.
+- **Protocol 23 baseline since (2026-12-03, #637).** The state file is now
+  protocol 23, which reads its own label alone and migrates nothing, so a
+  protocol-15 file is refused by its label instead of loading with no stop
+  code. §6's "Crash and JSON backward compatibility" bullet and the test
+  it names for that load are evidence at the record's commit and are to
+  be read at `4bcda83`, the last commit that holds the test. The rest of
+  that bullet holds as written: a stop saved without a code is still
+  diagnosed `unknown`, and a newer label is still refused before its
+  fields are read.
 - **Evaluates:** EPIC #354's deterministic MVP as `main` holds it, with this
   pull request's correction of the package's `claim-ambiguous` advice (§4,
   `ambiguous-prs`, and §4.1). That MVP is ADR 0011's typed stop

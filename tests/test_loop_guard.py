@@ -1,5 +1,7 @@
 """Loop bounds (pure logic): review-round cap, stagnation rules, step budget."""
 
+import re
+
 import pytest
 
 from autoforge.errors import StateError
@@ -185,18 +187,6 @@ def test_stagnation_unchanged_count_needs_a_recurring_resolution():
     assert stagnation_reason(progress, 0, 3) == ""
 
 
-def test_stagnation_unchanged_count_keeps_count_only_rule_for_legacy_history():
-    """Entries persisted before per-finding digests existed cannot prove recurrence."""
-    hist = _hist(
-        (RESULT_NEEDS_FIX, [_f("a")]),
-        (RESULT_NEEDS_FIX, [_f("b")]),
-        (RESULT_NEEDS_FIX, [_f("c")]),
-    )
-    del hist[0]["resolutions"]
-    reason = stagnation_reason(hist, 0, 3)
-    assert "finding count has not changed" in reason and "older controller" in reason
-
-
 def test_stagnation_only_counts_trailing_needs_fix_rounds():
     hist = _hist(
         (RESULT_NEEDS_FIX, [_f("a")]),
@@ -280,10 +270,6 @@ def test_blank_resolutions_get_no_digest_and_cannot_recur():
 def test_validate_review_history_accepts_records_and_legacy_entries():
     hist = _hist((RESULT_NEEDS_FIX, [_f("a")]), (RESULT_CLEAN, []))
     validate_review_history(hist)
-    legacy = dict(hist[0])
-    del legacy["resolutions"]
-    del legacy["resolutions_truncated"]
-    validate_review_history([legacy])  # a *missing* key is compatibility, not corruption
     assert "findings" not in hist[1]  # a clean round carries no retained evidence
     validate_review_history(
         [dict(hist[0], review_comment_url="https://x/1#c", timestamp="2026-01-01T00:00:00Z")]
@@ -304,7 +290,7 @@ def test_validate_review_history_accepts_records_and_legacy_entries():
         (lambda r: r.update(round=True), "round must be an integer"),
         (lambda r: r.update(finding_count=None), "finding_count must be an integer"),
         (lambda r: r.update(result="needs-fix"), "result must be one of"),
-        (lambda r: r.pop("result"), "result must be one of"),
+        (lambda r: r.pop("result"), "is missing 'result'"),
         (lambda r: r.update(fingerprint=123), "fingerprint must be a string"),
         (lambda r: r.update(reviewed_head_sha=None), "reviewed_head_sha must be a string"),
         (lambda r: r.update(findings="R1-F1"), "findings must be a list of objects"),
@@ -324,6 +310,44 @@ def test_malformed_history_entry_is_corruption_not_legacy_data(mutate, match):
     # the loop guards refuse to decide on it as well
     with pytest.raises(StateError, match=match):
         stagnation_reason(hist, 2, 2)
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [("resolutions",), ("resolutions_truncated",), ("resolutions", "resolutions_truncated")],
+    ids=["resolutions", "resolutions_truncated", "both"],
+)
+def test_an_entry_without_its_digests_is_refused_not_read_count_only(keys):
+    """#637: every entry the controller writes holds its per-finding digests
+    and their marker; only a file of an older protocol held one without
+    them. Such an entry is corruption: it is refused, and the stagnation
+    rule does not fall back to the count-only rule on it."""
+    hist = _hist(
+        (RESULT_NEEDS_FIX, [_f("a")]),
+        (RESULT_NEEDS_FIX, [_f("b")]),
+        (RESULT_NEEDS_FIX, [_f("c")]),
+    )
+    for key in keys:
+        del hist[0][key]
+    missing = ", ".join(repr(k) for k in keys)
+    match = re.escape(f"'review_history[0]' is missing {missing}")
+    with pytest.raises(StateError, match=match):
+        validate_review_history(hist)
+    with pytest.raises(StateError, match=match):
+        stagnation_reason(hist, 0, 3)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("fix_resolutions_unknown", True), ("note", "x"), ("pre_history", True)],
+)
+def test_an_entry_with_a_key_the_controller_does_not_write_is_refused(key, value):
+    """#637: an entry holds only the keys the controller writes; another key,
+    such as the removed ``fix_resolutions_unknown`` mark, is corruption."""
+    hist = _hist((RESULT_NEEDS_FIX, [_f("a")]), (RESULT_CLEAN, []))
+    hist[0][key] = value
+    with pytest.raises(StateError, match=re.escape(f"has unknown key(s) {key!r}")):
+        validate_review_history(hist)
 
 
 def test_validate_review_history_rejects_non_entries():

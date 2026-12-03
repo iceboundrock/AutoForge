@@ -20,7 +20,6 @@ from autoforge.errors import (
     ConfigurationError,
     GitHubError,
     GitHubUnavailableError,
-    StateError,
     StateTransitionError,
 )
 from autoforge.git_transport import NO_AUTO_MAINTENANCE
@@ -603,33 +602,6 @@ def test_a_journaled_appended_takeover_is_completed_by_a_plain_unblock_only(tmp_
     assert resumed.unblocked and eng.state.phase is Phase.FIX, resumed.message
     assert eng.state.phase_effects().appended_takeover.stage is Stage.INTENDED
     assert eng.step().next_phase == "REVIEW"
-
-
-def test_a_k11_record_is_refused_under_a_protocol_before_14(tmp_state_dir, fake_github):
-    """Protocol 14 is K11's (#414): no older controller plans a takeover, so a
-    file labelled 13 that carries one is a hand edit or a foreign file, and is
-    refused, unchanged. The same file labelled 14 loads."""
-    fake_github.add_pr(head_sha=SHA_A, body=implementation_pr_body(owner_run_id=OTHER_RUN))
-    eng = _blocked(tmp_state_dir, fake_github)
-    assert eng.unblock(REASON, take_over=PR).unblocked
-    data = json.loads(eng.paths.state_file.read_text())
-    assert data["protocol_version"] == "22"
-    data["protocol_version"] = "13"
-    del data["pr_body_outcomes"]  # protocol 15's own field (#423)
-    del data["stop_code"]  # protocol 16's own field (#374)
-    del data["partial_fix"]  # protocol 17's own field (#433)
-    del data["auto_recovery"]  # protocol 18's own field (#434)
-    del data["delivered_reply"]  # protocol 19's own field (#479)
-    del data["issue_memory"], data["launch_seq"]
-    older = eng.paths.state_file.with_name("older.json")
-    older.write_text(json.dumps(data))
-    with pytest.raises(StateError, match="cannot carry an 'owner_takeover' effect record"):
-        load_state(older)
-    assert json.loads(older.read_text())["protocol_version"] == "13"
-    data["effect_records"] = []
-    data["completion_context"] = {}
-    older.write_text(json.dumps(data))
-    assert load_state(older).phase == Phase.ANALYZE_EXECUTE
 
 
 def test_a_second_take_over_while_one_is_journaled_is_refused(tmp_state_dir, fake_github):

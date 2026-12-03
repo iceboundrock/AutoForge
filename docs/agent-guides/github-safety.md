@@ -127,9 +127,7 @@ controller writes:
   when the marker names this run, which that command refuses, the same
   command in a fresh run. After
   a launch of this entry such a PR is `BLOCKED` as unjournaled: the entry
-  observation recorded none, so the controller did not open it (D9.4). The
-  one-shot re-entry of a run persisted while an agent of the previous
-  contract was publishing the PR (D13.4) adopts nothing either.
+  observation recorded none, so the controller did not open it (D9.4).
 - two or more, one whose marker cannot be read, or one headed in a fork:
   `BLOCKED` without launching the agent. The controller never chooses
   which PR is the issue's, and it cannot publish to a fork's branch.
@@ -543,9 +541,8 @@ findings carried to that review as prior findings to re-check
 be read is refused as a verification failure, as the review and merge
 entries refuse it, never read as a retarget or a rewrite. The base is
 compared only when `reviewed_base_ref` is set and the merge base only when
-`reviewed_merge_base_sha` is set: a protocol-2 or protocol-3 state file
-loaded in `FIX` lacks them, so its fixer is launched and the next completed
-review writes the binding. A PR headed in another repository, with no
+`reviewed_merge_base_sha` is set: a state in `FIX` that lacks them has its
+fixer launched, and the next completed review writes the binding. A PR headed in another repository, with no
 readable head repository (GitHub reports none when the head repository was
 deleted, so a same-named branch of the run's repository is not proven to be
 its head), or with no readable head branch, blocks: the controller pushes a
@@ -585,9 +582,7 @@ a `resume` after the fixer failed) honors it: a follow-up issue that
 appeared or disappeared since, or a branch that moved, is not the
 controller's and blocks with nothing created, appended or pushed; it is
 never adopted (ADR 0004 §2.5). `unblock` starts a fresh entry that hands
-such an issue to the fixer. The one-shot re-entry of a run upgraded while a
-fixer of the previous contract was publishing (D13.6) has no observation to
-honor: its follow-ups are handed over as found.
+such an issue to the fixer.
 
 Unless `safety.acceptance_actions` is `off`, the entry also reads the run's
 issue once and records in the observation the issues an operator action
@@ -935,10 +930,9 @@ UPDATE_EPIC, below). Otherwise the EPIC's comments are read for the marker:
 - exactly one that no record of this phase explains: `BLOCKED` without
   launching, naming the comment (D9.7). It is never adopted and never
   duplicated: delete it (the controller then posts its own) or finish the
-  EPIC update by hand. The one exception is the one-shot re-entry of a run
-  persisted by the previous protocol whose agent had already been launched
-  under the contract in which it posted the comment (D13.7): that comment
-  is adopted with no record, and the launch asks for the selection only.
+  EPIC update by hand. The controller journals its own comment with the
+  completion context before it is sent, so one found without that context
+  is never this entry's.
 - two or more, or one whose marker cannot be read: `BLOCKED` without
   launching the agent
 - a comment for another issue or PR on the same EPIC is not this entry's

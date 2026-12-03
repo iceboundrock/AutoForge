@@ -5,6 +5,52 @@ so.
 
 ## Unreleased
 
+### The state file is protocol 23, a baseline: an older run is refused, and Issue Working Memory is removed (#637)
+
+**Breaking change:** this controller reads a `state.json` of protocol 23
+and no other, and converts nothing. A file an older AutoForge wrote
+(protocol 1 to 22) is refused, exit 2, as `unsupported protocol_version
+'22' (controller speaks '23'): an older AutoForge wrote it`, and is left
+unchanged. **Before you upgrade**, finish every run with the version you
+have, or retire it with that version only after the reconciliation
+[Upgrading to protocol 23](docs/usage.md#upgrading-to-protocol-23)
+requires. That section says how to list the runs, what must hold before a
+run is retired, and when to stop instead. If you already upgraded, the
+upgraded controller changed no file of an older run: go back to the older
+version for those runs, as that section says. This supersedes what the
+entries below say about loading, relabelling or migrating a state file of
+an earlier protocol: none is loaded any more.
+
+- No command of this controller deletes, moves, archives or replaces an
+  older run. `run --force` is refused over one, and `epic archive` is
+  refused for a namespace that holds one, whatever else of the namespace
+  is damaged. A scheduler admits nothing for such a namespace, and
+  nothing at all while the configured standalone state is one.
+- A protocol-23 file must carry every field: a missing one is refused as
+  corruption instead of being read as its default. A file with no
+  `protocol_version` is refused the same way.
+- Content that only an older file could hold is refused under label 23
+  too: the `agent_publishes` launch label, a progress comment recorded as
+  adopted by an `UPDATE_EPIC` entry, a `review_history` entry without its
+  per-finding digests or with the `fix_resolutions_unknown` mark, and an
+  implementation marker in a saved plan that names no run. The controller
+  no longer adopts a progress comment an agent posted, and a FIX of a
+  round the review history does not hold stops with a state error.
+- A newer label, and a label no protocol has (`6` included), are refused
+  as before. `binding.json`, `claim.json`, `scheduler.json`, the stop
+  request, the recorded configuration, the sandbox pin, the evidence
+  records and the rebind journal are unchanged.
+
+**Issue Working Memory is removed**, completely (the maintainer's decision
+on #574). It was added under this Unreleased section and never released,
+so its entries (#324, #333) are gone from it. Removed: `memory.enabled`
+(a `memory` section in a configuration file is now refused, with a message
+that says to remove it), `autoforge memory show` and `memory retract`,
+`run --memory-seed`, the `issue_memory` state field and `status --json`'s
+`memory` key, `memory.md` in a read context, the optional `memory` list of
+an `ANALYZE_EXECUTE` result, and `doctor`'s Memory row. The launch ordinal
+`launch_seq` stays.
+
 ### The REVIEW/FIX loop stops on a failure class that recurs under new wording (#454)
 
 A new loop rule, `workflow.stagnation_class_rounds` (**default 3**; 0
@@ -97,78 +143,6 @@ use them only to stop or slow the review loop, never to advance it. The
 state protocol moves to 21: a protocol-20 file loads unchanged and is
 relabelled on its next save, and an older file whose findings carry
 either key is refused. The prompt label moves to `v20`.
-
-### Optional Issue Working Memory retrieval (#324)
-
-The controller-side `MemoryRetriever` offers bounded search, fetch and a
-scope-local catalog. SQLite FTS5 finds candidates in a disposable
-in-memory generation; the current store authorizes results and supplies
-the text used for ranking. A stale generation that could still contain
-withdrawn text is skipped in favor of a bounded tail, with incomplete
-coverage reported where applicable. Answers report freshness over the
-binding's authorized records, never the ledger's audit positions, and
-their excerpts fit the request's character and byte budgets. The catalog
-carries a content fingerprint that no withheld record moves; search and
-fetch also carry an identity revision that changes when a record is
-replaced by one of the same text. A configured FTS5 fallback answers,
-marked degraded, whenever the optional backend cannot or a failed refresh
-left it holding fewer records. A failed refresh and a lookup outage are
-reported separately: a failed refresh never makes an unavailable generation
-answer, and a recovered lookup never cancels the refresh's retry. No launch
-wiring or default changes.
-See the [retrieval guide](docs/memory-retrieval.md) for freshness and
-fallback behavior, fixture results and the LTSearch no-go.
-
-### Issue Working Memory reaches ANALYZE_EXECUTE's launches (#333)
-
-A run with `memory.enabled: true` now uses its Memory. Every
-`ANALYZE_EXECUTE` launch is given `memory.md` in its read context, with the
-records that apply to it, and its prompt names the file. Which records
-apply to the commit a launch starts from is decided locally, from the run's
-own validation records and the local object store: Memory adds no GitHub
-call to a launch, and no fetch, not even of a commit a partial clone lacks.
-The controller observes each validation failure of the phase's
-candidates, citing its validation record, so the relaunch after a failure
-is shown it, however many commits the failed candidate holds. A record
-the validation just appended is observed in the save that appends it. A
-record the controller reuses instead (a terminal failure of the same
-commit, command and policy) goes to the same failure counter and is
-observed in the later save that counts the failure, unless the ledger
-already cites it: a record appended while Memory was off gains its first
-observation that way once Memory is on. The observation is kept only if
-the ledger admits it: one already at a bound (64 records, 256 events,
-1 MiB) refuses it and counts the refusal, and the validation record is
-kept without it. The run keeps at most 64 validation records and, past
-that, evicts the oldest one that is not pinned (a record a review's
-evidence or certificate names, the one the failure counter last counted,
-and the set being validated are pinned), so a later one can evict the
-record an observation cites, after which the observation is at most
-shown as needing revalidation. An agent may add up
-to eight notes, or correct or retract an earlier proposal its `memory.md`
-shows, through an optional `memory` list in its result. They are kept only
-with a result the controller accepts: a success, in the save of the plan
-that publishes it (they stay if that push or pull request then fails), or a
-`blocked` or `failure` result, in its stop save. The launch after an `unblock` of a
-`blocked` result is shown its notes; a `failure` ends the run in `FAILED`,
-which has no `unblock`, so its notes stay in the ledger for `memory show`
-and no later launch of the run is shown them. A launch whose starting
-commit cannot be read adds no note. A reply kept across a restart (one
-delivered before its launch timed out or exited badly) is recovered as
-before but adds no entry. Each launch's run log records what it was shown,
-by size, count and digest, the commit it started from (`null` when it could
-not be read), and how long Memory's preparation took, the reconstruction of
-the ledger from the state file, the candidate's read and the ancestry walk
-included. `REVIEW`, `FIX`, `REPLAN_REEXECUTE` and
-`UPDATE_EPIC` get no Memory, and `doctor` has a row that says so. The
-prompt label moves from v18 to v19, and the evaluation protocol records the
-amendment. With Memory off, which stays the default, read contexts are
-unchanged and a `memory` field in a result is ignored. A run created with
-Memory off renders the prompts and saves the state file the previous
-release did for it but for that label, in the first line of every prompt
-and in the state's `prompt_version`. A run created before this release
-keeps the label it was created with, and a run that turns Memory off keeps
-its records. No state protocol change. No Memory launch has yet been run
-against a live repository.
 
 ### `claim-ambiguous`: `status` goes by what the reason names (#375)
 

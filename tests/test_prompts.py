@@ -597,26 +597,6 @@ def test_engine_update_epic_prompt_asks_for_the_full_result_and_no_write(engine)
     assert render_progress_marker(ISSUE, PR) not in text
 
 
-def test_engine_update_epic_prompt_after_adopting_a_legacy_comment_is_a_re_request(engine):
-    """D13.7: the comment a previous-protocol agent posted is adopted, and the
-    relaunch asks for the selection only, naming that comment."""
-    from tests.conftest import EPIC, PR, comment_url
-
-    engine.state.phase = Phase.UPDATE_EPIC
-    engine.state.current_pr_url = PR
-    engine._adopted_progress_comment_url = comment_url(EPIC, 300)
-    text = engine.render_prompt_for(Phase.UPDATE_EPIC)
-    assert "# Phase: UPDATE_EPIC (re-request)" in text
-    assert f"already published on the EPIC:\n{comment_url(EPIC, 300)}" in text
-    assert "the next issue selection only, because:" in text
-    assert "posted by an agent under the previous contract" in text
-    assert '  "next_issue_url": "<next issue url or null>"' in text
-    assert '"roadmap_section"' not in text and '"progress"' not in text
-    engine.state.merged_since_epic_update = 1  # a null selection may need the section
-    text = engine.render_prompt_for(Phase.UPDATE_EPIC)
-    assert '  "roadmap_section": "<new content of the managed section, or null>",' in text
-
-
 def test_correction_prompt_exact_text():
     text = prompts.load_template("correction.md")
     assert "Your previous execution did not return a valid CONTROL_RESULT." in text

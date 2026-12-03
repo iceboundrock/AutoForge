@@ -641,7 +641,9 @@ def test_a_corrupt_state_is_reported_for_its_namespace_only(common):
     _save_in(issue_namespace(common, 12), _state(12))
     corrupt = issue_namespace(common, 11)
     corrupt.state_dir.mkdir()
-    corrupt.state_file.write_text('{"phase": "NO_SUCH_PHASE"}', encoding="utf-8")
+    data = _state(11).to_dict()
+    data["phase"] = "NO_SUCH_PHASE"
+    corrupt.state_file.write_text(json.dumps(data), encoding="utf-8")
     eleven = load_issue_namespace(common, 11)
     assert eleven.kind is NamespaceKind.BOUND
     assert eleven.state.status is StateStatus.CORRUPT and eleven.state.state is None
@@ -650,6 +652,72 @@ def test_a_corrupt_state_is_reported_for_its_namespace_only(common):
     assert twelve.state.status is StateStatus.LOADED
     # Reported, never quarantined.
     assert sorted(p.name for p in corrupt.state_dir.iterdir()) == ["state.json"]
+
+
+@pytest.mark.parametrize("label", ["22", "12", "1"])
+def test_a_state_an_older_autoforge_wrote_is_refused_for_its_namespace_only(common, label):
+    """#637: protocol 23 migrates nothing, so a namespace state of an older
+    label is refused for its label alone (``older_protocol`` set, no other
+    class) with the one advice every report of such a run uses; the other
+    namespace still loads, and nothing is moved, rewritten or created."""
+    from autoforge.provenance import OLDER_RUNBOOK, older_run_advice
+
+    for n in (11, 12):
+        _bind(common, n)
+    _save_in(issue_namespace(common, 12), _state(12))
+    older = issue_namespace(common, 11)
+    _save_in(older, _state(11))
+    data = json.loads(older.state_file.read_text(encoding="utf-8"))
+    data.update(protocol_version=label, issue_memory={})
+    older.state_file.write_text(json.dumps(data), encoding="utf-8")
+    before = _tree(common / "autoforge")
+    eleven = load_issue_namespace(common, 11)
+    assert eleven.kind is NamespaceKind.BOUND
+    assert eleven.state.status is StateStatus.CORRUPT and eleven.state.state is None
+    assert (
+        eleven.state.refused_protocol,
+        eleven.state.older_protocol,
+        eleven.state.newer_protocol,
+    ) == ("unsupported-older", label, "")
+    assert (
+        f"unsupported protocol_version {label!r} (controller speaks '23'): "
+        "an older AutoForge wrote it"
+    ) in eleven.state.reason
+    assert older_run_advice() in eleven.state.reason and OLDER_RUNBOOK in eleven.state.reason
+    assert load_issue_namespace(common, 12).state.status is StateStatus.LOADED
+    assert _tree(common / "autoforge") == before
+
+
+def test_the_state_alone_says_an_older_autoforge_wrote_it_beside_a_binding_that_cannot_be_read(
+    common,
+):
+    """#637: ``read_issue_state`` reads the state without the binding, so a
+    binding that is not JSON, which the whole lookup refuses, does not hide
+    that the state is an older AutoForge's. It is read-only, reports an
+    absent namespace and an absent state as absent, and agrees with the
+    lookup wherever the lookup reads."""
+    from autoforge.errors import NamespaceError
+    from autoforge.run_namespace import read_issue_state
+
+    assert read_issue_state(issue_namespace(common, 10)).status is StateStatus.ABSENT
+    for n in (11, 12):
+        _bind(common, n)
+    assert read_issue_state(issue_namespace(common, 12)).status is StateStatus.ABSENT
+    _save_in(issue_namespace(common, 12), _state(12))
+    assert read_issue_state(issue_namespace(common, 12)) == load_issue_namespace(common, 12).state
+    older = issue_namespace(common, 11)
+    _save_in(older, _state(11))
+    data = json.loads(older.state_file.read_text(encoding="utf-8"))
+    data.update(protocol_version="22")
+    older.state_file.write_text(json.dumps(data), encoding="utf-8")
+    assert read_issue_state(older) == load_issue_namespace(common, 11).state
+    older.binding_file.write_bytes(b"{not json")
+    before = _tree(common / "autoforge")
+    with pytest.raises(NamespaceError):
+        load_issue_namespace(common, 11)
+    alone = read_issue_state(older)
+    assert (alone.status, alone.older_protocol) == (StateStatus.CORRUPT, "22")
+    assert _tree(common / "autoforge") == before
 
 
 def test_a_corrupt_state_reason_is_redacted_and_bounded(common, monkeypatch):

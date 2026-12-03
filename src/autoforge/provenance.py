@@ -1,6 +1,7 @@
 """Which controller is running, and what a protocol refusal tells the operator (#265).
 
-A state file written by a newer controller is refused by
+A state file written by a newer controller, or by an older one (#637:
+protocol 23 is a baseline, and nothing older is migrated), is refused by
 :meth:`autoforge.state.AutoForgeState.from_dict`
 (:class:`~autoforge.errors.StateProtocolError`). The refusal is correct;
 what the operator needs next is which controller refused it. With several
@@ -30,6 +31,15 @@ each flag value as typed only when it can be shown faithfully and safely,
 else a labelled placeholder, and a labelled placeholder for the controller
 to use. It never suggests editing the state, ``run --force``, a downgrade,
 a checkout or an installation.
+
+What the operator does about a run an older AutoForge wrote is said in one
+place, the upgrade runbook (:data:`OLDER_RUNBOOK`), and pointed to by one
+sentence (:func:`older_run_advice`) that every report of such a refusal
+uses: the loader's reason, the CLI's diagnostic, a scheduler report and
+``epic status``. None of them restates the runbook, so none can drift from
+it: in particular, none names archiving a run without the reconciliation
+the runbook requires first (archiving closes a claim and moves a state
+aside; it completes no pending effect).
 
 :func:`refusal_report` is the same refusal as one line of a scheduler
 report (``epic run``, ``epic resume``, ``epic run --dry-run`` and ``epic
@@ -63,6 +73,27 @@ MAX_PATH_CHARS = 1024
 MAX_REFUSAL_CHARS = 4 * MAX_PATH_CHARS
 _CUT = " [... cut]"
 UNKNOWN = "(unknown)"
+# Where the operator's procedure for a run an older AutoForge wrote lives:
+# how such runs are inventoried, finished or archived with the version that
+# wrote them, and when to stop instead.
+OLDER_RUNBOOK = "'Upgrading to protocol 23' in docs/usage.md"
+
+
+def older_run_advice() -> str:
+    """What every refusal of an older AutoForge's state file tells the operator to do next.
+
+    One clause, no capital and no full stop, so a caller can put it in a
+    sentence of its own. It names both ways out and the one condition that
+    separates them, and leaves the procedure to :data:`OLDER_RUNBOOK`:
+    finishing is always safe with the version that wrote the run, while
+    archiving is safe only for a run the runbook's reconciliation has shown
+    to have nothing in flight.
+    """
+    return (
+        "finish the run with the AutoForge version that wrote it, or archive it with that "
+        f"version only after the reconciliation {OLDER_RUNBOOK} requires, which also says "
+        "when to stop instead"
+    )
 
 
 def shown(text: str, limit: int) -> str:
@@ -269,16 +300,32 @@ def mismatch_lines(
         "agent worktree was not touched, no agent was launched and nothing was written to "
         "GitHub",
     ]
-    if exc.newer:
-        placeholder = f"<an autoforge that speaks protocol {exc.newer}>"
+    if exc.newer or exc.older:
+        if exc.newer:
+            placeholder = f"<an autoforge that speaks protocol {exc.newer}>"
+            first = (
+                "  next:       a newer controller wrote this run. With one that speaks "
+                f"protocol {exc.newer}, from the cwd above and with this command's --config "
+                "and --state-dir, start with:"
+            )
+            last = (
+                "              Leave the state file as it is: no edit of it, and no older "
+                "controller, continues this run."
+            )
+        else:
+            placeholder = f"<the autoforge that wrote this run, protocol {exc.older}>"
+            first = (
+                "  next:       an older AutoForge wrote this run, and this controller "
+                f"migrates nothing: {older_run_advice()}. With that version, from the cwd "
+                "above and with this command's --config and --state-dir, start with:"
+            )
+            last = (
+                "              Leave the state file as it is: no edit of it, and no newer "
+                "controller, continues this run."
+            )
         words, held_back = command_words(flags)
         command = " ".join([placeholder, *words, "status"])
-        lines += [
-            "  next:       a newer controller wrote this run. With one that speaks protocol "
-            f"{exc.newer}, from the cwd above and with this command's --config and "
-            "--state-dir, start with:",
-            f"                {command}",
-        ]
+        lines += [first, f"                {command}"]
         if held_back:
             lines.append(
                 "              A <the ... value this command was given> stands for a value "
@@ -289,8 +336,7 @@ def mismatch_lines(
         lines += [
             "              What an interpreter imports: <its python> -c 'import autoforge "
             "as a; print(a.__protocol_version__, a.__file__)'",
-            "              Leave the state file as it is: no edit of it, and no older "
-            "controller, continues this run.",
+            last,
         ]
     else:
         lines += [

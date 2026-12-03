@@ -56,7 +56,7 @@ Expected state includes data such as:
   which is why it may be clipped where a finding or resolution is rejected
   instead; what is clipped is still whole in the run log (an agent's
   `message`). The bound is a writer's rule, not a loader's: a longer value in a
-  file, written by an older controller, loads and is not rewritten), and the
+  file loads and is not rewritten), and the
   operator unblock history (one entry per applied
   `autoforge unblock`: timestamp, reason, the block reason it cleared, the
   phase re-entered and the controller's detail, plus `action`
@@ -73,7 +73,7 @@ Expected state includes data such as:
   For each profile the run routes to it holds the provider, model, effort
   and effective idle and max-runtime limits. It also holds the resolved
   agent worktree root, the absolute `--config` path (`""` for the built-in
-  defaults), its `source` (`created` by `run`, `upgraded` from a file
+  defaults), its `source` (`created` by `run`, `upgraded` for a run
   without one, `accepted` by `--accept-config-change`) and `recorded_at`.
   `step`, `resume` and `unblock` compare their configuration with it
   before any phase executes. They refuse a difference, writing nothing,
@@ -85,11 +85,11 @@ Expected state includes data such as:
   is written: a configuration it would refuse (a model over 512
   characters, an `update_epic` limit of 0) is a configuration error at
   `run`, `doctor`, an upgrade or an accepted change, so no state file is
-  written that could not load again. It is `{}` for a run loaded from a
-  protocol-8 file until its next command records it
+  written that could not load again. It is `{}` for a run created without
+  one until its next command records it
 - the sandbox pin of every run (`sandbox_pin`, #280): the
   `sandbox.mode` the run is held to, with its `source` (`created` by `run`,
-  `upgraded` from a file without one, `strengthened` by a
+  `upgraded` for a run without one, `strengthened` by a
   command under a stronger mode, `accepted` by `--accept-config-change`
   under a weaker one) and `recorded_at`, under `schema` 1. `step`, `resume`
   and `unblock` refuse a weaker mode before any phase executes, writing
@@ -98,8 +98,8 @@ Expected state includes data such as:
   state save. It holds the configured mode, never whether a launch was
   enforced (ADR 0005 D16.1), and is validated on load
   (`sandbox_pin.py`, an exact key set; a pin that does not parse is
-  refused, never read as none). It is `{}` for a run loaded from a
-  protocol-11 file until its next `step`, `resume` or `unblock` pins it
+  refused, never read as none). It is `{}` for a run created without one
+  until its next `step`, `resume` or `unblock` pins it
 - candidate validation evidence (#172, [below](#validation-evidence)):
   `validation_records`, `validation_attempt`, `review_evidence`,
   `review_certificate`, `producer_validation_failure` and
@@ -264,8 +264,8 @@ A REMOTE run also records the effect state of the current phase entry (ADR
   the EPIC), `allowed_by` per number (`issue_body`, `epic`) and
   `issue_body_sha256`. It never holds the run's issue or PR, no other
   phase stores it, and it is absent when the run offers no operator
-  action (`safety.acceptance_actions: off`, an issue that could not be
-  read conclusively, or an entry observed under protocol 10).
+  action (`safety.acceptance_actions: off`, or an issue that could not be
+  read conclusively).
 - `completion_context`: what the phase needs to finish without relaunching
   its agent once its result is accepted (D4.6). For `UPDATE_EPIC` this is
   the roadmap section, the validated selection, the digests of the EPIC body
@@ -291,8 +291,11 @@ A REMOTE run also records the effect state of the current phase entry (ADR
   the two counts the replacement's transaction marker attests; the plan is
   the `push` of the candidate to the derived replacement branch, then the
   `replacement_pr` from it.
-- `launch_label` (D13.3): whether the current entry's launches ran under the
-  agent-publishes or the controller-publishes contract of its phase.
+- `launch_label` (D13.3): `controller_publishes` once the current entry
+  has launched (the controller performs every write of every publishing
+  phase), `""` before. The `agent_publishes` label of the contract before
+  it was only ever in a file of an older protocol and is refused on load
+  (#637).
 
 Each record changes stage in a save of its own, and the `attempted` save
 precedes the write (D4.1). The effect state belongs to one phase entry, and
@@ -322,11 +325,12 @@ an absent `effect_records` read as its empty default would be an empty plan,
 and the phase would complete from its context without the write it had
 planned. An `UPDATE_EPIC` completion context is checked against the plan and
 the entry observation of its own phase for the same reason: it loads with
-the one `progress_comment` record of its own (issue, PR) marker, or with no
-record only when the entry observation records that marker's comment as
-adopted (the D13.7 legacy re-entry). Neither, both, or no entry observation
-is refused, and completion itself refuses to splice the roadmap section or
-switch issues without a posted or adopted comment. An `ANALYZE_EXECUTE`
+the one `progress_comment` record of its own (issue, PR) marker, beside an
+entry observation that records no comment for that marker. No record, an
+entry observation that records a comment (the controller never adopts one
+it did not post, #637), or no entry observation is refused, and completion
+itself refuses to splice the roadmap section or switch issues without a
+posted comment. An `ANALYZE_EXECUTE`
 completion context loads only with its plan of exactly two records, the
 `push` first and then the `implementation_pr` from the pushed branch or the
 `adopt_pr`, and with the entry observation it is checked against: the push
@@ -501,8 +505,8 @@ above the 50 findings the parser accepts; `MAX_REQUIRED_RESOLUTION_CHARS`,
 that hits either bound is marked `evidence_truncated`, and because
 superseding a PR deletes the controller's only record of its findings, such
 a round makes the replan policy block for a human instead. Because the
-parser refuses an oversized review before it is recorded, only state written
-by an older controller or edited by hand can carry that mark. Relevant
+parser refuses an oversized review before it is recorded, only state edited
+by hand can carry that mark. Relevant
 controller verification failures are retained as a bounded per-issue list
 (`verification_failures`) and supplied to the replan prompt; all PR comment
 text remains GitHub audit data rather than state payload.
@@ -525,21 +529,22 @@ and `status` all exit 2 on an unreadable or foreign-protocol `state.json`
 entry such as a FIFO, socket, device or directory; the entry is inspected
 and opened non-blocking, so a FIFO never hangs the command).
 
-**The protocol preflight (#265).** `AutoForgeState.from_dict` reads a
+**The protocol preflight (#265, #637).** `AutoForgeState.from_dict` reads a
 file in this order: a JSON object, then the `mode` (ADR 0009 D4: anything
-but absent or `"REMOTE"` is an unknown mode under every label), then the
-label, and only then the phase and every field. The label is classified
-by `state.protocol_support` against `SUPPORTED_PROTOCOLS`, the labels the
-loader has a rule for (1 to 5 and 7 to 13): `supported-current` (13, or
-none), `supported-legacy` (an older label, which still meets its own
-migration and refusal rules below), `unsupported-newer` (a decimal label
-above 13, written without a sign or a leading zero) and
-`unsupported-unknown` (6, 0, `"14.0"`, a non-string, anything else). An
-unsupported label raises `StateProtocolError`, a `StateError`, before the
-phase is read, so a newer controller's file is never reported as an
-unknown phase or unknown fields, and it is never reinterpreted. The
-refusal keeps the loader's words (`unsupported protocol_version '16'
-(controller speaks '15')`), adds the running controller's identity
+but `"REMOTE"` is an unknown mode under every label), then the label, and
+only then every field. A file with no `protocol_version` is corruption,
+never read as the current protocol. The label is classified by
+`state.protocol_support`: `supported-current` (23, the one label in
+`SUPPORTED_PROTOCOLS`), `unsupported-older` (a label an earlier AutoForge
+wrote, `OLDER_PROTOCOLS`: 1 to 22 without 6), `unsupported-newer` (a
+decimal label above 23, written without a sign or a leading zero) and
+`unsupported-unknown` (6, 0, `"23.0"`, a non-string, anything else). Any
+label but the current one raises `StateProtocolError`, a `StateError`,
+before the phase is read, so another controller's file is never reported
+as an unknown phase or as unknown or missing fields, and it is never
+reinterpreted, migrated or rewritten. The refusal keeps the loader's
+words (`unsupported protocol_version '22' (controller speaks '23'): an
+older AutoForge wrote it`), adds the running controller's identity
 (`provenance.ControllerIdentity`: the imported package's `__file__`,
 `sys.executable`, its version and protocol), and `load_state` adds the
 file's path. The label is quoted as its `repr`, redacted whole and only
@@ -562,11 +567,24 @@ given>`). Its `result` line states what holds both before the lock and
 under it, where taking the lock may already have written the lock's PID
 record: the state file and its run logs were not rewritten, the agent
 worktree was not touched, no agent was launched and nothing was written to
-GitHub. `run`'s refusal of a file whose label is refused, newer or no
-protocol's, suggests neither a repair nor `--force` (which still moves it
-aside unchanged when given). Recovery is the operator's:
-[usage.md](../usage.md#a-run-a-newer-controller-wrote). No field and no
-protocol number came with this.
+GitHub. `run`'s refusal of a file whose label is refused suggests neither
+a repair nor `--force`. Given `--force`, a file of a newer label or of no
+protocol's is still moved aside unchanged; a file of an older label is
+not: this controller cannot read what that run has in flight, so `run
+--force` refuses it and `epic archive` refuses a namespace that holds one
+(`epic_commands._refuse_to_archive_an_older_run`). The state file is
+judged on its own (`run_namespace.read_issue_state`), so a binding or a
+claim that cannot be read is no way around the refusal, and `epic status`
+offers no archive or repair for such a namespace whatever its
+classification. Recovery is the
+operator's:
+[usage.md](../usage.md#a-run-a-newer-controller-wrote), and for an older
+label [the upgrade runbook](../usage.md#upgrading-to-protocol-23). Every
+report of an older label (the loader's reason, the CLI block, a scheduler
+line, the `epic status` row, the archive refusal) takes its advice from
+one sentence, `provenance.older_run_advice`, which names archiving only
+together with the reconciliation the runbook requires: change it there,
+never in one caller.
 
 `run --force` moves the entry aside as `state.json.corrupt-<timestamp>`
 instead of deleting it (a symlink is archived as a link; its target is never
@@ -587,60 +605,16 @@ writes the first state and executes it under one continuous controller
 lock, so a concurrent controller can never be quarantined or overwritten on
 a stale verdict, nor slip in between the first save and the engine loop.
 
-The `protocol_version` is the state file's schema, the nested replan journal included, and it is what tells an old-controller file from a corrupt one: a field a controller of *this* protocol always writes is corruption when absent, so a schema change that tightens what a stage requires must bump the protocol rather than let the old shape be diagnosed as corruption. Old-controller compatibility is decided at the state boundary by the version label, never by shape, and it is explicit and tested per stage: protocol 1 → 2 added the review decision's PR and issue binding to the replan journal, so a protocol-1 file with no replan in flight (an empty or `REJECTED` journal) is loaded and relabelled, while one with an in-flight journal is refused with its stage, PRs and the fate of the source PR named, and never migrated by filling the decision from the run's current PR and issue (that is the rebinding the fields exist to forbid), and never handed to the journal loader to be called corrupt. Protocol 2 → 3 added the reviewed PR and base branch to the review binding (`reviewed_pr_url`, `reviewed_base_ref`, `current_base_ref`) and the reviewed base to the replan journal (`decision_base_ref` at `PENDING`, `source_base_ref` at `PREPARED`): a protocol-2 file with a replan in flight is refused exactly as a protocol-1 one is, naming the base as the binding it lacks instead of the PR and issue, and never migrated by filling it from the source PR's current base; a protocol-2 (or protocol-1) file with no replan in flight and in any phase other than `READY_FOR_MERGE` / `MERGE` is loaded and relabelled, because the next review writes the binding, while one parked in those phases is refused with the PR and HEAD named, and never migrated by filling the binding from the run's current PR (the same rebinding rule). Protocol 3 → 4 added the reviewed merge base to the review binding (`reviewed_merge_base_sha`, `current_merge_base_sha`; both validated on load as a full lower-case SHA or empty, matched in full so a trailing newline is not a SHA) and to the replan journal (`decision_merge_base_sha` at `PENDING`, `source_merge_base_sha` at `PREPARED`), so both rules apply to a protocol-3 file exactly as they apply to a protocol-2 one, for the merge base: one with a replan in flight is refused with its stage, PRs and the fate of the source PR named, naming the merge base as the binding it lacks, and never migrated by reading the merge base GitHub reports now (the base may have been rewritten since the review, which is exactly what the field exists to detect), and never handed to the journal loader to be called corrupt; one with no replan in flight and parked in `READY_FOR_MERGE` / `MERGE` is refused, naming the merge base as the review binding it lacks, and never migrated by reading the merge base after the fact for the same reason; in any other phase with no replan in flight it is loaded and relabelled, because the next review writes the binding. Protocol 4 → 5 added the close watermark to the replan journal (`source_closed_event_count` present and `close_attempts` non-zero at `SUPERSEDE_INTENT`, #69) and changed nothing about the review binding, so the rule is scoped to the stages whose record changed (`replan_txn._LEGACY_GAP_STAGES`): a protocol-4 file whose journal has reached `SUPERSEDE_INTENT`, `COMPENSATING` or `SUPERSEDED` is refused in every phase, naming the closed-event count and attempt count as the binding it lacks, and never migrated by reading the count GitHub reports now (that would record the very close the watermark exists to detect as if it predated the intent, and license the retry the field was added to forbid in that case); one whose journal is empty, `REJECTED`, or at `PENDING`, `PREPARED` or `VERIFIED` is byte-for-byte what protocol 5 writes there and is loaded and relabelled in every phase, the merge phases included. `run --force` moves such a file aside as it does any unreadable one; it is never overwritten in place.
+The `protocol_version` is the state file's schema, the nested replan journal included. **Protocol 23 is a baseline (#637):** the loader reads label 23 alone and holds no rule for any other label, so compatibility with an older file is decided at the state boundary by the label, never by shape, and the decision is always the same refusal. Under the baseline:
 
-Protocol 7 → 8 (#211) added the acceptance-action state: `acceptance_outcomes`, `acceptance_comment_url` on each REMOTE `last_fix_resolutions` entry, `acceptance_source` on each `FIX` completion-context resolution, the `acceptance_comment` effect record and the optional `action` of an unblock entry. Every protocol-8 save writes `acceptance_outcomes`, so a protocol-8 file missing it is refused. A protocol-7 file loads in every phase and is relabelled on its next save, with no outcomes, `acceptance_comment_url: ""` and `acceptance_source: null`, which is exactly what a protocol-7 controller meant: it never published an acceptance comment. A protocol-7 (or older) file that carries any of these is a hand edit or a foreign file and is refused, unchanged. The number is the implementation's; it is settled on #23 and #158 before the change merges (never 6, which stays skipped).
+- **Every field is required.** A protocol-23 save writes every field of `AutoForgeState`, each at its empty value when it holds nothing, so a file missing one (`effect_records`, `auto_recovery`, `launch_seq`, any other) is refused as corruption, never read as that field's default. An unknown field is refused as before; that now includes the fields an older protocol wrote and a later one removed (LOCAL mode's twelve, `issue_memory`).
+- **Nothing is migrated.** The per-label rules that loaded, filled and relabelled files of protocols 1 to 22 are gone, and so is everything that existed only for content such a rule could write into a file: the `agent_publishes` launch label and the one-shot "legacy re-entry" it drove in every publishing phase (`launch_label` is `""` or `controller_publishes`), the adoption of a progress comment an agent posted (an `UPDATE_EPIC` entry observation that records a comment is refused on load, and a comment found at entry without a completion context always blocks), a FIX of a round `review_history` does not hold (`loop_guard.require_fix_round` raises on an empty history too), the `fix_resolutions_unknown` mark and a `review_history` entry without `resolutions` and `resolutions_truncated` (`validate_review_history` requires both and refuses a key the controller does not write), an implementation marker in an effect record that names no owner run, and the replan journal's refusal of the journals of protocols 1 to 4. A file carrying any of that content under label 23 is refused on load (a FIX without its round's entry: when the FIX is entered, before anything is launched or written), and is left unchanged.
+- **Kept on purpose:** an empty `config_fingerprint` or `sandbox_pin` still loads, is not checked, and is recorded as `upgraded` by the next `step`, `resume` or `unblock`. `run` and a scheduler's worker record both before a run's first save, but `ControllerEngine.new_run` does not require it, so the cut could not prove the empty records unreachable. `launch_seq`, the run-wide launch ordinal (ADR 0015 D19; #622's `AttemptID` is `(run_id, launch_seq)`), stays with its bound `state.MAX_LAUNCH_SEQ` (2^63 − 1): the loader refuses a value outside it, and a run at it is refused its next launch before anything is saved.
+- **The independent records keep their own schema and refusal:** `binding.json`, `claim.json`, `scheduler.json`, the stop request, the configuration fingerprint, the sandbox pin, the evidence records and the rebind journal are each schema 1, were not touched by the cut and have no migration code.
 
-Protocol 8 → 9 (#219) added the recorded configuration of a REMOTE run (`config_fingerprint`). Every protocol-9 save writes it, `{}` included, so a protocol-9 file missing it is refused: read as absent, it would turn the check off for the rest of the run. A protocol-8 file loads in every phase with none and is relabelled on its next save. Its acceptance state is kept as written: the protocol 7 → 8 migration above does not apply to it. The first `step`, `resume` or `unblock` records the configuration that command runs on as `upgraded` and saves it with that command's next save, and later commands are checked against it. A protocol-8 (or older) file that carries the field, `{}` included, is a hand edit or a foreign file and is refused, unchanged. The record has its own `schema` (1). Another schema is refused, never migrated, so a change to what is fingerprinted bumps both. The number is the implementation's; it is settled on #23 and #158 before the change merges.
+What each earlier protocol added is in the history of this file and in `CHANGELOG.md`; it is no rule of the loader any more. Label 6 was never written by any controller (#23 skipped it for good) and is refused as unknown, like a future label.
 
-Protocol 9 → 10 (#172) added the [validation evidence](#validation-evidence) above: `validation_records`, `validation_attempt`, `review_evidence`, `review_certificate`, `producer_validation_failure` and `validation_override_seq`. Every protocol-10 save writes all six, so a protocol-10 file missing one is refused: an absent marker read as "none" would hide the crash the resume path must record. A protocol-9 file, and every older file its own rules load, loads in every phase with all six at their empty values (no record, no marker, no binding, no certificate, no counter, `null` watermark), fabricating nothing, and is relabelled on its next save. A protocol-9 (or older) file that carries any of the six, even empty, is a hand edit or a foreign file and is refused, unchanged. The records have their own `schema` (1). The number is the implementation's; it is settled on #23 and #158 before the change merges.
-
-Protocol 10 → 11 (#243, ADR 0004 D13.10) added the operator-action state: `operator_comment_outcomes`, `operator_targets` in a `FIX` entry observation, `operator_sources` on each `FIX` completion-context resolution, `operator_evidence` on each REMOTE `last_fix_resolutions` entry and the `operator_comment` effect record, whose `binding` is part of the same bump. Every protocol-11 save writes `operator_comment_outcomes`, so a protocol-11 file missing it is refused. A protocol-10 file, and every older file its own rules load, loads in every phase and is relabelled on its next save, with no outcomes, no `operator_targets` (that entry offers no operator action), `operator_sources: null` and `operator_evidence: []`, which is exactly what a protocol-10 controller meant: it never asked the operator for anything. Its K9 state is kept as written. A protocol-10 (or older) file that carries any of these, even empty, is a hand edit or a foreign file and is refused, unchanged. The number is the implementation's; it is settled on #23 before the change merges (#158 is closed).
-
-Protocol 11 → 12 (#280, ADR 0005 D17.1 as amended) added the sandbox pin (`sandbox_pin`) above, for LOCAL and REMOTE runs alike. Every protocol-12 save writes it, `{}` included, so a protocol-12 file missing it is refused: read as absent, it would switch the check off. A protocol-11 file, and every older file its own rules load, loads in every phase with `{}` and is relabelled on its next save. It is not checked once: the first `step`, `resume` or `unblock` pins the mode it runs under as `upgraded`, saved with that command's next save, and later commands are checked against it. A protocol-11 (or older) file that carries the field, `{}` included, is a hand edit or a foreign file and is refused, unchanged. The pin has its own `schema` (1), and unlike #219's record it is never refused for a new fact: a sandbox fact added later (the backend of a REMOTE run, #273) takes a new schema whose parser still reads schema 1 with that fact absent, and the next command pins it, so a run created before it stays loadable. The number is the implementation's; it is settled on #23 before the change merges.
-
-Protocol 12 → 13 (#388, ADR 0009 D8) removed LOCAL mode's twelve fields from the schema: `feature_spec_path`, `feature_spec_sha256`, `base_head_sha`, `base_branch`, `local_run_contract`, `workspace_fingerprint`, `reviewed_workspace_fingerprint`, `local_fix_rounds`, `local_pending_phase`, `local_pending_fingerprint`, `local_pending_attempts` and `baseline_dirty_paths`. It adds no field, and it migrates no LOCAL run: the rule is the loader above with one more step. First the mode: a file whose `mode` is anything but absent or `"REMOTE"` is refused as an unknown mode under every label, 13 included, so a LOCAL file never reaches the steps after it. Then every per-protocol rule above runs unchanged, its migrations and refusals alike. Then the LOCAL fields: in a file labelled 12 or older, each is dropped when it is absent or holds the empty value every REMOTE save wrote (`""`, `0`, `{}`, `[]`), and the file is refused, unchanged, when any holds anything else. Only LOCAL code ever wrote a non-empty one, so in a file that passed the mode check it is a hand edit or a foreign file, and dropping it would discard what the label cannot explain. That is stricter than protocol 12, which refused only a non-empty `local_run_contract` or `local_pending_*` and type-checked the other eight. The fields arrived under protocol 1, so a protocol-1 file may carry none, some or all of them. Last, the unknown-field check: a protocol-13 save writes none of the twelve, so a protocol-13 file carrying one, even at its empty value, is refused as an unknown field, and so is an unlabelled file carrying one, since an unlabelled file is read as the current protocol. A file that loads is relabelled 13 on its next save; a load writes nothing, and a refused file is left byte for byte as it was. `mode` stays, always `"REMOTE"`, and `status --json` of a run loses the twelve empty keys. The validation records' and certificates' own `schema` stays 1: their parser only narrows, refusing a workspace-variant record or a `local` certificate as an unknown kind (ADR 0009 D6). The number is the implementation's; it is settled on #23 before the change merges.
-
-Protocol 13 → 14 (#414, ADR 0004 D13.11) added one effect kind, `owner_takeover` (K11, the operator's takeover of the issue's implementation PR, planned by `unblock --take-over`). It adds no field and changes no record schema: `EffectKind` is a closed set, so a new kind is a new protocol. No state field remembers a PR's owner; the owner is read from the PR's implementation marker each time (ADR 0004 D9.4a). A protocol-13 file, and every older file its own rules load, loads in every phase as it is and is relabelled 14 on its next save, since no older controller planned a takeover. A file labelled 13 or older that carries an `owner_takeover` record is a hand edit or a foreign file and is refused, unchanged. An implementation marker in a K2, K3 or K7 record saved before #414 names no owner; it loads and completes as it is, and the PR it publishes then blocks the run once (`pr-owner`) until the operator takes it over. The number is the implementation's; it is settled on #23 before the change merges, replacing the announcement made for PR #459.
-
-Protocol 14 → 15 (#423, ADR 0004 D13.12) added effect kind `pr_body_update` (K12), the field `pr_body_outcomes`, `pr_body_source` on a `FIX` context resolution, `pr_body_update` on a `last_fix_resolutions` entry and an optional `pr_body_sha256` on a `FIX` entry observation. An older file loads in every phase with none of them set and is relabelled 15 on its next save, so a `FIX` entered before the upgrade offers no update. A file labelled 14 or older that carries any of them is refused, unchanged, and a protocol-15 file missing `pr_body_outcomes` is refused. The bound on `pr_body_outcomes` keeps the round being fixed. The number is the implementation's; it is settled on #23 before the change merges.
-
-Protocol 15 → 16 (#374, ADR 0011 D5 as amended) added the stop's reason code, `stop_code`: the `StopReasonCode` value the sink that entered `BLOCKED` or `FAILED` named (`ControllerEngine._block` and the agent-status sink save it with the phase, `unknown` when the sink named none), cleared by `unblock` with `block_reason`, and `""` in every other phase. It is advice for `status`'s recovery package: nothing that decides a phase, a write or a permission reads it. Every protocol-16 save writes it, `""` included, so a protocol-16 file missing it is refused. A protocol-15 file, and every older file its own rules load, loads in every phase with `stop_code: ""`, which classifies `unknown` exactly as before, and is relabelled 16 on its next save; no code is ever derived from `block_reason`. A file labelled 15 or older that carries the field, even empty, is a hand edit or a foreign file and is refused, unchanged. The loader bounds its shape (lower-case words joined by hyphens, at most 64 characters) and refuses a code beside a phase that is neither `BLOCKED` nor `FAILED`; which codes exist is the classification's to say, and one it does not know classifies `unknown`, never another code. The number is the implementation's; it is settled on #23 before the change merges.
-
-Protocol 16 → 17 (#433) added the partial fix: the field `partial_fix` above, and `unresolved` (each `finding_id` with the fixer's redacted `reason`) and `message` (the fixer's redacted, bounded block message) on a `FIX` completion context. A context with unresolved findings is a partial fix's plan: at least one of its resolutions is `fixed`, its plan is a FIX plan whose last record is the push (every rule of a FIX plan holds, so a K9, K10 or K12 record precedes it), its message is not blank, and its resolutions and unresolved findings together name the open findings exactly; any other context holds `unresolved: []` and `message: ""`. Every protocol-17 save writes `partial_fix`, `{}` included, so a protocol-17 file missing it is refused. A protocol-16 file, and every older file its own rules load, loads in every phase with `partial_fix: {}`, and a `FIX` context it saved gains `unresolved: []` and `message: ""`, which is exactly what its controller planned: a fix of every finding. It is relabelled 17 on its next save. A file labelled 16 or older that carries any of it, even empty, is a hand edit or a foreign file and is refused, unchanged. The number is the implementation's (`main` was at 16 when it was written); it is settled on #23 before the change merges.
-
-Protocol 17 → 18 (#434) added the automatic-recovery journal: the field `auto_recovery` above, and the effect kind K13 (ADR 0004 D13.13), whose records live in that journal and never in `effect_records`, which refuses one under any label. Every protocol-18 save writes `auto_recovery`, `{}` included, so a protocol-18 file missing it is refused: read as the empty default, it would refill an allowance a decision already spent. A protocol-17 file, and every older file its own rules load, loads in every phase with `auto_recovery: {}` (no decision was taken, so every step's allowance is unspent) and is relabelled 18 on its next save. A file labelled 17 or older that carries the field, even `{}`, is a hand edit or a foreign file and is refused, unchanged. The journal is validated whole on load: its step, every decision's step, category and refusal, a relaunch only for an allowlisted category, the step's relaunches at most one and no fewer than its decisions made, decisions in increasing order up to the journal's number, each audit record a K13 of this run and of its decision's step and number, and no settled decision of an earlier step. The number is the implementation's (`main` was at 17 when it was written); it is settled on #23 before the change merges.
-
-Protocol 18 → 19 (#479, R1-F1 of PR #481) added the kept reply: the field `delivered_reply` above. Every protocol-19 save writes it, `{}` included, so a protocol-19 file missing it is refused: read as the empty default, it would drop a reply the step goes on from and launch the agent again. A protocol-18 file, and every older file its own rules load, loads in every phase with `delivered_reply: {}` (an older controller held such a reply in memory only, so none survived it) and is relabelled 19 on its next save. A file labelled 18 or older that carries the field, even `{}`, is a hand edit or a foreign file and is refused, unchanged. A kept reply is validated whole on load: exactly its keys, an agent phase, an attempt of at least 1, a launch label, a full lower-case candidate SHA or none, the bound revision (a full lower-case HEAD SHA or none, a base branch name of at most 512 characters, a full lower-case merge base SHA or none), a kill at the idle limit or the maximum runtime or a failing exit with no limit (each end checked on its own, so a failing exit naming any limit is refused: R5-F2 of PR #481), a step directory's name, a payload of its own phase within the parser's bound and the digest of that payload, and a boolean `applied` (R3-F2 of PR #481); and it must be bound to the state's own phase, attempt and launch label. The number is the implementation's (`main` was at 18 when it was written); it is settled on #23 before the change merges.
-
-Protocol 5 → 7 (#160) added the effect state above (`effect_records`, `entry_observation`, `completion_context`, `launch_label`). Protocol 6 is skipped, and stays skipped for good: #23 once reserved it for #126, which now takes the next number like every other bump (see "Numbering a new protocol" below). The number this bump took was settled on #23 before it merged. State persisted under protocol 5, or under any older protocol that its own rules load, carries no effect state and loads as none; a legacy file that does carry one of these fields is a hand edit or a foreign file and is refused. A legacy REMOTE file with `attempt >= 1` gets the launch label `agent_publishes` for a phase whose agent published under the previous contract, so that the first entry of this version knows an agent may already have published (D13.3). `UPDATE_EPIC` is the one such phase whose publication this version performs itself: its one-shot legacy re-entry adopts the progress comment that agent posted, with no record, and asks for the selection only (D13.7; [github-safety.md](github-safety.md), "Before UPDATE_EPIC"). LOCAL state, whatever its protocol, carries no effect state.
-
-Protocol 19 → 20 (#317, ADR 0015) adds `issue_memory` and `launch_seq`.
-Every protocol-20 save writes both, including when Memory is off. A
-protocol-19 file, or any older file its own rules load, loads with Memory
-off (`{}`) and `launch_seq` initialized to `step_count`, then is relabelled
-on the next save. An older label carrying either new field is refused.
-The launch-intent save increments the ordinal; retry, resume, unblock
-and issue changes never reset it. An ordinal is not a launch receipt. The
-loader, the launch-intent save and a projection share one bound,
-2^63 − 1 (`autoforge.memory.MAX_LAUNCH_SEQ`), and so do Memory's
-revisions and its launch citations, which name an ordinal. A run at it
-has spent its last ordinal, and its next launch, a relaunch included, is
-refused before anything of the launch is written or saved, its read
-context included. Going on from a reply the state keeps (`delivered_reply`)
-spends no ordinal and launches nothing, so a run at the bound still
-settles it.
-`issue_memory` is validated whole on load, by the rules every write
-applies, and a value that would leave an open record without its
-retraction reserve (one event slot and its bytes) is refused. The number
-is the implementation's (`main` was at 19 when it was written); it is
-settled on #23 before the change merges.
-
-Protocol 20 → 21 (#452) added two optional keys to a persisted finding: `same_root_cause_as` (the reviewer's list of at most eight earlier finding ids of the PR, each of a round below the finding's own) and `criterion` (a one-line label, at most 64 characters as the parser accepts it and that bound times `redaction.MAX_GROWTH_FACTOR` after redaction). They appear wherever a finding is kept, `open_findings`, `prior_findings`, `review_history[].findings` and a `REVIEW` completion context, and only on a finding that makes the claim: a finding without them is stored exactly as before, so the change adds no field a protocol-21 file must carry. A protocol-20 file, and every older file its own rules load, loads in every phase as it is and is relabelled 21 on its next save; a missing key is compatibility, never "no link" invented for an absent one. A file labelled 20 or older whose findings carry either key, in any of those places, is a hand edit or a foreign file and is refused, unchanged (`_refuse_root_cause_fields`). Under protocol 21 a present key is validated on load, by `loop_guard.root_cause_fields_problem` for `review_history` (through `validate_review_history`) and for `open_findings` and `prior_findings`, and by the parser's own rules for a completion context: a malformed value fails loudly and is never dropped. Whether a link names a finding the PR's history holds is the engine's check when the result is accepted, not the loader's. The number is the implementation's (`main` was at 20 when it was written); it is settled on #23 before the change merges.
-
-Protocol 21 → 22 (#453) keeps each round's FIX resolutions in that round's `review_history` entry, so state still says which commit claimed to fix which finding after `last_fix_resolutions` has moved on to a later round. When a FIX is recorded, complete or partial (#433), the entry of the round it answered gains `fix_resolutions`, one `{finding_id, resolution, commit_sha?, follow_up_issue_url?}` record per resolution (the optional keys only when set; the rationale is not kept, since it can be long and the run log and GitHub hold it), and `fix_resolutions_truncated`. The list is bounded by `loop_guard.MAX_PERSISTED_FIX_RESOLUTIONS`, the per-finding digest bound, which is at or above what the parser accepts from a FIX, so an accepted FIX is always kept whole and the marker is `true` only for a list clipped outside the parser. Only a `needs_fix` round has a FIX, and the review records the round before FIX is entered: a FIX entry, and a FIX completion, for a round the history does not hold as one `needs_fix` entry raises `StateError` (`loop_guard.require_fix_round`) instead of inventing an entry, the entry before anything is launched or written. The one exception is an empty `review_history`: #9 added the history under protocol 1 with no bump, so a valid older file can be in FIX, or hold a planned FIX, for a round reviewed before the history existed, with open findings and no entry of any round. Such a FIX is entered and completed as before, and its completion records the round's entry from the review the state still holds (`loop_guard.pre_history_review_record`: the reviewed HEAD, the open findings and the review comment, the entry the review would have recorded but for its time, which is not known and is left out), with the FIX's resolutions in it, so its claims outlive `last_fix_resolutions` like any other round's. The rounds before it predate the history and stay absent: a PR's history holds every round it reviewed from the first on and is cleared with the round count, so `loop_guard.fix_resolutions_of_round` reads a reviewed round it holds no entry of as `None` (unknown), never as an empty list. A history that holds other rounds but not this one is still refused, and `with_fix_resolutions` given an empty history and no entry to record refuses rather than drop the FIX. A FIX that drifted or was dropped records nothing, and a round without the keys had no recorded FIX. A protocol-21 file, and every older file its own rules load, loads in every phase and is relabelled 22 on its next save, each of its `needs_fix` rounds marked `fix_resolutions_unknown: true`: its FIX may have claimed anything, and `loop_guard.round_fix_resolutions` reads that round as `None` (unknown), never as an empty list. A FIX of such a round recorded later replaces the mark. A file labelled 21 or older whose history carries any of the three keys is a hand edit or a foreign file and is refused, unchanged (`_refuse_fix_history_fields`). Under protocol 22 a present key is validated on load through `validate_review_history`: the records' keys, a finding id of the `R<round>-F<n>` form and of the entry's own round (a FIX resolves only the findings of the round it answers) recorded once, a resolution kind the parser knows, a 40-hex `commit_sha` on `fixed` only, a one-line `follow_up_issue_url` on `follow_up_created` only, the marker a boolean beside the list, the unknown mark `true` and never beside a list, and neither on a round that is not `needs_fix`. A malformed value fails loudly and is never dropped. The change adds no top-level field. The number is the implementation's (`main` was at 21 when it was written); it is settled on #23 before the change merges.
-
-**Numbering a new protocol.** A change that adds or changes persisted state takes N + 1, where N is `__protocol_version__` on `main` when its PR is ready to merge, and it makes that bump alone: two independent persisted changes never share one. Before the PR merges, its issue announces N → N + 1, the new fields and the migration rule on #23, the home of protocol numbering. If `main` moves past N first, the PR rebases, takes the new N + 1 and says so there; after the merge, #23 records the squash commit. No number is reserved ahead of time. Label 6 stays skipped: never written, and refused as unknown like a future label (`tests/test_state.py`, `test_protocol_6_and_other_unknown_labels_are_refused_and_left_unchanged`). Each bump states its migration rule in this section, in the form above: what a file of the previous protocol loads as, what an older-labelled file carrying the new state is refused as, and which new field a file of the new protocol must carry.
+**Numbering a new protocol.** A change that adds or changes persisted state takes N + 1, where N is `__protocol_version__` on `main` when its PR is ready to merge, and it makes that bump alone: two independent persisted changes never share one. Before the PR merges, its issue announces N → N + 1, the new fields and what becomes of a protocol-N file on #23, the home of protocol numbering. If `main` moves past N first, the PR rebases, takes the new N + 1 and says so there; after the merge, #23 records the squash commit. No number is reserved ahead of time, and no label is ever reset or reused. Label 6 stays skipped: never written, and refused as unknown like a future label (`tests/test_state.py`, `test_protocol_6_and_other_unknown_labels_are_refused_and_left_unchanged`). Each bump states in this section what becomes of a file of the previous protocol: refused as older, which is the default since the baseline and needs only the label added to `OLDER_PROTOCOLS`, or loaded by an explicit, tested rule, which a bump must then justify and which never fills a binding or a decision the old file did not record.
 
 ---
 
@@ -665,13 +639,11 @@ Every physical agent launch is charged against `workflow.max_total_steps` before
 
 A validator (#172, ADR 0006 D10.7, §2.16) has its own windows. A crash before the attempt marker is saved recorded nothing, and the caller runs the definition again. A crash with the marker saved, the validator running or already exited, leaves the marker: the next `step` or `resume`, under the lock and before anything else of the step, appends an `INTERRUPTED` record built from the marker alone and clears the marker in the same save, and the definition runs again when its phase does. An exit 0 the controller did not record is therefore never a `PASS`. The record and the marker clear are one save, so a crash between them is impossible; a marker whose record exists (only a hand edit makes one) is cleared and nothing is appended, which also makes a duplicate resume idempotent. More than two `INTERRUPTED` records for one candidate, definition and policy (those at or below the operator's override watermark not counted) enters `BLOCKED` in the save that writes the third, naming the candidate and the definition. A launch or setup failure clears the marker in the next save and writes no record.
 
-Issue Working Memory (#333, ADR 0015 D11) adds no save of its own, so each of its writes shares the window of the save it rides in. A Memory launch of `ANALYZE_EXECUTE` renders its `memory.md` from the snapshot its intent save commits, and writes it with the rest of the launch's read context, into a directory of its own (`read-context/<run>/<phase>-<attempt>-<token>`), before that save. A crash before the save leaves the checkpoint and the launch ordinal as they were, but not the disk: once the read context is written (the prompt naming it may already be rendered), its directory, `memory.md` included, stays behind, an orphan no recovery path reads. The next command never adopts it: it renders the same bytes for the same ordinal again and writes them into a new directory, which is the one its launch is given (`test_a_crash_after_the_read_context_is_on_disk_leaves_it_orphaned_and_writes_a_new_one`). A crash after the save spent the ordinal, and the next launch's projection is bound to the one after it, with Memory unchanged. The controller's validation-failure observation is made by the producer's failure counter, in the save that counts the failure, so it is never saved before the validation record it cites. For a record the validation just appended that is the save appending it, so an observation the store admits is saved with its record. For a terminal record the producer gate reuses instead (ADR 0006 D10.6), the same counter is called and the save is a later one, the step's save after the gate or its `BLOCKED` save at the bound, so a crash before it leaves the reused record without an observation, as it leaves the failure uncounted, and a crash after it leaves both, which a replay never observes again (`test_a_crash_before_the_save_that_first_observes_a_reused_record_leaves_it_as_it_was`, `test_a_crash_after_the_save_that_first_observes_a_reused_record_keeps_both_once`, each at both saves). A record the ledger already cites, observed again (a resume, a relaunch reporting the same commit), adds nothing; one it does not cite yet, such as a record appended while Memory was off, gains its first observation when it is reused once Memory is on (`test_a_reused_record_no_observation_cites_is_observed_in_the_save_that_counts_it`). A record and its observation can still exist one without the other: a ledger already at one of its bounds (64 records, 256 events, 1 MiB) refuses the observation and counts the refusal, and that save keeps the validation record without it; and the evidence ledger keeps at most 64 validation records and, past that, evicts the oldest one that is not pinned (ADR 0006 D11.4: a record `review_evidence`, `review_certificate` or `producer_validation_failure` names, and the set being validated, are pinned), so a later one can evict the record an observation cites, which is then never shown as established, at most as needing revalidation with its receipt unavailable. An accepted result's proposals are added in the save that accepts it, the plan save of a success or the stop save of a `blocked` or `failure` result: a crash before it leaves none and the reply is lost as any unkept reply is, and one after it leaves them with the plan or the stop. The launch after an `unblock` of a `blocked` stop is shown them; a `failure` stops in `FAILED`, which no `unblock` leaves, so its proposals stay in the ledger, for `memory show`, and no later launch of the run is shown them. A reply kept across a restart (#479) is recovered as before, and the save that accepts it admits no proposal and counts none: the binding of its list to what its launch was shown lived in the process that parsed it, and the result's `memory` key is the agent's data whatever its shape, so neither a Memory-off launch's kept reply nor one a controller before this rule kept can add, correct or retract a record (R2-F1 of PR #536). Keeping a binding across a restart would be a new persisted field and a protocol bump; #332's receipt (ADR 0015 D5.3) is where it belongs. A plan completed from the journal admits nothing again. No recovery path reads Memory, and Memory never decides a phase, a write, a budget or a merge.
-
 The review certificate (#174, ADR 0006 §2.16) has two windows. A crash after a clean round's comment was published and before the state was saved is #162's: the journal completes the round from the observed comment, with no relaunch and no new comment, and the certificate is issued from the comment the journal observed and from the binding the plan was saved under, empty set included, in the same save that enters `READY_FOR_MERGE`; a set or policy that changed in between makes that save `BLOCKED` instead, still holding the certificate (D12.6). A crash before that save wrote neither the certificate nor the transition, so the next step completes the round again. The certificate and its transition are one write, so a crash between them is impossible.
 
 The merge gate (#175, ADR 0006 D12.4, D13, §2.16) holds no state of its own across a crash: each `_verify_pr_for_merge` pass reads the PR again and checks the certificate against what it read. A crash after the `READY_FOR_MERGE -> MERGE` save runs the whole gate again in `MERGE`, certificate included, so a configuration edited before the restart is refused there exactly as at the gate pass. A crash while a `merge.verification_commands` command runs, or after it ran and before its result was saved, caches nothing (`premerge_verified_*` records an observed pass only): the next pass checks the certificate again and runs the command again. A crash after the merge call and before its save finds the PR MERGED at the next `MERGE` step, which reconciles and counts it once, with no second merge and no certificate issued, rewritten or required: counting a merge already made is not a merge decision. A restart with an applicable certificate and an unchanged PR merges as if nothing had happened. A push that lands while the `REVIEW` entry validates the head leaves records that stay true for the commit they ran on; the reviewer reviews that commit, the re-read after the review finds the push, and the round is stale with no certificate, so the next round validates and certifies the new head.
 
-A state saved before certificates existed (protocol 9 or older, migrated with every evidence field empty) is handled per phase. In `REVIEW` the round validates the head at its entry and certifies its own clean result. In `READY_FOR_MERGE` or `MERGE` with an OPEN PR the gate refuses with no applicable certificate (`BLOCKED`, conclusive, nothing run or merged), and `unblock`, as from any `BLOCKED` with a clean review and none held, decides `REVIEW` for a fresh validated round. A legacy PR GitHub already reports MERGED is reconciled and counted as before, with no certificate.
+A state that holds no certificate is handled per phase. In `REVIEW` the round validates the head at its entry and certifies its own clean result. In `READY_FOR_MERGE` or `MERGE` with an OPEN PR the gate refuses with no applicable certificate (`BLOCKED`, conclusive, nothing run or merged), and `unblock`, as from any `BLOCKED` with a clean review and none held, decides `REVIEW` for a fresh validated round. A PR GitHub already reports MERGED is reconciled and counted as before, with no certificate.
 
 If recovery cannot determine the safe state with sufficient confidence, enter `BLOCKED` rather than guessing.
 
@@ -707,8 +679,8 @@ As implemented (`flock(2)`, `src/autoforge/locking.py`):
 - A working directory outside a git repository has no lock to take and is
   refused (exit 2, nothing written), so `run`, `step` and `resume` require
   one (a REMOTE dry-run does not).
-- Mutating standalone commands (`run`, `step`, `resume`, `unblock`,
-  `memory retract` and `rebind-epic`) refuse a checkpoint in another
+- Mutating standalone commands (`run`, `step`, `resume`, `unblock` and
+  `rebind-epic`) refuse a checkpoint in another
   checkout's repository, including another clone of the same remote. They
   check before taking L0 and again under it, without assuming that an
   older snapshot of the checkpoint still holds. The directory checked is
@@ -721,7 +693,7 @@ As implemented (`flock(2)`, `src/autoforge/locking.py`):
   root: an existing directory is opened as the root and must be the
   directory git was asked from; a directory created afterwards is asked
   about again once it is opened (`ControllerEngine.require_checkpoint_owner`,
-  `_bind_checkpoint_root`). `run`, `step`, `resume`, `memory retract` and
+  `_bind_checkpoint_root`). `run`, `step`, `resume` and
   `rebind-epic` also refuse, in the same call and so under the lock too, a
   directory inside the scheduler root, decided on that same bound
   directory with its links resolved (R3-F3 of PR #526): `run --force`
@@ -731,13 +703,13 @@ As implemented (`flock(2)`, `src/autoforge/locking.py`):
   `rebind-epic`'s repository check and its dry run's report) decides on
   the same normalized directory, never on the caller's spelling. A
   standalone state directory positively identified as outside Git keeps
-  working for Memory-off runs, its answer bound to the directory opened in
+  working, its answer bound to the directory opened in
   the same way (R4-F1 of PR #526): an existing one must be the directory
   found outside Git, and one created afterwards is asked about again once
   opened, so a directory that then lies in another checkout, or in the
   scheduler root for a standalone command, is refused and `run --force`
   replaces nothing there. Ambiguous Git discovery errors are refused.
-  `memory retract` and `rebind-epic` always require the owning repository.
+  `rebind-epic` always requires the owning repository.
 - The lock is the working directory's, whatever `--state-dir` names, so
   `rebind-epic` (#435) also binds its state directory to it: `git rev-parse
   --git-common-dir` run from the directory the state root opens (its
@@ -883,9 +855,9 @@ takes L1:
   phase is anything but `DONE` (`BLOCKED` and `FAILED` included), which
   the scheduler holds as `held:standalone-state` (#182); an unreadable
   standalone state is reported and holds nothing, except one refused for
-  its `protocol_version` (newer, or no protocol's; #265). Which issue that
-  run holds is a field of a file that was not loaded, and a controller that
-  reads it may be continuing it, so `StandaloneHold.blocks_admission` makes
+  its `protocol_version` (older, newer, or no protocol's; #265, #637).
+  Which issue that run holds is a field of a file that was not loaded, and
+  a controller that reads it may be continuing it, so `StandaloneHold.blocks_admission` makes
   the scheduler admit nothing at all: global uncertainty (D14.3), admission
   `degraded`, exit 1, before the first snapshot, with no claim, namespace
   or worker; `epic run --dry-run` and `epic status` say so. Every report of
@@ -1194,7 +1166,7 @@ workers (`src/autoforge/scheduler.py`, `src/autoforge/worker.py`, below);
   `<git common dir>/autoforge/scheduler/` (decided on the resolved path, so
   a relative path or a link is judged by where it leads), before the lock
   is taken and before any state is read or written, and again under the
-  lock; so do `memory retract` and `rebind-epic`. The path resolved is the
+  lock; so does `rebind-epic`. The path resolved is the
   directory the state root opens, `..` normalized first, so `link/..` is
   judged as the link's parent, never as where the link leads (R3-F3 of
   PR #526); the error names
@@ -1641,10 +1613,10 @@ log's record of the launch quotes. No backend that makes an object can run
 until #272's journal exists, so today only a test's fake backend raises it.
 
 `StateProtocolError` (#265) is a `StateError` for a state file whose
-`protocol_version` this controller has no rule for (newer, or no
+`protocol_version` this controller does not read (older, newer, or no
 protocol's), raised by the loader before the file's phase or fields are
 read and never retried; its attributes (the bounded label, the class,
-the newer label, the recorded run id and writer, the path) are what the
+the newer or the older label, the recorded run id and writer, the path) are what the
 CLI's diagnostic shows. Every handler of `StateError` treats it as one.
 
 Every class of `errors.py` is also a stop of a known kind (ADR 0011, #369;

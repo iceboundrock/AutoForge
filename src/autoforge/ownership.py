@@ -54,7 +54,7 @@ from .errors import (
     StateProtocolError,
 )
 from .locking import issue_run_lock_live
-from .provenance import refusal_report, shown, shown_path
+from .provenance import older_run_advice, refusal_report, shown, shown_path
 from .redaction import redact
 from .run_namespace import StateStatus, issue_namespace, load_issue_namespace
 from .safefs import SafeRoot
@@ -209,9 +209,11 @@ class StandaloneHold:
     is not safe to print as it is: every report names it by
     :attr:`shown_state_file` (#265 R2-F1). ``refused_protocol`` is set, besides ``problem``, when
     what refused it is its ``protocol_version`` (#265): the
-    :class:`~autoforge.state.ProtocolSupport` value, ``unsupported-newer``
-    or ``unsupported-unknown``, with ``newer_protocol`` the newer label, a
-    decimal number, or ``""``. Nothing else of that file is kept. That
+    :class:`~autoforge.state.ProtocolSupport` value, ``unsupported-older``,
+    ``unsupported-newer`` or ``unsupported-unknown``, with ``newer_protocol``
+    the newer label, a decimal number, or ``""``, and ``older_protocol`` the
+    label of a file an earlier AutoForge wrote (#637), or ``""``. Nothing
+    else of that file is kept. That
     ``problem`` is the refusal without the state file, which every report
     names beside it (:func:`unreadable_report`), and with the refusing
     controller's protocol, import path and interpreter whole
@@ -227,6 +229,7 @@ class StandaloneHold:
     problem: str = ""
     refused_protocol: str = ""
     newer_protocol: str = ""
+    older_protocol: str = ""
 
     @property
     def holds(self) -> bool:
@@ -251,7 +254,8 @@ class StandaloneHold:
 
         A state of a protocol this controller does not read was not loaded,
         so the issue it holds is unknown: it could be any issue of the EPIC,
-        and a controller that reads it may be continuing it. Holding the one
+        and a controller that reads it may be continuing it (a newer one), or
+        may still have a run to finish there (the older one that wrote it). Holding the one
         issue its ``current_issue_url`` names would trust a field of a file
         that was refused, so every admission is refused instead.
         """
@@ -275,11 +279,13 @@ def admission_refusal(hold: StandaloneHold) -> str:
     """Why a scheduler admits nothing while ``hold``'s state is there; ``""`` when it may.
 
     One line, its path shown safely (:func:`~autoforge.provenance.shown_path`),
-    naming no field of the refused file but its newer label, a decimal
-    number. A newer state points at a controller that speaks that protocol,
-    which reads the standalone state and holds the one issue it names; a
-    label no protocol has points at the operator's recovery in
-    ``docs/usage.md``. Neither moves, edits or archives anything.
+    naming no field of the refused file but its newer or older label, a
+    decimal number. A newer state points at a controller that speaks that
+    protocol, which reads the standalone state and holds the one issue it
+    names; an older one (#637) gets the one sentence every report of it uses
+    (:func:`~autoforge.provenance.older_run_advice`); a label no protocol
+    has points at the operator's recovery in ``docs/usage.md``. None moves,
+    edits or archives anything.
     """
     if not hold.blocks_admission:
         return ""
@@ -288,6 +294,11 @@ def admission_refusal(hold: StandaloneHold) -> str:
             f"a controller that speaks protocol {hold.newer_protocol} reads it and holds only "
             "the issue it runs: use that controller for 'epic run' and 'epic resume', from "
             "this checkout and with this --config"
+        )
+    elif hold.older_protocol:
+        then = (
+            f"an older AutoForge wrote it (protocol {hold.older_protocol}) and this "
+            f"controller migrates nothing: {older_run_advice()}"
         )
     else:
         then = (
@@ -342,6 +353,7 @@ def standalone_hold(state_dir: str | Path) -> StandaloneHold:
                     problem=refusal_report(exc, name_state=False),
                     refused_protocol=exc.support,
                     newer_protocol=exc.newer,
+                    older_protocol=exc.older,
                 )
             return StandaloneHold(state_file, problem=_shown_reason(str(exc)))
     if state.phase is Phase.DONE:

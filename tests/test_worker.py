@@ -554,7 +554,7 @@ def test_a_state_a_newer_controller_wrote_since_the_admission_is_refused_unchang
     to_ready(w)
     args = w.admit()
     data = json.loads(w.ns.state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version="23", phase="A_PHASE_OF_PROTOCOL_23")
+    data.update(protocol_version="24", phase="A_PHASE_OF_PROTOCOL_24")
     w.ns.state_file.write_text(json.dumps(data), encoding="utf-8")
     capsys.readouterr()
     before = w.tree()
@@ -562,9 +562,45 @@ def test_a_state_a_newer_controller_wrote_since_the_admission_is_refused_unchang
     assert w.run(args) == 2
     err = capsys.readouterr().err
     assert (
-        "unsupported protocol_version '23' (controller speaks '22'): a newer AutoForge wrote it"
+        "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote it"
     ) in err
     assert f"imported from {os.path.abspath(autoforge.__file__)}" in err
+    assert w.tree() == before and len(w.provider.calls) == calls
+
+
+@pytest.mark.parametrize("label", ["22", "1"])
+def test_a_state_an_older_autoforge_wrote_since_the_admission_is_refused_unchanged(
+    world, capsys, label
+):
+    """#637: protocol 23 migrates nothing. A namespace state relabelled as an
+    older AutoForge wrote it after the claim was opened is refused by the
+    worker's own load under L0 (exit 2) with the older advice, before any
+    step: no agent is launched and nothing under the coordination root's
+    ``autoforge`` directory is written, the state file included."""
+    from autoforge.provenance import OLDER_RUNBOOK, older_run_advice
+
+    w = world({})
+    _requesting(w, lambda: request_stop(w.root, 1, StopMode.DRAIN))
+    assert w.run(w.admit()) == 0
+    assert w.state().phase is Phase.REVIEW
+    w.end_worker()
+    os.unlink(stop_request_path(w.root, 1))
+    to_ready(w)
+    args = w.admit()
+    data = json.loads(w.ns.state_file.read_text(encoding="utf-8"))
+    data.update(protocol_version=label, issue_memory={})
+    w.ns.state_file.write_text(json.dumps(data), encoding="utf-8")
+    capsys.readouterr()
+    before = w.tree()
+    calls = len(w.provider.calls)
+    assert w.run(args) == 2
+    err = capsys.readouterr().err
+    assert (
+        f"unsupported protocol_version {label!r} (controller speaks '23'): "
+        "an older AutoForge wrote it"
+    ) in err
+    assert older_run_advice() in err and OLDER_RUNBOOK in err
+    assert "--force" not in err and "epic archive" not in err
     assert w.tree() == before and len(w.provider.calls) == calls
 
 

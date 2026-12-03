@@ -401,70 +401,25 @@ WELL_FORMED_CHECKPOINTS = (
 )
 
 
-_CHECKPOINT_REFUSALS = {
-    # Protocol 13 has no such field: each is unknown (ADR 0009 D8 step 4).
-    "22": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "21": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "20": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "19": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "18": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "17": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "16": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "15": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "14": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "13": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    # An older label's LOCAL fields are dropped only when empty (D8 step 3).
-    "12": (
-        "state file is labelled protocol_version '12' and carries LOCAL mode's "
-        "'local_pending_attempts', 'local_pending_fingerprint', 'local_pending_phase' "
-        "with a value"
-    ),
-}
+# Protocol 13 dropped the three fields, so each is unknown (ADR 0009 D8 step
+# 4); protocol 23 reads no other label (#637), so this is the one refusal.
+_CHECKPOINT_REFUSAL = (
+    "state file has unknown field(s) 'local_pending_attempts', "
+    "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '23'"
+)
 
 
-@pytest.mark.parametrize("label", sorted(_CHECKPOINT_REFUSALS))
 @pytest.mark.parametrize(
     ("pending", "phase"), WELL_FORMED_CHECKPOINTS, ids=lambda p: p.value.lower()
 )
 def test_a_remote_state_carrying_a_well_formed_local_checkpoint_is_refused(
-    tmp_path, pending, phase, label
+    tmp_path, pending, phase
 ):
     """A REMOTE run has no working-tree checkpoint, so one on its file is corruption.
 
-    The file is :func:`good_remote` in ``phase``, which loads under either
-    label, with a checkpoint that is complete and consistent with that phase:
-    under protocol 13 its three fields are unknown, and under protocol 12
-    they hold what only LOCAL code wrote (ADR 0009 D8, #388). The refusal
+    The file is :func:`good_remote` in ``phase``, which loads, with a
+    checkpoint that is complete and consistent with that phase: its three
+    fields are unknown to the protocol (ADR 0009 D8, #388). The refusal
     names them; ``load_state``, an engine's ``load`` and ``existing_run``
     all refuse it, and none of them writes the file. The random mutations
     above never build such a checkpoint, so without this test they pass
@@ -473,19 +428,8 @@ def test_a_remote_state_carrying_a_well_formed_local_checkpoint_is_refused(
     #387 (R2-F2): the REMOTE row of the deleted
     tests/test_local.py::test_a_state_file_with_a_malformed_pending_checkpoint_is_refused
     """
-    payload = dict(good_remote(), phase=phase.value, protocol_version=label)
-    if label not in (__protocol_version__, "21", "20"):
-        del payload["issue_memory"], payload["launch_seq"]
-    if label not in (__protocol_version__, "21", "20", "19"):
-        del payload["delivered_reply"]  # protocol 19's own field (#479)
-    if label not in (__protocol_version__, "21", "20", "19", "18"):
-        del payload["auto_recovery"]  # protocol 18's own field (#434)
-    if label not in (__protocol_version__, "21", "20", "19", "18", "17"):
-        del payload["partial_fix"]  # protocol 17's own field (#433)
-    if label not in (__protocol_version__, "21", "20", "19", "18", "17", "16"):
-        del payload["stop_code"]  # protocol 16's own field (#374)
-    if label not in (__protocol_version__, "21", "20", "19", "18", "17", "16", "15"):
-        del payload["pr_body_outcomes"]  # protocol 15's own field (#423)
+    payload = dict(good_remote(), phase=phase.value)
+    assert payload["protocol_version"] == __protocol_version__
     if phase is Phase.BLOCKED or phase is Phase.FAILED:
         payload["block_reason"] = "the run stopped on an unverified launch"
     state_dir = tmp_path / ".autoforge"
@@ -499,7 +443,7 @@ def test_a_remote_state_carrying_a_well_formed_local_checkpoint_is_refused(
     )
     path = write(path, payload)
     raw = path.read_bytes()
-    refusal = re.escape(_CHECKPOINT_REFUSALS[label])
+    refusal = re.escape(_CHECKPOINT_REFUSAL)
     with pytest.raises(StateError, match=refusal):
         load_state(path)
     engine = ControllerEngine(default_config(), state_dir=state_dir)

@@ -39,6 +39,18 @@
   - The removal is complete on `main` with S3: ADR 0001 is marked
     superseded, and the LOCAL decisions of ADR 0003 to 0008 carry their
     notes (D11).
+  - *Protocol 23 baseline since (2026-12-03, #637):* the state file is
+    now protocol 23, which reads its own label alone and migrates
+    nothing. D8's per-label rules (which older files load, which are
+    refused in which phase, the drop step for LOCAL's twelve fields) are
+    replaced by one: every file an older AutoForge wrote is refused by
+    its label and left unchanged, and LOCAL's twelve fields are unknown
+    fields under protocol 23. A LOCAL `mode` is still refused first,
+    under every label (D4). The tests C.6 and D.1 name for the per-label
+    rules went with them; those mentions are evidence of the removal as
+    it landed and are to be read at `4bcda83`, the last commit that holds
+    them. `tests/test_protocol_compat.py` and `tests/test_state.py` hold
+    the refusal of every older label.
 - **Decides:** #384 (RET-A1), for EPIC #383.
 - **Planned against:** `main` `02ce244` (2026-10-30). Every line number in
   this record is at that commit. The inventory was taken at `4b03151`;

@@ -27,7 +27,7 @@ the validated ``status`` of a ``CONTROL_RESULT``, the class of a raised
 engine sets on a run log's refusal after a launch's attempt was saved), or
 a loaded state's phase and settlement, with the code the sink saved with a
 ``BLOCKED`` or ``FAILED`` (``stop_code``, #374, ADR 0011 D5 as amended). A
-stop saved before protocol 16 has none and classifies with
+stop no code was saved with classifies with
 :attr:`StopReasonCode.UNKNOWN`, and ``block_reason`` stays text for a human,
 never read for a code. Where nothing typed says why, the code is
 ``UNKNOWN``, and no code adds, removes or reorders a route.
@@ -86,7 +86,7 @@ class ReasonSource(Enum):
     #: The class of the typed error that ended the command.
     EXCEPTION = "exception"
     #: A loaded state's phase and settlement, and the code its stop's sink saved
-    #: with it (``stop_code``; ``unknown`` for a stop saved before protocol 16).
+    #: with it (``stop_code``; ``unknown`` for a stop no code was saved with).
     STATE = "state"
 
 
@@ -616,7 +616,7 @@ def saved_stop_code(state: AutoForgeState) -> StopReasonCode:
     """The code the sink that entered a loaded ``BLOCKED`` or ``FAILED`` saved (#374).
 
     ``stop_code`` as the engine's stop sink wrote it. ``UNKNOWN`` for a stop
-    saved before protocol 16 (``""``), for a code this controller does not
+    no code was saved with (``""``), for a code this controller does not
     know, and for one no sink of the outcome names (an intentional stop's
     code, or the agent's ``failure`` beside a ``BLOCKED``): losing a code can
     make it unknown, never another one. ``block_reason`` is never read.
@@ -644,7 +644,7 @@ def classify_state(
 
     ``block_reason`` is never read. A ``BLOCKED`` or ``FAILED`` state
     classifies with the code its sink saved (:func:`saved_stop_code`;
-    ``UNKNOWN`` before protocol 16), which changes no route: the routes
+    ``UNKNOWN`` when none was saved), which changes no route: the routes
     follow the outcome. ``scheduler`` takes the parallel EPIC
     scheduler's view (ADR 0008 D15.1): a hand-off phase is the scheduler's
     to settle and an unsettled one is continued by ``epic resume``; a

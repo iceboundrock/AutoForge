@@ -67,8 +67,8 @@ class StateProtocolError(StateError):
 
     Raised by :meth:`autoforge.state.AutoForgeState.from_dict` right after
     the mode check and before anything else of the file is interpreted, so
-    a newer controller's file is reported by its label, never as an unknown
-    phase or a pile of unknown fields; :func:`autoforge.state.load_state`
+    an older or a newer controller's file is reported by its label, never
+    as an unknown phase or a pile of unknown or missing fields; :func:`autoforge.state.load_state`
     re-raises it with the file's path (:meth:`at`). It is a
     :class:`StateError` and takes every path one takes (exit 2, nothing
     written, a scheduler namespace held ``uncertain``); the CLI adds the
@@ -77,8 +77,10 @@ class StateProtocolError(StateError):
     Every attribute but ``path`` is already bounded and safe to print:
     ``label`` is the persisted label's ``repr``, redacted whole and then
     bounded; ``support`` is :class:`autoforge.state.ProtocolSupport`'s value
-    (``unsupported-newer`` or ``unsupported-unknown``); ``newer`` is the
-    label as a number when it is a newer one, else ``""``; ``run_id`` and
+    (``unsupported-older``, ``unsupported-newer`` or
+    ``unsupported-unknown``); ``newer`` is the label as a number when it is
+    a newer one, else ``""``, and ``older`` the label when an earlier
+    AutoForge wrote it (#637), else ``""``; ``run_id`` and
     ``written_by`` are what the file records, kept only when they have the
     shape the controller writes, else ``""``. ``path`` is the state file,
     ``""`` until :meth:`at` sets it, as the process has it: a fact, not
@@ -97,6 +99,7 @@ class StateProtocolError(StateError):
         label: str,
         support: str,
         newer: str = "",
+        older: str = "",
         run_id: str = "",
         written_by: str = "",
         path: str = "",
@@ -108,6 +111,7 @@ class StateProtocolError(StateError):
         self.label = label
         self.support = support
         self.newer = newer
+        self.older = older
         self.run_id = run_id
         self.written_by = written_by
         self.path = path
@@ -120,6 +124,7 @@ class StateProtocolError(StateError):
             label=self.label,
             support=self.support,
             newer=self.newer,
+            older=self.older,
             run_id=self.run_id,
             written_by=self.written_by,
             path=path,

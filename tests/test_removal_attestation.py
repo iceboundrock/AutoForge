@@ -17,6 +17,11 @@ So a test that is renamed or deleted takes the record with it, instead of
 leaving it attesting coverage the suite no longer has. Whether each named
 test passes is the suite's own business: they run in it.
 
+The one exception is the tests of D8's per-label rules, which #637's
+protocol-23 baseline replaced with one refusal of every older label. The
+record's status line pins them to the last commit that holds them, and the
+exemption holds only while each stays named and stays gone.
+
 Three of the exit criteria are held by documents, not code, and the last
 tests here hold those documents: the legacy guide stays gone and nothing
 current points at it, ADR 0001 stays and says ADR 0009 supersedes it, and
@@ -166,11 +171,65 @@ def test_every_exit_criterion_has_a_verdict_and_a_met_one_names_a_test():
         assert tests or verdict == "Open", f"{criterion!r} is {verdict} and names no test"
 
 
-@pytest.mark.parametrize("module, function", _named_tests(), ids=lambda value: value)
+# The tests C.6 or D.1 names for D8's per-label rules and the drop step, which
+# #637 removed when protocol 23 became a baseline that migrates nothing. The
+# record's status line pins them to 4bcda83, the last commit that holds them.
+REMOVED_WITH_THE_PROTOCOL_23_BASELINE = {
+    (
+        "tests/test_replan.py",
+        "test_an_in_flight_protocol_4_journal_past_the_write_is_refused_at_the_state_boundary",
+    ),
+    (
+        "tests/test_state.py",
+        "test_a_protocol_12_file_main_saved_loads_without_a_write_and_its_next_save_is_protocol_13",
+    ),
+    (
+        "tests/test_state.py",
+        "test_a_protocol_13_or_unlabelled_file_carrying_a_local_field_is_refused",
+    ),
+    (
+        "tests/test_state.py",
+        "test_an_older_file_with_a_local_field_holding_a_value_is_refused_and_left_unchanged",
+    ),
+    ("tests/test_state.py", "test_protocol_1_is_refused_in_the_merge_phases"),
+    ("tests/test_state.py", "test_protocol_3_is_refused_with_a_replan_in_flight"),
+    ("tests/test_state.py", "test_the_controller_speaks_protocol_13"),
+}
+
+
+@pytest.mark.parametrize(
+    "module, function",
+    [ref for ref in _named_tests() if ref not in REMOVED_WITH_THE_PROTOCOL_23_BASELINE],
+    ids=lambda value: value,
+)
 def test_every_test_an_attestation_names_exists(module: str, function: str):
     """A renamed or deleted test fails here, naming the attestation that names it."""
     assert (REPO_ROOT / module).is_file(), f"{module} does not exist"
     assert function in _test_functions(module), f"{module} defines no {function}"
+
+
+def test_the_tests_637_removed_stay_named_and_gone_and_the_record_says_so():
+    """The exemption is exact: each exempted test is still named by C.6 or
+    D.1 and is no test of the suite, every attestation and every met
+    criterion still names a test that exists, and the status line pins the
+    removal to the last commit that holds those tests."""
+    removed = REMOVED_WITH_THE_PROTOCOL_23_BASELINE
+    assert sorted(removed - set(_named_tests())) == []
+    assert (
+        sorted(
+            (module, function)
+            for module, function in removed
+            if (REPO_ROOT / module).is_file() and function in _test_functions(module)
+        )
+        == []
+    )
+    for invariant, tests in attestations(_record()).items():
+        assert set(tests) - removed, f"{invariant!r} names no test that exists"
+    for criterion, (verdict, tests) in exit_criteria(_record()).items():
+        assert verdict == "Open" or set(tests) - removed, f"{criterion!r} names no test that exists"
+    status = _record().split("\n- **Decides:**", 1)[0]
+    assert "*Protocol 23 baseline since (2026-12-03, #637):*" in status
+    assert "`4bcda83`" in status
 
 
 def test_the_reader_refuses_what_it_should_not_take_for_an_attestation():

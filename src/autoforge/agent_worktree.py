@@ -420,30 +420,6 @@ def read_candidate(common: Path, admin: Path, worktree: str, runner: Runner | No
     return Candidate(False, head)
 
 
-def read_head_id(common: Path, admin: Path, worktree: str, runner: Runner | None) -> Candidate:
-    """The object id the worktree's detached ``HEAD`` names, with no object read (R4-F1 of PR #536).
-
-    Through the same admin dir, common dir and checks as
-    :func:`read_candidate`, but ``HEAD`` is never peeled: ``rev-parse
-    --verify`` of the reference alone reads the reference and opens no
-    object, so git never looks for one the shared store lacks and never
-    fetches it from a promisor remote that store's configuration names, as
-    the peel to a commit does on every git that supports partial clones.
-    ``head`` is therefore an id only, "" when ``HEAD`` names no full one:
-    that the store holds it and that it is a commit are the caller's to
-    prove, through a reader that cannot fetch
-    (:meth:`~autoforge.git_transport.GitTransport.read_local_commit`). An
-    inconclusive git read is a :class:`VerificationError`, never a guess.
-    """
-    ref = _detached_head(common, admin, worktree, runner)
-    if isinstance(ref, Candidate):
-        return ref
-    found, head = _admin_git(common, ["rev-parse", "--verify", "-q", ref], runner, "HEAD", worktree)
-    if found != 0 or not _SHA_RE.fullmatch(head):
-        head = ""
-    return Candidate(False, head)
-
-
 # The status both reads below run (#428): rename detection off, so no blob is
 # read, and every submodule ignore setting overridden (PR #444 R4-F1):
 # ``ignore = all`` in ``.gitmodules`` or the configuration

@@ -1369,8 +1369,8 @@ def test_an_exhausted_review_loop_is_diagnosed_from_cached_status_with_its_remed
 
 @pytest.mark.parametrize("saved", ["", "unknown"])
 def test_a_stop_saved_with_no_code_is_diagnosed_unknown_and_says_why(tmp_state_dir, saved):
-    """Before protocol 16 no code was saved, and a sink may name none: the diagnosis is
-    'unknown', with which of the two it is, and the reason's text is never read."""
+    """No code may have been saved with the stop, and a sink may name none: the diagnosis
+    is 'unknown', with which of the two it is, and the reason's text is never read."""
     eng = make_engine(tmp_state_dir, [])
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "github-checks-refused: the review-round-cap was reached"
@@ -1383,10 +1383,10 @@ def test_a_stop_saved_with_no_code_is_diagnosed_unknown_and_says_why(tmp_state_d
         "unknown",
         None,
     )
-    why = "before protocol 16" if not saved else "the sink that entered it named none"
+    why = "none was saved with it" if not saved else "the sink that entered it named none"
     [code] = [c for c in package.unknown if c.key == "code"]
     assert why in code.text
-    assert ("protocol 16" in diagnosis["source"]) is (not saved)
+    assert ("no code was saved with the stop" in diagnosis["source"]) is (not saved)
 
 
 def test_every_code_an_engine_stop_sink_names_has_a_diagnosis():
@@ -2087,7 +2087,7 @@ def test_no_approval_is_offered_while_pr_body_updates_is_off(
 
 
 def test_a_verified_update_with_no_saved_code_is_offered_conditionally(tmp_state_dir):
-    """Before protocol 16 nothing says the edit is why it stopped: the step is conditional
+    """With no code saved nothing says the edit is why it stopped: the step is conditional
     on what 'status --live' reads, and offers the decline only where unblock allows it."""
     eng = _k12_verified_then_edited(tmp_state_dir)
     state = load_state(eng.paths.state_file)
@@ -2333,7 +2333,7 @@ def test_an_authorized_acceptance_held_by_its_issue_names_eligibility_not_approv
 
 
 def test_an_authorized_acceptance_with_no_saved_code_is_offered_conditionally(tmp_state_dir):
-    """Before protocol 16 nothing says the issue is why it stopped: the step is conditional
+    """With no code saved nothing says the issue is why it stopped: the step is conditional
     on the reason, and no approval or decline is named for an action already authorized."""
     eng = _k9_held_by_issue(tmp_state_dir, "policy", "CLOSED")
     state = load_state(eng.paths.state_file)

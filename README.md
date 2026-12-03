@@ -167,10 +167,12 @@ uv tool install --python 3.12 dist/autoforge_cli-<version>-py3-none-any.whl
 [Contributing](#contributing).
 
 However you install it, run `autoforge` from a checkout of the repository
-whose issues it works on. Continue a run with the controller that created
-it, or a newer one. An older controller refuses a run that a newer one
-wrote
-([details](docs/usage.md#a-run-a-newer-controller-wrote)).
+whose issues it works on. Continue a run with the version of the
+controller that created it: a controller refuses a run that a newer one
+wrote, and one that an older one wrote
+([details](docs/usage.md#a-run-a-newer-controller-wrote)), so finish your
+runs before you upgrade
+([how](docs/usage.md#upgrading-to-protocol-23)).
 
 ## Quick start
 

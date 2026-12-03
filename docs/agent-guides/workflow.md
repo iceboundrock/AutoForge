@@ -423,10 +423,7 @@ merge_base(current_pr_base_ref, current_pr_head_sha) == reviewed_merge_base_sha
 The identity checks come first, from state alone, and fail closed: a
 `current_pr_url` that is not the reviewed PR, or a GitHub read that answers
 the URL with another PR, is `BLOCKED` before anything else is read from it.
-The binding is never moved to the current URL, and a protocol-2 or
-protocol-3 state file parked in `READY_FOR_MERGE` / `MERGE` (written before
-the whole binding existed) is refused at load rather than bound after the
-fact.
+The binding is never moved to the current URL.
 
 The binding names the evidence, and the merge gate re-reads it: with the
 PR at the reviewed revision, the comment `last_review_comment_url` names
@@ -472,8 +469,7 @@ is never inferred, so `FIX` is entered only while
 `current_pr_base_ref == reviewed_base_ref` and the merge base GitHub reports
 equals `reviewed_merge_base_sha` (the base is compared only when
 `reviewed_base_ref` is set and the merge base only when
-`reviewed_merge_base_sha` is set; a protocol-2 or protocol-3 file loaded in
-`FIX` lacks them and the next review writes them); otherwise the review is
+`reviewed_merge_base_sha` is set); otherwise the review is
 marked stale and the actual revision is reviewed (`FIX -> REVIEW`), with
 the findings carried to it as prior findings to re-check (#95, #96).
 
@@ -772,9 +768,7 @@ next entry could not find again.
   entry reads that journal first: a persisted plan is completed from its
   records and bound without launching the agent. Otherwise a PR carrying
   the transaction's marker was not created by the controller and rejects
-  the transaction (the one-shot re-entry of a run persisted while an agent
-  of the previous contract was publishing binds it as before), and so does
-  a replacement branch that already exists. A fresh entry records the
+  the transaction, and so does a replacement branch that already exists. A fresh entry records the
   default branch head the agent builds on, and the branch as absent, in its
   entry observation; a relaunch builds on the recorded base
   (replan-transaction.md, "The controller publishes the replacement").
@@ -785,9 +779,8 @@ next entry could not find again.
   the `ai-epic-progress` marker of (finished issue, merged PR): none is the
   normal case; one that no record of this phase explains, two or more, or
   an unreadable marker block without launching. The controller, not the
-  agent, posts the progress comment, as an effect record (ADR 0004); the
-  one-shot re-entry of a run persisted by the previous protocol adopts the
-  comment its agent posted (D13.7). It also reads the EPIC body and locates
+  agent, posts the progress comment, as an effect record (ADR 0004), and
+  never adopts one it did not post. It also reads the EPIC body and locates
   the managed roadmap section (ambiguous markers, or a conclusive failure
   to read the body, block without launching; an unavailable GitHub
   propagates). A `next_issue_url` is rejected unless it passes the first
