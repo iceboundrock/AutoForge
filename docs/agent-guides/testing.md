@@ -406,7 +406,8 @@ High-priority coverage includes:
   against the code before the removal: every refusal D8 keeps runs on its
   file with LOCAL's twelve fields at their empty values and without them;
   a `mode` other than `"REMOTE"` is refused under every label, older,
-  unknown and newer ones and none included. On an unknown mode, an unknown label, invalid
+  unknown and newer ones and none included (under a label this controller
+  does not read, by that label first, since #637). On an unknown mode, an unknown label, invalid
   JSON and, since #387, a LOCAL state, `status`, `step`, `resume` and `unblock` exit 2 and leave the
   state directory and its logs as they were; `run` refuses, and
   `run --force` moves the file aside byte for byte, beside an archive of
@@ -494,8 +495,13 @@ High-priority coverage includes:
   or provider call and nothing written (`doctor` fails its `config` row,
   skips its state-directory probe, so an absent directory stays absent,
   and exits 1);
-  a `mode: "LOCAL"` state is the loader's unknown mode under every label
-  (every older one, the current one, one no controller wrote yet and none), as LOCAL saved it and with garbage beside it,
+  a `mode: "LOCAL"` state is refused under every label (every older one,
+  the current one, one no controller wrote yet and none), as LOCAL saved
+  it and with garbage beside it: under a label this controller does not
+  read by that label, an older one as an older AutoForge's run that
+  `run --force` and `epic archive` leave in place with its claim (#637,
+  PR #639 R1-F1), and under the current label or none as the loader's
+  unknown mode,
   and `status`, `status --json`, `step`, `resume` and `unblock` exit 2
   with its directory byte for byte, while `run` refuses and `run --force`
   moves it aside (the S1b pins above); in the lock's own directory

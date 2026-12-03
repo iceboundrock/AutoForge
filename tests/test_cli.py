@@ -38,7 +38,13 @@ from autoforge.run_namespace import (
     write_binding,
 )
 from autoforge.scheduler_state import Admission, ClaimKind, StateRef, open_claim
-from autoforge.state import AutoForgeState, load_state, quarantine_state_file, save_state
+from autoforge.state import (
+    AutoForgeState,
+    load_state,
+    protocol_support,
+    quarantine_state_file,
+    save_state,
+)
 from autoforge.transitions import Phase
 from tests.conftest import (
     BRANCH,
@@ -2882,11 +2888,13 @@ def test_run_over_a_label_no_protocol_has_suggests_no_force(
 _OLDER_LABELS = ["22", "12", "1"]
 
 
-def _older_controllers_run(tmp_path, capsys, label: str) -> Path:
+def _older_controllers_run(tmp_path, capsys, label: str, mode: str = "REMOTE") -> Path:
     """A run started in ``tmp_path/.autoforge``, then relabelled ``label``.
 
     It carries ``issue_memory`` as protocols 20 to 22 wrote it: the label
-    alone decides, so the field is never read. The run's logs stay.
+    alone decides, so the field is never read, nor is ``mode``, which a
+    LOCAL run of an older AutoForge wrote as ``"LOCAL"`` (PR #639 R1-F1).
+    The run's logs stay.
     """
     sd = tmp_path / ".autoforge"
     cli.main(["--state-dir", str(sd), *_run_argv_of(2)])
@@ -2894,7 +2902,9 @@ def _older_controllers_run(tmp_path, capsys, label: str) -> Path:
     assert any((sd / "logs").iterdir())
     state_file = sd / "state.json"
     data = json.loads(state_file.read_text(encoding="utf-8"))
-    data.update(_PLANTED, protocol_version=label, issue_memory={}, controller_version="0.0.9")
+    data.update(
+        _PLANTED, protocol_version=label, issue_memory={}, controller_version="0.0.9", mode=mode
+    )
     state_file.write_text(json.dumps(data), encoding="utf-8")
     return sd
 
@@ -2914,10 +2924,11 @@ def _assert_the_older_run_is_named(err: str, state_file: Path, label: str) -> No
     _assert_the_result_claims_only_what_holds(err)
 
 
+@pytest.mark.parametrize("mode", ["REMOTE", "LOCAL"])
 @pytest.mark.parametrize("words", _NEWER_RUN_COMMANDS, ids=" ".join)
 @pytest.mark.parametrize("label", _OLDER_LABELS)
 def test_every_command_refuses_an_older_controllers_run_before_anything_is_written(
-    tmp_path, capsys, monkeypatch, fakes, label, words
+    tmp_path, capsys, monkeypatch, fakes, label, words, mode
 ):
     """#637: ``status``, ``step``, ``resume`` and ``unblock``, each dry run
     included, and ``run`` exit 2 over a state an older AutoForge wrote, with
@@ -2925,9 +2936,11 @@ def test_every_command_refuses_an_older_controllers_run_before_anything_is_writt
     wrote the run, it is finished or archived with that version after the
     reconciliation the runbook requires, and no edit, repair or ``--force``
     is offered. The state directory, its logs and the lock are exactly as
-    they were, and neither GitHub nor an agent is called."""
+    they were, and neither GitHub nor an agent is called. A LOCAL run an
+    older AutoForge wrote is refused as that older run, not as an unknown
+    mode (PR #639 R1-F1)."""
     monkeypatch.chdir(tmp_path)
-    sd = _older_controllers_run(tmp_path, capsys, label)
+    sd = _older_controllers_run(tmp_path, capsys, label, mode)
     lock_dir = repository_lock_path(tmp_path).parent
     before = (state_tree(sd), state_tree(lock_dir))
     calls = (len(fakes["gh"].calls), len(fakes["provider"].calls))
@@ -2935,6 +2948,7 @@ def test_every_command_refuses_an_older_controllers_run_before_anything_is_writt
     captured = capsys.readouterr()
     assert captured.out == ""
     _assert_the_older_run_is_named(captured.err, sd / "state.json", label)
+    assert "unknown mode" not in captured.err
     if words[0] == "run":
         assert (
             "autoforge: error: refusing to start a new run over run af-planted-run, which this "
@@ -2945,18 +2959,21 @@ def test_every_command_refuses_an_older_controllers_run_before_anything_is_writt
     assert (len(fakes["gh"].calls), len(fakes["provider"].calls)) == calls
 
 
+@pytest.mark.parametrize("mode", ["REMOTE", "LOCAL"])
 @pytest.mark.parametrize("label", _OLDER_LABELS)
 def test_run_force_moves_no_older_controllers_run_aside(
-    tmp_path, capsys, monkeypatch, fakes, label
+    tmp_path, capsys, monkeypatch, fakes, label, mode
 ):
     """#637: ``--force`` sets aside a state this controller cannot read so a
     fresh run can start, but an older AutoForge's run may hold a write in
     flight that only the version that wrote it completes. ``run --force``
     over it is refused like ``run``: exit 2, the state file byte for byte,
     no ``.corrupt-*`` file, no lock, no GitHub or agent call, and the
-    refusal says that ``--force`` moves no such run aside."""
+    refusal says that ``--force`` moves no such run aside. A LOCAL run an
+    older AutoForge wrote is that older run too, never a corrupt state to
+    quarantine (PR #639 R1-F1)."""
     monkeypatch.chdir(tmp_path)
-    sd = _older_controllers_run(tmp_path, capsys, label)
+    sd = _older_controllers_run(tmp_path, capsys, label, mode)
     lock_dir = repository_lock_path(tmp_path).parent
     before = (state_tree(sd), state_tree(lock_dir))
     calls = (len(fakes["gh"].calls), len(fakes["provider"].calls))
@@ -2970,6 +2987,7 @@ def test_run_force_moves_no_older_controllers_run_aside(
             "controller cannot read; '--force' moves no run of an older AutoForge aside\n"
         ) in err
         assert err.index(older_run_advice()) < err.index("'--force' moves no run")
+        assert "unknown mode" not in err and "moved unreadable state file aside" not in err
         assert (state_tree(sd), state_tree(lock_dir)) == before
         assert not list(sd.glob("state.json.corrupt-*"))
     assert (len(fakes["gh"].calls), len(fakes["provider"].calls)) == calls
@@ -3255,7 +3273,18 @@ def test_doctor_writes_no_state_directory_for_a_configuration_it_refused(
 
 
 # Every label a state file has had (1 to the current one), the next one, and none.
-_EVERY_LABEL = (*(str(n) for n in range(1, 15)), None)
+_EVERY_LABEL = (*(str(n) for n in range(1, 15)), "23", "24", None)
+
+
+def _local_state_refusal(label: str | None) -> str:
+    """What refuses a LOCAL state labelled ``label``: a label this controller
+    does not read, by its class, before the mode (PR #639 R1-F1); this
+    controller's own label, or none, as an unknown mode (ADR 0009 D4)."""
+    if label is not None and not protocol_support(label).supported:
+        return f"unsupported protocol_version {label!r} (controller speaks '23')"
+    return "state file has unknown mode 'LOCAL'"
+
+
 # What a hand-built LOCAL state carries beside its mode when it is garbage: a
 # field no protocol knows, a field of the wrong type, and LOCAL's fields not
 # empty. The phase stays one LOCAL had: the loader reads it before the mode.
@@ -3306,16 +3335,19 @@ def _write_local_state(sd: Path, label: str | None, garbage: bool) -> bytes:
 def test_a_local_state_is_refused_under_every_label_and_left_alone(
     tmp_path, capsys, monkeypatch, fakes, label, garbage
 ):
-    """ADR 0009 D4: the loader refuses ``mode: "LOCAL"`` like any unknown
-    mode, before it reads the label, so every command that loads it exits 2
-    naming the mode, from ``--state-dir`` and from the configured location,
-    and the directory, its log included, is as it was; ``run`` refuses it as
-    an unreadable state. ``run --force`` over it is S1b's audit, on its
-    ``local-mode`` row."""
+    """ADR 0009 D4: the loader refuses ``mode: "LOCAL"``, so every command
+    that loads it exits 2, from ``--state-dir`` and from the configured
+    location, and the directory, its log included, is as it was; ``run``
+    refuses it as a state it cannot read. Under a label this controller does
+    not read, the label is refused first (an older AutoForge's LOCAL run is
+    that older run, PR #639 R1-F1); under its own label or none, the mode.
+    ``run --force`` over it is S1b's audit, on its ``local-mode`` row, and
+    over an older one ``test_run_force_moves_no_older_controllers_run_aside``."""
     monkeypatch.chdir(tmp_path)
     sd = tmp_path / ".autoforge"
     _write_local_state(sd, label, garbage)
-    refusal = "state file has unknown mode 'LOCAL'"
+    refusal = _local_state_refusal(label)
+    by_label = refusal != "state file has unknown mode 'LOCAL'"
     before = state_tree(sd)
     calls = (len(fakes["gh"].calls), len(fakes["provider"].calls))
     commands = (
@@ -3329,12 +3361,18 @@ def test_a_local_state_is_refused_under_every_label_and_left_alone(
         for words in commands:
             assert cli.main([*where, *words]) == 2, words
             captured = capsys.readouterr()
-            assert f"autoforge: error: {refusal}" in captured.err, words
+            assert refusal in captured.err, words
+            assert ("unknown mode" in captured.err) is not by_label, words
             assert captured.out == "", words
             assert state_tree(sd) == before, words
         assert cli.main([*where, *_run_argv_of(1)]) == 2
         err = capsys.readouterr().err
-        assert refusal in err and "refusing to start a new run over an unreadable" in err
+        assert refusal in err
+        assert (
+            "which this controller cannot read"
+            if by_label
+            else "refusing to start a new run over an unreadable"
+        ) in err
         assert state_tree(sd) == before
     assert (len(fakes["gh"].calls), len(fakes["provider"].calls)) == calls
 
@@ -3351,7 +3389,7 @@ _LOCKING_COMMANDS = (
 @pytest.mark.parametrize("lock_file", ["absent", "existing"])
 @pytest.mark.parametrize(
     "label",
-    ["12", "13", "14", "15", "16", "17", "18", "19", None],
+    ["12", "13", "14", "15", "16", "17", "18", "19", "23", None],
     ids=lambda label: f"label-{label}",
 )
 def test_a_local_state_in_the_locks_directory_is_refused_without_taking_the_lock(
@@ -3361,7 +3399,8 @@ def test_a_local_state_in_the_locks_directory_is_refused_without_taking_the_lock
     lock's own directory, ``<git common dir>/autoforge``, ``controller.lock``
     lies in the state directory, and taking the lock creates it or rewrites
     its PID record. A LOCAL state there is refused before the lock is taken,
-    so the whole directory, a lock file a controller left in it included, is
+    by its label when an older AutoForge wrote it (PR #639 R1-F1) and by its
+    mode otherwise, so the whole directory, a lock file a controller left in it included, is
     as it was, and no lock is held afterwards."""
     monkeypatch.chdir(tmp_path)
     lock = repository_lock_path(tmp_path)
@@ -3370,7 +3409,7 @@ def test_a_local_state_in_the_locks_directory_is_refused_without_taking_the_lock
     if lock_file == "existing":
         # The PID record of a controller that has exited.
         lock.write_text(f"{os.getpid() + 1}\n", encoding="ascii")
-    refusal = "state file has unknown mode 'LOCAL'"
+    refusal = _local_state_refusal(label)
     before = state_tree(sd)
     calls = (len(fakes["gh"].calls), len(fakes["provider"].calls))
     acquired = _count_lock_acquisitions(monkeypatch)
@@ -3403,7 +3442,7 @@ def test_a_state_that_loads_before_the_lock_is_read_again_under_it(
     elif words[0] != "run":
         save_state(_other_controller_state("af-stale"), sf)
     other = tmp_path / "other"
-    raw = _write_local_state(other, "12", False)
+    raw = _write_local_state(other, "23", False)
     fakes["handler"] = implement
     fired = _interleave_before_first_lock(monkeypatch, lambda: os.replace(other / "state.json", sf))
     assert cli.main(["--state-dir", str(sd), *words]) == 2 and fired

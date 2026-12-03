@@ -299,11 +299,15 @@ def test_what_holds_nothing(tmp_path, state):
     assert not os.path.lexists(sd) or state != "absent dir"
 
 
-@pytest.mark.parametrize("damage", ["garbage", "symlink", "local", "newer", "unknown", "older"])
+@pytest.mark.parametrize(
+    "damage", ["garbage", "symlink", "local", "newer", "unknown", "older", "older-local"]
+)
 def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, damage):
     """A LOCAL run's state among them: the pass no longer skips it as LOCAL's
     own (ADR 0009 D4, #387), so it is the hold's problem like any state that
-    does not load, and the pass still admits (``test_epic_commands``).
+    does not load, and the pass still admits (``test_epic_commands``). A
+    LOCAL state an older AutoForge labelled is that older run's, refused by
+    its label before its mode is read (PR #639 R1-F1).
 
     A state refused for its protocol label, a newer controller's, an older
     AutoForge's (#637) or one no protocol has, holds no issue by itself
@@ -312,10 +316,10 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
     ``blocks_admission``), and its problem names this controller. An older
     one's refusal gives the one advice every report of such a run uses,
     with the runbook it names."""
-    labels = {"newer": "24", "unknown": "6", "older": "22"}
+    labels = {"newer": "24", "unknown": "6", "older": "22", "older-local": "12"}
     sd = tmp_path / ".autoforge"
     sd.mkdir()
-    if damage in labels:
+    if damage in labels and damage != "older-local":
         refused_state = _state(7, Phase.REVIEW).to_dict()
         refused_state.update(protocol_version=labels[damage])
         if damage == "older":
@@ -323,13 +327,14 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
         (sd / "state.json").write_text(json.dumps(refused_state), encoding="utf-8")
     elif damage == "garbage":
         (sd / "state.json").write_text("{ not json " + "ghp_" + "b" * 36)
-    elif damage == "local":
-        # Written by hand, as a protocol-12 LOCAL run saved it: no code that
-        # writes one is left (#388).
+    elif damage in ("local", "older-local"):
+        # Written by hand, as a LOCAL run saved it: no code that writes one is
+        # left (#388). Labelled protocol 12, which an older AutoForge wrote,
+        # or this controller's own, which no LOCAL run ever carried.
         local = _state(None, Phase.REVIEW, run_id="af-local", epic_url="").to_dict()
         local.update(
             mode="LOCAL",
-            protocol_version="12",
+            protocol_version="12" if damage == "older-local" else "23",
             repository="",
             feature_spec_path="features/x.md",
             feature_spec_sha256="a" * 64,
@@ -363,6 +368,7 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
             "newer": ("unsupported-newer", "24", ""),
             "unknown": ("unsupported-unknown", "", ""),
             "older": ("unsupported-older", "", "22"),
+            "older-local": ("unsupported-older", "", "12"),
         }[damage]
         refusal = admission_refusal(hold)
         assert refusal.startswith(
@@ -372,16 +378,16 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
         assert "#7" not in refusal and "issues/7" not in refusal  # no field of the file
         if damage == "newer":
             assert "a controller that speaks protocol 24 reads it" in refusal
-        elif damage == "older":
+        elif damage in ("older", "older-local"):
             assert (
-                "an older AutoForge wrote it (protocol 22) and this controller migrates "
+                f"an older AutoForge wrote it (protocol {label}) and this controller migrates "
                 f"nothing: {older_run_advice()}"
             ) in refusal
             assert OLDER_RUNBOOK in refusal and "epic archive" not in refusal
         else:
             assert "no AutoForge protocol has its label" in refusal
         assert "--force" not in refusal
-        assert ("archive" in refusal) is (damage == "older")  # only with the runbook's condition
+        assert ("archive" in refusal) is (damage in ("older", "older-local"))  # with its condition
     else:
         assert not hold.blocks_admission and admission_refusal(hold) == ""
     assert _tree(sd) == before, "never quarantined, created or written"

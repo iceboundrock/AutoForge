@@ -1933,15 +1933,17 @@ def test_a_namespace_state_of_a_label_no_protocol_has_offers_no_repair_or_archiv
     assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
 
 
-def _a_namespace_state_labelled(b, n: int, label: str) -> None:
-    """A REMOTE run of ``n`` in REVIEW in its namespace, relabelled ``label``.
+def _a_namespace_state_labelled(b, n: int, label: str, mode: str = "REMOTE") -> None:
+    """A run of ``n`` in REVIEW in its namespace, relabelled ``label``.
 
     An older label's file carries ``issue_memory`` as protocols 20 to 22
-    wrote it: the label alone decides, so the field is never read.
+    wrote it: the label alone decides, so the field is never read, nor is
+    ``mode``, which a LOCAL run of an older AutoForge wrote as ``"LOCAL"``
+    (PR #639 R1-F1).
     """
     standalone_state(b.ns(n).state_dir, n, Phase.REVIEW)
     data = json.loads(b.ns(n).state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version=label)
+    data.update(protocol_version=label, mode=mode)
     if label in OLDER_LABELS:
         data["issue_memory"] = {}
     b.ns(n).state_file.write_text(json.dumps(data), encoding="utf-8")
@@ -1950,9 +1952,10 @@ def _a_namespace_state_labelled(b, n: int, label: str) -> None:
 OLDER_LABELS = ("22", "12", "1")
 
 
+@pytest.mark.parametrize("mode", ["REMOTE", "LOCAL"])
 @pytest.mark.parametrize("label", ["22", "1"])
 def test_a_namespace_state_an_older_autoforge_wrote_offers_no_archive_and_names_the_runbook(
-    epic, label
+    epic, label, mode
 ):
     """#637: protocol 23 migrates nothing, so a namespace state an older
     AutoForge wrote is held as ``uncertain(state-corrupt)`` and never
@@ -1960,12 +1963,13 @@ def test_a_namespace_state_an_older_autoforge_wrote_offers_no_archive_and_names_
     that wrote it, says that this controller refuses ``epic archive`` for it
     and names the runbook whose reconciliation comes before any archive, and
     it offers no next step: 'epic archive' completes no pending effect.
-    Nothing of the namespace changes."""
+    Nothing of the namespace changes. A LOCAL run an older AutoForge wrote
+    is that older run, never an unknown mode (PR #639 R1-F1)."""
     e = epic()
     b = e.b
     b.issue(2)
     _bind(b, 2, issue_id=b.graph.issue(2, R).id)
-    _a_namespace_state_labelled(b, 2, label)
+    _a_namespace_state_labelled(b, 2, label, mode)
     before = (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes())
     code, _, _ = e.run()
     assert code == 0 and b.admitted() == [] and b.claims(2) is None, e.said
@@ -1986,6 +1990,7 @@ def test_a_namespace_state_an_older_autoforge_wrote_offers_no_archive_and_names_
     assert row["classification"] == "uncertain(state-corrupt)"
     assert headline in row["detail"] and row["detail"].endswith(then)
     assert row["detail"].count(older_run_advice()) == 1  # the refusal's own, said once
+    assert "unknown mode" not in row["detail"]
     assert row["next"] == []
     code, out, _ = e.cli("epic", "status", EPIC)
     assert code == 1
@@ -1995,8 +2000,11 @@ def test_a_namespace_state_an_older_autoforge_wrote_offers_no_archive_and_names_
     assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
 
 
+@pytest.mark.parametrize("mode", ["REMOTE", "LOCAL"])
 @pytest.mark.parametrize("label", ["22", "1", "24"])
-def test_epic_archive_refuses_a_namespace_an_older_autoforge_wrote_and_moves_nothing(epic, label):
+def test_epic_archive_refuses_a_namespace_an_older_autoforge_wrote_and_moves_nothing(
+    epic, label, mode
+):
     """#637: archiving closes the claim and moves the state aside, which
     completes no pending effect of the run; this controller cannot read what
     an older AutoForge's run has in flight, so ``epic archive`` of its
@@ -2004,7 +2012,10 @@ def test_epic_archive_refuses_a_namespace_an_older_autoforge_wrote_and_moves_not
     closed and nothing of the namespace is moved or written, and the
     refusal gives the one advice with its runbook. A newer controller's
     namespace (``'24'``) is archived as before: the claim closed, the state
-    moved aside byte for byte."""
+    moved aside byte for byte. An older AutoForge's LOCAL run is refused
+    alike, its claim left open and its state where it is: it is refused by
+    its label before its mode is read, so it never reaches archive as a
+    corrupt state (PR #639 R1-F1)."""
     from autoforge.epic_commands import archive_issue
     from autoforge.errors import SchedulerStateError
 
@@ -2012,8 +2023,9 @@ def test_epic_archive_refuses_a_namespace_an_older_autoforge_wrote_and_moves_not
     b = e.b
     b.graph.child(2)
     _admitted_but_never_spawned(b, 2, b.graph.issue(2, R).id)
-    _a_namespace_state_labelled(b, 2, label)
+    _a_namespace_state_labelled(b, 2, label, mode)
     raw = b.ns(2).state_file.read_bytes()
+    claim = b.claims(2)
     before = state_tree(b.ns(2).directory)
     code, out, err = e.cli("epic", "archive", EPIC, "2")
     if label == "24":
@@ -2030,7 +2042,8 @@ def test_epic_archive_refuses_a_namespace_an_older_autoforge_wrote_and_moves_not
     )
     assert refusal in err and OLDER_RUNBOOK in err
     assert "closed as archived" not in out and "moved aside" not in out
-    assert b.claims(2).current is not None
+    assert b.claims(2).current is not None and b.claims(2) == claim
+    assert b.ns(2).state_file.read_bytes() == raw
     assert state_tree(b.ns(2).directory) == before
     assert not list(b.ns(2).state_dir.glob("state.json.*"))
     with ControllerLock(repository_lock_path(b.repo)):

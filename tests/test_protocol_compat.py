@@ -375,15 +375,41 @@ def test_a_file_without_a_label_is_corrupt_not_read_as_the_current_protocol(tmp_
     assert sorted(p.name for p in tmp_path.iterdir()) == ["state.json"]
 
 
-def test_the_mode_is_still_read_before_the_label(tmp_path):
-    """ADR 0009 D4: a LOCAL file is an unknown mode under every label, an
-    older, a newer and an unknown one included."""
-    for label in ("23", "22", "12", "1", "24", "6"):
+def test_an_unread_label_is_refused_before_the_mode(tmp_path):
+    """PR #639 R1-F1: a label this controller does not read is refused by its
+    class before the mode is read, so a LOCAL file an older AutoForge wrote
+    is that older run's, never an unknown mode that ``run --force`` or
+    ``epic archive`` may move aside as a corrupt state. Under this
+    controller's own label, or none, a LOCAL file is still an unknown mode
+    (ADR 0009 D4). Either way the file is left unchanged."""
+    expected = {
+        "22": ("unsupported-older", "22"),
+        "12": ("unsupported-older", "12"),
+        "1": ("unsupported-older", "1"),
+        "24": ("unsupported-newer", ""),
+        "6": ("unsupported-unknown", ""),
+    }
+    for label, (support, older) in expected.items():
         path = _saved(tmp_path, protocol_version=label, mode="LOCAL")
+        before = path.read_bytes()
+        with pytest.raises(StateProtocolError) as refused:
+            load_state(path)
+        assert (refused.value.support, refused.value.older) == (support, older), label
+        assert "unknown mode" not in str(refused.value)
+        assert path.read_bytes() == before
+    for label in ("23", None):
+        path = _saved(tmp_path, protocol_version=label, mode="LOCAL")
+        if label is None:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            del data["protocol_version"]
+            path.write_text(json.dumps(data), encoding="utf-8")
+        before = path.read_bytes()
         with pytest.raises(StateError) as refused:
             load_state(path)
         assert str(refused.value) == "state file has unknown mode 'LOCAL'"
         assert not isinstance(refused.value, StateProtocolError)
+        assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["state.json"]
 
 
 def test_a_refusal_shows_the_file_only_bounded_and_in_the_shape_a_controller_writes(tmp_path):

@@ -333,7 +333,7 @@ class ProtocolSupport(Enum):
     """How this controller stands to a state file's ``protocol_version`` (#265, #637).
 
     Decided by the label alone (:func:`protocol_support`), before anything
-    else of the file but its mode is read. Only ``CURRENT`` is admitted, and
+    else of the file is read, its mode included. Only ``CURRENT`` is admitted, and
     that is only admission to the loader's own rules: the file is still held
     to every field check. Every other class is refused, the file unchanged,
     and never reinterpreted or migrated.
@@ -732,12 +732,26 @@ class AutoForgeState:
     def from_dict(cls, data: dict) -> AutoForgeState:
         if not isinstance(data, dict):
             raise StateError("state file must contain a JSON object")
-        # The mode first, under every label (ADR 0009 D4, D8 step 1): any
-        # value but "REMOTE" is refused before anything else of the file is
-        # read, "LOCAL" included, so a LOCAL file never reaches the label.
-        # An absent mode is not judged here: a file old enough to carry none
-        # is refused by its label below, and a protocol-23 file without one
-        # by the missing-field check.
+        # A label this controller does not read first, before the mode and
+        # every field (#265, #637, PR #639 R1-F1). It is refused by its class
+        # (:func:`protocol_support`), unchanged and never reinterpreted: an
+        # older AutoForge's file is not migrated, a newer one's is not
+        # guessed at, and a label no protocol has is no controller's. Each is
+        # reported as what it is, never as an unknown mode, an unknown phase
+        # or a pile of unknown or missing fields. The order matters for an
+        # older label above all: what keeps an older run's state and claim
+        # where they are (``run --force``, ``epic archive``, the scheduler's
+        # holds) knows it only by this refusal, so a file an older AutoForge
+        # wrote is one whatever its mode says, ``"LOCAL"`` included.
+        has_label = "protocol_version" in data
+        raw_protocol = data.get("protocol_version")
+        if has_label and not protocol_support(raw_protocol).supported:
+            raise _protocol_refusal(data, raw_protocol)
+        # Then the mode (ADR 0009 D4, D8 step 1): any value but "REMOTE" is
+        # refused before anything else of the file is read, so a LOCAL file
+        # labelled with this protocol, or with none, is an unknown mode.
+        # An absent mode is not judged here: a protocol-23 file without one
+        # is refused by the missing-field check below.
         raw_mode = data.get("mode", WorkflowMode.REMOTE.value)
         if isinstance(raw_mode, WorkflowMode):
             mode = raw_mode
@@ -746,24 +760,15 @@ class AutoForgeState:
                 mode = WorkflowMode(raw_mode)
             except ValueError:
                 raise StateError(f"state file has unknown mode {raw_mode!r}") from None
-        # Then the label, before the phase and every field (#265, #637). A
-        # file without one is not read as this protocol: every save writes
-        # the label, so its absence is corruption, and what the file holds
-        # cannot be vouched for. A label that is not this controller's is
-        # refused by its class (:func:`protocol_support`), unchanged and
-        # never reinterpreted: an older AutoForge's file is not migrated, a
-        # newer one's is not guessed at, and a label no protocol has is no
-        # controller's. Each is reported as what it is, never as an unknown
-        # phase or a pile of unknown or missing fields.
-        if "protocol_version" not in data:
+        # A file without a label is not read as this protocol: every save
+        # writes the label, so its absence is corruption, and what the file
+        # holds cannot be vouched for.
+        if not has_label:
             raise StateError(
                 "state file is missing required field 'protocol_version'; refusing to load "
                 "-- every save writes the label, so a file without one is corruption, and "
                 "it is not read as this controller's protocol"
             )
-        raw_protocol = data["protocol_version"]
-        if not protocol_support(raw_protocol).supported:
-            raise _protocol_refusal(data, raw_protocol)
         # Protocol 23 is a baseline (#637): the loader reads this label
         # alone, and a save of it writes every field of the dataclass, each
         # at its empty value when it holds nothing. So an absent field is a

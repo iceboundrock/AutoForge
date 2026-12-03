@@ -46,6 +46,7 @@ from autoforge.state import (
     AutoForgeState,
     StatePaths,
     load_state,
+    protocol_support,
     save_state,
 )
 from autoforge.transitions import Phase, WorkflowMode
@@ -2941,6 +2942,21 @@ def test_every_older_label_is_refused_and_left_unchanged(tmp_path, label, local_
 _EVERY_LABEL = [*(str(n) for n in range(1, 25)), None]
 
 
+def _assert_refused_by_label_or_mode(exc: pytest.ExceptionInfo, label, mode) -> None:
+    """A label this controller does not read decides before the mode (PR #639
+    R1-F1): an older AutoForge's file is refused as that whatever its mode, so
+    nothing that keeps an older run in place mistakes it for a corrupt one.
+    Under this controller's own label, or none, the mode decides."""
+    if label is not None and not protocol_support(label).supported:
+        assert isinstance(exc.value, StateProtocolError)
+        assert exc.value.support == protocol_support(label).value
+        assert exc.value.older == (label if exc.value.support == "unsupported-older" else "")
+        assert "unknown mode" not in str(exc.value)
+    else:
+        assert not isinstance(exc.value, StateProtocolError)
+        assert str(exc.value) == f"state file has unknown mode {mode!r}"
+
+
 @pytest.mark.parametrize("label", _EVERY_LABEL, ids=lambda label: f"label-{label}")
 @pytest.mark.parametrize(
     "mode", ["SATELLITE", "LOCAL", "remote", "", None, 1, ["REMOTE"]], ids=repr
@@ -2949,10 +2965,11 @@ def test_a_mode_other_than_remote_is_refused_under_every_label_and_left_unchange
     tmp_path, mode, label, local_fields
 ):
     """ADR 0009 D4 and D8 step 1 (#385): any ``mode`` but ``"REMOTE"``, a
-    non-string one included, is refused with the loader's own error. The
-    mode is read before the label, so it decides under every label: the
-    current one, every older one, 6, one no controller wrote yet (``24``)
-    and none."""
+    non-string one included, is refused, and the file left unchanged, under
+    every label: the current one, every older one, 6, one no controller
+    wrote yet (``24``) and none. A label this controller does not read is
+    refused by its class first (PR #639 R1-F1); under the current label or
+    none, the mode is refused with the loader's own error."""
     d = local_fields(make_state(phase=Phase.REVIEW).to_dict())
     d["mode"] = mode
     if label is None:
@@ -2963,7 +2980,7 @@ def test_a_mode_other_than_remote_is_refused_under_every_label_and_left_unchange
     before = p.read_bytes()
     with pytest.raises(StateError) as exc:
         load_state(p)
-    assert str(exc.value) == f"state file has unknown mode {mode!r}"
+    _assert_refused_by_label_or_mode(exc, label, mode)
     assert p.read_bytes() == before
 
 
@@ -2971,10 +2988,11 @@ def test_a_mode_other_than_remote_is_refused_under_every_label_and_left_unchange
 def test_a_local_runs_own_state_is_refused_under_every_label_and_left_unchanged(tmp_path, label):
     """ADR 0009 D4 and D8 step 1 (#387, #388): LOCAL is removed, so the state a
     LOCAL run saved, its contract, specification and fingerprint included, is
-    an unknown mode like any other, under every label LOCAL wrote, the current
-    one, one no controller wrote yet and none. Nothing of it is read past
-    the mode, nor is the file touched: no migration, no relabel, no
-    ``.corrupt-*`` file."""
+    refused under every label LOCAL wrote, the current one, one no controller
+    wrote yet and none: an older label as an older AutoForge's file (PR #639
+    R1-F1), the current label or none as an unknown mode. Nothing of it is
+    read past the refusal, nor is the file touched: no migration, no
+    relabel, no ``.corrupt-*`` file."""
     d = _local_run_file()
     assert d["mode"] == "LOCAL" and d["local_run_contract"]
     if label is None:
@@ -2985,7 +3003,7 @@ def test_a_local_runs_own_state_is_refused_under_every_label_and_left_unchanged(
     before = (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns)
     with pytest.raises(StateError) as exc:
         load_state(p)
-    assert str(exc.value) == "state file has unknown mode 'LOCAL'"
+    _assert_refused_by_label_or_mode(exc, label, "LOCAL")
     assert (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) == before
     assert sorted(x.name for x in tmp_path.iterdir()) == ["state.json"]
     # The enum has no LOCAL member to hand the loader any more (#388).

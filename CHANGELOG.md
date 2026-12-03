@@ -24,7 +24,11 @@ an earlier protocol: none is loaded any more.
 - No command of this controller deletes, moves, archives or replaces an
   older run. `run --force` is refused over one, and `epic archive` is
   refused for a namespace that holds one, whatever else of the namespace
-  is damaged. A scheduler admits nothing for such a namespace, and
+  is damaged. The label is now read before the `mode`, so a LOCAL run an
+  older AutoForge wrote is refused as that older run, never as an unknown
+  mode that `run --force` or `epic archive` could set aside as a corrupt
+  state. A `mode: "LOCAL"` file labelled 23, or with no label, is still
+  refused as an unknown mode. A scheduler admits nothing for such a namespace, and
   nothing at all while the configured standalone state is one.
 - A protocol-23 file must carry every field: a missing one is refused as
   corruption instead of being read as its default. A file with no
