@@ -2286,6 +2286,7 @@ commit. For each checkout you ran AutoForge in:
    block lists every saved-plan record not yet observed (`pending`), and
    `status --json` shows a replan in flight (`replan_journal`), a
    validation attempt left by a crash and the automatic-recovery journal.
+   For a namespace, run `status` with `--state-dir <namespace>/state`.
 
 **Then, with the same older controller, bring each run to an end:**
 
@@ -2303,15 +2304,89 @@ commit. For each checkout you ran AutoForge in:
   still pending is one `unblock` and `resume` from finishing that plan,
   and retiring it first leaves those writes half done.
 - **`DONE` or `FAILED`:** nothing to finish.
-- **A scheduler namespace** that is settled or uncertain: `epic archive`,
-  which moves its claim and state aside and keeps its logs, worktree and
-  binding.
+- **A scheduler namespace** is finished through the scheduler, by the
+  route its `epic status` row prints: `epic resume` for `claimed` and
+  `resumable`; for `blocked`, the printed `unblock` and then `epic resume`;
+  for `ready-for-merge`, merge it (or `epic recheck` it after a push), then
+  `epic resume`; for `running`, wait for it or `epic stop`. `epic archive`
+  is not one of these routes: it retires a namespace and finishes nothing
+  (see below).
 
-A standalone run you retire rather than finish is yours to set aside: move
-its `state.json` out of the state directory under a name of your choice
-(for example `state.json.protocol-22`), with nothing running in the
-checkout. Do not edit the file to change its label, and do not delete it:
-it is the record of what that run did.
+**Retiring instead of finishing.** A run you retire is not continued by
+anyone: the new controller refuses its file, and a new run of its issue
+starts from nothing. So retire only a run that has nothing left to
+complete, and check that with the older controller and GitHub first:
+
+1. The state loads with the older controller: `status --json` for a
+   standalone run, and `autoforge --state-dir <namespace>/state status
+   --json` for a namespace (it reads only and takes no lock; the
+   namespace's state directory is in its `epic status --json` row).
+2. Nothing is pending in it: `recovery.pending` is empty (a pending
+   record is one not yet verified, which may or may not have been sent),
+   no replan in flight (`replan_journal` is `null`), no
+   validation attempt left by a crash (`validation_attempt` is `{}`).
+3. GitHub agrees with it: the PR the state records (`current_pr_url`), if
+   any, is the issue's PR, in the state and at the HEAD the state records,
+   and no comment or PR of the run is missing or half-written. A record
+   that left `pending`, or a PR that moved, means the run is not done:
+   finish it.
+4. No AutoForge process runs in the checkout: no scheduler, worker or
+   standalone command, which you can see with `epic status` (no `running`
+   row and no invocation shown as not ended) and your process list.
+
+A standalone run that passes all four is yours to set aside: move its
+`state.json` out of the state directory under a name of your choice (for
+example `state.json.protocol-22`). Do not edit the file to change its
+label, and do not delete it: it is the record of what that run did. A
+namespace that passes all four, and whose `epic status` row is `settled`
+with its issue still open, is retired with `epic archive`, which closes its
+claim, moves its state aside and keeps its logs, worktree and binding.
+`epic archive` checks none of the four itself: it reads nothing from
+GitHub but the repository's id, completes no pending record and does not
+look for a replan in flight, so a namespace archived with something
+pending loses its claim and leaves that write half done, with no
+controller left that can complete it.
+
+**An `uncertain` namespace is not retired because it is uncertain.**
+`uncertain` means the older controller cannot read or classify it, so it
+cannot tell you what the run still intends; the row's next step (`epic
+archive`, or a repair by hand) is not advice for the upgrade. First find
+out what the namespace holds, with the older controller and GitHub, while
+no scheduler runs:
+
+- Read the row's reason in `epic status`. A run lock that cannot be probed
+  (`run-lock-unusable`) is a file or permission problem: check that no
+  AutoForge process runs in the checkout, make the namespace's directory
+  readable again, and run `epic status` once more.
+- When the claim or the binding is at fault (`claim-corrupt`,
+  `claim-mismatch`, `claim-epic-mismatch`, `binding-unreadable`,
+  `binding-mismatch`, `unbound`), read the state with `autoforge
+  --state-dir <namespace>/state status --json`, as in step 1 above, and
+  compare it with the issue, its PR and its comments on GitHub. A state
+  that loads tells you what the run did and what is pending. Restore the
+  damaged file from your backup, so that `epic status` classifies the
+  namespace again, and then finish it or retire it as above: `epic resume`
+  completes a pending record from its journal and never sends it twice,
+  which no hand check can.
+- When the state itself is at fault (`state-corrupt`, `state-mismatch`,
+  `state-missing`), the older controller cannot read the run's intent.
+  Restore the state from your backup, if you have one, and start again
+  from the row's new category.
+
+**The safe stop.** When you cannot establish, with the older controller
+and GitHub, that a namespace has nothing pending and no replan in flight
+(its state does not load and no backup restores it, a pending record's
+effect cannot be matched on GitHub, or its files cannot be brought to
+agree), stop: do not archive it, do not move or edit its files, and do not
+upgrade the controller this checkout runs. Leave the namespace as it is.
+An `uncertain` namespace is held by the scheduler, which admits nothing
+for it, and one that holds a state or an open claim, or whose files cannot
+be read, also keeps standalone `run`, `step`, `resume` and `unblock` off
+its issue; nothing is lost while it waits.
+Keep the older controller installed, note on the issue what you found
+(the row's reason, the state's phase and pending records, what GitHub
+shows), and let a maintainer decide how its half-done writes are
+completed before the namespace is retired.
 
 **After the upgrade**, start each issue that is not done with a new `run`
 (or `epic run`). An open PR an older run opened still carries that run's
