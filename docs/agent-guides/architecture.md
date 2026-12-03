@@ -657,7 +657,8 @@ test pins it):
   bwrap behind it: plan is `compile_launch`, run `sandbox_bwrap.prepare`,
   probe `sandbox_bwrap.probe`, and every other step does nothing, so no
   byte of a bwrap launch changes. It is the only backend, and
-  `default_backend()` returns it until #273 makes one selectable.
+  `default_backend()` returns it. No other backend is planned: ADR 0013's
+  rollout (#271, #273) will not happen (the retirement note below).
 - **`sandbox_lifecycle.py`** (engine layer) is the order, and the only
   caller of the steps. `enter()` runs the runtime check, then
   reconciliation, then the probe (D16). `LaunchLifecycle.launch()` runs
@@ -821,8 +822,9 @@ read's refusal (`_import_problem`), never a candidate. bwrap seeds and exports n
 so for it no git input is bound, nothing is saved, and its candidate is
 the worktree's `HEAD`, imported and read after the launch as before. Repository-defined commands are compiled by the same
 backend (`_command_sandbox`) but not sequenced yet: under bwrap they need
-nothing, a backend that needs an environment refuses one no lifecycle
-made, and a container's validation is #271's. `SandboxFacts` is qualified by backend (D16):
+nothing, and a backend that needs an environment refuses one no lifecycle
+made; none exists since ADR 0013's retirement (below), so validation in a
+container is not planned. `SandboxFacts` is qualified by backend (D16):
 `identity` reads its kind and, for a container, the runtime's product,
 version and rootlessness, the image id, the staging method and the watch
 fact, and `describe()` says which backend enforced a launch, never a
@@ -841,8 +843,17 @@ measurement, #270), `container_auth.py` with every adapter's
 #290), `seed_pack.py` and `source_staging.py` (the seed and the staged
 source, #292), the `sandbox.container` configuration section that only
 the seed read, and `safefs.is_temporary_name()`, which only the staging
-root called. Their tests went with them. None of them had a production
-importer outside that set, and none wrote a persisted record.
+root called. Their tests went with them. None of them wrote a persisted
+record. Two production modules outside that set imported them, and both
+imports were dormant: `config.py` imported `seed_pack`'s `SeedSettings`,
+history depth and seed bounds only to parse and validate
+`sandbox.container`, and nothing outside the tests called the
+`seed_settings()` that turned that section into a seed's settings;
+`providers.py` imported `container_auth`'s route types only to declare
+each adapter's `credential_routes()`, and nothing outside the tests called
+`credential_routes()` or `container_auth.plan_credentials()`. Neither
+import reached a launch path, so removing the section, the method and the
+imports changed no launch.
 
 What stays, and why:
 

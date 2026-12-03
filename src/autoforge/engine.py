@@ -1734,7 +1734,7 @@ def _refuse_a_launch_past_the_last_ordinal(state: AutoForgeState, phase: Phase) 
 def launch_backend() -> SandboxBackend:
     """The backend this controller's enforced launches use (ADR 0013 D13, #268).
 
-    bwrap, the only one until #273 makes a backend selectable. Module-level
+    bwrap, the only one (ADR 0013 retired; #628). Module-level
     so that a test can stand a fake backend in for it; the engine reaches
     its backend only through this, at a command's entry and at each launch.
     """

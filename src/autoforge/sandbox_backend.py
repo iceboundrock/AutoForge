@@ -576,7 +576,7 @@ _BY_LAUNCH: dict[type, SandboxBackend] = {LaunchDescription: BWRAP}
 
 
 def default_backend() -> SandboxBackend:
-    """The backend every enforced launch uses: bwrap, the only one (#273 makes one selectable)."""
+    """The backend every enforced launch uses: bwrap, the only one (ADR 0013 retired; #628)."""
     return BWRAP
 
 
