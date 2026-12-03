@@ -79,6 +79,24 @@
     left a crash between the two with the kept candidate unreachable, so
     the controller's own update defeated D7.7. A new crash window, W12,
     says what the next command does (D7.7, D11, §4.2, §5, §6).
+  - *Evaluation harness removed* on 2026-12-02 (#630). The #318
+    protocol (`docs/evaluation-protocol.md`), its harness
+    (`tests/evaluation.py`, `tests/evaluation_fixture.py`), their tests
+    and `tests/fixtures/evaluation/` left the repository. Both questions
+    the protocol was registered to answer were settled without it: the
+    maintainer's decision on PR #625 (2026-11-30) removes Issue Working
+    Memory and supersedes ADR 0016 §7.1's escape clause for an evaluation
+    that ends in a go, and ADR 0016 D9 freezes the multi-agent arms. This
+    record keeps its text, and every reference in it to the evaluation,
+    its protocol's sections or the harness is historical. `main` at
+    `d367a14` (`d367a1495874e436112a184dcf8e56c14fddb326`) is the last
+    commit that contains them; all 493 test cases of
+    `tests/test_evaluation.py` and `tests/test_evaluation_fixture.py`
+    passed there when #630 ran them before the removal. Each such
+    reference, and the three tests §4.1 names from
+    `tests/test_evaluation_fixture.py`, is to be read at that commit;
+    `test_every_test_adr_0015_names_exists` exempts exactly those three.
+    Nothing in the package changed.
   - *Recorded here:* the task identities (D2), lifecycle and transition
     table (D3), the `TaskResult` / `PhaseResult` split (D4), the
     launch-intent protocol (D5), the reducer's input and output types for
@@ -159,7 +177,8 @@ they extend the single-agent path rather than replace it.
   D11.4): a correction and a transient relaunch count against
   `workflow.max_total_steps` like a step's first launch.
 - **The evaluation is registered** (#318,
-  [docs/evaluation-protocol.md](../evaluation-protocol.md), 2026-11-05).
+  [docs/evaluation-protocol.md](https://github.com/iceboundrock/AutoForge/blob/d367a1495874e436112a184dcf8e56c14fddb326/docs/evaluation-protocol.md), 2026-11-05;
+  removed by #630, see the status line).
   It fixes three Memory ceilings before any design existed: 1,048,576
   bytes of storage per issue, 16,384 characters of projection per launch
   and 1,000 ms of latency per launch. It lists the fixtures a
@@ -1885,6 +1904,14 @@ cannot revise what it changed, is the store's
 ## 4. Tests
 
 ### 4.1 What holds the single-agent path today
+
+*Three of these tests were removed on 2026-12-02 (#630) with the #318
+evaluation harness:*
+`test_a_crash_after_a_landed_effect_repeats_nothing_and_recovers`,
+`test_a_stale_completed_node_is_no_success_after_its_input_changed` and
+`test_a_correct_candidate_overwritten_after_advice_is_a_lost_success`,
+all of `tests/test_evaluation_fixture.py`. They are to be read at
+`d367a14` (see the status line).
 
 An implementing child keeps these passing unchanged; each holds a property
 this record relies on.

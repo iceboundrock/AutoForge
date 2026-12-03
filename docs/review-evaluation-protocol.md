@@ -2,9 +2,11 @@
 
 **Status: preregistration and offline fixture only.** No benchmark, paid run, or rollout is
 authorized or reported here. The baseline is `main` at `e86e606b0a21782d0d99308306c7d81206f27421`.
-This protocol complements [the #318 evaluation harness](evaluation-protocol.md): use its
-disposable repositories, isolation, protected checkers, and paired-run discipline for future
-approved trials. REV-R0 replays a normalized evidence packet, not a second run of that harness.
+This protocol complemented the #318 evaluation harness, which #630 removed on 2026-12-02.
+[Its protocol](https://github.com/iceboundrock/AutoForge/blob/d367a1495874e436112a184dcf8e56c14fddb326/docs/evaluation-protocol.md) and code are kept at
+`d367a14`, the last commit that holds them: a future approved trial that needs its disposable
+repositories, isolation, protected checkers, and paired-run discipline restores them from there.
+REV-R0 replays a normalized evidence packet, not a run of that harness.
 
 ## Controller baseline
 
@@ -113,9 +115,10 @@ Baseline is the existing controller with its independent reviewer. Treatment cha
 the declared review intervention; neither side changes validation or safety policy. Future
 trial design must pin the intervention and effective settings before collection, including
 controller commit, prompts, providers and versions, tools, sandbox, budgets, validation policy
-and command set, and all case/seed assignments. Follow #318 for fresh paired sessions,
-ordering, preflight and separate cost approval. No production treatment or real manifest is
-provided here; later dataset and evidence work belongs to #356, #357 and #360.
+and command set, and all case/seed assignments. Follow #318's protocol, kept at `d367a14`,
+for fresh paired sessions, ordering, preflight and separate cost approval. No production
+treatment or real manifest is provided here; later dataset and evidence work belongs to #356,
+#357 and #360.
 
 Match by case and seed. Each arm starts on the registered revision and uses the same base ref
 and merge base throughout. The same starting SHA against different bases is a different

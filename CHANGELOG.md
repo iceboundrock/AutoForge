@@ -810,14 +810,20 @@ fell due. What the CLI writes while it is being stopped counts for nothing.
 
 ### An evaluation protocol for Issue Memory and multi-agent execution, registered before any real run (#318)
 
-[`docs/evaluation-protocol.md`](docs/evaluation-protocol.md) fixes, before
+*Historical (2026-12-02, #630): the protocol, its harness and the
+`make eval-fixture` target were removed. This entry describes them as they
+were at `d367a14` (`d367a1495874e436112a184dcf8e56c14fddb326`), the last
+commit that contains them; on a later tree `make eval-fixture` is no longer
+a target.*
+
+[`docs/evaluation-protocol.md`](https://github.com/iceboundrock/AutoForge/blob/d367a1495874e436112a184dcf8e56c14fddb326/docs/evaluation-protocol.md) fixes, before
 anyone has seen an outcome, what would count as Issue Memory and multi-agent
 execution earning their cost: the arms, twelve pinned tasks from this
 repository's history with hidden tests and a lesson a Memory arm starts with,
 what is held equal, what is measured, and the go/no-go thresholds, margins,
-sample and cost ceilings. `make eval-fixture` runs the no-memory baseline on fakes through the unchanged
-engine and reports reproducibly on the harness, and says it is no evidence of
-model quality. No real run has been made, and nothing here starts one: a real
+sample and cost ceilings. `make eval-fixture` ran the no-memory baseline on fakes through the unchanged
+engine and reported reproducibly on the harness, and said it was no evidence
+of model quality. No real run has been made, and nothing here starts one: a real
 run is the ordinary `autoforge` command on a disposable repository, separately
 approved. Nothing about a run of AutoForge changes.
 
