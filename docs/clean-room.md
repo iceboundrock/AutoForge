@@ -3,13 +3,13 @@
 A procedure for checking that the published documentation alone gets a
 newcomer from nothing to a first AutoForge run: install, configure,
 `doctor`, a dry run and a real run on a GitHub repository the tester
-controls ([The target repository](#the-target-repository)). It is the
-check behind two gates of the Public Alpha
-([#255](https://github.com/iceboundrock/AutoForge/issues/255)): Gate 1
-(fresh installation) and Gate 2 (first successful run). It is repeated at
-each release candidate, and Gate 2 needs a run by someone other than the
-maintainer. Gate 3, a run published as evidence, has its own
-procedure: [End-to-end demonstration](demo.md).
+controls ([The target repository](#the-target-repository)). Run it after a
+change to the first-run path ([Getting started](getting-started.md), the
+starter configurations, `doctor`, the installation), and when a release is
+planned. None is scheduled: the Public Alpha this procedure was first
+written for was cancelled
+([ADR 0016, §5](adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md#5-sequencing-184-owns-the-queue)).
+The check is strongest when the tester is not the documents' author.
 
 `make dist-check` runs the half that needs no credential on every commit
 ([Development](development.md#the-built-distributions), step 7): installing
@@ -86,9 +86,7 @@ Nothing else changes with the choice. The environment is still fresh; the
 installation, the documents and the starter still come from one
 [revision under test](#the-revision-under-test); the merge gate stays
 closed; and AutoForge's authority boundaries, credential protections and
-merge safeguards are the same in every repository. At a release candidate,
-Gate 2 still needs a run by someone other than the maintainer, whichever
-repository it uses.
+merge safeguards are the same in every repository.
 
 ## The revision under test
 
@@ -100,7 +98,7 @@ not know, and the guide of another revision describes another program.
 | Run | `ref` | Install (step 2) | Starter (step 4) |
 |---|---|---|---|
 | on a pull request | its head commit, all 40 hexadecimal digits (the copy button of the last commit in the pull request's **Commits** tab gives them) | `uv tool install --python 3.12 "git+https://github.com/iceboundrock/AutoForge@$ref"` | the guide's `curl` with that `ref`, the starter at the head commit |
-| at a release candidate | `v<version>`, the candidate's tag ([Releasing](releasing.md#version-scheme)), for example `v0.1.0a1` | the guide's PyPI command with the exact version, `autoforge-cli==<version>` in place of `autoforge-cli` | the guide's `curl` with that tag |
+| of a release | `v<version>`, the release's tag ([Releasing](releasing.md#version-scheme)), for example `v0.1.0a1` | the guide's PyPI command with the exact version, `autoforge-cli==<version>` in place of `autoforge-cli` | the guide's `curl` with that tag |
 
 The head commit of a pull request whose branch is in this repository, as
 AutoForge's own are, is served by `raw.githubusercontent.com` before the
@@ -126,7 +124,7 @@ Number the steps in your notes as below, and note the time at each.
    kind of run, and keep the exact command you ran and `uv`'s output.
    Run `autoforge --version` and `autoforge --help` from a directory that
    is not a repository; on a pull request the version is `main`'s `.devM`
-   one, at a release candidate the candidate's. The version alone does
+   one, of a release the release's. The version alone does
    not say which commit is installed; record that, with the Python
    AutoForge runs on and `uv`'s own version:
 
@@ -138,8 +136,8 @@ Number the steps in your notes as below, and note the time at each.
    The `autoforge-cli` line names what was installed and the Python it
    runs on. On a pull request it reads, for example,
    `autoforge-cli v0.1.0a1.dev0 [required:  git+https://github.com/iceboundrock/AutoForge@<ref>] [CPython 3.12.14]`,
-   with `ref`'s 40 digits after the `@`; at a release candidate,
-   `[required: ==<version>]` with the candidate's version. Anything else
+   with `ref`'s 40 digits after the `@`; of a release,
+   `[required: ==<version>]` with the release's version. Anything else
    means the run is not of the revision under test: stop, and record it
    as a friction point.
 3. **Choose and prepare the repository**
