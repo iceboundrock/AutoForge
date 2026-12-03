@@ -102,9 +102,38 @@ REMOVED_WITH_THE_EVALUATION_HARNESS = {
 }
 
 
+# The tests the record names from tests/test_memory_handoff.py, which #637
+# removed with Issue Working Memory. The record's status line pins them to
+# 4bcda83, the last commit that holds them.
+REMOVED_WITH_ISSUE_WORKING_MEMORY = {
+    "test_a_blocked_results_proposals_reach_the_launch_after_unblock",
+    "test_a_correction_survives_a_crash_and_the_next_launch_never_sees_what_it_replaced",
+    "test_a_failure_on_an_earlier_commit_is_labelled_stale_on_its_descendant",
+    "test_a_kept_reply_admits_what_its_launch_could_in_the_process_that_parsed_it",
+    "test_a_legacy_kept_reply_holding_a_bound_form_admits_nothing",
+    "test_a_memory_off_reply_kept_across_a_restart_admits_nothing_once_memory_is_on",
+    "test_a_memory_off_run_renders_and_saves_what_the_release_before_did_but_its_label",
+    "test_a_proposal_from_a_launch_before_a_records_latest_change_is_refused",
+    "test_a_refused_or_corrected_reply_leaves_no_proposal",
+    "test_a_relaunch_reads_its_candidate_through_the_bound_admin_dir_not_the_dotgit_file",
+    "test_a_remembered_github_status_never_replaces_the_controllers_fresh_read",
+    "test_a_reply_at_the_parsers_bound_is_kept_and_recovered_with_memory_on",
+    "test_a_reply_kept_across_a_restart_is_recovered_and_admits_no_proposal",
+    "test_a_stop_results_proposals_land_in_its_stop_save_and_nowhere_before",
+    "test_a_validation_failure_reaches_the_retry_as_an_observed_record",
+    "test_an_instruction_like_proposal_stays_fenced_and_changes_no_decision",
+    "test_an_operator_retraction_is_absent_from_the_next_launch",
+    "test_conflicting_and_false_lessons_stay_proposals_and_validation_still_decides",
+    "test_no_seeded_secret_reaches_memory_a_projection_a_log_or_the_state",
+    "test_review_is_shown_no_memory_and_its_launch_reads_no_projection",
+    "test_with_memory_off_the_prompt_read_context_state_and_run_are_unchanged",
+}
+REMOVED = REMOVED_WITH_THE_EVALUATION_HARNESS | REMOVED_WITH_ISSUE_WORKING_MEMORY
+
+
 def test_every_test_adr_0015_names_exists():
-    """Every test the record names exists, except the three the status line
-    says #630 removed; the exemption holds only while they are named and gone."""
+    """Every test the record names exists, except those the status line says
+    #630 and #637 removed; the exemption holds only while they are named and gone."""
     named = set(re.findall(r"`(test_[a-z0-9_]+)`", _text()))
     assert named
     defined = {
@@ -113,9 +142,22 @@ def test_every_test_adr_0015_names_exists():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.FunctionDef)
     }
-    assert sorted(REMOVED_WITH_THE_EVALUATION_HARNESS - named) == []
-    assert sorted(REMOVED_WITH_THE_EVALUATION_HARNESS & defined) == []
-    assert sorted(named - defined - REMOVED_WITH_THE_EVALUATION_HARNESS) == []
+    assert not REMOVED_WITH_THE_EVALUATION_HARNESS & REMOVED_WITH_ISSUE_WORKING_MEMORY
+    assert sorted(REMOVED - named) == []
+    assert sorted(REMOVED & defined) == []
+    assert sorted(named - defined - REMOVED) == []
+
+
+def test_issue_working_memory_left_the_package():
+    """The status line's removal (#637): no Memory module, prompt section or
+    state field is left, and the launch ordinal it says stays, stays."""
+    assert sorted(path.name for path in PACKAGE.rglob("memory*")) == []
+    fields = {field.name for field in dataclasses.fields(AutoForgeState)}
+    assert "issue_memory" not in fields and "launch_seq" in fields
+    assert not hasattr(default_config(), "memory")
+    status = _text().split("\n## ", 1)[0]
+    assert "*Issue Working Memory removed* on 2026-12-03 (#637)" in status
+    assert "`4bcda83` (`4bcda839a6885962142ae0cdc600926012cc3924`)" in status
 
 
 def test_adr_0015_claims_no_state_protocol_number_and_its_links_resolve():
@@ -390,7 +432,10 @@ def test_adr_0015_a_candidates_ref_is_created_and_never_moved(tmp_path):
 
 
 def test_sqlite_is_only_for_the_read_only_probe_and_disposable_index():
-    """D10 prohibits pathname-opened SQLite for Memory or its index."""
+    """D10 prohibits pathname-opened SQLite for Memory or its index. Memory
+    and its disposable index left the package (#637), so the one connection
+    left is the read-only probe of OpenCode's database; the test keeps the
+    name the record gives it."""
     callers = []
     for path in sorted(PACKAGE.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -407,18 +452,7 @@ def test_sqlite_is_only_for_the_read_only_probe_and_disposable_index():
                 ):
                     callers.append((path.relative_to(PACKAGE).as_posix(), function.name))
                     source = ast.get_source_segment(path.read_text(), function)
-                    if path.name == "memory_fts5.py":
-                        assert tuple(map(ast.literal_eval, node.args)) == (":memory:",)
-                        assert {kw.arg: ast.literal_eval(kw.value) for kw in node.keywords} == {
-                            "check_same_thread": False,
-                        }
-                        assert "PRAGMA temp_store = MEMORY" in source
-                        assert "setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)" in source
-                    else:
-                        assert "mode=ro" in source
+                    assert "mode=ro" in source
         if "sqlite3" in path.read_text(encoding="utf-8"):
-            assert path.name in ("providers.py", "memory_fts5.py"), path
-    assert sorted(callers) == [
-        ("memory_fts5.py", "__init__"),
-        ("providers.py", "_opencode_database_problems"),
-    ]
+            assert path.name == "providers.py", path
+    assert callers == [("providers.py", "_opencode_database_problems")]

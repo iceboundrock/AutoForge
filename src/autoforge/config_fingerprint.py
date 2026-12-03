@@ -59,10 +59,12 @@ of this record because the record refuses any drift and any schema but its
 own, while the pin refuses only a weaker mode and must load in a run
 created before it.
 
-A state file written before this field existed has none: it loads, is not
-checked, and the first ``resume``, ``step`` or ``unblock`` records the
-configuration it runs on (source ``upgraded``), saved with that command's
-next save.
+A run created without the record has none: it loads, is not checked, and
+the first ``resume``, ``step`` or ``unblock`` records the configuration it
+runs on (source ``upgraded``), saved with that command's next save. ``run``
+and a scheduler's worker record every run they create before its first
+save; the empty record stays loadable because the engine's run creation
+does not require it (#637).
 
 What can be recorded
 --------------------
@@ -106,7 +108,7 @@ FINGERPRINT_SCHEMA = 1
 FINGERPRINT_PROFILES: tuple[str, ...] = (*REQUIRED_PROFILES, "update_epic")
 
 #: How the record came to be: ``created`` by ``run``; ``upgraded`` by the
-#: first command that found a state file written before #219 without one;
+#: first command that found a run without one;
 #: ``accepted`` by an operator's ``--accept-config-change``.
 SOURCE_CREATED = "created"
 SOURCE_UPGRADED = "upgraded"

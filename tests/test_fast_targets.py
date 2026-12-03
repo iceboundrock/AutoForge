@@ -415,8 +415,6 @@ def test_a_given_path_is_read_relative_to_the_repository(capsys):
     assert capsys.readouterr().out.split() == [
         "tests/test_certificate.py",
         "tests/test_evidence.py",
-        "tests/test_memory.py",
-        "tests/test_memory_handoff.py",
     ]
 
 

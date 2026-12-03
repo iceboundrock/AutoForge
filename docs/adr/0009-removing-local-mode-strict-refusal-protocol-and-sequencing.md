@@ -39,6 +39,21 @@
   - The removal is complete on `main` with S3: ADR 0001 is marked
     superseded, and the LOCAL decisions of ADR 0003 to 0008 carry their
     notes (D11).
+  - *Protocol 23 baseline since (2026-12-03, #637):* the state file is
+    now protocol 23, which reads its own label alone and migrates
+    nothing. D8's per-label rules (which older files load, which are
+    refused in which phase, the drop step for LOCAL's twelve fields) are
+    replaced by one: every file an older AutoForge wrote is refused by
+    its label and left unchanged, and LOCAL's twelve fields are unknown
+    fields under protocol 23. The tests C.6 and D.1 name for the
+    per-label rules went with those rules; those mentions are evidence of the removal as
+    it landed and are to be read at `4bcda83`, the last commit that holds
+    them. `tests/test_protocol_compat.py` and `tests/test_state.py` hold
+    the refusal of every older label. The label is now read before the
+    `mode` (PR #639 R1-F1): a LOCAL file an older AutoForge labelled is
+    refused as that older run, so `run --force` and `epic archive` leave
+    it in place, and D4's unknown-mode refusal applies to a LOCAL file
+    labelled 23 or with no label (E2 names the test that holds both).
 - **Decides:** #384 (RET-A1), for EPIC #383.
 - **Planned against:** `main` `02ce244` (2026-10-30). Every line number in
   this record is at that commit. The inventory was taken at `4b03151`;
@@ -2491,12 +2506,13 @@ when a test named here no longer exists.
   command meets the same ways in (C.7,
   `tests/test_packaging.py::test_the_local_refusal_check_covers_each_way_in_adr_0009_names`).
 - **E2. A `mode: "LOCAL"` state fails ordinary strict loading under every protocol label, with nothing written. No LOCAL state-directory discovery remains. `run --force` and the scheduler handle such a state through their generic paths, audited and tested (ADR 0009 D3, D4).** *Met.*
-  The loader reads the mode before the label, so it refuses a LOCAL
-  state under labels 1 to 14 and with none, and leaves the file
-  byte-identical:
+  The loader refuses a LOCAL state under labels 1 to 14 and with none,
+  and leaves the file byte-identical (since #637 a label it does not read
+  is refused first, as an older AutoForge's run, and the mode under the
+  current label or none):
   `tests/test_state.py::test_a_local_runs_own_state_is_refused_under_every_label_and_left_unchanged`
   and
-  `tests/test_protocol_compat.py::test_the_mode_is_still_read_before_the_label`.
+  `tests/test_protocol_compat.py::test_an_unread_label_is_refused_before_the_mode`.
   `status`, `status --json`, `step`, `resume`, `unblock` and `run` refuse
   it from `--state-dir` and from the configured location, and leave the
   directory as it was, the lock's directory included:

@@ -2156,21 +2156,6 @@ def test_a_saved_plan_of_a_mixed_fix_loads_with_each_resolutions_source(tmp_stat
     assert s.phase_effects().observation.pr_body_sha256 == sha256_text(_base(eng.state.run_id))
 
 
-@pytest.mark.parametrize("label", ["14", "13", "12", "8", "1"])
-def test_an_older_label_never_carries_protocol_15s_state(tmp_state_dir, label):
-    """No older controller wrote it, so a file carrying it is a hand edit or foreign."""
-    gh = FakeGitHub()
-    eng = _held(tmp_state_dir, gh)
-    data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
-    data["protocol_version"] = label
-    path = eng.paths.state_file.with_name("older.json")
-    path.write_text(json.dumps(data), encoding="utf-8")
-    before = path.read_bytes()
-    with pytest.raises(StateError, match="never wrote"):
-        load_state(path)
-    assert path.read_bytes() == before
-
-
 def test_a_current_file_missing_the_field_is_refused(tmp_state_dir):
     gh = FakeGitHub()
     eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)))
@@ -2181,44 +2166,6 @@ def test_a_current_file_missing_the_field_is_refused(tmp_state_dir):
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(StateError, match="pr_body_outcomes"):
         load_state(path)
-
-
-def test_a_protocol_14_fix_entry_loads_and_offers_nothing(tmp_state_dir):
-    """A FIX entered under protocol 14 recorded no digest: the fixer launched from that
-    entry is told the resolution is unavailable, and asking anyway is a correction."""
-    gh = FakeGitHub()
-
-    def dying(req):
-        raise KeyboardInterrupt
-
-    eng = _updating(tmp_state_dir, gh, scripted(dying))
-    with pytest.raises(KeyboardInterrupt):
-        eng.step()
-    data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
-    assert data["entry_observation"]["pr_body_sha256"]
-    del data["entry_observation"]["pr_body_sha256"]
-    del data["pr_body_outcomes"], data["stop_code"], data["partial_fix"]
-    del data["auto_recovery"], data["delivered_reply"]
-    del data["issue_memory"], data["launch_seq"]
-    data["protocol_version"] = "14"
-    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
-
-    eng2 = _resumed(
-        eng,
-        tmp_state_dir,
-        gh,
-        scripted(
-            fixer(pr_body_update("R1-F1"), commit=False),
-            fixer(no_change("R1-F1"), commit=False),
-        ),
-    )
-    assert eng2.state.protocol_version == "22" and eng2.state.pr_body_outcomes == []
-    out = eng2.step()
-    assert out.next_phase == "REVIEW", out.message
-    assert _body_writes(gh) == []
-    [first, second] = eng2.provider.calls
-    assert "not available in this FIX entry" in first.prompt
-    assert "which this FIX entry does not offer" in second.prompt
 
 
 @pytest.mark.parametrize(

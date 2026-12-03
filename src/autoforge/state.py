@@ -35,7 +35,6 @@ import json
 import os
 import re
 import stat
-from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from enum import Enum
@@ -48,26 +47,26 @@ from .delivered_result import KeptReply
 from .effects import (
     ACTION_ID_RE,
     EVIDENCE_CLASSES,
-    LABEL_AGENT_PUBLISHES,
     LABEL_NONE,
     LAUNCH_LABELS,
     MAX_CONFLICT_REASON_CHARS,
     MAX_STORED_RATIONALE_CHARS,
     OPERATOR_ACTION_ID_RE,
     PR_BODY_ACTION_ID_RE,
-    PUBLISHING_PHASES,
     Binding,
-    EffectKind,
     PhaseEffects,
     load_phase_effects,
 )
 from .errors import ConfigurationError, StateError, StateProtocolError
 from .evidence import EvidenceFields, RecordView, check_evidence
-from .loop_guard import RESULT_NEEDS_FIX, root_cause_fields_problem, validate_review_history
-from .memory import MAX_LAUNCH_SEQ, MemoryStore
-from .memory import summarize as summarize_memory
-from .provenance import ControllerIdentity, protocol_ranges, shown, shown_path
-from .replan_txn import LEGACY_JOURNAL_PROTOCOLS, legacy_journal_refusal
+from .loop_guard import root_cause_fields_problem, validate_review_history
+from .provenance import (
+    ControllerIdentity,
+    older_run_advice,
+    protocol_ranges,
+    shown,
+    shown_path,
+)
 from .result_parser import (
     FINDING_ID_RE,
     MAX_FINDING_ID_CHARS,
@@ -190,127 +189,26 @@ def _validate_findings_field(name: str, findings: object) -> None:
             raise StateError(f"state field {name!r} holds finding {fid}: {problem}")
 
 
-# Protocol labels an older controller wrote that this one can still read,
-# each subject to the boundary rules its successors introduced (see
-# :meth:`AutoForgeState.from_dict`). Protocols 1-4 changed the replan
-# journal, so those are the journal's; protocols 2 and 3 also changed the
-# review binding (``_REVIEW_BINDING_GAPS``), protocol 4 only the journal.
-# Protocol 5 is the last label before the controller owned external effects
-# (ADR 0004 D13.1, #160): it is the immediate predecessor of protocol 7 (6 is
-# skipped for good, never written) and is loaded under D13.2.
-_LEGACY_PROTOCOLS = LEGACY_JOURNAL_PROTOCOLS | {"5"}
-# The label before the controller could publish an acceptance comment
-# (#211). A protocol-7 file is protocol 8's shape without the acceptance
-# state: it carries the effect fields and is loaded with them, in every
-# phase, and relabelled.
-_PRE_ACCEPTANCE_PROTOCOL = "7"
-# The label before a REMOTE run recorded its configuration (#219). A
-# protocol-8 file is protocol 9's shape without ``config_fingerprint``: it
-# is loaded in every phase with none, which is "not checked", and
-# relabelled.
-_PRE_CONFIG_PROTOCOL = "8"
-# The label before candidate validation evidence (#172, ADR 0006 D15.1). A
-# protocol-9 file is protocol 10's shape without the six Wave 2B fields: it
-# is loaded in every phase with them empty (D15.4), and relabelled.
-_PRE_VALIDATION_PROTOCOL = "9"
-# The label before operator acceptance actions (#243, ADR 0004 D13.10). A
-# protocol-10 file is protocol 11's shape without the operator-action
-# state: it is loaded in every phase with ``operator_comment_outcomes: []``,
-# no ``operator_targets``, ``operator_sources: null`` and
-# ``operator_evidence: []``, and relabelled.
-_PRE_OPERATOR_PROTOCOL = "10"
-# The label before a run pinned its sandbox mode (#280). A protocol-11 file
-# is protocol 12's shape without ``sandbox_pin``: it is loaded in every
-# phase with none, which is "not checked", and relabelled.
-_PRE_PIN_PROTOCOL = "11"
-# The label before LOCAL mode's removal (#388, ADR 0009 D8). A protocol-12
-# file is protocol 13's shape with the twelve fields of
-# :data:`_LOCAL_FIELDS` beside it, each at its empty value in every REMOTE
-# save: it is loaded in every phase with them dropped, and relabelled.
-_PRE_LOCAL_REMOVAL_PROTOCOL = "12"
-# The label before the operator's takeover effect (K11, #414, ADR 0004
-# D9.4a). A protocol-13 file is protocol 14's shape: no field changed, and
-# its effect records hold no K11, which its controller could not plan. It is
-# loaded in every phase as it is, and relabelled; one that holds a K11
-# record is refused (:func:`_refuse_takeover_records`).
-_PRE_TAKEOVER_PROTOCOL = "13"
-# The label before a FIX could replace its own PR's description (K12, #423,
-# ADR 0004 D13.12). A protocol-14 file is this protocol's shape without the
-# PR body state: it is loaded in every phase with ``pr_body_outcomes: []``,
-# ``pr_body_source: null`` and ``pr_body_update: null``, and relabelled. An
-# older file that carries any of it is refused (:func:`_refuse_pr_body_state`).
-_PRE_PR_BODY_PROTOCOL = "14"
-# The label before a stop's reason code was saved with it (#374, ADR 0011 D5
-# as amended). A protocol-15 file is this protocol's shape without
-# ``stop_code``: it is loaded in every phase with ``stop_code: ""`` (a stop
-# saved with no code, which classifies ``unknown`` exactly as it did), and
-# relabelled. An older file that carries the field is refused
-# (:func:`_refuse_stop_code`).
-_PRE_STOP_CODE_PROTOCOL = "15"
-# The label before a blocked FIX could publish the commits it made (#433). A
-# protocol-16 file is this protocol's shape without the partial fix state: it
-# is loaded in every phase with ``partial_fix: {}`` and a FIX completion
-# context gains ``unresolved: []`` and ``message: ""``, and relabelled. An
-# older file that carries any of it is refused (:func:`_refuse_partial_fix_state`).
-_PRE_PARTIAL_FIX_PROTOCOL = "16"
-# The label before the automatic-recovery journal (#434). A protocol-17 file
-# is protocol 18's shape without ``auto_recovery``: it is loaded in every
-# phase with ``auto_recovery: {}`` (no decision taken, the allowance of every
-# step unspent), and relabelled. An older file that carries the field is
-# refused (:func:`_refuse_auto_recovery_state`).
-_PRE_AUTO_RECOVERY_PROTOCOL = "17"
-# The label before a reply delivered before a failed launch end was kept in
-# the state (#479, R1-F1 of PR #481). A protocol-18 file is this protocol's
-# shape without ``delivered_reply``: it is loaded in every phase with
-# ``delivered_reply: {}`` (no reply kept, which is all an older controller
-# could leave: it held such a reply in memory only), and relabelled. An older
-# file that carries the field is refused (:func:`_refuse_delivered_reply`).
-_PRE_DELIVERED_REPLY_PROTOCOL = "18"
-# The label before Issue Working Memory (#317). A protocol-19 file is
-# protocol 20's shape without ``issue_memory`` and ``launch_seq``: it is
-# loaded in every phase with Memory off and the ordinal at ``step_count``,
-# and relabelled. An older file that carries either is refused.
-_PRE_MEMORY_PROTOCOL = "19"
-# The label before a REVIEW finding could carry the reviewer's root-cause
-# links and criterion label (#452). A protocol-20 file is this protocol's
-# shape: no field changed, and no finding it holds carries
-# ``same_root_cause_as`` or ``criterion``, which its controller never wrote.
-# It is loaded in every phase as it is, and relabelled; one whose findings
-# carry either key is refused (:func:`_refuse_root_cause_fields`).
-_PRE_ROOT_CAUSE_PROTOCOL = "20"
-# The label before a review round's entry kept the resolutions its FIX
-# reported (#453). A protocol-21 file is this protocol's shape but for them:
-# it is loaded in every phase, each ``needs_fix`` round of its
-# ``review_history`` marked ``fix_resolutions_unknown`` (its FIX may have
-# claimed anything; only ``last_fix_resolutions`` held the last one), and
-# relabelled. An older file whose history carries any of the FIX keys is
-# refused (:func:`_refuse_fix_history_fields`).
-_PREVIOUS_PROTOCOL = "21"
-# Every label :meth:`AutoForgeState.from_dict` has a rule for: the current
-# one and each older one it migrates or refuses by its own rule. Any other
-# label is refused by :func:`protocol_support`'s classification before the
-# file's phase or fields are read (#265).
-SUPPORTED_PROTOCOLS: frozenset[str] = frozenset(
-    _LEGACY_PROTOCOLS
-    | {
-        _PRE_ACCEPTANCE_PROTOCOL,
-        _PRE_CONFIG_PROTOCOL,
-        _PRE_VALIDATION_PROTOCOL,
-        _PRE_OPERATOR_PROTOCOL,
-        _PRE_PIN_PROTOCOL,
-        _PRE_LOCAL_REMOVAL_PROTOCOL,
-        _PRE_TAKEOVER_PROTOCOL,
-        _PRE_PR_BODY_PROTOCOL,
-        _PRE_STOP_CODE_PROTOCOL,
-        _PRE_PARTIAL_FIX_PROTOCOL,
-        _PRE_AUTO_RECOVERY_PROTOCOL,
-        _PRE_DELIVERED_REPLY_PROTOCOL,
-        _PRE_MEMORY_PROTOCOL,
-        _PRE_ROOT_CAUSE_PROTOCOL,
-        _PREVIOUS_PROTOCOL,
-        __protocol_version__,
-    }
+# Protocol 23 is a baseline (#637): this controller reads the label it
+# writes and no other. The labels an earlier AutoForge wrote are listed only
+# to be refused as what they are, a real run's file that the version that
+# wrote it finishes or retires (``ProtocolSupport.OLDER``), and never to be
+# migrated: 1 to 22 without 6, which #23 skipped for good and no controller
+# ever wrote. The set is fixed by the baseline, not by the current label: a
+# later protocol decides for itself what it does with a protocol-23 file.
+_BASELINE_PROTOCOL = 23
+_NEVER_ISSUED_PROTOCOLS = frozenset({"6"})
+OLDER_PROTOCOLS: frozenset[str] = (
+    frozenset(str(n) for n in range(1, _BASELINE_PROTOCOL)) - _NEVER_ISSUED_PROTOCOLS
 )
+# Every label :meth:`AutoForgeState.from_dict` loads: the current one. Any
+# other label is refused by :func:`protocol_support`'s classification before
+# the file's phase or fields are read (#265).
+SUPPORTED_PROTOCOLS: frozenset[str] = frozenset({__protocol_version__})
+# The highest launch ordinal a state holds (``launch_seq``): the loader's
+# bound and the launch-intent save's. A run at it has spent its last ordinal,
+# and its next launch is refused before anything of it is written or saved.
+MAX_LAUNCH_SEQ = 2**63 - 1
 # A label as every controller writes it: a decimal number without a sign or
 # a leading zero. Nine digits bound the conversion; a longer one is no label
 # the numbering rule (#23) will reach, and is unknown.
@@ -319,62 +217,6 @@ _CANONICAL_LABEL_RE = re.compile(r"[1-9][0-9]{0,8}")
 # protocol refusal only this far, and only in the shape a controller writes.
 _MAX_SHOWN_LABEL_CHARS = 64
 _WRITER_VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}")
-# The fields protocol 7 added (#160): the effect records, the entry
-# observation and the completion context of the current phase entry, and the
-# launch label. A legacy file never carries one; one that does is a hand edit
-# or a foreign file, not an older controller's state.
-_EFFECT_FIELDS = ("effect_records", "entry_observation", "completion_context", "launch_label")
-# The field protocol 8 added (#211): the outcomes of this PR's acceptance
-# actions. Protocol 8 also added a K9 effect kind, an ``acceptance_source``
-# to each FIX context resolution, an ``acceptance_comment_url`` to each
-# REMOTE ``last_fix_resolutions`` entry and an optional ``action`` to an
-# ``unblock_history`` entry (:func:`_acceptance_state_in`).
-_ACCEPTANCE_FIELDS = ("acceptance_outcomes",)
-# The field protocol 9 added (#219): the configuration a REMOTE run was
-# recorded under (:mod:`autoforge.config_fingerprint`), ``{}`` when none is.
-_CONFIG_FIELDS = ("config_fingerprint",)
-# The fields protocol 10 added (#172, ADR 0006 D11.2): the validation
-# records, the attempt marker, the REVIEW evidence binding, the review
-# certificate, the producer failure counter and the override watermark
-# (:mod:`autoforge.evidence`). An older file never carries one.
-_VALIDATION_FIELDS = (
-    "validation_records",
-    "validation_attempt",
-    "review_evidence",
-    "review_certificate",
-    "producer_validation_failure",
-    "validation_override_seq",
-)
-# The field protocol 11 added (#243): the outcomes of this PR's operator
-# actions. Protocol 11 also added the K10 effect kind, a FIX entry
-# observation's ``operator_targets``, a FIX context resolution's
-# ``operator_sources`` and a REMOTE ``last_fix_resolutions`` entry's
-# ``operator_evidence`` (:func:`_operator_state_in`).
-_OPERATOR_FIELDS = ("operator_comment_outcomes",)
-# The field protocol 12 added (#280): the sandbox mode the run is pinned to
-# (:mod:`autoforge.sandbox_pin`), ``{}`` when none is.
-_PIN_FIELDS = ("sandbox_pin",)
-# The field protocol 15 added (#423): the outcomes of this PR's K12 updates.
-# Protocol 15 also added the K12 effect kind, a FIX entry observation's
-# ``pr_body_sha256``, a FIX context resolution's ``pr_body_source`` and a
-# ``last_fix_resolutions`` entry's ``pr_body_update`` (:func:`_pr_body_state_in`).
-_PR_BODY_FIELDS = ("pr_body_outcomes",)
-# The field protocol 16 added (#374): the reason code the sink that entered
-# BLOCKED or FAILED named (``stop_classification.StopReasonCode``'s value),
-# ``""`` in every other phase and for a stop saved before it.
-_STOP_FIELDS = ("stop_code",)
-# The field protocol 17 added (#433): the partial fix a blocked FIX published,
-# ``{}`` when none. Protocol 17 also added a FIX completion context's
-# ``unresolved`` and ``message`` (:func:`_partial_fix_state_in`).
-_PARTIAL_FIX_FIELDS = ("partial_fix",)
-# The field protocol 18 added (#434): the automatic-recovery journal
-# (:class:`autoforge.auto_recovery.RecoveryJournal`), ``{}`` when no decision
-# was ever taken.
-_AUTO_RECOVERY_FIELDS = ("auto_recovery",)
-# The field protocol 19 added (#479, R1-F1 of PR #481): the reply a launch
-# delivered before it timed out or exited badly, kept with its binding while
-# the step's checks decide on it, ``{}`` when none is.
-_DELIVERED_REPLY_FIELDS = ("delivered_reply",)
 _PARTIAL_FIX_KEYS = (
     "round",
     "pr_url",
@@ -396,26 +238,6 @@ _MAX_STOP_CODE_CHARS = 64
 # first and only then cut (:func:`autoforge.provenance.shown`), so a credential
 # planted in the field and crossing the cut is still recognised (PR #470 R2-F1).
 _MAX_SHOWN_STOP_CODE_CHARS = 80
-# The twelve fields LOCAL mode wrote into every state file (ADR 0009 C2),
-# each with the value every REMOTE save wrote. Protocol 13 removed them with
-# LOCAL (#388, ADR 0009 D8): a file labelled 12 or older loads with each one
-# dropped when it is absent or at that value, and is refused when one holds
-# anything else, since only LOCAL code ever wrote one. A protocol-13 file
-# never carries one, so one that does is refused as an unknown field.
-_LOCAL_FIELDS: dict[str, object] = {
-    "feature_spec_path": "",
-    "feature_spec_sha256": "",
-    "base_head_sha": "",
-    "base_branch": "",
-    "local_run_contract": {},
-    "workspace_fingerprint": "",
-    "reviewed_workspace_fingerprint": "",
-    "local_fix_rounds": 0,
-    "local_pending_phase": "",
-    "local_pending_fingerprint": "",
-    "local_pending_attempts": 0,
-    "baseline_dirty_paths": [],
-}
 # ``acceptance_outcomes`` (#211): what became of each acceptance action of
 # the current PR. Bounded: at most one action is requested per FIX result,
 # and the writer drops the oldest entries past the bound
@@ -502,78 +324,26 @@ _PR_BODY_RECEIPT_KEYS = (
     "changed",
 )
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
-# The phases in which the persisted clean review is consumed by the merge
-# gate, and so the phases a state without the review's full binding cannot
-# be loaded in.
-_MERGE_PHASES = (Phase.READY_FOR_MERGE, Phase.MERGE)
-# What each pre-protocol-4 label failed to record about the completed
-# review, for the refusal text: the binding the merge gate requires that
-# the file cannot supply. A legacy label absent here (protocol 4) recorded
-# the review whole; only its replan journal is subject to a boundary rule.
-_REVIEW_BINDING_GAPS = {
-    "1": "which PR and base branch that review was posted on",
-    "2": "which PR and base branch that review was posted on",
-    "3": "which merge base that review's diff was computed from",
-}
 # A persisted commit id is a full lower-case SHA or empty (nothing bound).
 # Matched with ``fullmatch``: ``$`` alone would accept a trailing newline.
 _SHA40_RE = re.compile(r"[0-9a-f]{40}")
 
 
-def _legacy_review_binding_refusal(
-    data: dict, phase: Phase, *, protocol: str, written_by: str
-) -> str:
-    """Why a pre-protocol-4 state cannot be loaded, or ``""`` when it can.
-
-    Protocol 3 added ``reviewed_pr_url`` and ``reviewed_base_ref`` next to
-    ``reviewed_head_sha``, protocol 4 added ``reviewed_merge_base_sha``
-    (#96), and the merge gate refuses a clean review that lacks any of
-    them. A file in any phase but READY_FOR_MERGE or MERGE is loaded as is:
-    nothing in it consumes the binding before the next completed review
-    writes it. A file parked in one of the merge phases holds a clean
-    review that the gate could only accept by binding it, now, to the run's
-    current PR, base and merge base -- and a binding reconstructed from the
-    very fields it exists to check is no binding. It is refused at the
-    boundary, with the PR and HEAD named so the operator can decide on
-    GitHub whether the PR is done, and never read as corruption: it was
-    written whole.
-
-    ``data`` is read defensively: this runs before any schema check.
-    """
-    if phase not in _MERGE_PHASES or protocol not in _REVIEW_BINDING_GAPS:
-        return ""
-
-    def _text(name: str) -> str:
-        value = data.get(name)
-        return value if isinstance(value, str) and value else "(none)"
-
-    return (
-        f"state file was written by controller {written_by or '(unknown)'} under "
-        f"protocol_version {protocol!r} and is in phase {phase.value} with a clean review of "
-        f"PR {_text('current_pr_url')} at HEAD {_text('reviewed_head_sha')}; protocol "
-        f"{protocol!r} did not record {_REVIEW_BINDING_GAPS[protocol]}, and this controller "
-        "does not bind it to the run's current PR, base and merge base after the fact. "
-        "Nothing was merged or counted by this controller. Check the PR on GitHub: if "
-        "it is already MERGED the issue is done and the run should continue from the next "
-        "issue; if it is OPEN, start a new run for the issue, which adopts the PR and "
-        "reviews it again. The state file was left unchanged"
-    )
-
-
 class ProtocolSupport(Enum):
-    """How this controller stands to a state file's ``protocol_version`` (#265).
+    """How this controller stands to a state file's ``protocol_version`` (#265, #637).
 
     Decided by the label alone (:func:`protocol_support`), before anything
-    else of the file but its mode is read. A supported label is only
-    admission to the loader's own rules: a ``CURRENT`` file is still held to
-    every field check, and a ``LEGACY`` one to its label's migration and
-    refusals. An unsupported label is refused, never reinterpreted.
+    else of the file is read, its mode included. Only ``CURRENT`` is admitted, and
+    that is only admission to the loader's own rules: the file is still held
+    to every field check. Every other class is refused, the file unchanged,
+    and never reinterpreted or migrated.
     """
 
-    #: The protocol this controller writes (an unlabelled file is read as it).
+    #: The protocol this controller writes, and the only one it reads.
     CURRENT = "supported-current"
-    #: An older label the loader migrates, or refuses by its own rule.
-    LEGACY = "supported-legacy"
+    #: A label an earlier AutoForge wrote (:data:`OLDER_PROTOCOLS`): a real
+    #: run's file, which the version that wrote it finishes or retires.
+    OLDER = "unsupported-older"
     #: A decimal label above this controller's: a newer controller's file.
     NEWER = "unsupported-newer"
     #: Any other label (6, which is skipped for good, 0, a non-decimal or
@@ -582,17 +352,17 @@ class ProtocolSupport(Enum):
 
     @property
     def supported(self) -> bool:
-        return self in (ProtocolSupport.CURRENT, ProtocolSupport.LEGACY)
+        return self is ProtocolSupport.CURRENT
 
 
 def protocol_support(label: object) -> ProtocolSupport:
     """Classify a persisted ``protocol_version`` against this controller; pure."""
     if not isinstance(label, str):
         return ProtocolSupport.UNKNOWN
-    if label == __protocol_version__:
-        return ProtocolSupport.CURRENT
     if label in SUPPORTED_PROTOCOLS:
-        return ProtocolSupport.LEGACY
+        return ProtocolSupport.CURRENT
+    if label in OLDER_PROTOCOLS:
+        return ProtocolSupport.OLDER
     if _CANONICAL_LABEL_RE.fullmatch(label) and int(label) > int(__protocol_version__):
         return ProtocolSupport.NEWER
     return ProtocolSupport.UNKNOWN
@@ -614,7 +384,7 @@ def _recorded(value: object, pattern: re.Pattern[str]) -> str:
 
 
 def _protocol_refusal(data: dict, label: object) -> StateProtocolError:
-    """Why ``data``'s label is refused, naming this controller (#265).
+    """Why ``data``'s label is refused, naming this controller (#265, #637).
 
     The message keeps the loader's first words, ``unsupported
     protocol_version <label> (controller speaks <protocol>)``, and adds the
@@ -622,16 +392,23 @@ def _protocol_refusal(data: dict, label: object) -> StateProtocolError:
     (:meth:`autoforge.provenance.ControllerIdentity.summary`), so every path
     that shows a state refusal by its text alone (a scheduler namespace's
     ``uncertain`` detail, the reverse guard's problem, a worker's error)
-    names the code that refused it. The run id and the writer's version are
-    carried only in the shape a controller writes them: the file was not
-    loaded, so nothing else of it is vouched for.
+    names the code that refused it. An older label's refusal also says what
+    the operator does next, in the one sentence every report of it uses
+    (:func:`autoforge.provenance.older_run_advice`). The run id and the
+    writer's version are carried only in the shape a controller writes them:
+    the file was not loaded, so nothing else of it is vouched for.
     """
     support = protocol_support(label)
     assert not support.supported, label
     shown = _shown_label(label)
     identity = ControllerIdentity.current()
     reads = protocol_ranges(SUPPORTED_PROTOCOLS)
-    if support is ProtocolSupport.NEWER:
+    older = label if support is ProtocolSupport.OLDER and isinstance(label, str) else ""
+    then = ""
+    if support is ProtocolSupport.OLDER:
+        why = "an older AutoForge wrote it"
+        then = f" and migrates nothing; {older_run_advice()}"
+    elif support is ProtocolSupport.NEWER:
         why = "a newer AutoForge wrote it"
     else:
         why = "no AutoForge protocol has that label"
@@ -639,7 +416,7 @@ def _protocol_refusal(data: dict, label: object) -> StateProtocolError:
         f"unsupported protocol_version {shown} (controller speaks {__protocol_version__!r}): {why}"
     )
     reason = (
-        f"{headline}, and this controller, {identity.summary()}, reads protocols {reads}; "
+        f"{headline}, and this controller, {identity.summary()}, reads protocol {reads}{then}; "
         "it is refused and left unchanged"
     )
     return StateProtocolError(
@@ -648,36 +425,10 @@ def _protocol_refusal(data: dict, label: object) -> StateProtocolError:
         label=shown,
         support=support.value,
         newer=label if support is ProtocolSupport.NEWER and isinstance(label, str) else "",
+        older=older,
         run_id=_recorded(data.get("run_id"), RUN_ID_RE),
         written_by=_recorded(data.get("controller_version"), _WRITER_VERSION_RE),
     )
-
-
-def _drop_local_fields(kwargs: dict, protocol: str) -> None:
-    """ADR 0009 D8's step 3: drop the empty LOCAL fields of an older file, or refuse it.
-
-    ``protocol`` is the file's label, one this controller loads and older
-    than its own. A field absent or at the value every REMOTE save wrote
-    (``""``, ``0``, ``{}``, ``[]``, matched by type as well) is dropped. A
-    field holding anything else is refused: only LOCAL code ever wrote one,
-    so in a file whose mode is REMOTE it is a hand edit or a foreign file,
-    and dropping it would discard what the label cannot explain. Nothing is
-    migrated from it.
-    """
-    held = sorted(
-        name
-        for name, empty in _LOCAL_FIELDS.items()
-        if name in kwargs and not (type(kwargs[name]) is type(empty) and kwargs[name] == empty)
-    )
-    if held:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r} and carries LOCAL mode's "
-            f"{', '.join(repr(n) for n in held)} with a value; LOCAL mode is removed and "
-            "only it ever wrote one, so the file is a hand edit or a foreign file, not REMOTE "
-            "state, and it is not migrated; refusing to load"
-        )
-    for name in _LOCAL_FIELDS:
-        kwargs.pop(name, None)
 
 
 @dataclass
@@ -688,9 +439,8 @@ class AutoForgeState:
 
     run_id: str = ""
 
-    # Which workflow this run executes: always REMOTE, the one there is. A
-    # state file written before LOCAL mode existed has no 'mode' key and
-    # loads as REMOTE; any other value is refused (see from_dict).
+    # Which workflow this run executes: always REMOTE, the one there is.
+    # Every save writes it; any other value is refused (see from_dict).
     mode: WorkflowMode = WorkflowMode.REMOTE
 
     repository: str = ""
@@ -833,9 +583,8 @@ class AutoForgeState:
     # per distinct non-empty normalised required_resolution, clipped to
     # loop_guard.MAX_PERSISTED_RESOLUTION_DIGESTS) and resolutions_truncated
     # (True when that clip dropped digests). No review text is persisted.
-    # An entry written before per-finding digests existed has no
-    # 'resolutions' key at all and keeps the count-only stagnation rule; a
-    # present but malformed field is corruption and fails loudly on load.
+    # An entry without one of them, or with a malformed one, is corruption
+    # and fails loudly on load.
     # Drives the review-round cap and stagnation detection; cleared per PR.
     review_history: list[dict] = field(default_factory=list)
     # Bounded controller-side verification failures relevant to this issue;
@@ -886,10 +635,9 @@ class AutoForgeState:
     # that commits the phase drops all three (D2.4).
     completion_context: dict = field(default_factory=dict)
     # The contract the current entry's last launch ran under (D13.3):
-    # ``agent_publishes`` when the agent was told to perform the phase's
-    # writes, ``controller_publishes`` when the controller performs them, ""
-    # before a launch. Every pre-launch save records it; it is read only while
-    # ``attempt >= 1``.
+    # ``controller_publishes``, the controller performs the phase's writes,
+    # or "" before a launch. Every pre-launch save records it; it is read
+    # only while ``attempt >= 1``.
     launch_label: str = ""
 
     # Agent invocations attempted for the current phase (reset on transition).
@@ -898,13 +646,13 @@ class AutoForgeState:
     step_count: int = 0
     # Human-readable reason when phase is BLOCKED/FAILED. Redacted and then
     # bounded to ``MAX_BLOCK_REASON_CHARS`` by every engine writer (#88); a
-    # longer value in a file is accepted on load (an older controller wrote
-    # it) and is never rewritten by the load.
+    # longer value in a file is accepted on load and is never rewritten by
+    # the load.
     block_reason: str = ""
     # The reason code the sink that entered BLOCKED or FAILED named (#374,
     # ADR 0011 D5 as amended): a ``StopReasonCode`` value, ``unknown`` when
-    # the sink named none, ``""`` in every other phase and for a stop saved
-    # before protocol 16. Written with the phase by the engine's two stop
+    # the sink named none, ``""`` in every other phase and for a stop no
+    # code was saved with. Written with the phase by the engine's two stop
     # sinks and cleared by ``unblock``; read only to classify the stop for
     # ``status`` (advice, never a decision: nothing that decides a phase, a
     # write or a permission reads it).
@@ -968,8 +716,10 @@ class AutoForgeState:
     updated_at: str = ""
 
     # -- serialization -------------------------------------------------
-    # ADR 0015 D19: advisory store and monotonic launch-intent identity.
-    issue_memory: dict = field(default_factory=dict)
+    # The launch ordinal (ADR 0015 D19): incremented by the launch-intent
+    # save and never reset by a retry, a resume, an unblock or a change of
+    # issue, bounded by :data:`MAX_LAUNCH_SEQ`. An ordinal is not a launch
+    # receipt. #622's AttemptID is ``(run_id, launch_seq)``.
     launch_seq: int = 0
 
     def to_dict(self) -> dict:
@@ -978,40 +728,30 @@ class AutoForgeState:
         d["mode"] = self.mode.value
         return d
 
-    def memory(self) -> MemoryStore:
-        return MemoryStore(self.repository, self.run_id, self.launch_seq, self.issue_memory)
-
-    def memory_summary(self) -> dict:
-        """``status``'s Memory summary: the current issue's records by status.
-
-        An empty store (Memory off, a migrated checkpoint) is summarized
-        without Memory's scope validation (:func:`autoforge.memory.summarize`).
-        """
-        return summarize_memory(
-            self.repository,
-            self.run_id,
-            self.launch_seq,
-            self.issue_memory,
-            self.current_issue_url,
-        )
-
-    def memory_setting(self, enabled: bool) -> dict:
-        """The validated checkpoint value with a new opt-in setting, without a write."""
-        if not enabled and not self.issue_memory:
-            return {}
-        raw = self.issue_memory or {"run_id": self.run_id, "events": [], "texts": {}, "refusals": 0}
-        raw = {**raw, "enabled": enabled}
-        return MemoryStore(self.repository, self.run_id, self.launch_seq, raw).encode()
-
     @classmethod
     def from_dict(cls, data: dict) -> AutoForgeState:
         if not isinstance(data, dict):
             raise StateError("state file must contain a JSON object")
-        # A state file written before LOCAL mode existed carries no 'mode'
-        # key; it is a REMOTE run and must keep loading unchanged. Every
-        # other value but "REMOTE" is refused here, "LOCAL" included (ADR
-        # 0009 D4, D8 step 1): under every label, before anything else of
-        # the file is read, so a LOCAL file never reaches the steps below.
+        # A label this controller does not read first, before the mode and
+        # every field (#265, #637, PR #639 R1-F1). It is refused by its class
+        # (:func:`protocol_support`), unchanged and never reinterpreted: an
+        # older AutoForge's file is not migrated, a newer one's is not
+        # guessed at, and a label no protocol has is no controller's. Each is
+        # reported as what it is, never as an unknown mode, an unknown phase
+        # or a pile of unknown or missing fields. The order matters for an
+        # older label above all: what keeps an older run's state and claim
+        # where they are (``run --force``, ``epic archive``, the scheduler's
+        # holds) knows it only by this refusal, so a file an older AutoForge
+        # wrote is one whatever its mode says, ``"LOCAL"`` included.
+        has_label = "protocol_version" in data
+        raw_protocol = data.get("protocol_version")
+        if has_label and not protocol_support(raw_protocol).supported:
+            raise _protocol_refusal(data, raw_protocol)
+        # Then the mode (ADR 0009 D4, D8 step 1): any value but "REMOTE" is
+        # refused before anything else of the file is read, so a LOCAL file
+        # labelled with this protocol, or with none, is an unknown mode.
+        # An absent mode is not judged here: a protocol-23 file without one
+        # is refused by the missing-field check below.
         raw_mode = data.get("mode", WorkflowMode.REMOTE.value)
         if isinstance(raw_mode, WorkflowMode):
             mode = raw_mode
@@ -1020,628 +760,40 @@ class AutoForgeState:
                 mode = WorkflowMode(raw_mode)
             except ValueError:
                 raise StateError(f"state file has unknown mode {raw_mode!r}") from None
-        # Then the label, before the phase and every field (#265): a newer
-        # controller may have added a phase or a field, and its file must be
-        # reported as a newer protocol, naming the controller that refused
-        # it, never as an unknown phase or a pile of unknown fields. A label
-        # this controller has no rule for is refused here, unchanged and
-        # never reinterpreted (:func:`protocol_support`); a supported one
-        # only reaches the per-label rules below.
-        raw_protocol = data.get("protocol_version", __protocol_version__)
-        if not protocol_support(raw_protocol).supported:
-            raise _protocol_refusal(data, raw_protocol)
-        try:
-            phase = Phase(data["phase"])
-        except KeyError:
-            raise StateError("state file missing required field 'phase'") from None
-        except ValueError:
-            raise StateError(f"state file has unknown phase {data.get('phase')!r}") from None
-        # The protocol version decides what "unknown field" even means, so it
-        # is checked before the fields are: a file written by a newer
-        # controller must be reported as an unsupported protocol, not as a
-        # pile of typos.
-        #
-        # Each protocol step added bindings, and an old file is loaded
-        # exactly when nothing in it depends on the binding it lacks:
-        #
-        # - 1 -> 2: the replan journal records the PR and issue its decision
-        #   was made on. A protocol-1 file with no replan in flight is a
-        #   protocol-2 file with an old label; one with a replan in flight is
-        #   refused with the transaction described, never migrated by filling
-        #   the decision from the run's current PR and issue (the rebinding
-        #   the fields forbid) and never handed to the journal loader, which
-        #   would call it corrupt (:func:`replan_txn.legacy_journal_refusal`).
-        # - 2 -> 3: the completed review records the PR it was posted on and
-        #   the base branch it was bound to, and the merge gate requires
-        #   both; the replan journal records the base its decision was bound
-        #   to and the base it checkpointed, and the supersede requires both.
-        #   A protocol-2 file with a replan in flight is refused exactly as a
-        #   protocol-1 one is, for the base instead of the PR and issue. A
-        #   protocol-2 file parked in READY_FOR_MERGE or MERGE holds a clean
-        #   review the gate could only accept by binding it to the run's
-        #   current PR and base -- the substitution the fields exist to catch
-        #   -- so it is refused with the PR and HEAD named
-        #   (:func:`_legacy_review_binding_refusal`). In any other phase the
-        #   next review writes the binding, and the file is loaded as is.
-        # - 3 -> 4: the completed review records the merge base its diff was
-        #   computed from, and the merge gate requires it; the replan journal
-        #   records the merge base its decision was bound to and the one it
-        #   checkpointed, and the supersede requires both (#96). A protocol-3
-        #   file with a replan in flight is refused exactly as a protocol-2
-        #   one is, for the merge base instead of the base, and never
-        #   migrated by reading the merge base GitHub reports now (the base
-        #   may have been rewritten since, which is what the field detects);
-        #   one parked in READY_FOR_MERGE or MERGE is refused exactly as a
-        #   protocol-2 one is, for the merge base instead of the PR and base;
-        #   in any other phase the next review writes the binding and the
-        #   file is loaded as is.
-        # - 4 -> 5: the replan journal records, with the close intent, the
-        #   source PR's closed issue-event count and the number of close
-        #   attempts, which is what lets a resume that finds the source OPEN
-        #   prove the close never ran and retry it once (#69). The review
-        #   binding did not change, so a protocol-4 file is loaded in every
-        #   phase; only a replan journal at SUPERSEDE_INTENT or later is
-        #   refused, and never migrated by reading the count GitHub reports
-        #   now (which would record the close the field exists to detect as
-        #   if it predated the intent). A journal before the write is written
-        #   exactly as protocol 5 writes it and is loaded as such.
-        #
-        # The label is rewritten on the next save. A file that is refused is
-        # left unchanged (``run --force`` moves it aside like any unreadable
-        # one).
-        # - 5 -> 7: the controller performs a phase's external writes itself
-        #   and journals each one (effect records, the entry observation, the
-        #   completion context, the launch label; ADR 0004 D13.1). A legacy
-        #   file has none of them and is loaded with none (D13.2): there is
-        #   nothing to reconstruct, because an agent-performed write was never
-        #   journaled and is classified by the next entry from GitHub (D9).
-        #   Its launch label is ``agent_publishes`` when the file records a
-        #   launch of a publishing phase (``attempt >= 1``), which is what
-        #   lets the first re-entry of a phase this version publishes itself
-        #   adopt an agent-posted object once (D13.3, D13.7). A legacy file
-        #   that carries a non-empty value in any of the new fields is
-        #   refused, never merged.
-        # - 7 -> 8: a FIX may publish one acceptance comment on the run's
-        #   issue (K9, #211), recorded in ``acceptance_outcomes``, a FIX
-        #   context resolution's ``acceptance_source``, a REMOTE
-        #   ``last_fix_resolutions`` entry's ``acceptance_comment_url`` and
-        #   an unblock entry's ``action``. An older file carries none of them
-        #   and is loaded in every phase with none: ``acceptance_source``
-        #   null and ``acceptance_comment_url`` "" (nothing was published).
-        #   An older file that carries any of them is refused, never merged.
-        # - 8 -> 9: a REMOTE run records the configuration it was created
-        #   under (``config_fingerprint``, #219), which ``resume``, ``step``
-        #   and ``unblock`` compare their own with. An older file has none
-        #   and is loaded in every phase with none, which is "not checked"
-        #   (the next of those commands records one). It is never filled
-        #   from the configuration of the moment at load: that is the
-        #   rebinding the record exists to catch, and a load (``status``)
-        #   runs on no configuration. An older file that carries the field,
-        #   even empty, is refused, never merged.
-        # - 9 -> 10: candidate validation evidence (#172, ADR 0006 D15.1):
-        #   the validation records, the attempt marker, the REVIEW evidence
-        #   binding, the review certificate, the producer failure counter and
-        #   the override watermark. An older file has none of them and is
-        #   loaded in every phase with them empty (D15.4): nothing is
-        #   fabricated, and what an empty field means is the gates' to
-        #   decide. An older file that carries any of them, even empty, is
-        #   refused, never merged.
-        # - 10 -> 11: operator acceptance actions (K10, #243): the operator
-        #   posts a comment on another issue and the controller verifies it.
-        #   ``operator_comment_outcomes``, a K10 effect record, a FIX entry
-        #   observation's ``operator_targets``, a FIX context resolution's
-        #   ``operator_sources`` and a REMOTE ``last_fix_resolutions``
-        #   entry's ``operator_evidence``. An older file has none of them and
-        #   is loaded in every phase with none (a FIX entry observed under
-        #   protocol 10 therefore offers no operator action). An older file
-        #   that carries any of them is refused, never merged.
-        # - 11 -> 12: every run pins its sandbox mode (``sandbox_pin``,
-        #   #280), which ``resume``, ``step`` and ``unblock`` hold their own
-        #   mode against. An older file has none and is loaded in every phase
-        #   with none, which is "not checked" (the next of those commands
-        #   pins one). It is never filled at load from the configuration of
-        #   the moment: a load (``status``) runs on no configuration, and the
-        #   mode a command runs under is what the pin is compared with. An
-        #   older file that carries the field, even empty, is refused, never
-        #   merged.
-        # - 12 -> 13: LOCAL mode is removed (#388, ADR 0009 D8), and with it
-        #   the twelve fields it wrote into every file (:data:`_LOCAL_FIELDS`).
-        #   After every rule above, a file labelled 12 or older is loaded with
-        #   each one dropped when it is absent or at its empty value, and is
-        #   refused, unchanged, when one holds anything else
-        #   (:func:`_drop_local_fields`). A protocol-13 or unlabelled file
-        #   carrying one, even empty, is refused by the unknown-field check.
-        # - 14 -> 15: a FIX may replace the description of its own PR (K12,
-        #   #423). ``pr_body_outcomes``, a K12 effect record, a FIX entry
-        #   observation's ``pr_body_sha256``, a FIX context resolution's
-        #   ``pr_body_source`` and a ``last_fix_resolutions`` entry's
-        #   ``pr_body_update``. An older file has none of them and is loaded in
-        #   every phase with none (a FIX entry observed under protocol 14
-        #   therefore offers no update). An older file that carries any of
-        #   them is refused, never merged.
-        # - 15 -> 16: a stop's reason code is saved with it (#374, ADR 0011
-        #   D5 as amended): ``stop_code``. An older file is loaded in every
-        #   phase with ``""``, a stop saved with no code, which classifies
-        #   ``unknown`` as it always did. An older file that carries the
-        #   field, even empty, is refused, never merged.
-        # - 16 -> 17: a blocked FIX may publish the commits it made (#433):
-        #   ``partial_fix``, and a FIX completion context's ``unresolved`` and
-        #   ``message``. An older file is loaded in every phase with
-        #   ``partial_fix: {}`` and a FIX context gains ``unresolved: []`` and
-        #   ``message: ""`` (a plan of a fix that resolved every finding,
-        #   which is all an older controller planned). An older file that
-        #   carries any of it is refused, never merged.
-        # - 17 -> 18: the automatic-recovery journal (#434): ``auto_recovery``.
-        #   An older file is loaded in every phase with ``{}`` (no decision
-        #   taken, every step's allowance unspent). An older file that carries
-        #   the field, even empty, is refused, never merged.
-        # - 18 -> 19: a reply delivered before a failed launch end is kept
-        #   while the step's checks decide on it (#479, R1-F1 of PR #481):
-        #   ``delivered_reply``. An older file is loaded in every phase with
-        #   ``{}`` (an older controller kept none). An older file that carries
-        #   the field, even empty, is refused, never merged.
-        written_by = str(data.get("controller_version", ""))
-        legacy = isinstance(raw_protocol, str) and raw_protocol in _LEGACY_PROTOCOLS
-        if legacy:
-            if raw_protocol in LEGACY_JOURNAL_PROTOCOLS:
-                refusal = legacy_journal_refusal(
-                    data.get("replan_transaction", {}),
-                    protocol=raw_protocol,
-                    written_by=written_by,
-                )
-                if refusal:
-                    raise StateError(refusal)
-            refusal = _legacy_review_binding_refusal(
-                data, phase, protocol=str(raw_protocol), written_by=written_by
-            )
-            if refusal:
-                raise StateError(refusal)
-            # The label decides, not the shape: a protocol-7 effect field
-            # may sit in a legacy file at its empty value, but effect state
-            # the labelled controller could never have written is a hand
-            # edit or a foreign file, and is refused rather than merged.
-            # Protocol 8's acceptance state is refused whatever its value.
-            planted = sorted(
-                name for name in _EFFECT_FIELDS if data.get(name, "") not in ([], {}, "")
-            )
-            if planted:
-                raise StateError(
-                    f"state file is labelled protocol_version {raw_protocol!r}, which never "
-                    f"wrote {', '.join(repr(n) for n in planted)}; refusing to load a "
-                    "legacy file that carries protocol-7 effect state -- it is a hand edit "
-                    "or a foreign file, not an older controller's state"
-                )
-            _refuse_acceptance_state(data, str(raw_protocol))
-            _refuse_config_fingerprint(data, str(raw_protocol))
-            _refuse_validation_fields(data, str(raw_protocol))
-            _refuse_operator_state(data, str(raw_protocol))
-            _refuse_sandbox_pin(data, str(raw_protocol))
-        elif raw_protocol == _PRE_ACCEPTANCE_PROTOCOL:
-            # 7 -> 8 (#211): the same shape without the acceptance-action
-            # state. Every protocol-7 save wrote the effect fields, exactly
-            # as a protocol-8 one does; the acceptance state it never wrote
-            # is refused, never merged, and so is a recorded configuration.
-            _require_fields(data, raw_protocol, _EFFECT_FIELDS, "effect state")
-            _refuse_acceptance_state(data, raw_protocol)
-            _refuse_config_fingerprint(data, raw_protocol)
-            _refuse_validation_fields(data, raw_protocol)
-            _refuse_operator_state(data, raw_protocol)
-            _refuse_sandbox_pin(data, raw_protocol)
-        elif raw_protocol == _PRE_CONFIG_PROTOCOL:
-            # 8 -> 9 (#219): the same shape without the recorded
-            # configuration, which it never wrote and which is refused.
-            _require_fields(data, raw_protocol, _EFFECT_FIELDS + _ACCEPTANCE_FIELDS, "effect state")
-            _refuse_config_fingerprint(data, raw_protocol)
-            _refuse_validation_fields(data, raw_protocol)
-            _refuse_operator_state(data, raw_protocol)
-            _refuse_sandbox_pin(data, raw_protocol)
-        elif raw_protocol == _PRE_VALIDATION_PROTOCOL:
-            # 9 -> 10 (#172): the same shape without the validation
-            # evidence, which it never wrote and which is refused.
-            _require_fields(data, raw_protocol, _EFFECT_FIELDS + _ACCEPTANCE_FIELDS, "effect state")
-            _require_fields(
-                data,
-                raw_protocol,
-                _CONFIG_FIELDS,
-                "recorded configuration",
-                "not a run with none recorded",
-            )
-            _refuse_validation_fields(data, raw_protocol)
-            _refuse_operator_state(data, raw_protocol)
-            _refuse_sandbox_pin(data, raw_protocol)
-        elif raw_protocol == _PRE_OPERATOR_PROTOCOL:
-            # 10 -> 11 (#243): the same shape without the operator-action
-            # state, which it never wrote and which is refused.
-            _require_fields(data, raw_protocol, _EFFECT_FIELDS + _ACCEPTANCE_FIELDS, "effect state")
-            _require_fields(
-                data,
-                raw_protocol,
-                _CONFIG_FIELDS,
-                "recorded configuration",
-                "not a run with none recorded",
-            )
-            _require_fields(
-                data,
-                raw_protocol,
-                _VALIDATION_FIELDS,
-                "validation evidence",
-                "not a run with no evidence",
-            )
-            _refuse_operator_state(data, raw_protocol)
-            _refuse_sandbox_pin(data, raw_protocol)
-        elif raw_protocol == _PRE_PIN_PROTOCOL:
-            # 11 -> 12 (#280): the same shape without the sandbox pin, which
-            # it never wrote and which is refused.
-            _require_fields(data, raw_protocol, _EFFECT_FIELDS + _ACCEPTANCE_FIELDS, "effect state")
-            _require_fields(
-                data,
-                raw_protocol,
-                _CONFIG_FIELDS,
-                "recorded configuration",
-                "not a run with none recorded",
-            )
-            _require_fields(
-                data,
-                raw_protocol,
-                _VALIDATION_FIELDS,
-                "validation evidence",
-                "not a run with no evidence",
-            )
-            _require_fields(
-                data,
-                raw_protocol,
-                _OPERATOR_FIELDS,
-                "operator-action outcomes",
-                "not a PR with none",
-            )
-            _refuse_sandbox_pin(data, raw_protocol)
-        elif raw_protocol not in (
-            _PRE_LOCAL_REMOVAL_PROTOCOL,
-            _PRE_TAKEOVER_PROTOCOL,
-            _PRE_PR_BODY_PROTOCOL,
-            _PRE_STOP_CODE_PROTOCOL,
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Unreachable while SUPPORTED_PROTOCOLS names exactly the labels
-            # of the branches above (pinned in tests/test_protocol_compat.py); kept so
-            # a label added to the set and to no branch is still refused
-            # rather than loaded as the current protocol.
+        # A file without a label is not read as this protocol: every save
+        # writes the label, so its absence is corruption, and what the file
+        # holds cannot be vouched for.
+        if not has_label:
             raise StateError(
-                f"unsupported protocol_version {_shown_label(raw_protocol)} "
-                f"(controller speaks {__protocol_version__!r})"
+                "state file is missing required field 'protocol_version'; refusing to load "
+                "-- every save writes the label, so a file without one is corruption, and "
+                "it is not read as this controller's protocol"
             )
-        else:
-            # Protocol 12, 13 and 14 write the same fields but LOCAL's
-            # twelve, which step 3 below handles; protocol 14 adds an effect
-            # kind (K11), which an older file is refused for carrying
-            # (:func:`_refuse_takeover_records`), protocol 15 the PR body
-            # state, protocol 16 the stop code, protocol 17 the partial fix
-            # state, protocol 18 the recovery journal and protocol 19 the
-            # delivered reply, each required of its own files below. Only a
-            # legacy label
-            # loads with no effect state (D13.2). Every
-            # protocol-7 save writes all four fields, so one that is absent
-            # is a truncation or a hand edit, never "nothing planned": a
-            # missing ``effect_records`` read as the empty default would let
-            # the phase complete from its context with a pending effect never
-            # performed.
-            _require_fields(data, raw_protocol, _EFFECT_FIELDS + _ACCEPTANCE_FIELDS, "effect state")
-            # Every protocol-9 save writes it, ``{}`` included, so an absent
-            # one is not "not recorded": read as the empty default it would
-            # switch the configuration check off for the rest of the run.
-            _require_fields(
-                data,
-                raw_protocol,
-                _CONFIG_FIELDS,
-                "recorded configuration",
-                "not a run with none recorded",
-            )
-            # Every protocol-10 save writes all six, so an absent one is a
-            # truncation or a hand edit: a missing ``validation_attempt``
-            # read as "no marker" would hide a crash the resume path must
-            # record, and a missing ``review_certificate`` would read as one
-            # never issued.
-            _require_fields(
-                data,
-                raw_protocol,
-                _VALIDATION_FIELDS,
-                "validation evidence",
-                "not a run with no evidence",
-            )
-            # Every protocol-11 save writes it, ``[]`` included, so an
-            # absent one is a truncation or a hand edit: read as the empty
-            # default it would drop a declined action of the round and let
-            # the same request through again.
-            _require_fields(
-                data,
-                raw_protocol,
-                _OPERATOR_FIELDS,
-                "operator-action outcomes",
-                "not a PR with none",
-            )
-            # Every protocol-12 save writes it, ``{}`` included, so an
-            # absent one is not "not pinned": read as the empty default it
-            # would switch the sandbox check off for the rest of the run.
-            _require_fields(
-                data,
-                raw_protocol,
-                _PIN_FIELDS,
-                "sandbox pin",
-                "not a run with none pinned",
-            )
-        if raw_protocol in (
-            _PRE_STOP_CODE_PROTOCOL,
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Every protocol-15 save writes it, ``[]`` included, so an absent
-            # one is a truncation or a hand edit: read as the empty default it
-            # would drop a declined update of the round and let it through.
-            _require_fields(
-                data, raw_protocol, _PR_BODY_FIELDS, "PR body update outcomes", "not a PR with none"
-            )
-        else:
-            # 14 -> 15 (#423): K12's state is written from protocol 15 on.
-            _refuse_pr_body_state(data, str(raw_protocol))
-        if raw_protocol not in (
-            _PRE_PR_BODY_PROTOCOL,
-            _PRE_STOP_CODE_PROTOCOL,
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # 13 -> 14 (#414): K11 is planned from protocol 14 on.
-            _refuse_takeover_records(data, str(raw_protocol))
-        if raw_protocol in (
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Every protocol-16 save writes it, ``""`` included, so an absent
-            # one is a truncation or a hand edit, never "no code was saved".
-            _require_fields(
-                data, raw_protocol, _STOP_FIELDS, "stop code", "not a stop saved with none"
-            )
-        else:
-            # 15 -> 16 (#374): the stop code is written from protocol 16 on.
-            _refuse_stop_code(data, str(raw_protocol))
-        if raw_protocol in (
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Every protocol-17 save writes it, ``{}`` included, so an absent
-            # one is a truncation or a hand edit, never "no partial fix".
-            _require_fields(
-                data,
-                raw_protocol,
-                _PARTIAL_FIX_FIELDS,
-                "partial fix",
-                "not a run that published none",
-            )
-        else:
-            # 16 -> 17 (#433): the partial fix state is written from protocol
-            # 17 on.
-            _refuse_partial_fix_state(data, str(raw_protocol))
-        if raw_protocol in (
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Every protocol-18 save writes it, ``{}`` included, so an absent
-            # one is a truncation or a hand edit: read as the empty default it
-            # would refill an allowance a decision already spent.
-            _require_fields(
-                data,
-                raw_protocol,
-                _AUTO_RECOVERY_FIELDS,
-                "automatic-recovery journal",
-                "not a run that decided nothing",
-            )
-        else:
-            # 17 -> 18 (#434): the recovery journal is written from protocol
-            # 18 on.
-            _refuse_auto_recovery_state(data, str(raw_protocol))
-        if raw_protocol in (
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Every protocol-19 save writes it, ``{}`` included, so an absent
-            # one is a truncation or a hand edit: read as the empty default it
-            # would drop a reply the step goes on from and launch the agent
-            # again (R1-F1 of PR #481).
-            _require_fields(
-                data,
-                raw_protocol,
-                _DELIVERED_REPLY_FIELDS,
-                "delivered reply",
-                "not a step with none kept",
-            )
-        else:
-            # 18 -> 19 (#479): the delivered reply is written by this protocol
-            # only.
-            _refuse_delivered_reply(data, str(raw_protocol))
-        memory_fields = ("issue_memory", "launch_seq")
-        if raw_protocol in (_PRE_ROOT_CAUSE_PROTOCOL, _PREVIOUS_PROTOCOL, __protocol_version__):
-            _require_fields(
-                data,
-                raw_protocol,
-                memory_fields,
-                "Issue Working Memory",
-                "not a run with Memory off",
-            )
-        elif any(name in data for name in memory_fields):
+        # Protocol 23 is a baseline (#637): the loader reads this label
+        # alone, and a save of it writes every field of the dataclass, each
+        # at its empty value when it holds nothing. So an absent field is a
+        # truncation or a hand edit, never "its default": a missing
+        # ``effect_records`` read as empty would let a phase complete with a
+        # pending effect never performed, a missing ``auto_recovery`` would
+        # refill an allowance a decision already spent, and a missing
+        # ``review_round`` would hand the run its round budget again.
+        known = {f for f in cls.__dataclass_fields__}
+        missing = sorted(known - set(data))
+        if missing:
             raise StateError(
-                "older state protocol never wrote 'issue_memory' or 'launch_seq'; refusing to load"
+                f"state file is labelled protocol_version {__protocol_version__!r} but is "
+                f"missing required field(s) {', '.join(repr(n) for n in missing)}; refusing "
+                "to load -- every save of this protocol writes every field, so an absent "
+                "one is corruption, never its default"
             )
-        kwargs = dict(data)
-        kwargs["phase"] = phase
-        kwargs["mode"] = mode
-        if raw_protocol not in (_PREVIOUS_PROTOCOL, __protocol_version__):
-            # 20 -> 21 (#452): a finding's root-cause links and criterion
-            # are written from protocol 21 on.
-            _refuse_root_cause_fields(data, str(raw_protocol))
-        if raw_protocol != __protocol_version__:
-            # 21 -> 22 (#453): a round's FIX resolutions are kept in its
-            # review_history entry from protocol 22 on. An older file never
-            # wrote them, and its needs_fix rounds are marked unknown, never
-            # read as a FIX that claimed nothing.
-            _refuse_fix_history_fields(data, str(raw_protocol))
-            if "review_history" in data:
-                kwargs["review_history"] = _fix_history_migration(data["review_history"])
-        kwargs["protocol_version"] = __protocol_version__
-        if raw_protocol not in (_PRE_ROOT_CAUSE_PROTOCOL, _PREVIOUS_PROTOCOL, __protocol_version__):
-            kwargs["launch_seq"] = data.get("step_count", 0)
-            kwargs["issue_memory"] = {}
-        if raw_protocol not in (
-            _PRE_CONFIG_PROTOCOL,
-            _PRE_VALIDATION_PROTOCOL,
-            _PRE_OPERATOR_PROTOCOL,
-            _PRE_PIN_PROTOCOL,
-            _PRE_LOCAL_REMOVAL_PROTOCOL,
-            _PRE_TAKEOVER_PROTOCOL,
-            _PRE_PR_BODY_PROTOCOL,
-            _PRE_STOP_CODE_PROTOCOL,
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Before protocol 8 only: a protocol-8 file carries its own
-            # acceptance state, which the migration would overwrite.
-            kwargs.update(_acceptance_migration(data))
-        if raw_protocol not in (
-            _PRE_PIN_PROTOCOL,
-            _PRE_LOCAL_REMOVAL_PROTOCOL,
-            _PRE_TAKEOVER_PROTOCOL,
-            _PRE_PR_BODY_PROTOCOL,
-            _PRE_STOP_CODE_PROTOCOL,
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Before protocol 11 (#243): over the acceptance migration, so a
-            # pre-8 file gains both.
-            kwargs.update(_operator_migration(kwargs))
-        if raw_protocol not in (
-            _PRE_STOP_CODE_PROTOCOL,
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Before protocol 15 (#423): over the migrations above, so an older
-            # file gains every field a save of this protocol writes.
-            kwargs.update(_pr_body_migration(kwargs))
-        if raw_protocol not in (
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Before protocol 16 (#374): a stop saved with no code, which
-            # classifies ``unknown`` exactly as it did before.
-            kwargs["stop_code"] = ""
-        if raw_protocol not in (
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Before protocol 17 (#433): over the migrations above, so a FIX
-            # context of any older label gains both keys.
-            kwargs.update(_partial_fix_migration(kwargs))
-        if raw_protocol not in (
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Before protocol 18 (#434): no recovery decision was taken, so
-            # every step's allowance is unspent.
-            kwargs["auto_recovery"] = {}
-        if raw_protocol not in (
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            # Before protocol 19 (#479): no reply was kept; an older controller
-            # held one in memory only.
-            kwargs["delivered_reply"] = {}
-        if legacy:
-            attempt = data.get("attempt", 0)
-            if isinstance(attempt, int) and not isinstance(attempt, bool) and attempt >= 1:
-                kwargs["launch_label"] = (
-                    LABEL_AGENT_PUBLISHES if phase in PUBLISHING_PHASES else LABEL_NONE
-                )
-        # ADR 0009 D8's step 3, after every per-protocol rule above: LOCAL's
-        # twelve fields leave a file labelled 12 or older, or refuse it. A
-        # protocol-13 to -22 file is not asked: one that carries any of them is
-        # refused by the unknown-field check below.
-        if raw_protocol not in (
-            _PRE_TAKEOVER_PROTOCOL,
-            _PRE_PR_BODY_PROTOCOL,
-            _PRE_STOP_CODE_PROTOCOL,
-            _PRE_PARTIAL_FIX_PROTOCOL,
-            _PRE_AUTO_RECOVERY_PROTOCOL,
-            _PRE_DELIVERED_REPLY_PROTOCOL,
-            _PRE_MEMORY_PROTOCOL,
-            _PRE_ROOT_CAUSE_PROTOCOL,
-            _PREVIOUS_PROTOCOL,
-            __protocol_version__,
-        ):
-            _drop_local_fields(kwargs, str(raw_protocol))
         # Unknown fields are corruption, not forward compatibility: at this
         # protocol version the controller knows every field it writes, so an
         # unexpected key is a hand edit, a truncated merge or a foreign file.
         # Dropping it silently would let `review_rounds` (say) sit next to a
-        # `review_round` that quietly kept its dataclass default of 0 —
-        # substituting a default for a bound the run had reached.
-        known = {f for f in cls.__dataclass_fields__}
-        unknown = sorted(set(kwargs) - known)
+        # `review_round` the file also carries, and nothing would say which
+        # the writer meant. A field an older protocol wrote and this one
+        # removed (LOCAL mode's twelve, ``issue_memory``) is unknown too.
+        unknown = sorted(set(data) - known)
         if unknown:
             raise StateError(
                 "state file has unknown field(s) "
@@ -1650,7 +802,14 @@ class AutoForgeState:
                 "a field the controller does not know is corruption, not state"
             )
         try:
-            state = cls(**{k: v for k, v in kwargs.items() if k in known})
+            phase = Phase(data["phase"])
+        except ValueError:
+            raise StateError(f"state file has unknown phase {data.get('phase')!r}") from None
+        kwargs = dict(data)
+        kwargs["phase"] = phase
+        kwargs["mode"] = mode
+        try:
+            state = cls(**kwargs)
         except TypeError as exc:
             raise StateError(f"state file has invalid fields: {exc}") from exc
         # Required-field sanity.
@@ -1730,8 +889,6 @@ class AutoForgeState:
         _validate_delivered_reply(state)
         if not 0 <= state.launch_seq <= MAX_LAUNCH_SEQ:
             raise StateError("state field 'launch_seq' is out of range")
-        if not isinstance(state.issue_memory, dict) or state.issue_memory:
-            state.memory()
         _validate_operator_state(state)
         _validate_config_fingerprint(state)
         _validate_sandbox_pin(state)
@@ -2044,229 +1201,6 @@ class AutoForgeState:
 _UNBLOCK_ENTRY_FIELDS = ("at", "reason", "block_reason", "phase", "detail")
 
 
-def _require_fields(
-    data: dict,
-    protocol: object,
-    names: tuple[str, ...],
-    what: str,
-    absent: str = "not an empty plan",
-) -> None:
-    """Refuse a file of ``protocol`` that lacks a field every save of it writes.
-
-    ``absent`` is what the missing field must not be read as.
-    """
-    missing = [name for name in names if name not in data]
-    if not missing:
-        return
-    label = (
-        f"is labelled protocol_version {protocol!r}"
-        if "protocol_version" in data
-        else f"has no protocol_version label (read as {protocol!r})"
-    )
-    raise StateError(
-        f"state file {label} but is missing "
-        f"required field(s) {', '.join(repr(n) for n in missing)}; refusing to "
-        f"load -- every save of this protocol writes the {what}, so an absent "
-        f"field is corruption, {absent}"
-    )
-
-
-def _refuse_config_fingerprint(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 9 never recorded a configuration (#219).
-
-    The label decides, not the value: ``config_fingerprint`` is protocol 9's
-    own field, so an older file that carries it at all, even ``{}``, was not
-    written by the controller its label names.
-    """
-    if "config_fingerprint" in data:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            "'config_fingerprint'; refusing to load a file that carries protocol-9 "
-            "recorded configuration -- it is a hand edit or a foreign file, not an older "
-            "controller's state"
-        )
-
-
-def _refuse_takeover_records(data: dict, protocol: str) -> None:
-    """Refuse a K11 record in a file labelled before protocol 14 (#414, ADR 0004 D9.4a).
-
-    No controller of an older protocol plans the operator's takeover, so a
-    record of that kind under an older label is a hand edit or a foreign
-    file, and is refused rather than relabelled.
-    """
-    records = data.get("effect_records")
-    if not isinstance(records, list):
-        return
-    for raw in records:
-        if isinstance(raw, dict) and raw.get("kind") == EffectKind.OWNER_TAKEOVER.value:
-            raise StateError(
-                f"protocol_version {protocol!r} cannot carry an "
-                f"{EffectKind.OWNER_TAKEOVER.value!r} effect record, which protocol "
-                f"{__protocol_version__} introduced; the file is a hand edit or not this "
-                "controller's"
-            )
-
-
-def _refuse_sandbox_pin(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 12 never pinned a sandbox mode (#280).
-
-    The label decides, not the value: ``sandbox_pin`` is protocol 12's own
-    field, so an older file that carries it at all, even ``{}``, was not
-    written by the controller its label names.
-    """
-    if "sandbox_pin" in data:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            "'sandbox_pin'; refusing to load a file that carries a protocol-12 sandbox pin "
-            "-- it is a hand edit or a foreign file, not an older controller's state"
-        )
-
-
-def _refuse_validation_fields(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 10 never wrote validation evidence (#172).
-
-    The label decides, not the value: an older file that carries one of the
-    six fields at all, even empty, was not written by the controller its
-    label names (ADR 0006 D15.4), and nothing it holds is merged.
-    """
-    planted = [name for name in _VALIDATION_FIELDS if name in data]
-    if planted:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            f"{', '.join(repr(n) for n in planted)}; refusing to load a file that carries "
-            "protocol-10 validation evidence -- it is a hand edit or a foreign file, not an "
-            "older controller's state"
-        )
-
-
-def _acceptance_state_in(data: dict) -> list[str]:
-    """What of protocol 8's acceptance-action state (#211) ``data`` carries, named.
-
-    The label decides, not the value: ``acceptance_outcomes`` is protocol
-    8's own field, so an older file that carries it at all, even empty, was
-    not written by the controller its label names.
-    """
-    found: list[str] = []
-    if "acceptance_outcomes" in data:
-        found.append("'acceptance_outcomes'")
-    records = data.get("effect_records")
-    if isinstance(records, list) and any(
-        isinstance(r, dict) and r.get("kind") == EffectKind.ACCEPTANCE_COMMENT.value
-        for r in records
-    ):
-        found.append("an 'acceptance_comment' effect record")
-    context = data.get("completion_context")
-    resolutions = context.get("resolutions") if isinstance(context, dict) else None
-    if isinstance(resolutions, list) and any(
-        isinstance(r, dict) and "acceptance_source" in r for r in resolutions
-    ):
-        found.append("'acceptance_source' in 'completion_context'")
-    last = data.get("last_fix_resolutions")
-    if isinstance(last, list) and any(
-        isinstance(r, dict) and "acceptance_comment_url" in r for r in last
-    ):
-        found.append("'acceptance_comment_url' in 'last_fix_resolutions'")
-    history = data.get("unblock_history")
-    if isinstance(history, list) and any(isinstance(e, dict) and "action" in e for e in history):
-        found.append("an 'action' in 'unblock_history'")
-    return found
-
-
-def _refuse_acceptance_state(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 8 never wrote acceptance-action state (#211)."""
-    planted = _acceptance_state_in(data)
-    if planted:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            f"{', '.join(planted)}; refusing to load a file that carries protocol-8 "
-            "acceptance-action state -- it is a hand edit or a foreign file, not an older "
-            "controller's state"
-        )
-
-
-def _operator_state_in(data: dict) -> list[str]:
-    """What of protocol 11's operator-action state (#243) ``data`` carries, named.
-
-    The label decides, not the value: ``operator_comment_outcomes`` is
-    protocol 11's own field, so an older file that carries it at all, even
-    empty, was not written by the controller its label names.
-    """
-    found: list[str] = []
-    if "operator_comment_outcomes" in data:
-        found.append("'operator_comment_outcomes'")
-    records = data.get("effect_records")
-    if isinstance(records, list) and any(
-        isinstance(r, dict) and r.get("kind") == EffectKind.OPERATOR_COMMENT.value for r in records
-    ):
-        found.append("an 'operator_comment' effect record")
-    observation = data.get("entry_observation")
-    if isinstance(observation, dict) and "operator_targets" in observation:
-        found.append("'operator_targets' in 'entry_observation'")
-    context = data.get("completion_context")
-    resolutions = context.get("resolutions") if isinstance(context, dict) else None
-    if isinstance(resolutions, list) and any(
-        isinstance(r, dict) and "operator_sources" in r for r in resolutions
-    ):
-        found.append("'operator_sources' in 'completion_context'")
-    last = data.get("last_fix_resolutions")
-    if isinstance(last, list) and any(
-        isinstance(r, dict) and "operator_evidence" in r for r in last
-    ):
-        found.append("'operator_evidence' in 'last_fix_resolutions'")
-    return found
-
-
-def _refuse_operator_state(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 11 never wrote operator-action state (#243)."""
-    planted = _operator_state_in(data)
-    if planted:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            f"{', '.join(planted)}; refusing to load a file that carries protocol-11 "
-            "operator-action state -- it is a hand edit or a foreign file, not an older "
-            "controller's state"
-        )
-
-
-def _pr_body_state_in(data: dict) -> list[str]:
-    """What of protocol 15's PR body state (#423) ``data`` carries, named.
-
-    The label decides, not the value: an older file that carries any of it at
-    all, even empty, was not written by the controller its label names.
-    """
-    found: list[str] = []
-    if "pr_body_outcomes" in data:
-        found.append("'pr_body_outcomes'")
-    records = data.get("effect_records")
-    if isinstance(records, list) and any(
-        isinstance(r, dict) and r.get("kind") == EffectKind.PR_BODY_UPDATE.value for r in records
-    ):
-        found.append("a 'pr_body_update' effect record")
-    observation = data.get("entry_observation")
-    if isinstance(observation, dict) and "pr_body_sha256" in observation:
-        found.append("'pr_body_sha256' in 'entry_observation'")
-    context = data.get("completion_context")
-    resolutions = context.get("resolutions") if isinstance(context, dict) else None
-    if isinstance(resolutions, list) and any(
-        isinstance(r, dict) and "pr_body_source" in r for r in resolutions
-    ):
-        found.append("'pr_body_source' in 'completion_context'")
-    last = data.get("last_fix_resolutions")
-    if isinstance(last, list) and any(isinstance(r, dict) and "pr_body_update" in r for r in last):
-        found.append("'pr_body_update' in 'last_fix_resolutions'")
-    return found
-
-
-def _refuse_stop_code(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 16 never wrote a stop code (#374)."""
-    if "stop_code" in data:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            "'stop_code'; refusing to load a file that carries protocol-16 stop state -- it "
-            "is a hand edit or a foreign file, not an older controller's state"
-        )
-
-
 def _validate_stop_code(state: AutoForgeState) -> None:
     """``stop_code`` (#374): a code's shape, and only with the stop it was saved with.
 
@@ -2294,143 +1228,6 @@ def _validate_stop_code(state: AutoForgeState) -> None:
             f"state field 'stop_code' is {shown(repr(code), _MAX_SHOWN_STOP_CODE_CHARS)} in "
             f"phase {state.phase.value}: a stop code is saved only with BLOCKED or FAILED and "
             "cleared when the run leaves it"
-        )
-
-
-def _partial_fix_state_in(data: dict) -> list[str]:
-    """What of protocol 17's partial fix state (#433) ``data`` carries, named.
-
-    The label decides, not the value: an older file that carries any of it at
-    all, even empty, was not written by the controller its label names.
-    """
-    found: list[str] = []
-    if "partial_fix" in data:
-        found.append("'partial_fix'")
-    context = data.get("completion_context")
-    if isinstance(context, dict):
-        for key in ("unresolved", "message"):
-            if key in context:
-                found.append(f"{key!r} in 'completion_context'")
-    return found
-
-
-def _refuse_partial_fix_state(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 17 never wrote partial fix state (#433)."""
-    planted = _partial_fix_state_in(data)
-    if planted:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            f"{', '.join(planted)}; refusing to load a file that carries protocol-17 partial "
-            "fix state -- it is a hand edit or a foreign file, not an older controller's state"
-        )
-
-
-def _refuse_auto_recovery_state(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 18 never wrote the recovery journal (#434).
-
-    The label decides, not the value: an older file that carries the field at
-    all, even ``{}``, was not written by the controller its label names.
-    """
-    if "auto_recovery" in data:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            "'auto_recovery'; refusing to load a file that carries the protocol-18 "
-            "automatic-recovery journal -- it is a hand edit or a foreign file, not an older "
-            "controller's state"
-        )
-
-
-# The finding keys protocol 21 added (#452), and the places a finding is kept.
-_ROOT_CAUSE_KEYS = ("same_root_cause_as", "criterion")
-
-
-def _persisted_findings(data: dict) -> Iterator[object]:
-    """Every finding a state file holds: open, prior, recorded per round, and
-    those of a saved REVIEW completion context."""
-    for name in ("open_findings", "prior_findings"):
-        held = data.get(name)
-        if isinstance(held, list):
-            yield from held
-    history = data.get("review_history")
-    if isinstance(history, list):
-        for entry in history:
-            if isinstance(entry, dict) and isinstance(entry.get("findings"), list):
-                yield from entry["findings"]
-    context = data.get("completion_context")
-    if isinstance(context, dict) and isinstance(context.get("findings"), list):
-        yield from context["findings"]
-
-
-# The review_history keys protocol 22 added (#453).
-_FIX_HISTORY_KEYS = ("fix_resolutions", "fix_resolutions_truncated", "fix_resolutions_unknown")
-
-
-def _refuse_fix_history_fields(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 22 never wrote a round's FIX resolutions (#453).
-
-    The label decides, not the value, as for :func:`_refuse_root_cause_fields`.
-    """
-    history = data.get("review_history")
-    if not isinstance(history, list):
-        return
-    for entry in history:
-        if isinstance(entry, dict) and any(key in entry for key in _FIX_HISTORY_KEYS):
-            raise StateError(
-                f"state file is labelled protocol_version {protocol!r}, which never kept a "
-                "round's FIX resolutions in 'review_history'; refusing to load a file that "
-                "carries the protocol-22 keys -- it is a hand edit or a foreign file, not an "
-                "older controller's state"
-            )
-
-
-def _fix_history_migration(history: object) -> object:
-    """An older file's ``review_history`` with each ``needs_fix`` round marked unknown (#453).
-
-    Such a round's FIX, if it ran, was recorded by a controller that kept
-    only the last one, so what it claimed is unknown: the mark says so, and
-    :func:`loop_guard.round_fix_resolutions` reads it as ``None``, never as
-    an empty list. A FIX of the round recorded later replaces the mark. A
-    malformed history is passed on unchanged for the validator to refuse.
-    """
-    if not isinstance(history, list):
-        return history
-    return [
-        {**entry, "fix_resolutions_unknown": True}
-        if isinstance(entry, dict) and entry.get("result") == RESULT_NEEDS_FIX
-        else entry
-        for entry in history
-    ]
-
-
-def _refuse_root_cause_fields(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 21 never wrote a finding's root-cause claims (#452).
-
-    The label decides, not the value: an older file whose findings carry
-    ``same_root_cause_as`` or ``criterion`` at all was not written by the
-    controller its label names.
-    """
-    for finding in _persisted_findings(data):
-        if isinstance(finding, dict) and any(key in finding for key in _ROOT_CAUSE_KEYS):
-            raise StateError(
-                f"state file is labelled protocol_version {protocol!r}, which never wrote a "
-                "finding's 'same_root_cause_as' or 'criterion'; refusing to load a file that "
-                "carries the protocol-21 root-cause claims -- it is a hand edit or a foreign "
-                "file, not an older controller's state"
-            )
-
-
-def _refuse_delivered_reply(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 19 never wrote the delivered reply (#479).
-
-    The label decides, not the value: an older file that carries the field at
-    all, even ``{}``, was not written by the controller its label names.
-    """
-    if "delivered_reply" in data:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            "'delivered_reply'; refusing to load a file that carries the protocol-19 "
-            "delivered reply -- it is a hand edit or a foreign file, not an older "
-            "controller's state"
         )
 
 
@@ -2462,21 +1259,6 @@ def _validate_delivered_reply(state: AutoForgeState) -> None:
 def _validate_auto_recovery(state: AutoForgeState) -> None:
     """``auto_recovery`` (#434): the journal's whole shape, bound to the state's run."""
     RecoveryJournal.from_dict(state.auto_recovery, state.run_id)
-
-
-def _partial_fix_migration(data: dict) -> dict:
-    """The fields of an older file as protocol 17 writes them (#433).
-
-    ``partial_fix: {}``, and a FIX completion context gains ``unresolved: []``
-    and ``message: ""``: an older controller planned a fix only when every
-    finding was resolved. Malformed values are passed through for validation
-    to refuse.
-    """
-    out: dict = {"partial_fix": {}}
-    context = data.get("completion_context")
-    if isinstance(context, dict) and context.get("phase") == Phase.FIX.value:
-        out["completion_context"] = {**context, "unresolved": [], "message": ""}
-    return out
 
 
 def _validate_partial_fix(state: AutoForgeState) -> None:
@@ -2564,95 +1346,6 @@ def _validate_partial_fix(state: AutoForgeState) -> None:
             f"{what} must name exactly the findings of round {state.review_round}, which "
             "the state holds open or carried"
         )
-
-
-def _refuse_pr_body_state(data: dict, protocol: str) -> None:
-    """A file labelled before protocol 15 never wrote PR body state (#423)."""
-    planted = _pr_body_state_in(data)
-    if planted:
-        raise StateError(
-            f"state file is labelled protocol_version {protocol!r}, which never wrote "
-            f"{', '.join(planted)}; refusing to load a file that carries protocol-15 PR body "
-            "state -- it is a hand edit or a foreign file, not an older controller's state"
-        )
-
-
-def _pr_body_migration(data: dict) -> dict:
-    """The fields of an older file as protocol 15 writes them (#423).
-
-    A FIX context resolution gains ``pr_body_source: null`` and a
-    ``last_fix_resolutions`` entry ``pr_body_update: null``: an older
-    controller never updated a PR body. Malformed values are passed through
-    for validation to refuse.
-    """
-    out: dict = {"pr_body_outcomes": []}
-    last = data.get("last_fix_resolutions")
-    if isinstance(last, list):
-        out["last_fix_resolutions"] = [
-            {**r, "pr_body_update": None} if isinstance(r, dict) else r for r in last
-        ]
-    context = data.get("completion_context")
-    if isinstance(context, dict) and isinstance(context.get("resolutions"), list):
-        out["completion_context"] = {
-            **context,
-            "resolutions": [
-                {**r, "pr_body_source": None} if isinstance(r, dict) else r
-                for r in context["resolutions"]
-            ],
-        }
-    return out
-
-
-def _operator_migration(data: dict) -> dict:
-    """The fields of an older REMOTE file as protocol 11 writes them (#243).
-
-    A FIX context resolution gains ``operator_sources: null`` and a
-    ``last_fix_resolutions`` entry ``operator_evidence: []``: an older
-    controller never recorded an operator action. Malformed values are
-    passed through for validation to refuse.
-    """
-    out: dict = {"operator_comment_outcomes": []}
-    last = data.get("last_fix_resolutions")
-    if isinstance(last, list):
-        out["last_fix_resolutions"] = [
-            {**r, "operator_evidence": []} if isinstance(r, dict) else r for r in last
-        ]
-    context = data.get("completion_context")
-    if isinstance(context, dict) and isinstance(context.get("resolutions"), list):
-        out["completion_context"] = {
-            **context,
-            "resolutions": [
-                {**r, "operator_sources": None} if isinstance(r, dict) else r
-                for r in context["resolutions"]
-            ],
-        }
-    return out
-
-
-def _acceptance_migration(data: dict) -> dict:
-    """The fields of an older REMOTE file as protocol 8 writes them (#211).
-
-    A FIX context resolution gains ``acceptance_source: null`` and a
-    ``last_fix_resolutions`` entry ``acceptance_comment_url: ""``: an older
-    controller never published an acceptance comment. Malformed values are
-    passed through for validation to refuse.
-    """
-    out: dict = {}
-    last = data.get("last_fix_resolutions")
-    if isinstance(last, list):
-        out["last_fix_resolutions"] = [
-            {**r, "acceptance_comment_url": ""} if isinstance(r, dict) else r for r in last
-        ]
-    context = data.get("completion_context")
-    if isinstance(context, dict) and isinstance(context.get("resolutions"), list):
-        out["completion_context"] = {
-            **context,
-            "resolutions": [
-                {**r, "acceptance_source": None} if isinstance(r, dict) else r
-                for r in context["resolutions"]
-            ],
-        }
-    return out
 
 
 def _validate_config_fingerprint(state: AutoForgeState) -> None:

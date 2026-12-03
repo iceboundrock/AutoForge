@@ -218,14 +218,6 @@ def test_a_chain_whose_earlier_finding_was_not_fixed_does_not_count(resolution):
     assert class_recurrence_reason(history, 3) == ""
 
 
-def test_a_round_whose_fix_is_unknown_never_counts_as_fixed():
-    history = forma_801(3)
-    history[1] = {k: v for k, v in history[1].items() if not k.startswith("fix_resolutions")} | {
-        "fix_resolutions_unknown": True
-    }
-    assert class_recurrence_reason(history, 3) == ""
-
-
 def test_no_fix_in_the_window_ran_in_class_mode_so_the_rule_waits():
     """R3-F1 links R1-F1 and R2-F1 directly, but neither earlier finding was
     linked to a fixed one when its FIX ran: no fixer was asked to change the

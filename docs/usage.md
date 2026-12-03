@@ -358,9 +358,7 @@ kept). Nothing else: the run id, issue, PR, branch, reviewed and
 current revisions, findings, review and fix rounds, replan count, step
 budget, validation evidence, configuration and sandbox pin, operator
 approvals and the agent worktree (with any unpushed candidate) are the
-same bytes (a state file an older controller wrote is also relabelled to
-this controller's protocol, as by any save). No agent runs and nothing is
-written to GitHub. The run log
+same bytes. No agent runs and nothing is written to GitHub. The run log
 (`<state dir>/logs/<run id>/events.jsonl`) gets one record whose `phase`
 is `<PHASE>-epic-rebind` (for example `READY_FOR_MERGE-epic-rebind`) with
 `decision` (`rebound`, `refused`), `operator_reason`, the run and issue
@@ -1091,8 +1089,7 @@ and `pr-owner`, before anything more is launched or written:
   `--take-over` instead.
 - **A run whose PR's marker no longer names it.** Another run took it
   over, the marker was removed or cannot be read, or the PR was opened
-  before #414 and its marker names no run. Every run bound to a PR when
-  you upgrade stops here once. It stops at its next step, before the agent's
+  before #414 and its marker names no run. It stops at its next step, before the agent's
   result is applied, before the review comment is posted, between `FIX`'s
   writes, and at the merge gate. A run waiting at `READY_FOR_MERGE` with the
   merge gate closed stops at your next `resume` or `epic recheck`. A plain
@@ -1149,8 +1146,7 @@ writes nothing.
 
 A run that stopped partway through a `REVIEW` or `FIX` step, with its
 round comment, follow-ups or push recorded but not all sent, keeps that
-work. This is also what a run in flight when you upgraded to #414 looks
-like. `--take-over` adds the takeover to that recorded work, and `resume`
+work. `--take-over` adds the takeover to that recorded work, and `resume`
 continues in the same phase: it writes this run into the marker first,
 then finishes what was recorded, checking each write against GitHub so
 that nothing is sent twice. If the PR moved while another run drove it,
@@ -1288,7 +1284,7 @@ state and the run-lock probe, with the next command where there is one:
 | `ready-for-merge` | its PR is at `READY_FOR_MERGE` | merge it; dependents become ready once the issue is closed as completed. After a push to the PR branch, [`epic recheck`](#epic-recheck) the issue (while no scheduler runs), then `epic resume` |
 | `blocked` | the run is `BLOCKED`; the reason is shown | fix the cause, then the printed `autoforge --state-dir <namespace>/state unblock --reason "<why>"` (while no scheduler runs: it takes the repository lock), then `epic resume` |
 | `resumable` | a run stopped mid-workflow (a crash, a stop, a killed worker) | `epic resume` |
-| `uncertain` | a claim, a state or a run lock that cannot be read or does not agree | repair the files by hand, or `epic archive` the issue, then `epic resume` |
+| `uncertain` | a claim, a state or a run lock that cannot be read or does not agree | repair the files by hand, or `epic archive` the issue, then `epic resume`. Not for a state a newer or an older AutoForge wrote: the row says so, offers neither, and for an older one `epic archive` refuses ([Upgrading to protocol 23](#upgrading-to-protocol-23)) |
 | `settled` | `DONE`, `FAILED`, a hand-off or a pause; the scheduler launches nothing more for it | nothing if the issue is closed; otherwise `epic archive` for a fresh run |
 | `held` | `standalone-state` (the standalone run's issue), `other-epic` (bound under another EPIC) or `spawn-failed` (its worker could not be started; held for the rest of that invocation) | finish the standalone run; use that EPIC's scheduler; the next `epic run`/`epic resume` tries again |
 | `unsupported` | in another repository, or a parent of sub-issues itself | nothing: the scheduler never admits it |
@@ -1382,7 +1378,10 @@ goes on; another id, or no answer, refuses (exit 2, nothing written).
 
 `epic archive <EPIC_URL> <ISSUE>` releases one issue for a fresh run: a
 `settled` issue that is still open, or an `uncertain` one. It is never
-done automatically. Under the repository lock and the issue's run lock
+done automatically. It refuses a namespace whose state an older AutoForge
+wrote, whatever else of the namespace is damaged, and closes no claim and
+moves nothing of it: this controller cannot read what that run has in
+flight ([Upgrading to protocol 23](#upgrading-to-protocol-23)). Under the repository lock and the issue's run lock
 (refused while either is held), it closes the issue's open claim as
 archived (an unusable claim file is moved aside), then moves
 `state/state.json` aside as `state.json.archived-<timestamp>`, in that
@@ -1994,14 +1993,14 @@ and the configuration the command loaded, and says, for the stop the run is
 in:
 
 - **diagnosis** (a `BLOCKED` or `FAILED` run): the stop's reason code, which
-  the controller sink that entered the stop saved with it (`stop_code`,
-  protocol 16), what that code means and what it asks of you, for example
+  the controller sink that entered the stop saved with it (`stop_code`),
+  what that code means and what it asks of you, for example
   `github-checks-refused`: GitHub refused this credential the PR's check
   runs, so run AutoForge with a credential that may read them; or
   `review-round-cap`: raise `workflow.max_review_rounds` first, since
   `unblock` refuses while the cap holds. `Reason:` stays text for a human
-  and is never read for a code; a stop saved before protocol 16 has no
-  code, and its diagnosis is `unknown`. A code named both before a plan is
+  and is never read for a code; a stop no code was saved with has the
+  diagnosis `unknown`. A code named both before a plan is
   saved and by a saved plan's completion (`default-branch`,
   `fix-plan-refused`) is told apart by the saved plan, never by the reason:
   with one, the diagnosis says what of the plan is already on GitHub and
@@ -2098,11 +2097,13 @@ was. A state the loader refuses, a LOCAL one included, gets no package.
 ### A run a newer controller wrote
 
 Every `state.json` records the protocol of the controller that saved it
-(`protocol_version`). A controller reads its own protocol and every older
-one it has a rule for, and refuses a newer one: it cannot know what the
-newer fields and phases mean, and guessing could act on a run it
-misunderstands. The refusal is correct. What it cannot know is which
-controller you meant to run, so it says which one it is:
+(`protocol_version`). A controller reads its own protocol and no other.
+It refuses a newer one: it cannot know what the newer fields and phases
+mean, and guessing could act on a run it misunderstands. It refuses an
+older one too, since protocol 23, and converts nothing
+([Upgrading to protocol 23](#upgrading-to-protocol-23)). The refusal is
+correct. What it cannot know is which controller you meant to run, so it
+says which one it is:
 
 ```text
 autoforge: error: state file /home/me/code/AutoForge/.autoforge/AutoForge-issue-243/state.json: unsupported protocol_version '11' (controller speaks '10'): a newer AutoForge wrote it
@@ -2154,7 +2155,9 @@ written. `run` adds `refusing to start a new run over run <id>, which
 this controller cannot read` and does not suggest `--force`:
 `run --force` would move the run aside as
 `state.json.corrupt-<timestamp>` (as it does any state that does not load)
-and start another, which does not continue it.
+and start another, which does not continue it. Over a run an older
+AutoForge wrote, `run --force` is refused as well and moves nothing
+([Upgrading to protocol 23](#upgrading-to-protocol-23)).
 
 **A label no protocol has.** A label no AutoForge protocol has (`'6'`,
 `'14.0'`, a number instead of a string) is the same refusal with "no
@@ -2164,8 +2167,10 @@ tell which wrote it: a hand edit, a copy from somewhere else, a file that
 is not AutoForge's, or a controller you did not mean to run. Check the
 `import` and `python` lines and that `state` is the run's file (the
 working directory, `--config` and `--state-dir` you meant). If the run's
-own file was replaced, restore it from your backup; AutoForge suggests no
-edit of it, and does not set it aside for you.
+own file was replaced, leave every file as it is and take the run to a
+maintainer: AutoForge suggests no edit of the file and does not set it
+aside for you, and a copy put back from a backup can predate a write the
+run saved later.
 
 **In a scheduler namespace**, the same state is held: `epic run` and
 `epic resume` report `issue #<n> is uncertain: ...` with the refusal, the
@@ -2180,8 +2185,14 @@ a label no protocol has, the row says so instead, asks you to check that
 the controller it names, the checkout and the `--config` are the ones
 you meant, and offers no `epic archive` or repair either: as for a
 standalone state, neither an edit nor setting the state aside continues
-the run (the paragraph above). A worker that finds one exits 2 before its
-first step.
+the run (the paragraph above). For an older label, the row says that an
+older AutoForge wrote the state, offers no archive, no repair and no next
+step, and gives the upgrade runbook's advice; `epic archive` itself
+refuses the namespace. Both hold whatever else of the namespace is
+damaged (a binding or a claim that cannot be read, a run lock that
+cannot be probed): the state file is judged on its own
+([Upgrading to protocol 23](#upgrading-to-protocol-23)). A worker that
+finds one exits 2 before its first step.
 
 **As the configured standalone state** (`config.state_dir`), it stops
 the scheduler from admitting anything. A standalone state this controller
@@ -2201,7 +2212,9 @@ visibly odd line, never a forged or coloured one. For a newer label, use a
 controller that speaks that protocol for the `epic` commands, from the
 same checkout and with the same `--config`: it reads the standalone state
 and holds only its issue. For a label no protocol has, see the paragraph
-above. Nothing moves, edits or archives the standalone state for you.
+above; for an older one,
+[Upgrading to protocol 23](#upgrading-to-protocol-23). Nothing moves,
+edits or archives the standalone state for you.
 
 **What led to it, and how to recover.** In the case that motivated this
 diagnostic (#243, PR #254), a run was written by PR #254's code, which
@@ -2250,6 +2263,173 @@ the run aside rather than continuing it), and do not check out another
 branch in the checkout the controller runs from or reinstall over the
 environment that refused: AutoForge changes none of these itself, and the
 run is fine where it is.
+
+### Upgrading to protocol 23
+
+Protocol 23 is a baseline (#637): this controller reads a `state.json`
+labelled 23 and no other. A file an older AutoForge wrote (protocol 1 to
+22) is refused as what it is, `unsupported protocol_version '22'
+(controller speaks '23'): an older AutoForge wrote it`, with exit 2, the
+block shown [above](#a-run-a-newer-controller-wrote) and a `next:` line
+that names this section. The file is left unchanged. Nothing is converted,
+and this controller never deletes, moves, archives or replaces a state
+file whose label says an older AutoForge wrote it: `run --force` is
+refused over one, and so is `epic archive` of a namespace that holds one,
+whatever else of the namespace is damaged. A scheduler admits nothing for
+a namespace that holds one (`uncertain`), and nothing at all while the
+configured standalone state is one; a worker that finds one exits 2 before
+its first step.
+
+So every run an older version started is finished or retired **with that
+version, before the upgrade**. The steps below use only commands that
+version has, and name what the last version before protocol 23 prints
+(the last commit of `main` before #637, which speaks protocol 22).
+
+**Finishing and retiring are different.** Finishing lets the run complete
+what it started: every write it journaled is performed or read back, and
+its PR is merged. Retiring sets a run's state aside and completes nothing:
+a journaled write not yet sent is never sent, one sent and not read back
+is never accounted for, and a replan stays where it stopped. `epic
+archive` retires: it closes the issue's claim and moves the state aside,
+and it reads nothing of the run, in its state or on GitHub. So a state is
+set aside (step 5) only after step 4 has shown that the run is at a stop
+with nothing in flight. That holds for a finished run too.
+
+The older version's own output also offers ways to a fresh run: `epic
+archive` and `run --force` in the `next:` list of a `Recovery` block,
+`epic archive` or a repair by hand in an `epic status` row. Those are not
+part of this procedure. During the upgrade, use only what these steps
+name.
+
+1. **Stop every AutoForge process of the repository, and until the upgrade
+   is done start none but the commands these steps name.** Stop a
+   scheduler with `autoforge epic stop <EPIC_URL>` and wait until it and
+   its workers have exited (`epic status` shows no `running` row); let a
+   standalone command return. The state under `<repo>/.git/autoforge/`
+   and the repository lock are shared by every linked worktree and every
+   `--state-dir` of the checkout, so this means all of them, not only the
+   terminal you are in.
+
+2. **List the runs.**
+   - Standalone runs: each state directory used with this repository.
+     That is `.autoforge/` in every checkout and linked worktree you ran
+     `autoforge` from (`git worktree list`), the `state_dir` of each
+     configuration file, and every `--state-dir` you passed. For each:
+     `autoforge --state-dir <dir> status`.
+   - Scheduler runs: every directory
+     `<repo>/.git/autoforge/scheduler/issues/<n>/` is the namespace of
+     issue `<n>`, whatever EPIC it belongs to, and its run's state
+     directory is `state/` inside it. List that directory so that none is
+     missed, the namespaces of closed issues included. For each EPIC,
+     `autoforge epic status <EPIC_URL>` shows each namespace's category,
+     and `autoforge --state-dir <namespace>/state status` shows the run in
+     one.
+
+   For each run, note its phase (or category) and what `status` shows in
+   flight: the `Recovery` block's **pending** list (journaled writes not
+   yet read back); a `Replan transaction` block and its `stage`; a
+   `Pending attempt` line under `Validation evidence`; and, in an
+   `Automatic recovery` block, a decision whose audit comment has no URL
+   yet or that says `run log record ...`.
+
+3. **Bring each run to a stop**, with the older version, the way that
+   version's own documentation describes:
+   - A standalone run that is in a phase other than `READY_FOR_MERGE`,
+     `BLOCKED`, `FAILED` or `DONE`: `resume`, until it is in one of them.
+   - A scheduler's namespace that `epic status` shows as `claimed` or
+     `resumable`: `autoforge epic resume <EPIC_URL>`, until it returns.
+     `epic resume` also admits every other ready issue of the EPIC as a
+     new run of the older version, and each of those must then be brought
+     to a stop and checked like the rest.
+   - A run at `READY_FOR_MERGE` or `BLOCKED` is at a stop. Merging its PR,
+     or fixing the cause of the block and `unblock`ing it, is ordinary
+     work you may do first; a run that then moves on is brought to a stop
+     again.
+   - A namespace shown as `uncertain`, or a state `status` cannot load:
+     stop, and see "When to stop" below.
+
+   A finished run is a standalone run at `DONE`, or a run at
+   `READY_FOR_MERGE` whose PR you have merged (a scheduler's worker never
+   merges, so a namespace's state stays at `READY_FOR_MERGE`, and `epic
+   status` shows it as `closed` once its issue is closed). A run set aside
+   at a stop with its PR still open is retired: the PR stays open, for a
+   later run to take over ("After the upgrade" below).
+
+4. **Check that the stopped run has nothing in flight.** This is the
+   reconciliation. Set a state aside only when every one of these holds,
+   as the older version's `status` shows it after step 1 (read it again if
+   any AutoForge command has run since):
+   - the run is at a stop: `DONE`, `READY_FOR_MERGE`, `BLOCKED` or
+     `FAILED`. A run at `DONE` needs none of the checks below;
+   - `status` prints a `Recovery` block, and the block lists nothing
+     **pending**. A version that prints no `Recovery` block for a stop
+     (one from before protocol 16) cannot show what the run has in
+     flight: do not set that run aside, and see "When to stop";
+   - there is no `Replan transaction` block, or its stage is `rejected`
+     (the controller does nothing more for a rejected replan; its reason
+     names the PRs involved, which stay as they are on GitHub);
+   - there is no `Pending attempt` line;
+   - every decision of an `Automatic recovery` block shows its audit
+     comment's URL and no `run log record` note;
+   - for a namespace, `epic status` shows it as none of `uncertain`,
+     `claimed`, `running` and `resumable`.
+
+   A condition that does not hold is met only by continuing the run
+   (`resume`, `unblock`), never by editing a file. Then read on GitHub
+   what a retired run leaves there: its PR stays open and names the run in
+   its marker, and its review comments and follow-up issues stay too.
+
+5. **Set the state aside**, still with the older version, so that the
+   upgraded controller finds none it cannot read:
+   - a namespace: `autoforge epic archive <EPIC_URL> <ISSUE>`
+     ([`epic archive`](#epic-archive): the state becomes
+     `state.json.archived-<timestamp>`, and the logs, the worktree, the
+     binding and the claim history are kept). Do this for every namespace
+     that holds a state, those of closed issues included;
+   - a standalone run: there is no command. Rename its state directory
+     (`mv .autoforge .autoforge.protocol-22`, say), or give the upgraded
+     controller another `--state-dir`. Keep the directory whole: its
+     state and logs are the run's record.
+
+6. **Upgrade, then check.** `autoforge doctor`, `status` for each state
+   directory you will use and `epic status` for each EPIC. No row may be
+   `uncertain` for a state an older AutoForge wrote, and no command may
+   report a standalone state of a protocol this controller does not read.
+   If one does, a run was missed. The upgraded controller changed no file
+   of it, so go back to step 1 with the older version.
+
+**If you have already upgraded.** The upgraded controller changed no file
+of an older run. Stop its processes as well (step 1), then use the older
+version again, from the same working directory and with the same
+`--config` and `--state-dir` ("What led to it, and how to recover" above
+says how to select the code without touching the run), and follow the
+steps with it. A run the upgraded controller started in the meantime is
+protocol 23: the older version refuses it in the same way and changes
+nothing of it. If the older version cannot continue one of its own runs
+because of that, stop, as below.
+
+**When to stop.** If the older version's `status` cannot load a run, a
+namespace is `uncertain` (its claim, binding or state cannot be read or do
+not agree), or you cannot establish one of step 4's conditions, do not
+set that run's state aside and do not upgrade the controller for this
+repository. Keep the older version for it, leave every file as it is, and
+take the run to a maintainer with the output of `status` and `epic
+status`: reconciling such a run against GitHub is a decision about that
+run, and no command makes it. There is no restore step. Do not put back a
+state, a claim or a binding from a backup, an archived copy or a
+`.corrupt-*` file: a copy can predate a write or a decision the run saved
+later, and nothing shows that it does not. A run log with no later entry
+is not that proof (the log is not written with every save), and neither
+is GitHub agreeing with the copy (a local decision leaves nothing there).
+Being unsure about a run is never by itself a reason to archive it.
+
+**After the upgrade.** A retired run's open PR is still that run's: a new
+run of the issue stops at it (`pr-owner`) until you
+[take it over](#taking-over-a-pr-another-run-owns) with `unblock
+--take-over` (for a namespace, in its state directory, then `epic
+resume`), and then reviews it from its own round 1. Protocol numbering is
+coordinated on #23: the next protocol change takes the next number, and
+no label is ever reused.
 
 ### An agent asked for permission or input
 
@@ -2385,9 +2565,10 @@ compares the routing only and says so.
 
 `autoforge status` shows the configuration the run is on, for example
 `Config:     --config /home/me/code/AutoForge/autoforge.yaml (created 2026-10-06T10:15:00.512837+00:00)`.
-A state file written before this check (protocol 8) has no recorded
-configuration. It loads and resumes unchecked, and the first `step`,
-`resume` or `unblock` records the configuration it runs on (`upgraded`).
+`run` and a scheduler's worker record the configuration of every run they
+create. A run created without the record loads and resumes unchecked, and
+the first `step`, `resume` or `unblock` records the configuration it runs
+on (`upgraded`).
 
 ### Candidate validation evidence
 
@@ -2486,263 +2667,6 @@ A push to the PR, a retarget or a rewritten base still goes back to
 `REVIEW` before the certificate is consulted, and the new round certifies
 the new revision; a base that only advanced keeps it. A PR already merged
 on GitHub is counted once without one, as before.
-
-## Issue Working Memory
-
-Memory is off by default. To try the checkpoint and operator commands,
-configure [`memory.enabled`](configuration.md#issue-working-memory) and
-start the run with `autoforge run --issue ISSUE_URL --memory-seed FILE`.
-The optional seed must be nonempty UTF-8, at most 2,048 bytes, and unchanged
-by the run-log redactor. Its bytes and their SHA-256 digest are saved with
-the run, before the first launch. A new run does not inherit previous notes.
-
-`autoforge memory show --json` reads the current issue's catalog without a
-lock or write. `autoforge status --json` prints no ledger. Its `memory`
-key holds the current issue's record count by status, the revision, the
-store's digest and the refusal count. A run with Memory off and an empty
-store reads as disabled with no record, an older checkpoint whose run names
-no issue included. `autoforge memory retract RECORD
---reason WHY` takes the repository lock and withdraws a saved record of
-the current issue by its numeric ID, with Memory on or off: turning Memory
-off keeps the records, and the retraction is the one write it still allows,
-without turning Memory on or advancing the run. A refused retraction with
-Memory off writes nothing, not even the refusal count. A record of an issue
-the run worked on earlier is not in either view, and retracting it is
-refused with nothing written. Each save is the checkpoint's one atomic write. A command
-interrupted before it is published leaves the old checkpoint, or no run
-for a seed. One interrupted after it leaves the whole new checkpoint.
-Neither launches, transitions or writes to GitHub.
-
-Every correction, supersession or retraction names the record revision
-it acts on, and one made against an older revision is refused. An agent's
-revision must also come from an accepted result of a launch no earlier
-than the record's latest change. Each revision row records the launch
-ordinal it was written at. An operator's change, `memory retract`'s
-included, is known only to launches after that ordinal, so a result of an
-earlier launch is refused even when it names the new revision. A late
-result from an earlier launch therefore cannot overwrite a newer correction.
-The same revision submitted again is a replay and changes nothing: it is
-compared with the saved row in its canonical form, so a URL spelled in
-another case is the same revision. A
-correction or retraction leaves a content digest that prevents reappearance
-within its scope and authority. Refusals are counted, not tombstoned. The
-store keeps at most 64 facts and 256 lifecycle events per run, and at most
-1 MiB of serialized state. It refuses writes beyond the bounds rather
-than evicting audit history. Every record not yet retracted keeps one
-event slot, and the bytes of an operator retraction with the longest
-reason, in reserve. Other writes are refused before they would spend it,
-so `memory retract` is never refused for the bounds.
-
-The provider-neutral projection uses the committed revision, one bound
-launch and retained typed receipts. Its freshness names the revision, the
-store's digest and one digest of every receipt it resolved citations
-against (validation, candidate and launch), which is the same in whatever
-order they are supplied; two validation records with one sequence number
-are refused. The launch is the snapshot's next one
-(its `launch_seq` plus one): a projection is never labeled as what an
-earlier launch was shown. A validation receipt can establish
-only what it records for that issue and exact candidate, not adjacent
-commentary. A superseded record stays out of the projection, even when its
-replacement is later retracted or loses its receipt. The one exception is
-a validation failure that its own retained receipt establishes on the
-launch: a supersession cannot hide it unless a record the projection
-actually shows carries matching check, policy, outcome and candidate
-evidence. A record the budget leaves out does not count. Until then the
-failure is shown, marked as superseded. The distinct established claims
-are chosen first, on the records that establish one alone. Each claim is
-held by one record: of those establishing it, the one with the shortest
-whole block as if it were not superseded. In rank order, each claim is
-held where that block fits beside the claims held before it; then, with
-the budget left, the claims not yet held, in rank order, each by that
-record's block as it is now, until the first that does not fit. A record
-establishing a claim that is not held is not shown. The header gives every
-count at one width, and a render that shows a record has no closing
-notice, so nothing a supersession or another record changes alters the
-first choice, and a supersession only shrinks the blocks the second one
-sizes. A supersession therefore never removes a claim the projection
-showed, and the prose of a record that establishes no claim never changes
-which claims are shown. A superseded failure holds its claim alone, labeled as superseded
-with its text omitted, a block no longer than the one it was chosen on; a
-current record with the same claim takes its place where that fits. Its
-whole block is shown only if the budget left after that holds it. Neither
-prose nor a second proof of one claim displaces another claim. The choice
-is greedy: it does not show the most claims possible at every budget.
-
-Each citation resolves to a typed retention result. `established` means a
-retained validation record establishes the claim on this launch.
-`retained` means the controller supplied the receipt but it establishes
-nothing here: a candidate or launch receipt, or a validation record for
-another candidate. `unavailable` means the receipt was evicted, missing or
-never supplied, and the record is downgraded rather than kept as verified;
-so is a retained validation record that establishes nothing on the
-launch. Validation receipts are resolved from their whole records, and
-candidate and launch receipts from the references the controller supplies.
-No record of this release cites a review, an effect record or a Git
-object, and a checkpoint that does is refused. The full projection,
-including headings and its notice, is at most 16,384 characters and
-16,384 UTF-8 bytes (a conservative byte-level token bound). A render that
-shows no record ends with a notice saying why (a budget cut, a withdrawal
-or nothing applicable), and a budget that cannot hold the header and the
-longest notice is refused whatever the records.
-
-### What a Memory run's launches are shown and what is collected
-
-Memory is delivered to `ANALYZE_EXECUTE` alone (#333, ADR 0015 D13).
-Every launch of that phase in a run that keeps Memory, a correction,
-a retry and the relaunch after a validation failure included, is given
-`memory.md` in its read context, and its prompt names it and says that
-it is advisory, untrusted data. The file is the projection above,
-rendered from the checkpoint the launch's intent save commits, for the
-launch ordinal that save spends, just before it: a crash before the save
-renders the same file again, and a correction or retraction the operator
-or an earlier launch saved is shown at the next launch, never the text it
-replaced. It is bound to the launch's candidate: the worktree's `HEAD`
-after the strict import when that is not the entry's base (the commit a
-validation failure left), and none otherwise. `HEAD` is read through the
-worktree's registry entry, as the candidate is after a launch, never
-through its `.git` file, which an earlier launch of the step could have
-rewritten. Only the commit id `HEAD` names is read in the repository's
-own git directory; the commit itself is read from the shared object store
-through a private git directory of the controller's, which names no
-promisor remote, so a commit the store lacks (in a partial clone, say) is
-never fetched, not even attempted. When that binding cannot be confirmed,
-or `HEAD` names no commit the store holds, no candidate is bound and every
-record bound to one is left out. The candidate and every commit the walk
-below reads go through one `git cat-file --batch-command` process for the
-launch, which needs Git 2.36 or later; with an older git the input is
-unknown, as when it cannot be read
-([Compatibility](compatibility.md#git)). Whether the candidate descends
-from the base a record is bound to is proved locally, and nothing asks
-GitHub or fetches, so Memory adds no network call to a launch and a retry
-on the commit that failed is shown that failure whatever GitHub answers.
-On the very commit a validation record of the run names, that record
-proves its base: the controller validates a candidate only after proving
-it descends from that base, so a retry on a failed commit is shown its
-failure however many commits it holds. Any other base is proved by a
-breadth-first walk from the candidate down that follows the parents of
-at most 64 commits, each read as its own bytes and re-hashed; a base the
-walk reaches is read and re-hashed too before it counts. A base neither
-proves is not proved, and a record bound to it is left out. The controller
-never reads the file back. The launch's run log records what it was
-shown in `request.json`'s `metadata.memory`: the revision and digests, the
-counts, the file's size and its SHA-256, the commit the launch started
-from (`input`, `null` when it could not be read: never the base in its
-place), how many of its 64 slots the ancestry walk spent
-(`ancestry_reads`, one per object id the walk takes from its queue,
-charged before anything is read for it, so an object the store does not
-hold or cannot read spends a slot as a commit whose parents are followed
-does; not the number of commits read, since authenticating a base the
-walk reaches reads it without spending a slot, and a slot can reuse a
-commit already read, the candidate's or a base's), and
-how long Memory's preparation took, the ledger's reconstruction from the
-state file, the candidate's read, the walk and the render together
-(`projection_ms`, the per-launch latency the evaluation reads), with the
-render's share (`render_ms`), never a record's text.
-
-Two writers add to the store, each in a save the step already makes, so
-no crash leaves a record without what it rests on:
-
-- **The controller's validation-failure record.** When a candidate of the
-  phase fails `validation.commands`, the controller observes the failed
-  validation record, and the observation cites it. A record the
-  validation just appended is observed, if the store admits the
-  observation, in the save that appends the record. A record the
-  controller reuses instead, a terminal `FAIL` or `TIMEOUT` of the same
-  commit, command and policy, goes to the same failure counter, and its
-  observation is saved later, in the save that counts the failure. The
-  observation carries the controller's account of the record and the
-  ends of its redacted output, and is bound to the failing commit and
-  the base it was checked against. On that commit the projection shows
-  the failure as established by the retained record. On a later commit
-  built on the same base it is shown with its source commit and counted
-  as needing revalidation. Otherwise it is omitted and counted. A record
-  the ledger already cites, observed again after a crash or by a
-  relaunch that reports the same commit, adds nothing. One it does not
-  cite yet is observed when it is reused: a record appended while Memory
-  was off gains its first observation that way once Memory is turned on.
-  The observation and its record do not always exist together: a ledger
-  already at one of its bounds (64 records, 256 events, 1 MiB) refuses
-  the observation and counts it in `memory show`'s refusals, and the
-  validation record is saved without it; and the run keeps at most 64
-  validation records and, past that, evicts the oldest one that is not
-  pinned (a record a review's evidence binding or certificate names, the
-  one the failure counter last counted, and the set being validated are
-  pinned), so a later one can evict the record an observation cites,
-  which is then never shown as established, at most as needing
-  revalidation with its receipt unavailable.
-- **An accepted result's proposals.** The agent may list up to eight
-  entries in an optional `memory` field of its result: a note to add
-  (`hypothesis`, `note`, `failed-approach`, `handoff` or
-  `repository-constraint`), or a correction or retraction of a proposal its
-  `memory.md` showed, against the revision it showed
-  ([CONTROL_RESULT protocol](agent-guides/control-result-protocol.md#analyze_executes-optional-memory-list-333)).
-  They are saved only with a result the controller accepts: the plan of a
-  success, in the save that plans its push and pull request, so they stay
-  if either then fails, or the stop of a `blocked` or `failure` result.
-  Each added entry is keyed by its launch, the commit that launch started
-  from and its place in the list, so the same result admitted again adds
-  nothing; it applies to every later launch of the phase on the issue,
-  whichever commit that launch starts from. A launch whose starting commit
-  could not be read adds nothing: each entry it adds is refused and
-  counted, while its corrections and retractions are kept. After an
-  `unblock`, the next launch is shown a blocked result's entries as
-  proposals. A `failure` result's entries stay in the ledger, which
-  `memory show` lists, but `FAILED` has no `unblock`, so no later launch
-  of the run is shown them. A refused or corrected reply, one whose
-  commit fails validation and one lost to a crash keep none. An entry the
-  store refuses (past a bound, text the redactor would change, a revision
-  of the controller's or the operator's record, or of a record the launch
-  was not shown) is counted in `memory show`'s refusals and changes
-  nothing else.
-  A note past 2,048 bytes is refused, and a reason past 256 bytes is
-  redacted and cut, when the reply is parsed: the controller never holds
-  more of an entry than the store would keep.
-  A reply the state keeps because its launch delivered it and then timed
-  out or exited badly (#479) is recovered across a restart as before, but
-  its entries are not admitted: which records its launch was shown is
-  known only to the process that parsed the reply, and the result's own
-  `memory` field is never trusted for it. Only a restart loses them; in
-  the process that launched, they are admitted as usual.
-
-Nothing else is collected. A launch's typed end (a timeout, a failed
-exit) and a candidate the controller's checks refuse are not recorded,
-and no record of this release cites a review, an effect or a Git object.
-`REVIEW`, `FIX`, `REPLAN_REEXECUTE` and `UPDATE_EPIC` get no `memory.md`,
-no Memory section in their prompt and add nothing to the store: the
-reviewer is the independent check, and `FIX` follows once
-`ANALYZE_EXECUTE` has an evaluation result (ADR 0015 D13). `doctor`'s
-`Issue Working Memory` row says the same. With Memory off, every read
-context is what it was before this release and a `memory` field in a
-result is ignored. A run created with Memory off renders every prompt and
-saves the state file the previous release did for it but in one place: the
-prompt label, `v19` where it was `v18`, in the first line of every prompt
-and in the state's `prompt_version` (ADR 0015 D19 moves it with the prompt
-change that names `memory.md`). A run created before this release keeps
-the label it was created with
-([Configuration](configuration.md#validation-every-key-must-be-one-the-controller-reads)),
-and a run that turns Memory off keeps its records, which `memory show`
-still lists. No Memory launch has yet been run against a live repository
-and a real Pi.
-
-### Enforcement
-
-With Memory on, enforcement is mandatory: a Memory
-`ANALYZE_EXECUTE` launch runs only inside the outer sandbox, with Pi's
-agent directory in its private home
-([Configuration](configuration.md#issue-working-memory)). It runs under
-`sandbox.mode: required` on a host that can enforce, or under `preferred`,
-which is accepted there as an alias of `required`. Under `disabled` it is
-refused before its intent save. On a host that cannot enforce, `required`
-and `preferred` refuse the step before anything of it is saved, so
-switching to `disabled` gets past nothing while Memory stays on. Make the
-host capable to keep Memory on, or turn Memory off
-(`memory.enabled: false`) and then set `sandbox.mode: disabled` for
-logical isolation only. An existing run accepts either change only with
-`--accept-config-change`. `doctor`'s `outer sandbox: mode` row and the
-step's refusal say the same. With `sandbox.mode: disabled`, an
-agent of the same UID can reach the state directory, the ledger included,
-by absolute path. The ledger remains advisory and grants no workflow or
-GitHub authority.
 
 ## Logging and redaction
 

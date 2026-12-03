@@ -256,16 +256,17 @@ def test_a_remote_run_moves_between_required_and_preferred_freely(tmp_path):
 
 
 def test_a_run_without_a_pin_is_not_checked_and_pins_its_mode(tmp_path):
-    """A state file written before #280 loads with no pin."""
+    """A run created without a pin (an empty ``sandbox_pin``, which protocol
+    23 still loads on purpose, #637) is not checked, and pins its mode."""
     eng = _created(tmp_path, SANDBOX_REQUIRED)
     eng.state.sandbox_pin = {}
     eng.save()
     dry = _invocation(eng, SANDBOX_DISABLED).check_run_configuration(("resume",), dry_run=True)
-    assert "[dry-run] run " in dry and "has no sandbox pin (its state file predates #280)" in dry
+    assert "[dry-run] run " in dry and "has no sandbox pin (it was created without one)" in dry
     assert "without --dry-run this command pins it to sandbox.mode disabled" in dry
     later = _invocation(eng, SANDBOX_DISABLED)
     notice = later.check_run_configuration(("resume",))
-    assert "had no sandbox pin (its state file predates #280)" in notice
+    assert "had no sandbox pin (it was created without one)" in notice
     assert "it is pinned to sandbox.mode disabled with its next save" in notice
     later.save()
     saved = SandboxPin.from_dict(load_state(eng.paths.state_file).sandbox_pin)

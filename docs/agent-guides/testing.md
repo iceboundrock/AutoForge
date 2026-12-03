@@ -26,33 +26,34 @@ High-priority coverage includes:
 - atomic persistence
 - corrupt-state handling
 - idempotent merge counting
+- the protocol-23 baseline (#637; `tests/test_state.py`,
+  `tests/test_protocol_compat.py`): a save writes the label and every
+  field and nothing else, and what it wrote loads as the state that was
+  saved and saves again to the same bytes, in every phase; a file missing
+  any one field, the label included, is refused as corruption, never read
+  as its default, and left unchanged; a field an older protocol wrote
+  (LOCAL's twelve, `issue_memory`) is an unknown field, empty or not, and
+  no save writes one; every older label is refused as an older
+  AutoForge's, with and without those fields, and left byte for byte;
+  `launch_seq` loads at its bound, which lives in `state`, and is refused
+  past it, with no Memory module left to import
 - effect state (ADR 0004): records round-trip in every stage; a corrupt or
-  incomplete record fails loudly; a previous-protocol file loads with no
-  effect state, and one that carries effect fields is refused
-- acceptance-action state (#211, `tests/test_state.py`): it round-trips
-  under protocol 8; a protocol-7 file loads migrated and is relabelled; a
-  protocol-7 or older file carrying outcomes, an `acceptance_comment_url`,
-  an unblock `action`, a K9 record or an `acceptance_source` is refused,
-  unchanged; each malformed outcome and recorded URL is refused; a new
-  issue resets the outcomes
-- K12 state (#423, `tests/test_pr_body_update.py`): an older label carrying it
-  and a current file missing the field are refused, unchanged; a `FIX` entered
-  under protocol 14 offers no update; a saved plan whose payload, marker, target,
+  incomplete record fails loudly; a file missing an effect field is refused
+- acceptance-action state (#211, `tests/test_state.py`): it round-trips;
+  a file missing the outcomes is refused, unchanged; each malformed outcome
+  and recorded URL is refused; a new issue resets the outcomes
+- K12 state (#423, `tests/test_pr_body_update.py`): a file missing the field
+  is refused, unchanged; a saved plan whose payload, marker, target,
   digests, authorization, `pr_body_source` or entry digest does not hold together
   is refused at load; each malformed outcome and receipt is refused
 - partial fix state (#433, `tests/test_partial_fix.py`): `partial_fix`
   round-trips; a record off its round, reviewed HEAD, findings or phase, and
-  each malformed key, is refused; a protocol-16 file loads with none and its
-  saved `FIX` plan completes as the full fix it was; an older label carrying
-  any of it and a current file missing the field are refused; a saved partial
+  each malformed key, is refused; a file missing the field is refused; a
+  saved partial
   plan with a blank message, no `fixed` resolution, a coverage that does not
   hold or a last record that is not its push is refused at load
 - operator-action state (#243, `tests/test_state.py`): every outcome
-  round-trips under the current protocol; a protocol-10 file, a `FIX`
-  plan included, loads in every phase migrated and is relabelled; an older
-  file carrying `operator_comment_outcomes`, a K10 record, `operator_targets`,
-  `operator_sources` or `operator_evidence` is refused, unchanged; a
-  protocol-11 file missing the outcomes is refused; each malformed outcome
+  round-trips; a file missing the outcomes is refused; each malformed outcome
   is refused, and a `verified` one is unique per action and comment; the
   outcome bound fits one round and drops the oldest entries, never the
   round being fixed; declines of a round count K9's and K10's together;
@@ -67,9 +68,9 @@ High-priority coverage includes:
   directory that found the run by its absolute path, also when it came from
   the configuration's `state_dir`, and continues that run;
   `--accept-config-change` logs the change before recording it; a dry run
-  writes nothing; a protocol-8 file loads, resumes and records one; a
-  protocol-8 or older file carrying the field, or a protocol-9 file missing
-  it, is refused; a configuration the record could
+  writes nothing; a run created without one (an empty record) loads,
+  resumes and records one, and a file missing the field is refused; a
+  configuration the record could
   not hold (a model or effort over 512 characters, an `update_epic` provider
   or limit out of bounds, a path over 4096 characters) is refused by `run`,
   its dry run and `doctor` before any state is written, and by an upgrade or
@@ -107,9 +108,8 @@ High-priority coverage includes:
   `required` leaves the state byte-identical and is not retried as a
   materialization failure; an interrupt leaves the marker, `status` and
   the dry run report it without writing, and the next step records it;
-  protocol-9 and older files load in every phase with none of the six
-  fields, an older file carrying one, or a protocol-10 file missing one, is
-  refused; `validation.commands` beyond the bounds, a scope other than
+  a file missing one of the six fields is refused;
+  `validation.commands` beyond the bounds, a scope other than
   `candidate-tree` and an unknown key are load errors; `doctor` lists the
   set and runs nothing
 - candidate validation gates (#173, `tests/test_validation_gates.py`,
@@ -344,10 +344,13 @@ High-priority coverage includes:
   `tests/test_cli.py`, `tests/test_epic_commands.py`, `tests/test_worker.py`,
   `tests/test_ownership.py`, `tests/test_scheduler_state.py`,
   `tests/test_doctor.py`): every label is
-  classified by itself (current, each legacy one, newer, and unknown ones:
+  classified by itself (current, each older one, newer, and unknown ones:
   6, 0, a leading zero, a decimal point, whitespace, a non-string); a newer
-  label is refused before its phase and fields are read, an unknown phase
-  or field under a supported label is still refused as such, and the mode
+  label is refused before its phase and fields are read, and so is each
+  older one (1 to 22 without 6), as an older AutoForge's, whatever else
+  the file holds, left byte for byte with nothing beside it; an unknown
+  phase or field under the current label is still refused as such, a file
+  with no label is corruption, and the mode
   still decides first; the refusal names the imported package's file and
   the interpreter, also for a package imported from elsewhere, and an older
   copy of the package run in a process of its own names itself and not the
@@ -358,8 +361,15 @@ High-priority coverage includes:
   directory, its logs and the lock as they were; a newer run that replaces
   the file once the lock is taken is refused by the load under it, with a
   `result` line that claims nothing the lock's own record contradicts;
-  `run` does not suggest `--force` for a newer label or for one no protocol
-  has, and `--force` still moves the file aside whole. Every value is
+  `run` does not suggest `--force` for a newer label, an older one or one
+  no protocol has; `--force` still moves a newer file and one of no
+  protocol aside whole, and moves no older run aside (exit 2, the
+  directory as it was). Every report of an older run (the loader's
+  reason, the CLI block's `next:` line, the scheduler's refusal, the
+  `epic status` row in both forms, `epic archive`'s refusal) carries the
+  one sentence of `provenance.older_run_advice`, names the runbook, never
+  names `--force`, and names archiving only together with the runbook's
+  reconciliation. Every value is
   redacted before it is cut (a credential crossing the cut of a label, a
   path, the CLI's lines and the scheduler's), and a state directory or
   configuration path holding a newline, an escape or more than 1024
@@ -368,9 +378,16 @@ High-priority coverage includes:
   protocol is held as uncertain with the controller named and no `epic
   archive` advice, one of a label no protocol has (`'6'`, `'14.0'`, the
   number 14) says no controller reads it, with neither `epic archive` nor
-  a repair by hand, in `epic status` and `epic status --json` alike, a
+  a repair by hand, in `epic status` and `epic status --json` alike, one
+  an older AutoForge wrote is held the same way with the runbook named and
+  no `epic archive` offered, and `epic archive` refuses it with the claim
+  still open and the namespace as it was (a newer one is still archived),
+  both also when the namespace has no binding, a binding that is not JSON
+  or names another issue, a claim file that is not JSON or a run lock that
+  cannot be probed (the state file is judged on its own, while a state
+  with no label to judge beside a damaged binding is still archived), a
   worker refuses one unchanged, and a standalone one,
-  newer or of no protocol, makes `epic run` and `epic resume` admit
+  newer, older or of no protocol, makes `epic run` and `epic resume` admit
   nothing at all (exit 1, no namespace, claim or worker), which the dry
   run and `epic status` report, until it is a state this controller reads;
   a configured standalone directory holding a newline and an escape, or
@@ -387,10 +404,10 @@ High-priority coverage includes:
   `tests/test_state.py`, `tests/test_replan.py`, `tests/test_cli.py`,
   `tests/test_scheduler_state.py`, `tests/test_epic_commands.py`), written
   against the code before the removal: every refusal D8 keeps runs on its
-  file with LOCAL's twelve fields at their empty values and without them,
-  a protocol-1 file in `READY_FOR_MERGE` or `MERGE` included; a `mode`
-  other than absent or `"REMOTE"` is refused under every label, unknown
-  ones and none included. On an unknown mode, an unknown label, invalid
+  file with LOCAL's twelve fields at their empty values and without them;
+  a `mode` other than `"REMOTE"` is refused under every label, older,
+  unknown and newer ones and none included (under a label this controller
+  does not read, by that label first, since #637). On an unknown mode, an unknown label, invalid
   JSON and, since #387, a LOCAL state, `status`, `step`, `resume` and `unblock` exit 2 and leave the
   state directory and its logs as they were; `run` refuses, and
   `run --force` moves the file aside byte for byte, beside an archive of
@@ -399,8 +416,10 @@ High-priority coverage includes:
   reported by the scheduler's pass and by `epic status` (one refused for
   its label admits nothing at all since #265), a namespace state
   of any mode but REMOTE holds its issue as uncertain, and no `epic`
-  command touches `<git dir>/autoforge/state`. They keep passing after the
-  removal, with only the expected protocol label moved to 13 (#388)
+  command touches `<git dir>/autoforge/state`. They kept passing after the
+  removal, with only the expected protocol label moved to 13 (#388); since
+  #637 the label is 23 and the per-label rules D8 kept are one refusal of
+  every older label
 - the shared coverage LOCAL's removal must not lose (ADR 0009 A.2.3,
   A.2.4, D12 S1a; #386): each shared invariant a LOCAL test was the only
   test of has a REMOTE or mode-neutral test, written while LOCAL still
@@ -476,8 +495,13 @@ High-priority coverage includes:
   or provider call and nothing written (`doctor` fails its `config` row,
   skips its state-directory probe, so an absent directory stays absent,
   and exits 1);
-  a `mode: "LOCAL"` state is the loader's unknown mode under every label
-  (1 to 13, an unknown one and none), as LOCAL saved it and with garbage beside it,
+  a `mode: "LOCAL"` state is refused under every label (every older one,
+  the current one, one no controller wrote yet and none), as LOCAL saved
+  it and with garbage beside it: under a label this controller does not
+  read by that label, an older one as an older AutoForge's run that
+  `run --force` and `epic archive` leave in place with its claim (#637,
+  PR #639 R1-F1), and under the current label or none as the loader's
+  unknown mode,
   and `status`, `status --json`, `step`, `resume` and `unblock` exit 2
   with its directory byte for byte, while `run` refuses and `run --force`
   moves it aside (the S1b pins above); in the lock's own directory
@@ -490,19 +514,12 @@ High-priority coverage includes:
   REMOTE run beside it; and a LOCAL state at `config.state_dir` is the
   scheduler hold's problem, holds nothing, and the pass admits as before
 - protocol 13, which removed LOCAL's twelve fields (ADR 0009 D6, D8, D12
-  S3; #388; `tests/test_state.py`): protocol-12 REMOTE files that
-  `main`'s own controller saved in every phase, each with the state that
-  phase persists (`tests/fixtures/state_protocol_12`, captured byte for
-  byte from 7df9917 by the script beside them and never rebuilt by this
-  tree's serializer), load without a write, keep every other field, and
-  their next save writes label 13 and none of the twelve; so do built
-  protocol-12 files with the fields present or absent, a file under each
-  older label that loads, a protocol-1 file from before LOCAL with none
-  of the fields and one with some of them; a file
-  labelled 12 or older with any one of the twelve non-empty is refused,
-  one case per field, and a protocol-13 or unlabelled file carrying any
-  of them, even empty, is refused, each left byte for byte with no
-  `.corrupt-*` file and no relabel; a workspace-variant validation record
+  S3; #388; `tests/test_state.py`): no save writes any of the twelve, and
+  a protocol-23 file carrying one, empty or holding a value, is refused as
+  an unknown field, one case per field, left byte for byte with no
+  `.corrupt-*` file (the drop step that loaded protocol-12 files went
+  with #637's baseline, and its captured fixtures with it); a
+  workspace-variant validation record
   and a `local` review certificate in a REMOTE state are refused as
   unknown kinds; and, structurally, `LOCAL_LEGAL_EDGES`, a LOCAL launch
   class and `WorkflowMode.LOCAL` do not exist, no module imports a
@@ -2066,8 +2083,8 @@ a stated reason it has none. The coverage that must keep working:
   a candidate that is the base or does not descend from it are rejections
   with nothing pushed or created; a PR the agent opens itself is never the
   replacement, and a PR carrying the transaction's marker at `PREPARED`
-  with no saved plan is refused, except on the D13.3 / D13.8 legacy re-entry,
-  which binds it; a replacement branch that exists before the launch or
+  with no saved plan is refused, never adopted; a replacement branch that
+  exists before the launch or
   appears while the agent ran rejects with nothing sent, one moved between
   the push and the create creates no PR, and one moved after the create is
   never bound; a crash after the plan is saved completes it on `resume`
@@ -2188,7 +2205,7 @@ a stated reason it has none. The coverage that must keep working:
   of the takeover's own step leaving its comment and the first waiting for
   the takeover, never blocking the way back; no launch reached while a
   comment waits for a takeover; no PR read for a comment on the issue.
-  Protocol 17 -> 18 in `tests/test_state.py`; the adapters' usage-limit,
+  The journal's load checks in `tests/test_state.py`; the adapters' usage-limit,
   result-less and failed-before-limit facts in `tests/test_providers.py`,
   `tests/test_pi_rpc.py` and `tests/test_claude_stream.py`
 - a result delivered before a failed launch end (#479, ADR 0012 D12;
@@ -2276,9 +2293,7 @@ a stated reason it has none. The coverage that must keep working:
   `agent_settled` (a later turn, a second settle, an unknown event, a
   notification, a stray response, a fragment, an oversize record, and a
   record that is not a typed JSON object, R2-F3) leaving it unproven without
-  failing the run once the text was read back (R1-F3 of PR #481); protocol 18 -> 19 in `tests/test_state.py` (a protocol-18
-  file loads in every phase with no kept reply and is relabelled 19, an older
-  label carrying `delivered_reply` is refused unchanged, a protocol-19 file
+  failing the run once the text was read back (R1-F3 of PR #481); the kept reply's load checks in `tests/test_state.py` (a file
   missing it or holding a malformed one is refused); a state file keeping a
   reply whose end is impossible (a failing exit naming a limit, a kill at
   another limit or none) refused unchanged while a failing exit with no limit
@@ -2286,13 +2301,15 @@ a stated reason it has none. The coverage that must keep working:
   `tests/test_delivered_result.py`); a keeping save that fails
   still recording the launch and leaving nothing kept (R1-F1 of PR #481)
 - the `UPDATE_EPIC` progress comment across every crash window of the
-  effect lifecycle (`test_k8_*` in `tests/test_engine.py`), the one-shot
-  legacy re-entry (D13.7) including a crash after its adoption was saved,
-  and an unjournaled comment blocking (D9.7)
-- an `UPDATE_EPIC` completion context persisted with an empty plan and no
-  adopted comment (or a plan beside an adoption, or no entry observation)
-  is refused on load, with nothing published, and completion without a
-  posted or adopted comment writes no roadmap and switches no issue
+  effect lifecycle (`test_k8_*` in `tests/test_engine.py`),
+  and a comment that carries the marker with no saved context blocking as
+  an unjournaled write, on a first entry and on a re-entry, never adopted
+  (D9.7)
+- an `UPDATE_EPIC` completion context persisted without its one
+  progress-comment record (an empty plan, an entry observation that
+  records a comment, or no entry observation) is refused on load, with
+  nothing published, and completion without a posted comment writes no
+  roadmap and switches no issue
 - dry-run executing no effect: the `UPDATE_EPIC` plan is built with a
   GitHub client that fails the test on any use
 - `ANALYZE_EXECUTE` across its crash windows: a crash after the plan was

@@ -97,6 +97,23 @@
     `tests/test_evaluation_fixture.py`, is to be read at that commit;
     `test_every_test_adr_0015_names_exists` exempts exactly those three.
     Nothing in the package changed.
+  - *Issue Working Memory removed* on 2026-12-03 (#637). The maintainer's
+    decision on PR #625 (2026-11-30, recorded on #574) removes it
+    unconditionally and supersedes ADR 0016 §7.1's escape clause. What
+    #317, #333 and #541 implemented of this record left the package: the
+    `memory*` modules, the `issue_memory` state field, the `memory:`
+    configuration section, `memory show`, `memory retract` and
+    `run --memory-seed`, the `memory.md` read-context file and its prompt
+    section, and the providers' fresh-context proofs (D14, D18), which no
+    other launch used. `launch_seq` and its bound, `MAX_LAUNCH_SEQ`, stay,
+    in `state.py`, for #622's `AttemptID` (D2.1). This record
+    keeps its text as the record of the design, and every statement in it
+    about Memory's code or tests is to be read at `main`
+    `4bcda83` (`4bcda839a6885962142ae0cdc600926012cc3924`), the last
+    commit that contains them. That includes the 21 tests it names from
+    `tests/test_memory_handoff.py`;
+    `test_every_test_adr_0015_names_exists` exempts exactly those, and
+    `test_issue_working_memory_left_the_package` holds the removal.
   - *Recorded here:* the task identities (D2), lifecycle and transition
     table (D3), the `TaskResult` / `PhaseResult` split (D4), the
     launch-intent protocol (D5), the reducer's input and output types for
@@ -1421,7 +1438,8 @@ D5.3): a crash after it re-verifies the receipt and launches nothing.
   is current, is not retracted, applies) before it is rendered. An index
   behind the snapshot can miss a new record, and can never show a
   retracted one. Rank is never authority, and an index never decides what
-  is visible. [#324's read library](../memory-retrieval.md) implements that
+  is visible. #324's read library (`docs/memory-retrieval.md` at `main`
+  `4bcda83`; removed with Memory in #637) implemented that
   separation with one disposable FTS5 generation per launch binding. It
   is not wired into launch delivery. LTSearch remains out of the runtime.
 - **No agent-callable search in the MVP.** An agent's only channels to the

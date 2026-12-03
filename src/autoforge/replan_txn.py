@@ -844,158 +844,16 @@ def may_invoke_agent(txn: ReplanTransaction) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# State-protocol migration. The journal's schema is part of the state
-# protocol, and each protocol step so far added one binding to it: 1 -> 2
-# when REVIEW started recording the PR and the issue its replan decision was
-# made on (``decision_pr_url``; ``issue_url`` at PENDING) so that every later
-# stage could be bound to that decision rather than to whatever the run
-# happened to hold, and 2 -> 3 when it started recording the base branch the
-# deciding review was bound to (``decision_base_ref`` at PENDING,
-# ``source_base_ref`` at PREPARED) so that a source retargeted to another
-# base could not be superseded on the strength of a review of a different
-# diff (#68). A journal written under an older protocol was written whole by
-# the controller of its day and is not corrupt; it simply never recorded the
-# binding, and there is nothing to reconstruct it from: "missing field ->
-# fill from the run's current PR and issue" or "-> fill from the source PR's
-# current base" is precisely the rebinding the fields exist to forbid (#35
-# R4-F1, R6-F1), and #66 R7-F1 is where an in-flight protocol-1 journal was
-# found to be refused as *corruption* under a protocol that still called
-# itself 1. 3 -> 4 added the merge base the deciding review's diff was
-# computed from (``decision_merge_base_sha`` at PENDING,
-# ``source_merge_base_sha`` at PREPARED), so that a base rewritten under its
-# name between the review and the close -- same HEAD, same branch, same
-# base name, another diff -- could not be superseded on the strength of a
-# review of the diff it used to show (#96). Filling it from the merge base
-# GitHub reports *now* would bind the decision to exactly the rewrite the
-# field exists to detect, so a protocol-3 journal in flight is refused like
-# the others. 4 -> 5 added the source PR's ``closed`` issue-event count and
-# the close attempt count to the intent (``source_closed_event_count`` and
-# ``close_attempts`` at SUPERSEDE_INTENT), so that a resume finding the
-# source OPEN under an intent could prove the close never ran and retry it
-# once instead of blocking (#69). This step touched no stage before the
-# write: a protocol-4 journal at PENDING, PREPARED or VERIFIED is exactly
-# what protocol 5 writes there and is loaded as such. One at
-# SUPERSEDE_INTENT, COMPENSATING or SUPERSEDED is refused like the others:
-# reading the count *now* would record the very close it exists to detect
-# as if it predated the intent, and would license the retry the field was
-# added to forbid in that case.
+# The journal's schema is part of the state protocol. Protocol 23 is a
+# baseline (#637): the state loader reads that label alone, so every journal
+# this module is handed was written under the current schema, whole, and is
+# held to it by :meth:`ReplanTransaction.from_dict`. A state file an older
+# AutoForge wrote, with or without a replan in flight, is refused by its
+# label at the state boundary before its journal is looked at, and is
+# finished with the version that wrote it. Nothing here describes or fills
+# an older journal: a binding a journal never recorded cannot be
+# reconstructed without re-deciding the replan.
 # ---------------------------------------------------------------------------
-
-#: The binding each legacy protocol's journal lacks, as the refusal states
-#: it: what was not recorded, and what this controller will not fill it from.
-_LEGACY_JOURNAL_GAPS: dict[str, str] = {
-    "1": (
-        "did not record the PR and issue the replan decision was made on, and this controller "
-        "does not reconstruct them from the run's current PR and issue"
-    ),
-    "2": (
-        "did not record the base branch the review that decided the replan was bound to, and "
-        "this controller does not reconstruct it from the source PR's current base"
-    ),
-    "3": (
-        "did not record the merge base the review that decided the replan was bound to, and "
-        "this controller does not reconstruct it from the merge base GitHub reports now"
-    ),
-    "4": (
-        "did not record the source PR's closed-event count and the number of close attempts "
-        "with the close intent, and this controller does not reconstruct them from the events "
-        "GitHub reports now"
-    ),
-}
-#: The in-flight stages at which each legacy protocol's gap matters. A
-#: protocol whose step changed a field written at ``PENDING`` lacks it at
-#: every later stage, so every in-flight stage is refused; a step that only
-#: added to a later stage's record leaves the earlier stages' journals
-#: identical to the current schema, and those load as current.
-_LEGACY_GAP_STAGES: dict[str, frozenset[str]] = {
-    "4": frozenset(stage.value for stage in CLOSE_BEGUN_STAGES),
-}
-_STAGE_VALUES: frozenset[str] = frozenset(stage.value for stage in ReplanStage)
-#: Protocol labels whose journal schema this controller can still describe
-#: (and so refuse in flight) but cannot load whole.
-LEGACY_JOURNAL_PROTOCOLS: frozenset[str] = frozenset(_LEGACY_JOURNAL_GAPS)
-
-_LEGACY_STAGE_FATES: dict[str, str] = {
-    ReplanStage.PENDING.value: (
-        "the decision to replan was recorded but nothing was checkpointed, no transaction id "
-        "exists and no PR was closed"
-    ),
-    ReplanStage.PREPARED.value: (
-        "a transaction id was created and the replan agent may have been invoked, so a "
-        "replacement PR carrying its marker may exist; no PR was closed by it"
-    ),
-    ReplanStage.VERIFIED.value: (
-        "a replacement PR was verified against the checkpoint; no PR was closed by it"
-    ),
-    ReplanStage.SUPERSEDE_INTENT.value: (
-        "the controller intended to close the source PR and may have done so: a CLOSED source "
-        f"carrying an `<!-- {CLOSE_RECEIPT_NAME}: <transaction id> -->` comment was closed by "
-        "this transaction, and one without it was not; the replacement was not activated"
-    ),
-    ReplanStage.COMPENSATING.value: (
-        "the controller closed the source PR, found a checkpoint had moved, and decided to "
-        "reopen it; the reopen may not have been performed or confirmed, so the source PR may "
-        "still be CLOSED; the replacement was not activated"
-    ),
-    ReplanStage.SUPERSEDED.value: (
-        "the controller closed the source PR and confirmed the close; the replacement was not "
-        "activated in the run's state"
-    ),
-}
-
-
-def legacy_journal_refusal(raw: object, *, protocol: str, written_by: str) -> str:
-    """Why a state's journal under legacy ``protocol`` cannot be loaded, or ``""``.
-
-    As far as the journal is concerned, a legacy state whose journal is
-    empty -- no replan in flight -- or terminal (``REJECTED``, of which every
-    protocol reads nothing but the recorded reason) *is* a current state and
-    is loaded as one. A journal at any other stage is in flight under a
-    schema that never bound what the current one binds, and it is refused at
-    the state boundary: never migrated, since the binding cannot be
-    reconstructed without re-deciding the replan, and never read as
-    corruption, since it was written whole. The refusal names the stage, the
-    PRs, the binding the protocol lacks, what that stage implies about the
-    source PR, and the two ways out -- finish or undo the transaction with
-    the controller that wrote it, or resolve it by hand on GitHub and start a
-    new run. Where the protocol step only added to a later stage's record
-    (``_LEGACY_GAP_STAGES``), a journal at an earlier stage is written
-    exactly as the current schema writes it and loads as current.
-
-    ``raw`` is read defensively: this runs before any schema check, so a
-    non-object journal is left for the state's own type check, and an
-    unreadable stage or PR is reported as such rather than trusted.
-    """
-    if protocol not in _LEGACY_JOURNAL_GAPS:
-        raise ValueError(f"protocol {protocol!r} is not a legacy journal protocol")
-    if not isinstance(raw, dict) or not raw:
-        return ""
-    stage = raw.get("stage")
-    if stage == ReplanStage.REJECTED.value:
-        return ""
-    scoped = _LEGACY_GAP_STAGES.get(protocol)
-    if scoped is not None and stage in _STAGE_VALUES and stage not in scoped:
-        return ""
-
-    def _text(name: str) -> str:
-        value = raw.get(name)
-        return value if isinstance(value, str) and value else "(none)"
-
-    fate = _LEGACY_STAGE_FATES.get(stage) if isinstance(stage, str) else None
-    if fate is None:
-        fate = (
-            f"the journal records an unreadable stage {stage!r}, so what it did to the source "
-            "PR cannot be determined from local state"
-        )
-    return (
-        f"state file was written by controller {written_by or '(unknown)'} under "
-        f"protocol_version {protocol!r} with a replan in flight (stage "
-        f"{stage!r}, transaction {_text('transaction_id')}, source PR {_text('source_pr_url')}, "
-        f"replacement PR {_text('replacement_pr_url')}); protocol {protocol!r} "
-        f"{_LEGACY_JOURNAL_GAPS[protocol]}. At that stage "
-        f"{fate}. Finish or undo the replan with the controller that wrote it, then upgrade; "
-        "or resolve it by hand on GitHub and start a new run. The state file was left unchanged"
-    )
 
 
 # ---------------------------------------------------------------------------

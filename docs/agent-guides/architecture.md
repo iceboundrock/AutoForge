@@ -426,8 +426,9 @@ it is held to the same contract:
   `max_pending_bytes`, and exceeding it is `Overflow`, which ends the
   invocation (a child still running is killed at `finish()`). stderr goes
   to the same head/tail capture as `execute()` and is never a record;
-- a caller that must bound how much it reads before examining a reply
-  (Memory's local Git reader, #541) uses `StdoutMode.PULL`. `read_stdout`
+- `StdoutMode.PULL` is for a caller that must bound how much it reads
+  before examining a reply. No caller in the package uses it since #637
+  removed its only one, Memory's local Git reader (#541). `read_stdout`
   returns at most the requested bytes, without framing or read-ahead.
   Only stderr is drained in the background. Unread stdout can block the
   child until the teardown, which hands stdout to a drain that discards

@@ -84,7 +84,7 @@ from .ownership import (
     standalone_hold,
     unreadable_report,
 )
-from .provenance import MAX_REFUSAL_CHARS
+from .provenance import MAX_REFUSAL_CHARS, OLDER_RUNBOOK, older_run_advice
 from .redaction import redact, redact_dict
 from .run_namespace import (
     EpicRef,
@@ -117,6 +117,7 @@ from .scheduler_state import (
     classify,
     classify_for_epic,
     load_scheduler_state,
+    older_state_protocol,
     open_claims_for_epic,
     quarantine_scheduler_state,
     read_namespace,
@@ -485,13 +486,38 @@ def categorize(
             problem=_bounded(problem, limit),
         )
 
-    if facts.probe_problem:
+    older = _older_state_label(facts.read)
+
+    def older_row(problem: str) -> IssueStatus:
+        # #637: the namespace's state was written by an older AutoForge. It
+        # is not damage: 'epic archive' would close its claim and move its
+        # state aside without completing a pending effect, so this
+        # controller refuses it (:func:`_refuse_to_archive_an_older_run`)
+        # and the row offers neither it nor a repair, whatever else of the
+        # namespace is wrong, and no next step. What the operator does is
+        # the one sentence every report of an older run uses
+        # (:func:`~autoforge.provenance.older_run_advice`), which a state
+        # refusal already carries in ``problem``.
+        advice = older_run_advice()
         return row(
             Category.UNCERTAIN,
-            f"its run lock cannot be probed ({facts.probe_problem}); repair the namespace by "
-            "hand or archive it",
+            f"{problem}; an older AutoForge wrote its state (protocol {older}), and this "
+            "controller reads nothing of that run: it offers no repair and refuses 'epic "
+            f"archive' for the namespace ({OLDER_RUNBOOK}), so leave the namespace as it is"
+            + ("" if advice in problem else f"; {advice}"),
+            problem=problem,
+            limit=MAX_REFUSED_DETAIL_CHARS,
+        )
+
+    if facts.probe_problem:
+        problem = f"its run lock cannot be probed ({facts.probe_problem})"
+        if older:
+            return older_row(problem)
+        return row(
+            Category.UNCERTAIN,
+            f"{problem}; repair the namespace by hand or archive it",
             steps=(archive, resume),
-            problem=f"its run lock cannot be probed ({facts.probe_problem})",
+            problem=problem,
         )
     if facts.live:
         if claim is not None:
@@ -513,7 +539,10 @@ def categorize(
     ):
         # A state refused for its protocol label alone (#265) is not damage:
         # neither setting it aside nor repairing it continues the run, so
-        # neither is advice here, and no next step is offered.
+        # neither is advice here, and no next step is offered. An older
+        # AutoForge's run (#637) has its own row, above.
+        if older:
+            return older_row(f"{classification}: {classification.detail}")
         if refused.newer_protocol:
             then = (
                 f"a controller that speaks protocol {refused.newer_protocol} reads and "
@@ -539,6 +568,8 @@ def categorize(
             limit=MAX_REFUSED_DETAIL_CHARS,
         )
     if classification is not None and classification.kind is ClassificationKind.UNCERTAIN:
+        if older:
+            return older_row(f"{classification}: {classification.detail}")
         return row(
             Category.UNCERTAIN,
             f"{classification}: {classification.detail}; 'epic archive' moves the claim "
@@ -1571,11 +1602,46 @@ def archive_issue(
             f"issue #{issue} has a live owner ({exc}); 'epic archive' refuses while it runs"
         ) from exc
     try:
+        # Read under L2, so the state judged is the state that would be
+        # moved: no worker of this issue writes while the lock is held.
+        _refuse_to_archive_an_older_run(namespace)
         claim = archive_claim(namespace, lock)
         moved = archive_issue_state(namespace)
     finally:
         lock.release()
     return ArchiveReport(namespace, claim, moved, binding, problem)
+
+
+def _older_state_label(read: NamespaceRead | None) -> str:
+    """The label of a namespace's state when an older AutoForge wrote it, else "" (#637)."""
+    if read is None:
+        return ""
+    lookup = read.lookup
+    if isinstance(lookup, NamespaceLookup):
+        return lookup.state.older_protocol
+    return lookup.older_protocol
+
+
+def _refuse_to_archive_an_older_run(namespace: IssueNamespace) -> None:
+    """Refuse ``epic archive`` of a namespace whose state an older AutoForge wrote (#637).
+
+    Archiving closes the claim and moves the state aside; it completes no
+    pending effect and reads nothing of the run. This controller cannot read
+    what such a run has in flight (a journaled write, a replan), so it does
+    neither: the version that wrote the run finishes or archives it. The
+    state file is judged on its own, so a binding or a claim that cannot be
+    read does not let the archive through. A state with no label to judge
+    (not JSON, or not reachable) is damage, not an older run's, and is
+    archived as before.
+    """
+    older = older_state_protocol(namespace)
+    if older:
+        raise SchedulerStateError(
+            f"issue #{namespace.issue_number}'s state was written by an older AutoForge "
+            f"(protocol {older}), and this controller cannot read what that run has in "
+            "flight, so it closes no claim and moves no state of it; nothing was archived: "
+            f"{older_run_advice()}"
+        )
 
 
 # -- epic recheck (#447) -----------------------------------------------------------------

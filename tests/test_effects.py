@@ -62,6 +62,8 @@ from autoforge.effect_ops import (
 from autoforge.effects import (
     ACTION_ID_RE,
     APPEND_SEPARATOR,
+    LABEL_CONTROLLER_PUBLISHES,
+    LAUNCH_LABELS,
     MAX_BODY_CHARS,
     MAX_CONFLICT_REASON_CHARS,
     MAX_EFFECT_ATTEMPTS,
@@ -155,7 +157,8 @@ CREDENTIAL_TEXT = f"GH_TOKEN={SECRET}"
 
 IMPL_MARKER = render_implementation_marker(ISSUE, RUN_ID)
 CLOSING = f"Closes #2\n\n{IMPL_MARKER}"
-# The ownerless marker of a record saved before #414, and its closing block.
+# The ownerless marker of a PR opened before #414 (GitHub data, still read; a
+# record carrying it is refused, #637), and its closing block.
 LEGACY_IMPL_MARKER = render_implementation_marker(ISSUE)
 LEGACY_CLOSING = f"Closes #2\n\n{LEGACY_IMPL_MARKER}"
 # The marker of a PR another run owns (#414).
@@ -1799,6 +1802,42 @@ def test_an_observation_that_read_no_pr_is_stored_without_prs():
     assert observation.to_dict() == raw
 
 
+UPDATE_EPIC_BINDING = Binding(RUN_ID, Phase.UPDATE_EPIC, ISSUE, PR, 0, "")
+
+
+def update_epic_observation(url: str | None) -> dict:
+    """The UPDATE_EPIC entry read: whether a progress comment carried the marker."""
+    return {
+        "phase": "UPDATE_EPIC",
+        "issue_url": ISSUE,
+        "pr_url": PR,
+        "refs": {},
+        "base_sha": None,
+        "objects": {PROGRESS_MARKER: url},
+    }
+
+
+def test_an_update_epic_observation_that_records_a_progress_comment_is_refused():
+    """#637: an UPDATE_EPIC entry launches only when no comment carries its
+    marker, so its observation always records ``{marker: None}``. One that
+    records a comment's URL (what the removed adoption of a previous-contract
+    agent's comment wrote) is refused on load."""
+    raw = update_epic_observation(None)
+    assert EntryObservation.from_dict(raw, UPDATE_EPIC_BINDING).to_dict() == raw
+    with pytest.raises(StateError, match="records a progress comment at an UPDATE_EPIC entry"):
+        EntryObservation.from_dict(
+            update_epic_observation(comment_url(EPIC, 300)), UPDATE_EPIC_BINDING
+        )
+
+
+def test_agent_publishes_is_no_launch_label():
+    """#637: the previous contract's label is gone; only the unlabelled state
+    before any launch and the controller-publishes contract remain."""
+    assert LAUNCH_LABELS == frozenset({"", LABEL_CONTROLLER_PUBLISHES})
+    assert LABEL_CONTROLLER_PUBLISHES == "controller_publishes"
+    assert "agent_publishes" not in LAUNCH_LABELS
+
+
 @pytest.mark.parametrize(
     ("second", "pr"), [(impl_record, None), (adopt_record, PR)], ids=["create", "adopt"]
 )
@@ -2093,23 +2132,42 @@ def test_an_adoption_keeps_the_adopted_prs_own_body_as_it_is():
 
 def test_a_record_publishes_the_marker_of_its_own_run_or_a_legacy_ownerless_one():
     """#414 (ADR 0004 D9.4a): K2's and K3's marker names the run that owns the
-    record, and K7's closing block names it too. A record saved before #414
-    carries the ownerless marker and still loads, so a run persisted then
-    completes its plan; a record whose marker names another run is corrupt,
-    since the controller never journals a PR another run owns."""
-    for marker in (IMPL_MARKER, LEGACY_IMPL_MARKER):
-        closing = f"Closes #2\n\n{marker}"
-        assert impl_record(marker=marker).body.endswith(closing)
-        assert adopt_record(marker=marker).payload["block"] == closing
-    with pytest.raises(StateError, match="marker owned by another run than its owner's"):
+    record, and K7's closing block names it too. A record whose marker names
+    another run is corrupt, since the controller never journals a PR another
+    run owns. #637: a record whose marker names no run was only ever saved
+    before #414, which no file this controller reads holds; it is refused
+    like one naming another run."""
+    closing = f"Closes #2\n\n{IMPL_MARKER}"
+    assert impl_record(marker=IMPL_MARKER).body.endswith(closing)
+    assert adopt_record(marker=IMPL_MARKER).payload["block"] == closing
+    with pytest.raises(StateError, match="carries a marker that does not name its owner's run"):
         impl_record(marker=FOREIGN_IMPL_MARKER)
-    with pytest.raises(StateError, match="marker owned by another run than its owner's"):
+    with pytest.raises(StateError, match="carries a marker that does not name its owner's run"):
         adopt_record(marker=FOREIGN_IMPL_MARKER)
-    for marker_owner in (RUN_ID, None):
-        record = replacement_record(marker_owner=marker_owner)
-        assert implementation_closing_block(ISSUE, marker_owner) in record.body
+    record = replacement_record(marker_owner=RUN_ID)
+    assert implementation_closing_block(ISSUE, RUN_ID) in record.body
     with pytest.raises(StateError, match="the closing block of its owner's issue"):
         replacement_record(marker_owner="run-161")
+    with pytest.raises(StateError, match="the closing block of its owner's issue"):
+        replacement_record(marker_owner=None)
+
+
+@pytest.mark.parametrize("make", [impl_record, adopt_record], ids=["K2", "K3"])
+def test_a_k2_or_k3_record_whose_marker_names_no_owner_run_is_refused(make):
+    """#637: an implementation marker naming no run was only ever journaled
+    before #414. A K2 or K3 record carrying one is refused when planned and
+    when loaded, never published."""
+    with pytest.raises(StateError, match="carries a marker that does not name its owner's run"):
+        make(marker=LEGACY_IMPL_MARKER)
+    data = make().to_dict()
+    data["identity"]["marker"] = LEGACY_IMPL_MARKER
+    if "block" in data["payload"]:
+        data["payload"]["block"] = LEGACY_CLOSING
+        data["payload"]["body"] = compose_append(ADOPT_BASE, LEGACY_CLOSING)
+    else:
+        data["payload"]["body"] = f"Implements {ISSUE}.\n\n{LEGACY_CLOSING}"
+    with pytest.raises(StateError, match="carries a marker that does not name its owner's run"):
+        EffectRecord.from_dict(data)
 
 
 # -- operations: success and adoption (all GitHub kinds) --------------------------------

@@ -301,8 +301,10 @@ read it before adding tests for a listed area.
   which #265 classifies as a newer protocol's: a test of what a refused
   label does differently (no `--force` advice, a standalone state that
   admits nothing) says so where it takes that kind.
-  They keep passing unchanged after the removal, with only the expected
-  protocol label moved to 13 (#388).
+  They kept passing unchanged after the removal, with only the expected
+  protocol label moved to 13 (#388). Since #637 the label is 23, a
+  baseline: the per-label rules D8 kept are one refusal of every older
+  label, and the twelve fields are unknown fields under protocol 23.
 - The shared coverage LOCAL's removal must not lose (ADR 0009 A.2.3, A.2.4,
   D12 S1a; #386) is REMOTE or mode-neutral tests. Each docstring carries
   `ADR 0009 A.2.3 <row> (#386)` (or A.2.4) and the node id of the LOCAL
@@ -363,10 +365,9 @@ S2, #387)                             a LOCAL state under every label and in the
                                       test_state.py (the loader),
                                       test_ownership.py, test_epic_commands.py (the scheduler,
                                       the epic commands' refusal of the key)
-protocol 13: LOCAL's state fields     test_state.py (the drop step on main's own protocol-12
-and evidence kinds removed (ADR 0009  saves in every phase, tests/fixtures/state_protocol_12,
-S3, #388)                             and on built files; one refusal per field, a
-                                      protocol-13 or unlabelled file carrying one),
+protocol 13: LOCAL's state fields     test_state.py (each of the twelve is an unknown field
+and evidence kinds removed (ADR 0009  under protocol 23, empty or holding a value, and no
+S3, #388)                             save writes one; the drop step went with #637),
                                       test_cli.py (status --json carries none of them),
                                       test_evidence.py, test_certificate.py,
                                       test_review_certificate.py (LOCAL kinds refused as

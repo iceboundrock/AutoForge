@@ -19,8 +19,8 @@ and one configuration print the same package.
 The diagnosis is the stop's reason code, which the controller sink that
 entered ``BLOCKED`` or ``FAILED`` saved with it (``stop_code``, ADR 0011 D5 as
 amended by #374), and what that code means and asks of the operator
-(:data:`DIAGNOSES`). A stop saved before protocol 16 has no code, and none is
-derived from the reason's text: its diagnosis is ``unknown``.
+(:data:`DIAGNOSES`). A stop no code was saved with has none derived from the
+reason's text: its diagnosis is ``unknown``.
 
 Advice, never authorization. Every command named here re-checks what it acts
 on and may refuse: ``unblock`` decides again from its own reads, so a live
@@ -1159,7 +1159,7 @@ def diagnosis_of(code: StopReasonCode) -> Diagnosis:
         return found
     if code is StopReasonCode.UNKNOWN:
         return Diagnosis(
-            "no code says why: the sink named none, or the stop was saved before protocol 16",
+            "no code says why: the sink named none, or no code was saved with the stop",
             "read the reason and the run's log; the reason is text for a human, never evidence",
         )
     family = REASON_FAMILY[code].value.replace("_", " ")
@@ -1229,7 +1229,7 @@ def _diagnosis_document(
     elif state.stop_code:
         saved = f"the sink saved {state.stop_code!r}, which names no cause this controller knows"
     else:
-        saved = "no code was saved: the stop was saved before protocol 16"
+        saved = "no code was saved with the stop"
     return {
         "code": stop.code.value,
         "family": stop.family.value,
@@ -1472,11 +1472,7 @@ class _Builder:
             StopOutcome.BLOCKED,
             StopOutcome.FAILED,
         ):
-            why = (
-                "the sink that entered it named none"
-                if s.stop_code
-                else "none was saved with it (a stop saved before protocol 16)"
-            )
+            why = "the sink that entered it named none" if s.stop_code else "none was saved with it"
             self.unknown.append(
                 Claim(
                     "code",
@@ -2141,8 +2137,8 @@ class _Builder:
         ``acceptance-action`` then. So the saved code, on the plan's first
         record not observed, proves that hold as of the stop; which of the two
         conditions it was, and whether it still holds, nothing typed says.
-        ``True`` when the code says so, ``None`` when no code was saved (a
-        stop before protocol 16), ``False`` otherwise.
+        ``True`` when the code says so, ``None`` when no code was saved,
+        ``False`` otherwise.
         """
         if (
             record.kind is not EffectKind.ACCEPTANCE_COMMENT

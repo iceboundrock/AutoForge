@@ -1525,8 +1525,19 @@ def test_the_summary_is_what_the_matrix_adds_up_to():
 _TEST_REF = re.compile(r"`(tests/test_[a-z0-9_]+\.py)::(test_[a-z0-9_]+)`")
 
 
+# The test the record names for a protocol-15 file loading with no stop code,
+# which #637 removed when protocol 23 became a baseline that migrates nothing.
+# The record's status note pins it to 4bcda83, the last commit that holds it.
+REMOVED_WITH_THE_PROTOCOL_23_BASELINE = {
+    "tests/test_state.py::"
+    "test_a_protocol_15_file_loads_in_every_phase_with_no_stop_code_and_is_relabelled",
+}
+
+
 def test_every_test_the_evaluation_names_exists():
-    """A test the record relies on that is renamed or deleted takes the record with it."""
+    """A test the record relies on that is renamed or deleted takes the record
+    with it. The one #637 removed is exempt only while the record still names
+    it, the suite does not hold it and the status note pins the removal."""
     text = DOC.read_text(encoding="utf-8")
     named = _TEST_REF.findall(_section(text, SAFETY))
     assert len(named) >= 30, "section 6 names the tests that hold each regression"
@@ -1536,7 +1547,10 @@ def test_every_test_the_evaluation_names_exists():
         defined = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
         if test not in defined:
             missing.append(f"{module}::{test}")
-    assert missing == []
+    assert sorted(missing) == sorted(REMOVED_WITH_THE_PROTOCOL_23_BASELINE)
+    status = text.split("\n## ", 1)[0]
+    assert "- **Protocol 23 baseline since (2026-12-03, #637).**" in status
+    assert "`4bcda83`" in status
 
 
 def test_every_stratum_issue_375_names_is_a_case_or_says_why_not():

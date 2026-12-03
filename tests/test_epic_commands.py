@@ -30,7 +30,13 @@ from autoforge.errors import ExecutionError
 from autoforge.executor_supervised import spawn_supervised
 from autoforge.locking import ControllerLock, IssueRunLock, repository_lock_path
 from autoforge.ownership import MAX_REASON_CHARS
-from autoforge.provenance import MAX_PATH_CHARS, MAX_REFUSAL_CHARS, shown_path
+from autoforge.provenance import (
+    MAX_PATH_CHARS,
+    MAX_REFUSAL_CHARS,
+    OLDER_RUNBOOK,
+    older_run_advice,
+    shown_path,
+)
 from autoforge.run_namespace import EpicRef, RunBinding, RunKey, write_binding
 from autoforge.scheduler import DEFAULT_WORKER_COMMAND, EpicScheduler
 from autoforge.scheduler_state import (
@@ -1570,12 +1576,12 @@ def _a_standalone_state_labelled(standalone: Path, issue: int, label: object) ->
     return state_file
 
 
-@pytest.mark.parametrize("label", ["23", "99", "6", "22.0", 22], ids=repr)
+@pytest.mark.parametrize("label", ["24", "99", "22", "1", "6", "23.0", 23], ids=repr)
 def test_a_standalone_state_of_a_protocol_this_controller_does_not_read_admits_nothing(
     epic, tmp_path, label
 ):
-    """#265 R1-F1: the standalone run a newer controller (or no protocol)
-    wrote names #2, but this controller did not load it, so it cannot know
+    """#265 R1-F1: the standalone run a newer controller, an older AutoForge
+    (#637) or no protocol wrote names #2, but this controller did not load it, so it cannot know
     which issue that run holds and trusts no field of it. ``epic run`` and
     ``epic resume`` admit nothing at all, neither #2 nor the ready #3, as
     global uncertainty (exit 1, ``degraded``): no namespace, binding, claim
@@ -1593,12 +1599,19 @@ def test_a_standalone_state_of_a_protocol_this_controller_does_not_read_admits_n
     b.issue(3)
     state_file = _a_standalone_state_labelled(standalone, 2, label)
     before = state_tree(standalone)
-    newer = isinstance(label, str) and label.isdigit() and label != "6"
-    hint = (
-        f"a controller that speaks protocol {label} reads it and holds only the issue it runs"
-        if newer
-        else "no AutoForge protocol has its label"
-    )
+    if label in ("24", "99"):
+        hint = (
+            f"a controller that speaks protocol {label} reads it and holds only the issue it runs"
+        )
+    elif label in ("22", "1"):
+        # The one advice every report of an older run uses, with its runbook.
+        hint = (
+            f"an older AutoForge wrote it (protocol {label}) and this controller migrates "
+            f"nothing: {older_run_advice()}"
+        )
+        assert OLDER_RUNBOOK in hint
+    else:
+        hint = "no AutoForge protocol has its label"
     for go in (e.run, e.resume):
         code, _, _ = go()
         assert code == 1 and b.admitted() == [], e.said
@@ -1628,7 +1641,7 @@ def test_a_standalone_state_of_a_protocol_this_controller_does_not_read_admits_n
     assert state_tree(standalone) == before
 
     data = json.loads(state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version="22", phase="REVIEW")
+    data.update(protocol_version="23", phase="REVIEW")
     state_file.write_text(json.dumps(data), encoding="utf-8")
     code, _, _ = e.run()
     assert code == 0 and b.admitted() == [3], e.said
@@ -1711,7 +1724,7 @@ def test_every_report_names_the_standalone_state_on_one_printable_bounded_line(
     b = e.b
     b.issue(2)
     if content == "protocol-14":
-        state_file = _a_standalone_state_labelled(standalone, 2, "23")
+        state_file = _a_standalone_state_labelled(standalone, 2, "24")
     else:
         standalone_state(standalone, 2, Phase.REVIEW)
         state_file = standalone / "state.json"
@@ -1728,12 +1741,12 @@ def test_every_report_names_the_standalone_state_on_one_printable_bounded_line(
     held = f"the standalone state {shown} runs it (phase REVIEW)"
     # The refusal and the controller, right after the path the report names.
     refused = (
-        f"{unreadable}unsupported protocol_version '23' (controller speaks '22'): a newer "
+        f"{unreadable}unsupported protocol_version '24' (controller speaks '23'): a newer "
         "AutoForge wrote it, and this controller, autoforge "
     )
     provenance = (
-        f"(protocol 22) imported from {os.path.abspath(autoforge.__file__)}, "
-        f"python {sys.executable}, reads protocols "
+        f"(protocol 23) imported from {os.path.abspath(autoforge.__file__)}, "
+        f"python {sys.executable}, reads protocol 23"
     )
 
     def keeps_the_provenance(text: str) -> None:
@@ -1835,13 +1848,13 @@ def test_a_namespace_state_a_newer_controller_wrote_is_held_with_this_controller
     _bind(b, 2, issue_id=b.graph.issue(2, R).id)
     standalone_state(b.ns(2).state_dir, 2, Phase.REVIEW)
     data = json.loads(b.ns(2).state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version="23", phase="A_PHASE_OF_PROTOCOL_23")
+    data.update(protocol_version="24", phase="A_PHASE_OF_PROTOCOL_24")
     b.ns(2).state_file.write_text(json.dumps(data), encoding="utf-8")
     before = (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes())
     code, _, _ = e.run()
     assert code == 0 and b.admitted() == [] and b.claims(2) is None, e.said
     headline = (
-        "unsupported protocol_version '23' (controller speaks '22'): a newer AutoForge wrote it"
+        "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote it"
     )
     imported = os.path.abspath(autoforge.__file__)
     named = f"; state file {shown_path(str(b.ns(2).state_file))}"
@@ -1851,7 +1864,7 @@ def test_a_namespace_state_a_newer_controller_wrote_is_held_with_this_controller
     assert row["category"] == "uncertain"
     assert row["classification"] == "uncertain(state-corrupt)"
     assert headline in row["detail"] and f"imported from {imported}" in row["detail"]
-    assert "a controller that speaks protocol 23 reads and continues it" in row["detail"]
+    assert "a controller that speaks protocol 24 reads and continues it" in row["detail"]
     assert "epic archive" not in row["detail"] and "by hand" not in row["detail"]
     assert row["next"] == []
     assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
@@ -1881,7 +1894,7 @@ def test_a_namespace_state_of_a_label_no_protocol_has_offers_no_repair_or_archiv
     code, _, _ = e.run()
     assert code == 0 and b.admitted() == [] and b.claims(2) is None, e.said
     headline = (
-        f"unsupported protocol_version {label!r} (controller speaks '22'): no AutoForge "
+        f"unsupported protocol_version {label!r} (controller speaks '23'): no AutoForge "
         "protocol has that label"
     )
     imported = f"imported from {os.path.abspath(autoforge.__file__)}"
@@ -1920,6 +1933,228 @@ def test_a_namespace_state_of_a_label_no_protocol_has_offers_no_repair_or_archiv
     assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
 
 
+def _a_namespace_state_labelled(b, n: int, label: str, mode: str = "REMOTE") -> None:
+    """A run of ``n`` in REVIEW in its namespace, relabelled ``label``.
+
+    An older label's file carries ``issue_memory`` as protocols 20 to 22
+    wrote it: the label alone decides, so the field is never read, nor is
+    ``mode``, which a LOCAL run of an older AutoForge wrote as ``"LOCAL"``
+    (PR #639 R1-F1).
+    """
+    standalone_state(b.ns(n).state_dir, n, Phase.REVIEW)
+    data = json.loads(b.ns(n).state_file.read_text(encoding="utf-8"))
+    data.update(protocol_version=label, mode=mode)
+    if label in OLDER_LABELS:
+        data["issue_memory"] = {}
+    b.ns(n).state_file.write_text(json.dumps(data), encoding="utf-8")
+
+
+OLDER_LABELS = ("22", "12", "1")
+
+
+@pytest.mark.parametrize("mode", ["REMOTE", "LOCAL"])
+@pytest.mark.parametrize("label", ["22", "1"])
+def test_a_namespace_state_an_older_autoforge_wrote_offers_no_archive_and_names_the_runbook(
+    epic, label, mode
+):
+    """#637: protocol 23 migrates nothing, so a namespace state an older
+    AutoForge wrote is held as ``uncertain(state-corrupt)`` and never
+    admitted. Its ``epic status`` row, human and JSON, names the version
+    that wrote it, says that this controller refuses ``epic archive`` for it
+    and names the runbook whose reconciliation comes before any archive, and
+    it offers no next step: 'epic archive' completes no pending effect.
+    Nothing of the namespace changes. A LOCAL run an older AutoForge wrote
+    is that older run, never an unknown mode (PR #639 R1-F1)."""
+    e = epic()
+    b = e.b
+    b.issue(2)
+    _bind(b, 2, issue_id=b.graph.issue(2, R).id)
+    _a_namespace_state_labelled(b, 2, label, mode)
+    before = (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes())
+    code, _, _ = e.run()
+    assert code == 0 and b.admitted() == [] and b.claims(2) is None, e.said
+    headline = (
+        f"unsupported protocol_version {label!r} (controller speaks '23'): "
+        "an older AutoForge wrote it"
+    )
+    assert f"issue #2 is uncertain: {headline}" in e.said
+    then = (
+        f"; an older AutoForge wrote its state (protocol {label}), and this controller reads "
+        "nothing of that run: it offers no repair and refuses 'epic archive' for the "
+        f"namespace ({OLDER_RUNBOOK}), so leave the namespace as it is"
+    )
+    code, doc = e.status()
+    assert code == 1
+    row = e.rows()[2]
+    assert row["category"] == "uncertain"
+    assert row["classification"] == "uncertain(state-corrupt)"
+    assert headline in row["detail"] and row["detail"].endswith(then)
+    assert row["detail"].count(older_run_advice()) == 1  # the refusal's own, said once
+    assert "unknown mode" not in row["detail"]
+    assert row["next"] == []
+    code, out, _ = e.cli("epic", "status", EPIC)
+    assert code == 1
+    (line,) = [line for line in out.splitlines() if line.startswith("  #2 ")]
+    assert line.startswith(f"  #2 uncertain: uncertain(state-corrupt): {headline}")
+    assert then in line and "next:" not in out
+    assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
+
+
+@pytest.mark.parametrize("mode", ["REMOTE", "LOCAL"])
+@pytest.mark.parametrize("label", ["22", "1", "24"])
+def test_epic_archive_refuses_a_namespace_an_older_autoforge_wrote_and_moves_nothing(
+    epic, label, mode
+):
+    """#637: archiving closes the claim and moves the state aside, which
+    completes no pending effect of the run; this controller cannot read what
+    an older AutoForge's run has in flight, so ``epic archive`` of its
+    namespace raises :class:`SchedulerStateError` (exit 2): no claim is
+    closed and nothing of the namespace is moved or written, and the
+    refusal gives the one advice with its runbook. A newer controller's
+    namespace (``'24'``) is archived as before: the claim closed, the state
+    moved aside byte for byte. An older AutoForge's LOCAL run is refused
+    alike, its claim left open and its state where it is: it is refused by
+    its label before its mode is read, so it never reaches archive as a
+    corrupt state (PR #639 R1-F1)."""
+    from autoforge.epic_commands import archive_issue
+    from autoforge.errors import SchedulerStateError
+
+    e = epic()
+    b = e.b
+    b.graph.child(2)
+    _admitted_but_never_spawned(b, 2, b.graph.issue(2, R).id)
+    _a_namespace_state_labelled(b, 2, label, mode)
+    raw = b.ns(2).state_file.read_bytes()
+    claim = b.claims(2)
+    before = state_tree(b.ns(2).directory)
+    code, out, err = e.cli("epic", "archive", EPIC, "2")
+    if label == "24":
+        assert code == 0 and "closed as archived" in out and "state was moved aside" in out
+        (archived,) = b.ns(2).state_dir.glob("state.json.archived-*")
+        assert archived.read_bytes() == raw and not b.ns(2).state_file.exists()
+        assert b.claims(2).current is None
+        return
+    assert code == 2, (out, err)
+    refusal = (
+        f"issue #2's state was written by an older AutoForge (protocol {label}), and this "
+        "controller cannot read what that run has in flight, so it closes no claim and moves "
+        f"no state of it; nothing was archived: {older_run_advice()}"
+    )
+    assert refusal in err and OLDER_RUNBOOK in err
+    assert "closed as archived" not in out and "moved aside" not in out
+    assert b.claims(2).current is not None and b.claims(2) == claim
+    assert b.ns(2).state_file.read_bytes() == raw
+    assert state_tree(b.ns(2).directory) == before
+    assert not list(b.ns(2).state_dir.glob("state.json.*"))
+    with ControllerLock(repository_lock_path(b.repo)):
+        with pytest.raises(SchedulerStateError) as refused:
+            archive_issue(b.root, EPIC, 2, lambda name: REPO_ID)
+    assert str(refused.value) == refusal
+    assert b.claims(2).current is not None
+    assert state_tree(b.ns(2).directory) == before
+
+
+def _no_binding(b, n: int) -> None:
+    b.ns(n).binding_file.unlink()
+
+
+def _a_binding_that_is_not_json(b, n: int) -> None:
+    b.ns(n).binding_file.write_bytes(b"{not json")
+
+
+def _the_binding_of_another_issue(b, n: int) -> None:
+    b.graph.child(9)
+    _bind(b, 9, issue_id=b.graph.issue(9, R).id)
+    b.ns(n).binding_file.write_bytes(b.ns(9).binding_file.read_bytes())
+
+
+def _a_claim_file_that_is_not_json(b, n: int) -> None:
+    (b.ns(n).directory / "claim.json").write_bytes(b"{not json")
+
+
+def _a_run_lock_that_cannot_be_probed(b, n: int) -> None:
+    lock = b.ns(n).directory / "run.lock"
+    if lock.exists():
+        lock.unlink()
+    lock.mkdir()
+
+
+@pytest.mark.parametrize(
+    ("damage", "classified"),
+    [
+        (_no_binding, "uncertain(unbound)"),
+        (_a_binding_that_is_not_json, "uncertain(binding-unreadable)"),
+        (_the_binding_of_another_issue, "uncertain(binding-mismatch)"),
+        (_a_claim_file_that_is_not_json, "uncertain(state-corrupt)"),
+        (_a_run_lock_that_cannot_be_probed, "uncertain(state-corrupt)"),
+    ],
+    ids=["unbound", "binding-unreadable", "binding-mismatch", "claim-corrupt", "run-lock"],
+)
+def test_an_older_state_is_never_offered_or_taken_for_archive_whatever_else_is_damaged(
+    epic, damage, classified
+):
+    """#637: the state file is judged on its own. A namespace whose binding,
+    claim or run lock is damaged is ``uncertain`` for that damage, and for
+    any other state the row offers ``epic archive`` or a repair by hand.
+    When an older AutoForge wrote the state, the row offers neither and no
+    next step, gives the one advice with its runbook, and ``epic archive``
+    itself refuses: no claim is closed and nothing of the namespace is moved
+    or written, so the damage is no way around the refusal."""
+    from .test_protocol_compat import _archives_only_with_its_condition
+
+    e = epic()
+    b = e.b
+    b.graph.child(2)
+    _admitted_but_never_spawned(b, 2, b.graph.issue(2, R).id)
+    _a_namespace_state_labelled(b, 2, "22")
+    damage(b, 2)
+    raw = b.ns(2).state_file.read_bytes()
+    before = state_tree(b.ns(2).directory)
+    code, _ = e.status()
+    assert code == 1
+    row = e.rows()[2]
+    assert row["category"] == "uncertain" and row["classification"] == classified
+    assert row["next"] == [], row
+    detail = row["detail"]
+    assert "an older AutoForge wrote its state (protocol 22)" in detail
+    assert detail.count(older_run_advice()) == 1
+    assert "moves the claim" not in detail and "by hand" not in detail
+    assert "hand or archive it" not in detail
+    _archives_only_with_its_condition(detail)
+    code, out, err = e.cli("epic", "archive", EPIC, "2")
+    assert code == 2, (out, err)
+    assert (
+        "issue #2's state was written by an older AutoForge (protocol 22), and this controller "
+        "cannot read what that run has in flight, so it closes no claim and moves no state of "
+        f"it; nothing was archived: {older_run_advice()}"
+    ) in err or damage is _a_run_lock_that_cannot_be_probed
+    assert "closed as archived" not in out and "moved aside" not in out
+    assert b.ns(2).state_file.read_bytes() == raw
+    assert not list(b.ns(2).state_dir.glob("state.json.*"))
+    assert state_tree(b.ns(2).directory) == before
+
+
+def test_a_damaged_namespace_with_a_state_that_is_not_an_older_runs_is_still_archived(epic):
+    """The refusal is for an older AutoForge's state alone: a state with no
+    label to judge beside a binding that is not JSON is damage, and ``epic
+    archive`` still moves it aside, as it did before #637."""
+    e = epic()
+    b = e.b
+    b.graph.child(2)
+    _admitted_but_never_spawned(b, 2, b.graph.issue(2, R).id)
+    standalone_state(b.ns(2).state_dir, 2, Phase.REVIEW)
+    b.ns(2).state_file.write_bytes(b"{torn")
+    _a_binding_that_is_not_json(b, 2)
+    code, _ = e.status()
+    row = e.rows()[2]
+    assert row["classification"] == "uncertain(binding-unreadable)"
+    assert any("epic archive" in step for step in row["next"]), row
+    code, out, err = e.cli("epic", "archive", EPIC, "2")
+    assert code == 0, (out, err)
+    (archived,) = b.ns(2).state_dir.glob("state.json.archived-*")
+    assert archived.read_bytes() == b"{torn" and not b.ns(2).state_file.exists()
+
+
 @pytest.mark.parametrize(
     "length", [900, pytest.param(1169, marks=needs_long_paths)], ids=["whole", "cut"]
 )
@@ -1948,18 +2183,18 @@ def test_every_report_of_a_refused_namespace_state_keeps_the_controller_however_
     _bind(b, 2, issue_id=b.graph.issue(2, R).id)
     standalone_state(b.ns(2).state_dir, 2, Phase.REVIEW)
     data = json.loads(b.ns(2).state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version="23", phase="A_PHASE_OF_PROTOCOL_23")
+    data.update(protocol_version="24", phase="A_PHASE_OF_PROTOCOL_24")
     b.ns(2).state_file.write_text(json.dumps(data), encoding="utf-8")
     before = (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes())
     shown = shown_path(str(b.ns(2).state_file))
     assert (shown == str(b.ns(2).state_file)) == (length <= MAX_PATH_CHARS)
     refused = (
-        "unsupported protocol_version '23' (controller speaks '22'): a newer AutoForge wrote "
+        "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote "
         "it, and this controller, autoforge "
     )
     provenance = (
-        f"(protocol 22) imported from {os.path.abspath(autoforge.__file__)}, "
-        f"python {sys.executable}, reads protocols "
+        f"(protocol 23) imported from {os.path.abspath(autoforge.__file__)}, "
+        f"python {sys.executable}, reads protocol 23"
     )
     named = f"; state file {shown}"
     corrupt = "uncertain(state-corrupt): "
@@ -1983,14 +2218,14 @@ def test_every_report_of_a_refused_namespace_state_keeps_the_controller_however_
     code, out, _ = e.cli("epic", "status", EPIC)
     assert code == 1
     row = keeps_the_provenance(out, f"  #2 uncertain: {corrupt}")
-    assert "a controller that speaks protocol 23 reads and continues it" in row
+    assert "a controller that speaks protocol 24 reads and continues it" in row
     keeps_the_provenance(out, f"problem: issue #2: {corrupt}")
     code, doc = e.status()
     assert code == 1
     (child,) = [row for row in doc["children"] if row["number"] == 2]
     assert child["detail"].startswith(f"{corrupt}{refused}")
     keeps_the_provenance(child["detail"], corrupt)
-    assert "a controller that speaks protocol 23 reads and continues it" in child["detail"]
+    assert "a controller that speaks protocol 24 reads and continues it" in child["detail"]
     keeps_the_provenance("\n".join(doc["problems"]), f"issue #2: {corrupt}")
     assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
 

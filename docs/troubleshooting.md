@@ -45,7 +45,8 @@ what no test covers.
 | `existing run <id> in phase BLOCKED owns PR <url> ...`, `... may own ...` or `... holds operator actions (...) ...` (from `run`, exit 2; `FAILED` too) | [Starting over](#starting-over): nothing was changed; continue the run with `unblock` and `resume`, or replace it with `run --force` |
 | `another AutoForge controller holds <path> — refusing to run concurrently on the same repository (...)` (exit 2) | [Another controller holds the lock](#another-controller-holds-the-lock) |
 | `'<command>' refuses issue <issue>: ... Only the parallel EPIC scheduler continues an issue its namespace owns ...` (exit 2) | [Another controller holds the lock](#another-controller-holds-the-lock) |
-| `unsupported protocol_version '<n>' (controller speaks '19'): a newer AutoForge wrote it` (exit 2) | [A run a newer controller wrote](usage.md#a-run-a-newer-controller-wrote) |
+| `unsupported protocol_version '<n>' (controller speaks '23'): a newer AutoForge wrote it` (exit 2) | [A run a newer controller wrote](usage.md#a-run-a-newer-controller-wrote) |
+| `unsupported protocol_version '<n>' (controller speaks '23'): an older AutoForge wrote it` (exit 2) | [Upgrading to protocol 23](usage.md#upgrading-to-protocol-23) |
 | `refusing to start a new run over an unreadable state file`, `corrupted state file ...` (exit 2) | [The state file](#the-state-file) |
 | `issue <url> has no native parent on GitHub and no --epic was given`, `... has its native parent ... in another repository`, `... is closed on GitHub; a run records only an open EPIC`, `--epic <url> is the issue itself` (from `run`, exit 2) | [Which EPIC a run records](usage.md#which-epic-a-run-records) |
 | `issue <url> changed on GitHub while the run's EPIC was being bound: ...` (from `run`, exit 2) | [Which EPIC a run records](usage.md#which-epic-a-run-records): the issue's parent or state changed while `run` read its EPIC; nothing was written: run the command again |
@@ -146,9 +147,9 @@ stop: blocked (reason review-round-cap, from controller: the controller entered 
 ```
 
 The code is advice and grants nothing: `unblock` re-reads GitHub whatever
-it says. It is saved with the stop (protocol 16), so `resume` and `status`
-on a stopped run show it too, `from state`; a run stopped by an older
-controller shows `reason unknown`. `Reason:` keeps the text, which is never
+it says. It is saved with the stop, so `resume` and `status` on a stopped
+run show it too, `from state`; a stop no code was saved with shows
+`reason unknown`. `Reason:` keeps the text, which is never
 read for a code
 ([ADR 0011](adr/0011-typed-stop-classification-and-recovery-baseline.md)).
 `status`'s `Recovery` block takes it from there without reading `Reason:`:
@@ -721,7 +722,7 @@ something under a run:
 | the PR was merged by hand | with the gate closed, the run stays `READY_FOR_MERGE`. With the gate open, `resume --allow-merge` counts a merge at the reviewed revision once, and blocks on one at another revision (`the controller never reviewed the merged change`) | with the gate closed, start the next issue with `run --force`; a block on an unreviewed merge is yours to inspect |
 | the PR has merge conflicts | with the gate open: `BLOCKED`, `PR <url> has merge conflicts (mergeable=CONFLICTING)` | resolve them on the PR branch; `unblock` then decides `REVIEW` of the new head |
 | a comment carrying a controller marker, or a second PR carrying the issue's marker, appeared | `BLOCKED`, naming it: the controller never adopts, edits or duplicates an object it did not write | delete the comment or its marker, or close the PR that is not the issue's, then `unblock`. For a review comment, first read what `status` reports under the reason (#416): a state directory of this checkout that journaled it, and the commits made after it. Another controller's review is not deleted ([`REVIEW` blocks](usage.md#blocked-fix-the-cause-then-unblock)) |
-| the PR's `ai-implementation` marker names another run, names none (a PR opened before #414, or a run you upgraded mid-flight), or is gone or unreadable | `BLOCKED` (`pr-owner`) at the run's next step, before the agent's result is applied, before a review comment is posted, between `FIX`'s writes or at the merge gate, or, for a run waiting at `READY_FOR_MERGE` with the gate closed, at the next `resume` or `epic recheck`, with nothing more sent; a plain `unblock` refuses. A fresh run blocks the same way on any marked PR it has no record of | stop the other controller, then `unblock --take-over <PR URL> --reason "..."` and `resume`, which writes this run into the marker, reads it back and continues in `REVIEW`, or, for a run stopped partway through a `REVIEW` or `FIX` step, finishes that step's recorded writes. On `effect-conflict` (the body changed after `--take-over` read it, or the PR stopped qualifying), inspect the PR: run `--take-over` again if the marker names another run or no run, or a plain `unblock` if it already names this run or the PR was merged or closed. A push stopped by a PR another run owns on its branch, or a PR this run has no record of whose marker names this run, takes a fresh run instead, whose `--take-over` takes the PR ([Taking over a PR another run owns](usage.md#taking-over-a-pr-another-run-owns)) |
+| the PR's `ai-implementation` marker names another run, names none (a PR opened before #414), or is gone or unreadable | `BLOCKED` (`pr-owner`) at the run's next step, before the agent's result is applied, before a review comment is posted, between `FIX`'s writes or at the merge gate, or, for a run waiting at `READY_FOR_MERGE` with the gate closed, at the next `resume` or `epic recheck`, with nothing more sent; a plain `unblock` refuses. A fresh run blocks the same way on any marked PR it has no record of | stop the other controller, then `unblock --take-over <PR URL> --reason "..."` and `resume`, which writes this run into the marker, reads it back and continues in `REVIEW`, or, for a run stopped partway through a `REVIEW` or `FIX` step, finishes that step's recorded writes. On `effect-conflict` (the body changed after `--take-over` read it, or the PR stopped qualifying), inspect the PR: run `--take-over` again if the marker names another run or no run, or a plain `unblock` if it already names this run or the PR was merged or closed. A push stopped by a PR another run owns on its branch, or a PR this run has no record of whose marker names this run, takes a fresh run instead, whose `--take-over` takes the PR ([Taking over a PR another run owns](usage.md#taking-over-a-pr-another-run-owns)) |
 | an earlier version blocked on the controller's own PR, issue or comment whose text held a character like `\u001b` (#327) | the read-back now reads the exact text from GitHub | `unblock`; nothing is written again |
 | a create read-back reports HTTP 404 for an object already seen through `gh` (#329) | the bounded retries could not establish whether the object matched; a REST access gap can look like propagation lag | `resume` for a fresh listing; check REST access if it persists |
 | the replacement PR's exact read reports a credential failure (#329) | the K7 attempt stays in the replan journal; the source PR is not closed | check the `exact read (api.github.com)` row in `autoforge doctor`, restore access to the repository, then `resume`, not `unblock` |
@@ -782,11 +783,7 @@ The messages below are AutoForge's own refusals, grouped by subject.
   reason says which of the two a kernel lacks, see
   [Compatibility](compatibility.md#outer-sandbox)), or set
   `sandbox.mode: disabled` (logical isolation only), and run the same
-  command again. With Memory on (`memory.enabled: true`), `disabled` alone
-  is no way out, since every Memory `ANALYZE_EXECUTE` launch is refused
-  without the outer sandbox: make the host capable to keep Memory on, or
-  turn Memory off and then set `sandbox.mode: disabled`
-  ([Usage](usage.md#issue-working-memory)).
+  command again.
 - **"the configuration file ... lies in ..., a tree that launches inside
   the outer sandbox write"** (exit 2; also "is reached through ...", "has
   N hard links" or "opens another file than its lookup walk was followed
@@ -889,13 +886,21 @@ The messages below are AutoForge's own refusals, grouped by subject.
   see [State and recovery](agent-guides/state-and-recovery.md#persistent-state).
   A file refused for its protocol label alone is not this entry's: see
   the next one.
-- **"unsupported protocol_version '16' (controller speaks '15'): a newer
+- **"unsupported protocol_version '24' (controller speaks '23'): a newer
   AutoForge wrote it"** or **"... no AutoForge protocol has that label"**
   (exit 2), followed by an `AutoForge controller/state protocol mismatch`
   block: the command imported a controller older than the one that wrote
   the run, or the label is none a controller writes. The state file and
   its run logs were not rewritten. See
   [A run a newer controller wrote](usage.md#a-run-a-newer-controller-wrote).
+- **"unsupported protocol_version '22' (controller speaks '23'): an older
+  AutoForge wrote it"** (exit 2), with the same block: the run was started
+  before the protocol-23 baseline, and this controller converts nothing.
+  The file is unchanged, and `run --force` and `epic archive` refuse it
+  too. Finish the run with the version that wrote it, or retire it with
+  that version only after the reconciliation
+  [Upgrading to protocol 23](usage.md#upgrading-to-protocol-23) requires;
+  that section also says when to stop instead.
 
 ### A replan
 
@@ -987,6 +992,7 @@ parameters list. Where the tests leave part of a scenario uncovered,
 | S22 | a run recording an EPIC other than its issue's native parent, and a rebind interrupted | `status` warns and changes nothing; `rebind-epic` writes its run-log record and its journal entry, then replaces `state.json` atomically, so an interruption leaves the old or the new binding, never a mix; a repeat after the save is `already bound`, a request that only names the recorded EPIC refuses; a refusal changes nothing | stop at `READY_FOR_MERGE` (gate closed) or `BLOCKED`, `rebind-epic ... --dry-run`, then the printed command; after an interruption, run the same command again; then `resume` | `tests/test_cli.py::test_status_shows_the_recorded_epic_and_warns_of_another_parent_without_changing_it`; `tests/test_epic_rebind.py::test_the_dry_run_explains_the_rebind_and_changes_no_byte`; `tests/test_epic_rebind.py::test_an_interrupted_rebind_leaves_the_old_binding_and_the_same_command_applies_it`; `tests/test_epic_rebind.py::test_an_interruption_after_the_save_leaves_the_new_binding_and_a_repeat_is_already_bound`; `tests/test_epic_rebind.py::test_a_conflicting_repeat_is_refused_with_nothing_changed`; `tests/test_epic_rebind.py::test_a_run_blocked_by_update_epic_before_any_journal_is_refused`; `tests/test_epic_rebind.py::test_a_state_directory_of_another_clone_is_refused_while_its_controller_runs`; `tests/test_epic_rebind.py::test_a_resumed_run_writes_progress_and_roadmap_on_the_new_epic_only` |
 | S23 | a push to the PR branch (a new commit, a rebase, a force push) or a retarget while the run holds `READY_FOR_MERGE` with the merge gate closed | `step` and `resume` read the PR's HEAD, base and merge base (not its checks or the review comment): one that moved goes back to `REVIEW` of the new revision, nothing merged; the old review certificate stays as history and no longer applies, and the new round certifies the new head alone. An unmoved PR holds as before and nothing is written; a failed read, or an answer with no state or an `OPEN` PR with no HEAD or base, exits 1 and changes nothing | `resume`, which reviews the new head | `tests/test_cli.py::test_a_push_to_a_pr_held_at_ready_for_merge_is_reviewed_with_the_gate_closed`; `tests/test_merge_certificate.py::test_a_push_with_the_gate_closed_goes_back_to_review_and_certifies_the_new_head`; `tests/test_merge_certificate.py::test_a_moved_base_with_the_gate_closed_goes_back_to_review`; `tests/test_merge_certificate.py::test_the_closed_gate_at_the_reviewed_revision_changes_nothing`; `tests/test_engine.py::test_ready_for_merge_gate_closed_failed_read_changes_nothing`; `tests/test_engine.py::test_ready_for_merge_gate_closed_incomplete_pr_answer_is_an_error_not_a_hold`; `tests/test_cli.py::test_an_incomplete_pr_answer_at_ready_for_merge_is_an_error_not_the_banner`; `tests/test_engine.py::test_run_rechecks_a_held_ready_for_merge_only_when_asked` |
 | S24 | the same push while a scheduler's issue is settled at `READY_FOR_MERGE` | the scheduler holds the settled issue and its workers never read the PR, so `epic resume` admits nothing for it; `epic recheck` (under the repository lock and the issue's run lock, no open claim) makes the same read: one that moved goes back to `REVIEW` in the same run, its history and claims kept, nothing merged, and the issue is `resumable`; an unmoved PR changes nothing; a step the spent step budget blocks leaves the run `BLOCKED` and exits 1 with its `stop:` line; anything not settled at `READY_FOR_MERGE` is refused before GitHub is read | `epic recheck <EPIC URL> <n>` while no scheduler runs, then `epic resume`, whose worker reviews the new head | `tests/test_epic_commands.py::test_a_push_to_an_issue_settled_at_ready_for_merge_is_rechecked_and_reviewed`; `tests/test_epic_commands.py::test_a_recheck_whose_step_blocks_the_run_exits_1_with_its_typed_stop`; `tests/test_epic_commands.py::test_recheck_refuses_an_issue_it_does_not_hold_at_ready_for_merge` |
+| S25 | a state an older AutoForge wrote (protocol 22 or earlier) | every command that reads the state refuses (exit 2) with the protocol mismatch block and writes nothing; `run --force` and `epic archive` refuse it too | follow [Upgrading to protocol 23](usage.md#upgrading-to-protocol-23) with the version that wrote the run: finish it, or retire it only after the reconciliation that section requires; it also says when to stop instead | `tests/test_protocol_compat.py::test_every_command_refuses_an_older_run_and_writes_nothing` |
 <!-- /recovery-scenarios -->
 
 `tests/test_troubleshooting_guide.py` checks that every test this table

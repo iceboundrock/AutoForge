@@ -257,7 +257,9 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        verification, four memory layers and their
                                        trust boundary, Memory inside state.json, the
                                        commit order and crash windows, fresh-context
-                                       proofs, the first scope);
+                                       proofs, the first scope; Issue Working Memory
+                                       was removed in #637, so its Memory decisions
+                                       are a record only);
                                        the positioning (accepted): small
                                        slices, evidence the agent cannot forge,
                                        human decisions where change is
@@ -269,7 +271,8 @@ docs/getting-started.md                operator guide: a first run from nothing,
                                        common first-run failures
 docs/clean-room.md                     the clean-room first-run procedure: do the published documents
                                        alone get a newcomer from nothing to a first run
-docs/usage.md                          operator guide: remote commands, stop phases, unblock, recovery
+docs/usage.md                          operator guide: remote commands, stop phases, unblock, recovery,
+                                       finishing or retiring runs before the protocol-23 upgrade
 docs/troubleshooting.md                operator guide: a stopped, failed or refused run by symptom,
                                        resume / unblock / a new run, safe stops, lock contention,
                                        exit codes, the recovery scenarios and the tests that hold them
@@ -379,13 +382,12 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   runtime endpoint over TCP or SSH), read
   `docs/adr/0014-remote-execution-sandboxes-contract-and-no-go.md` in
   addition to ADR 0013.
-- If implementing Issue Working Memory (#317, #333), a persisted task or
-  the task reducer (#332), or roles below a phase (#319), or changing what
-  a launch is shown of earlier launches or how an adapter starts a fresh
-  session, read `docs/adr/0015-task-state-issue-memory-and-crash-order.md`.
+- If implementing a persisted task or the task reducer (#332), or roles
+  below a phase (#319), or changing what a launch is shown of earlier
+  launches or how an adapter starts a fresh session, read
+  `docs/adr/0015-task-state-issue-memory-and-crash-order.md`.
 - Before starting new capability work, or work on the REVIEW/FIX loop,
-  multi-agent roles, Issue Working Memory, the SDK providers or a sandbox
-  backend, read
+  multi-agent roles, the SDK providers or a sandbox backend, read
   `docs/adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md`:
   its D9 says which of those lines stop.
 - If adding or changing tests, or changing behaviour in a high-priority

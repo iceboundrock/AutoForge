@@ -849,8 +849,12 @@ def local_refusals(autoforge: str, git: str, work: Path, env: dict[str, str]) ->
     repo = _scratch_repository(git, work / "local-repo", local_env)
     state_dir = repo / ".autoforge"
     (state_dir / "logs" / "local-run").mkdir(parents=True)
+    # Without a label, so the mode is what refuses it whatever protocol the
+    # installed command speaks: under an older label the label is refused
+    # first, as an older AutoForge's run (PR #639 R1-F1; tests/test_cli.py
+    # holds that path).
     (state_dir / "state.json").write_text(
-        json.dumps({"mode": "LOCAL", "protocol_version": "12", "phase": "REVIEW"}),
+        json.dumps({"mode": "LOCAL", "phase": "REVIEW"}),
         encoding="utf-8",
     )
     (state_dir / "logs" / "local-run" / "run.log").write_text("a LOCAL run's log\n")
