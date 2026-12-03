@@ -2165,13 +2165,17 @@ tell which wrote it: a hand edit, a copy from somewhere else, a file that
 is not AutoForge's, or a controller you did not mean to run. Check the
 `import` and `python` lines and that `state` is the run's file (the
 working directory, `--config` and `--state-dir` you meant). If the run's
-own file was replaced, restore it from your backup only when the copy is
-the run's latest state: keep the replaced file, and check the copy
-against the run log and GitHub as
-[Upgrading to protocol 23](#upgrading-to-protocol-23) says for a
-namespace (a copy older than the run's last write can send that write
-again). AutoForge suggests no edit of it, and does not set it aside for
-you.
+own file was replaced, keep the replaced file, and restore a backup only
+when the copy is proven to be the run's latest state, as
+[Upgrading to protocol 23](#upgrading-to-protocol-23) says under "A copy
+is proven current only by how it was taken": a copy of the state
+directory taken while no AutoForge process ran, with no AutoForge command
+but `status` and `epic status` run in the checkout since. A run log that
+records nothing later than the copy, or a GitHub that agrees with it,
+does not prove it (a copy older than the run's last save can lose a
+decision or send a write again). Without that proof, restore nothing and
+leave the file for a maintainer to reconcile. AutoForge suggests no edit
+of it, and does not set it aside for you.
 
 **In a scheduler namespace**, the same state is held: `epic run` and
 `epic resume` report `issue #<n> is uncertain: ...` with the refusal, the
@@ -2292,6 +2296,14 @@ commit. For each checkout you ran AutoForge in:
    `status --json` shows a replan in flight (`replan_journal`), a
    validation attempt left by a crash and the automatic-recovery journal.
    For a namespace, run `status` with `--state-dir <namespace>/state`.
+4. Once no AutoForge process runs in the checkout (no scheduler, worker
+   or standalone command), and before you finish or retire anything, copy
+   aside whole every state directory you used (`.autoforge/` and each
+   other `--state-dir`) and the scheduler's namespaces
+   (`<repo>/.git/autoforge/scheduler/`). This copy is the only kind that
+   can later be proven current (see "A copy is proven current only by how
+   it was taken" below), and only until the next AutoForge command other
+   than `status` and `epic status` runs in the checkout.
 
 **Then, with the same older controller, bring each run to an end:**
 
@@ -2369,17 +2381,20 @@ no scheduler runs:
   --state-dir <namespace>/state status --json`, as in step 1 above, and
   compare it with the issue, its PR and its comments on GitHub. A state
   that loads, and that nobody restored, is the one the run wrote last: it
-  tells you what the run did and what is pending. Restore the damaged
-  claim or binding only from a copy that passes the checks below against
-  that state; `epic status` then classifies the namespace again, and you
-  finish it or retire it as above. `epic resume` completes a pending
+  tells you what the run did and what is pending. A copy of the claim or
+  the binding is held to the same rule as a copy of the state: restore
+  the damaged file only from a copy proven current as below (an older
+  claim or binding can name an invocation or an EPIC the run has since
+  moved past), and otherwise take the safe stop. Once it is restored,
+  `epic status` classifies the namespace again, and you finish it or
+  retire it as above. `epic resume` completes a pending
   record from that state's journal and does not send it a second time,
   which no hand check can.
 - When the state itself is at fault (`state-corrupt`, `state-mismatch`,
   `state-missing`), the older controller cannot read the run's intent,
   and a backup of the state does not give it back just because it loads.
-  Restore the state only from a copy that passes the checks below;
-  otherwise take the safe stop.
+  Restore the state only from a copy proven current as below; otherwise
+  take the safe stop.
 
 **A backup is evidence, not the run's state.** A copy of `state.json`,
 `claim.json` or `binding.json` holds what the run had written when the
@@ -2391,29 +2406,57 @@ latest state. A controller that continues from an older copy has no
 record of what the run did after it: `resume` can send a write a second
 time, and a retirement can leave half done a write the copy does not
 show as pending. The journal's promise never to send a record twice
-holds for the state the run wrote last, not for a copy you restore. So
-before you restore anything, copy the namespace's directory aside as it
-is, the damaged file included, and keep that copy: it is what a
-maintainer needs to reconcile the run. Then restore a copy only when all
-of these hold:
+holds for the state the run wrote last, not for a copy you restore.
 
-1. It is the same run: the run id, issue and EPIC it records are the ones
+**Neither the run log nor GitHub proves a copy current.** AutoForge
+keeps no count of its saves that a copy could be checked against, and the
+run log is not a record of them: the controller saves a decision before
+it writes the run-log line about it. An automatic recovery, for example,
+is saved with the allowance it spends and the audit it intends, and only
+then logged; a crash in between leaves a state newer than every line of
+the log. GitHub shows only what was
+sent, never what was saved and not yet sent, or saved with nothing to
+send. So a run log that records nothing later than a copy, and a GitHub
+that shows nothing the copy lacks, do not show that the copy is the
+run's latest state: a copy that passes both can still lack a decision
+the run saved, and restoring it loses that decision (a spent recovery
+allowance is spent again) or sends a write a second time. The same holds
+for a copy of `claim.json` or `binding.json`.
+
+**A copy is proven current only by how it was taken.** Every save is
+made by an AutoForge process, so a copy taken while none could write,
+with none writing since, holds every save the run made. Before you
+restore anything, copy the namespace's directory aside as it is, the
+damaged file included, and keep that copy: it is what a maintainer needs
+to reconcile the run. Then restore a copy of the state, the claim or the
+binding only when all of these hold:
+
+1. It was taken whole, the namespace's directory (for a standalone run,
+   its state directory) at once, while no AutoForge process ran in the
+   checkout: no scheduler, worker or standalone command, as in step 4 of
+   the retirement checks above.
+2. Since it was taken, no AutoForge command but `status` and `epic
+   status`, which write nothing, has run in that checkout. You know this
+   because you took the copy yourself, as step 4 of the inventory says,
+   and ran nothing else since; a periodic backup, a copy from another
+   machine, or a copy whose time you cannot place before every AutoForge
+   command run since is not proven.
+3. It is the same run: the run id, issue and EPIC it records are the ones
    the namespace's other files and its run log
    (`<namespace>/state/logs/<run id>/events.jsonl`) name.
-2. The run did nothing after it: the run log records no phase, write,
-   replan, rebind or decision later than what the copy holds.
-3. For a copy of the state, GitHub agrees with it: every comment, PR and
-   push of the run that GitHub shows is one the copy records, as done or
-   as pending, and the PR is at the HEAD the copy records.
+4. GitHub agrees with it: every comment, PR and push of the run that
+   GitHub shows is one the copy of the state records, as done or as
+   pending, and the PR is at the HEAD that copy records.
 
+Checks 3 and 4 can only rule a copy out; it is 1 and 2 that prove it.
 When any of them fails, or you cannot tell, do not restore the copy, and
 do not resume or retire the namespace from it: take the safe stop, and
-let a maintainer reconcile the copy with the run log and GitHub before
-anything continues the run.
+let a maintainer reconcile the copy you kept with the run log and GitHub
+before anything continues the run.
 
 **The safe stop.** When you cannot establish, with the older controller
 and GitHub, that a namespace has nothing pending and no replan in flight
-(its state does not load and no copy passes the checks above, a pending
+(its state does not load and no copy is proven current as above, a pending
 record's effect cannot be matched on GitHub, or its files cannot be
 brought to agree), stop: do not archive it, do not move or edit its
 files, and do not upgrade the controller this checkout runs. Leave the
