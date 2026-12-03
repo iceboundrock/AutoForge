@@ -2165,8 +2165,13 @@ tell which wrote it: a hand edit, a copy from somewhere else, a file that
 is not AutoForge's, or a controller you did not mean to run. Check the
 `import` and `python` lines and that `state` is the run's file (the
 working directory, `--config` and `--state-dir` you meant). If the run's
-own file was replaced, restore it from your backup; AutoForge suggests no
-edit of it, and does not set it aside for you.
+own file was replaced, restore it from your backup only when the copy is
+the run's latest state: keep the replaced file, and check the copy
+against the run log and GitHub as
+[Upgrading to protocol 23](#upgrading-to-protocol-23) says for a
+namespace (a copy older than the run's last write can send that write
+again). AutoForge suggests no edit of it, and does not set it aside for
+you.
 
 **In a scheduler namespace**, the same state is held: `epic run` and
 `epic resume` report `issue #<n> is uncertain: ...` with the refusal, the
@@ -2363,23 +2368,56 @@ no scheduler runs:
   `binding-mismatch`, `unbound`), read the state with `autoforge
   --state-dir <namespace>/state status --json`, as in step 1 above, and
   compare it with the issue, its PR and its comments on GitHub. A state
-  that loads tells you what the run did and what is pending. Restore the
-  damaged file from your backup, so that `epic status` classifies the
-  namespace again, and then finish it or retire it as above: `epic resume`
-  completes a pending record from its journal and never sends it twice,
+  that loads, and that nobody restored, is the one the run wrote last: it
+  tells you what the run did and what is pending. Restore the damaged
+  claim or binding only from a copy that passes the checks below against
+  that state; `epic status` then classifies the namespace again, and you
+  finish it or retire it as above. `epic resume` completes a pending
+  record from that state's journal and does not send it a second time,
   which no hand check can.
 - When the state itself is at fault (`state-corrupt`, `state-mismatch`,
-  `state-missing`), the older controller cannot read the run's intent.
-  Restore the state from your backup, if you have one, and start again
-  from the row's new category.
+  `state-missing`), the older controller cannot read the run's intent,
+  and a backup of the state does not give it back just because it loads.
+  Restore the state only from a copy that passes the checks below;
+  otherwise take the safe stop.
+
+**A backup is evidence, not the run's state.** A copy of `state.json`,
+`claim.json` or `binding.json` holds what the run had written when the
+copy was taken, and the run may have gone on after that: posted a
+comment, opened or pushed its PR, completed a pending record, saved a
+replan, rebound its EPIC or moved to another phase. That a copy loads
+says only that the controller can read it, not that it is the run's
+latest state. A controller that continues from an older copy has no
+record of what the run did after it: `resume` can send a write a second
+time, and a retirement can leave half done a write the copy does not
+show as pending. The journal's promise never to send a record twice
+holds for the state the run wrote last, not for a copy you restore. So
+before you restore anything, copy the namespace's directory aside as it
+is, the damaged file included, and keep that copy: it is what a
+maintainer needs to reconcile the run. Then restore a copy only when all
+of these hold:
+
+1. It is the same run: the run id, issue and EPIC it records are the ones
+   the namespace's other files and its run log
+   (`<namespace>/state/logs/<run id>/events.jsonl`) name.
+2. The run did nothing after it: the run log records no phase, write,
+   replan, rebind or decision later than what the copy holds.
+3. For a copy of the state, GitHub agrees with it: every comment, PR and
+   push of the run that GitHub shows is one the copy records, as done or
+   as pending, and the PR is at the HEAD the copy records.
+
+When any of them fails, or you cannot tell, do not restore the copy, and
+do not resume or retire the namespace from it: take the safe stop, and
+let a maintainer reconcile the copy with the run log and GitHub before
+anything continues the run.
 
 **The safe stop.** When you cannot establish, with the older controller
 and GitHub, that a namespace has nothing pending and no replan in flight
-(its state does not load and no backup restores it, a pending record's
-effect cannot be matched on GitHub, or its files cannot be brought to
-agree), stop: do not archive it, do not move or edit its files, and do not
-upgrade the controller this checkout runs. Leave the namespace as it is.
-An `uncertain` namespace is held by the scheduler, which admits nothing
+(its state does not load and no copy passes the checks above, a pending
+record's effect cannot be matched on GitHub, or its files cannot be
+brought to agree), stop: do not archive it, do not move or edit its
+files, and do not upgrade the controller this checkout runs. Leave the
+namespace as it is. An `uncertain` namespace is held by the scheduler, which admits nothing
 for it, and one that holds a state or an open claim, or whose files cannot
 be read, also keeps standalone `run`, `step`, `resume` and `unblock` off
 its issue; nothing is lost while it waits.
