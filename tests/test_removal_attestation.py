@@ -166,9 +166,55 @@ def test_every_exit_criterion_has_a_verdict_and_a_met_one_names_a_test():
         assert tests or verdict == "Open", f"{criterion!r} is {verdict} and names no test"
 
 
+# Tests the record names that #637 deleted with the protocol-23 baseline and
+# Issue Working Memory. The record keeps its text, which names them as they
+# were at 4bcda83 (4bcda839a6885962142ae0cdc600926012cc3924); each must stay
+# deleted, so a reappearing name is noticed.
+REMOVED_BY_637 = frozenset(
+    {
+        ("tests/test_protocol_compat.py", "test_the_mode_is_still_read_before_the_label"),
+        (
+            "tests/test_replan.py",
+            "test_an_in_flight_protocol_4_journal_past_the_write_is_refused_at_the_state_boundary",
+        ),
+        (
+            "tests/test_state.py",
+            "test_a_local_runs_own_state_is_refused_under_every_label_and_left_unchanged",
+        ),
+        (
+            "tests/test_state.py",
+            "test_a_mode_other_than_remote_is_refused_under_every_label_and_left_unchanged",
+        ),
+        (
+            "tests/test_state.py",
+            "test_a_protocol_12_file_main_saved_loads_without_a_write_and_its_next_save_is_protocol_13",
+        ),
+        (
+            "tests/test_state.py",
+            "test_a_protocol_13_or_unlabelled_file_carrying_a_local_field_is_refused",
+        ),
+        (
+            "tests/test_state.py",
+            "test_an_older_file_with_a_local_field_holding_a_value_is_refused_and_left_unchanged",
+        ),
+        ("tests/test_state.py", "test_protocol_1_is_refused_in_the_merge_phases"),
+        ("tests/test_state.py", "test_protocol_3_is_refused_with_a_replan_in_flight"),
+        (
+            "tests/test_state.py",
+            "test_protocol_6_and_other_unknown_labels_are_refused_and_left_unchanged",
+        ),
+        ("tests/test_state.py", "test_the_controller_speaks_protocol_13"),
+    }
+)
+
+
 @pytest.mark.parametrize("module, function", _named_tests(), ids=lambda value: value)
 def test_every_test_an_attestation_names_exists(module: str, function: str):
     """A renamed or deleted test fails here, naming the attestation that names it."""
+    if (module, function) in REMOVED_BY_637:
+        path = REPO_ROOT / module
+        assert not path.is_file() or function not in _test_functions(module)
+        return
     assert (REPO_ROOT / module).is_file(), f"{module} does not exist"
     assert function in _test_functions(module), f"{module} defines no {function}"
 

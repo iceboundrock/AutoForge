@@ -185,16 +185,17 @@ def test_stagnation_unchanged_count_needs_a_recurring_resolution():
     assert stagnation_reason(progress, 0, 3) == ""
 
 
-def test_stagnation_unchanged_count_keeps_count_only_rule_for_legacy_history():
-    """Entries persisted before per-finding digests existed cannot prove recurrence."""
+def test_stagnation_refuses_a_history_entry_without_its_digests():
+    """#637: every protocol-23 entry carries its per-finding digests, so one
+    without them is corruption, never the count-only rule of a legacy entry."""
     hist = _hist(
         (RESULT_NEEDS_FIX, [_f("a")]),
         (RESULT_NEEDS_FIX, [_f("b")]),
         (RESULT_NEEDS_FIX, [_f("c")]),
     )
     del hist[0]["resolutions"]
-    reason = stagnation_reason(hist, 0, 3)
-    assert "finding count has not changed" in reason and "older controller" in reason
+    with pytest.raises(StateError, match="is missing 'resolutions'"):
+        stagnation_reason(hist, 0, 3)
 
 
 def test_stagnation_only_counts_trailing_needs_fix_rounds():
@@ -277,13 +278,9 @@ def test_blank_resolutions_get_no_digest_and_cannot_recur():
 
 
 # -- R1-F2: malformed persisted history fails loudly -----------------------------------------
-def test_validate_review_history_accepts_records_and_legacy_entries():
+def test_validate_review_history_accepts_records():
     hist = _hist((RESULT_NEEDS_FIX, [_f("a")]), (RESULT_CLEAN, []))
     validate_review_history(hist)
-    legacy = dict(hist[0])
-    del legacy["resolutions"]
-    del legacy["resolutions_truncated"]
-    validate_review_history([legacy])  # a *missing* key is compatibility, not corruption
     assert "findings" not in hist[1]  # a clean round carries no retained evidence
     validate_review_history(
         [dict(hist[0], review_comment_url="https://x/1#c", timestamp="2026-01-01T00:00:00Z")]
@@ -300,6 +297,10 @@ def test_validate_review_history_accepts_records_and_legacy_entries():
         (lambda r: r.update(resolutions=["ok", ""]), "non-empty digest strings"),
         (lambda r: r.update(resolutions=["ok", "  "]), "non-empty digest strings"),
         (lambda r: r.update(resolutions_truncated="yes"), "resolutions_truncated must be a bool"),
+        # #637: no legacy entry without its digests is read any more.
+        (lambda r: r.pop("resolutions"), "is missing 'resolutions'"),
+        (lambda r: r.pop("resolutions_truncated"), "is missing 'resolutions_truncated'"),
+        (lambda r: r.update(fix_resolutions_unknown=True), "protocol-22 migration marker"),
         (lambda r: r.update(round="3"), "round must be an integer"),
         (lambda r: r.update(round=True), "round must be an integer"),
         (lambda r: r.update(finding_count=None), "finding_count must be an integer"),

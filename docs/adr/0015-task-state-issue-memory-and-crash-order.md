@@ -97,6 +97,22 @@
     `tests/test_evaluation_fixture.py`, is to be read at that commit;
     `test_every_test_adr_0015_names_exists` exempts exactly those three.
     Nothing in the package changed.
+  - *Issue Working Memory removed* on 2026-12-03 (#637). Memory, as #317,
+    #333 and #324 implemented D8 to D10, D12, D14 and D18 for
+    `ANALYZE_EXECUTE`, left the package completely: its modules, the
+    `issue_memory` state field, the `memory` configuration section, the
+    `memory` commands, `run --memory-seed`, the prompt section and the
+    `memory.md` read-context file, the providers' fresh-context proofs and
+    their tests. The maintainer decided the removal on PR #625 (2026-11-30;
+    #574), and it shipped with the state protocol 23 baseline, which
+    refuses every state file an older controller wrote. The run-wide
+    launch ordinal `launch_seq` stays, as D2.1's attempt identity for
+    #622. This record keeps its text: what it decides of Memory is
+    historical, and no Memory code exists to hold it to. `main` at
+    `4bcda83` (`4bcda839a6885962142ae0cdc600926012cc3924`) is the last
+    commit that contains it; the 21 tests §4.1 names from
+    `tests/test_memory_handoff.py` are to be read there, and
+    `test_every_test_adr_0015_names_exists` exempts exactly those 21.
   - *Recorded here:* the task identities (D2), lifecycle and transition
     table (D3), the `TaskResult` / `PhaseResult` split (D4), the
     launch-intent protocol (D5), the reducer's input and output types for
@@ -1421,9 +1437,10 @@ D5.3): a crash after it re-verifies the receipt and launches nothing.
   is current, is not retracted, applies) before it is rendered. An index
   behind the snapshot can miss a new record, and can never show a
   retracted one. Rank is never authority, and an index never decides what
-  is visible. [#324's read library](../memory-retrieval.md) implements that
-  separation with one disposable FTS5 generation per launch binding. It
-  is not wired into launch delivery. LTSearch remains out of the runtime.
+  is visible. [#324's read library](https://github.com/iceboundrock/AutoForge/blob/4bcda839a6885962142ae0cdc600926012cc3924/docs/memory-retrieval.md)
+  implemented that separation with one disposable FTS5 generation per
+  launch binding, never wired into launch delivery; #637 removed it with
+  Memory (see the status line). LTSearch remains out of the runtime.
 - **No agent-callable search in the MVP.** An agent's only channels to the
   controller are the files it is given and its reply. A `search_memory` or
   `fetch_memory` call would be a new channel; if #319 or #324 adds one, it
@@ -1912,6 +1929,10 @@ evaluation harness:*
 `test_a_correct_candidate_overwritten_after_advice_is_a_lost_success`,
 all of `tests/test_evaluation_fixture.py`. They are to be read at
 `d367a14` (see the status line).
+
+*The 21 tests this section names from `tests/test_memory_handoff.py` were
+removed on 2026-12-03 (#637) with Issue Working Memory.* They are to be
+read at `4bcda83` (see the status line).
 
 An implementing child keeps these passing unchanged; each holds a property
 this record relies on.

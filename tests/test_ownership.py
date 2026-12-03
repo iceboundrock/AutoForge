@@ -293,40 +293,48 @@ def test_what_holds_nothing(tmp_path, state):
     assert not os.path.lexists(sd) or state != "absent dir"
 
 
-@pytest.mark.parametrize("damage", ["garbage", "symlink", "local", "newer", "unknown"])
+_REFUSED_LABELS = {"older": "22", "older-local": "12", "newer": "24", "unknown": "6"}
+
+
+@pytest.mark.parametrize(
+    "damage", ["garbage", "symlink", "local", "older", "older-local", "newer", "unknown"]
+)
 def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, damage):
     """A LOCAL run's state among them: the pass no longer skips it as LOCAL's
     own (ADR 0009 D4, #387), so it is the hold's problem like any state that
     does not load, and the pass still admits (``test_epic_commands``).
 
-    A state refused for its protocol label, a newer controller's or one no
-    protocol has, holds no issue by itself either, since nothing of the
-    unloaded file is trusted, the issue it names included; but it blocks
-    every admission instead (#265 R1-F1, ``blocks_admission``), and its
-    problem names this controller."""
+    A state refused for its protocol label, an older controller's (#637), a
+    newer controller's or one no protocol has, holds no issue by itself
+    either, since nothing of the unloaded file is trusted, the issue it names
+    included; but it blocks every admission instead (#265 R1-F1,
+    ``blocks_admission``), and its problem names this controller. A LOCAL
+    file of label 12, as a protocol-12 LOCAL run saved it, is refused by its
+    label, as older, before its mode is read."""
     sd = tmp_path / ".autoforge"
     sd.mkdir()
-    if damage in ("newer", "unknown"):
-        newer = _state(7, Phase.REVIEW).to_dict()
-        newer.update(protocol_version="23" if damage == "newer" else "6")
-        (sd / "state.json").write_text(json.dumps(newer), encoding="utf-8")
+    label = _REFUSED_LABELS.get(damage, "")
+    if damage in ("older", "newer", "unknown"):
+        refused = _state(7, Phase.REVIEW).to_dict()
+        refused.update(protocol_version=label)
+        (sd / "state.json").write_text(json.dumps(refused), encoding="utf-8")
     elif damage == "garbage":
         (sd / "state.json").write_text("{ not json " + "ghp_" + "b" * 36)
-    elif damage == "local":
-        # Written by hand, as a protocol-12 LOCAL run saved it: no code that
-        # writes one is left (#388).
+    elif damage in ("local", "older-local"):
+        # Written by hand: no code that writes a LOCAL state is left (#388).
         local = _state(None, Phase.REVIEW, run_id="af-local", epic_url="").to_dict()
-        local.update(
-            mode="LOCAL",
-            protocol_version="12",
-            repository="",
-            feature_spec_path="features/x.md",
-            feature_spec_sha256="a" * 64,
-            local_run_contract={"schema": 2, "repository_root": str(tmp_path)},
-            workspace_fingerprint="b" * 64,
-            base_head_sha="c" * 40,
-            base_branch="main",
-        )
+        local.update(mode="LOCAL", repository="")
+        if damage == "older-local":
+            # As a protocol-12 LOCAL run saved it.
+            local.update(
+                protocol_version=label,
+                feature_spec_path="features/x.md",
+                feature_spec_sha256="a" * 64,
+                local_run_contract={"schema": 2, "repository_root": str(tmp_path)},
+                workspace_fingerprint="b" * 64,
+                base_head_sha="c" * 40,
+                base_branch="main",
+            )
         (sd / "state.json").write_text(json.dumps(local), encoding="utf-8")
     else:
         target = tmp_path / "elsewhere.json"
@@ -337,20 +345,22 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
     assert not hold.holds and hold.problem
     assert "ghp_" + "b" * 36 not in hold.problem
     # A protocol refusal has a budget of its own, whole (#265 R3-F1).
-    refused = damage in ("newer", "unknown")
-    assert len(hold.problem) <= (MAX_REFUSAL_CHARS if refused else MAX_REASON_CHARS)
+    assert len(hold.problem) <= (MAX_REFUSAL_CHARS if label else MAX_REASON_CHARS)
     if damage == "local":
         assert "state file has unknown mode 'LOCAL'" in hold.problem
-    if damage in ("newer", "unknown"):
+    if label:
         import autoforge
 
-        label = "23" if damage == "newer" else "6"
-        assert f"unsupported protocol_version '{label}' (controller speaks '22')" in hold.problem
+        assert f"unsupported protocol_version '{label}' (controller speaks '23')" in hold.problem
         assert f"imported from {os.path.abspath(autoforge.__file__)}" in hold.problem
         assert hold.blocks_admission and hold.issue_number is None and hold.issue_url == ""
-        assert (hold.refused_protocol, hold.newer_protocol) == (
-            ("unsupported-newer", "23") if damage == "newer" else ("unsupported-unknown", "")
-        )
+        expected = {
+            "older": ("unsupported-older", "", "22"),
+            "older-local": ("unsupported-older", "", "12"),
+            "newer": ("unsupported-newer", "24", ""),
+            "unknown": ("unsupported-unknown", "", ""),
+        }[damage]
+        assert (hold.refused_protocol, hold.newer_protocol, hold.older_protocol) == expected
         refusal = admission_refusal(hold)
         assert refusal.startswith(
             f"the standalone state {sd / 'state.json'} is of a protocol this controller does "
@@ -358,9 +368,13 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
         )
         assert "#7" not in refusal and "issues/7" not in refusal  # no field of the file
         if damage == "newer":
-            assert "a controller that speaks protocol 23 reads it" in refusal
-        else:
+            assert "a controller that speaks protocol 24 reads it" in refusal
+        elif damage == "unknown":
             assert "no AutoForge protocol has its label" in refusal
+        else:
+            assert f"an older controller wrote it under protocol {label}" in refusal
+            assert "finish or retire that run with the controller that wrote it" in refusal
+            assert "'Upgrading to protocol 23' in docs/usage.md" in refusal
         assert "--force" not in refusal and "archive" not in refusal
     else:
         assert not hold.blocks_admission and admission_refusal(hold) == ""
@@ -384,13 +398,13 @@ def test_a_refused_standalone_state_keeps_the_controller_however_long_its_path(t
     sd = deep_dir(tmp_path, length - len("/state.json"))
     sd.mkdir(parents=True)
     newer = _state(7, Phase.REVIEW).to_dict()
-    newer.update(protocol_version="23")
+    newer.update(protocol_version="24")
     (sd / "state.json").write_text(json.dumps(newer), encoding="utf-8")
     assert len(str(sd / "state.json")) == length
     before = _tree(sd)
     hold = standalone_hold(sd)
     headline = (
-        "unsupported protocol_version '23' (controller speaks '22'): a newer AutoForge wrote it"
+        "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote it"
     )
     provenance = f"imported from {os.path.abspath(autoforge.__file__)}, python {sys.executable}"
     assert hold.problem.startswith(f"{headline}, and this controller, autoforge ")
@@ -401,7 +415,7 @@ def test_a_refused_standalone_state_keeps_the_controller_however_long_its_path(t
     report = unreadable_report(hold)
     assert report == f"the standalone state {shown} cannot be read: {hold.problem}"
     assert headline in report and provenance in report
-    assert hold.blocks_admission and hold.newer_protocol == "23"
+    assert hold.blocks_admission and hold.newer_protocol == "24"
     assert _tree(sd) == before
 
 

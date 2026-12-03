@@ -785,9 +785,8 @@ next entry could not find again.
   the `ai-epic-progress` marker of (finished issue, merged PR): none is the
   normal case; one that no record of this phase explains, two or more, or
   an unreadable marker block without launching. The controller, not the
-  agent, posts the progress comment, as an effect record (ADR 0004); the
-  one-shot re-entry of a run persisted by the previous protocol adopts the
-  comment its agent posted (D13.7). It also reads the EPIC body and locates
+  agent, posts the progress comment, as an effect record (ADR 0004), and
+  never adopts one it did not post. It also reads the EPIC body and locates
   the managed roadmap section (ambiguous markers, or a conclusive failure
   to read the body, block without launching; an unavailable GitHub
   propagates). A `next_issue_url` is rejected unless it passes the first

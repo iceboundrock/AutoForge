@@ -209,9 +209,10 @@ class StandaloneHold:
     is not safe to print as it is: every report names it by
     :attr:`shown_state_file` (#265 R2-F1). ``refused_protocol`` is set, besides ``problem``, when
     what refused it is its ``protocol_version`` (#265): the
-    :class:`~autoforge.state.ProtocolSupport` value, ``unsupported-newer``
-    or ``unsupported-unknown``, with ``newer_protocol`` the newer label, a
-    decimal number, or ``""``. Nothing else of that file is kept. That
+    :class:`~autoforge.state.ProtocolSupport` value, ``unsupported-older``,
+    ``unsupported-newer`` or ``unsupported-unknown``, with ``newer_protocol``
+    the newer label and ``older_protocol`` the older one (#637), a decimal
+    number, or ``""``. Nothing else of that file is kept. That
     ``problem`` is the refusal without the state file, which every report
     names beside it (:func:`unreadable_report`), and with the refusing
     controller's protocol, import path and interpreter whole
@@ -227,6 +228,7 @@ class StandaloneHold:
     problem: str = ""
     refused_protocol: str = ""
     newer_protocol: str = ""
+    older_protocol: str = ""
 
     @property
     def holds(self) -> bool:
@@ -289,6 +291,12 @@ def admission_refusal(hold: StandaloneHold) -> str:
             "the issue it runs: use that controller for 'epic run' and 'epic resume', from "
             "this checkout and with this --config"
         )
+    elif hold.older_protocol:
+        then = (
+            f"an older controller wrote it under protocol {hold.older_protocol}, and this one "
+            "migrates no older state: finish or retire that run with the controller that wrote "
+            "it; see 'Upgrading to protocol 23' in docs/usage.md"
+        )
     else:
         then = (
             "no AutoForge protocol has its label, so no controller reads it as it is; see "
@@ -342,6 +350,7 @@ def standalone_hold(state_dir: str | Path) -> StandaloneHold:
                     problem=refusal_report(exc, name_state=False),
                     refused_protocol=exc.support,
                     newer_protocol=exc.newer,
+                    older_protocol=exc.older,
                 )
             return StandaloneHold(state_file, problem=_shown_reason(str(exc)))
     if state.phase is Phase.DONE:

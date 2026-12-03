@@ -6,13 +6,12 @@ import json
 import re
 import sys
 import time
-from collections.abc import Callable
 
 import pytest
 
 from autoforge.claims import render_implementation_marker
 from autoforge.config import ReplanConfig
-from autoforge.effects import LABEL_AGENT_PUBLISHES, replacement_pr_body
+from autoforge.effects import replacement_pr_body
 from autoforge.errors import (
     ControlResultValidationError,
     ExactReadCredentialError,
@@ -20,6 +19,7 @@ from autoforge.errors import (
     GitHubError,
     GitHubUnavailableError,
     StateError,
+    StateProtocolError,
 )
 from autoforge.loop_guard import (
     MAX_PERSISTED_FINDINGS_PER_ROUND,
@@ -468,29 +468,20 @@ def _seed_txn(stage: ReplanStage, **over) -> ReplanTransaction:
     return txn
 
 
-def _seeded_engine(tmp_state_dir, gh, stage, *, marker=True, legacy=False, **over):
+def _seeded_engine(tmp_state_dir, gh, stage, *, marker=True, **over):
     """An engine resuming a transaction seeded at ``stage``, a replacement PR beside it.
 
-    ``legacy`` makes the resume the D13.3 re-entry of a launch made under
-    the contract where the replan agent opened the replacement itself (the
-    launch label says so): at PREPARED such a PR carrying the marker is
-    bound as before. Without it, a marked PR at PREPARED with no journaled
-    plan is one the controller never created, and is refused (#164).
+    A marked PR at PREPARED with no journaled plan is one the controller
+    never created, and is refused (#164). At VERIFIED the replacement is the
+    one the transaction bound, and every later read holds it to the same
+    rules the binding applied (:meth:`ControllerEngine._target_drift`).
     """
     eng = make_engine(tmp_state_dir, ["the replan agent must not run"], github=gh)
     gh.add_pr(head_sha=SHA_A, branch=BRANCH, linked=[2])
     body = _replacement(_ours_marker()) if marker else "no marker here"
     gh.add_pr(url=REPLACEMENT_PR, head_sha=SHA_B, branch=REPLACEMENT_BRANCH, linked=[2], body=body)
     txn = _seed(eng, stage, **over)
-    if legacy:
-        _as_legacy_reentry(eng)
     return eng, txn
-
-
-def _as_legacy_reentry(eng) -> None:
-    """The resumed launch ran under the agent-publishing contract (ADR 0004 D13.3)."""
-    eng.state.attempt = 1
-    eng.state.launch_label = LABEL_AGENT_PUBLISHES
 
 
 def _assert_source_untouched(eng, gh):
@@ -1282,7 +1273,7 @@ def test_r9f2_an_older_replans_marker_on_the_source_does_not_block_a_healthy_rep
     second replan on a chain would block.
     """
     gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
+    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.VERIFIED)
     gh.prs[PR].body = (
         "Replacement for an earlier replan.\n\n"
         + render_implementation_marker(ISSUE, eng.state.run_id)
@@ -1391,7 +1382,7 @@ def test_r9f4_a_foreign_marker_on_an_unrelated_pr_does_not_block_a_healthy_repla
     """The rule is about *our* candidate's body, not about the repository."""
     gh = FakeGitHub()
     gh.add_pr(url=OTHER_PR, head_sha=SHA_C, branch="other", linked=[2], body=_foreign_marker())
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
+    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.VERIFIED)
     assert eng.step().next_phase == "REVIEW"
     assert eng.state.current_pr_url == REPLACEMENT_PR
 
@@ -1513,7 +1504,7 @@ def test_an_unusable_marker_on_the_pre_existing_source_is_evidence_of_nothing(
     only through the checkpointed supersede.
     """
     gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
+    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.VERIFIED)
     owned = render_implementation_marker(ISSUE, eng.state.run_id)
     gh.prs[PR].body = f"Some description.\n\n{owned}\n{unusable}"
     assert gh.prs[PR].number <= eng.state.replan_transaction["pr_number_watermark"]
@@ -1670,13 +1661,13 @@ def test_a_pr_carrying_the_transaction_marker_the_controller_did_not_create_is_r
 
 
 def _replacement_without(tmp_state_dir, gh, implementation: str | None):
-    """A legacy re-entry whose agent-opened replacement has ``implementation``.
+    """A VERIFIED replacement whose body carries ``implementation``.
 
     The controller's own replacement always carries the issue's marker
-    (#164); a replacement opened under the agent-publishing contract and
-    bound on its D13.3 re-entry is held to the same rule.
+    (#164); the final read before the close holds the bound replacement to
+    the same rule, so a body that lost or changed the marker is refused.
     """
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
+    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.VERIFIED)
     lines = [_ours_marker()]
     if implementation is not None:
         lines.insert(0, implementation)
@@ -2458,18 +2449,6 @@ def test_t1_prepared_survives_a_restart_and_invokes_the_agent_once(tmp_state_dir
     assert len(gh.closed_prs) == 1
 
 
-def test_t1_prepared_with_a_bound_replacement_adopts_it_after_a_restart(tmp_state_dir):
-    """PREPARED plus a marker-bearing PR on a legacy re-entry (ADR 0004 D13.3):
-    the agent of the previous contract opened it, so the fresh process binds
-    it as before and never re-invokes."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
-    eng2 = _restart(eng, gh)
-    assert eng2.step().next_phase == "REVIEW"
-    assert eng2.provider.calls == []
-    assert eng2.state.current_pr_url == REPLACEMENT_PR
-
-
 def test_t1_supersede_intent_with_the_receipt_adopts_the_close_after_a_restart(tmp_state_dir):
     """SUPERSEDE_INTENT reloaded: the persisted intent plus the receipt on GitHub
     prove the close was this transaction's, so it is adopted and never repeated."""
@@ -2607,41 +2586,27 @@ def test_w3_a_marked_pr_at_prepared_without_a_plan_is_refused_not_adopted(tmp_st
     _assert_source_untouched(eng, gh)
 
 
-def test_w3_the_same_marked_pr_on_a_legacy_reentry_is_adopted(tmp_state_dir):
-    """Window 3 under the previous contract: the agent opened the replacement,
-    then the controller stopped before its CONTROL_RESULT. On the D13.3
-    re-entry the PR is bound as before; the agent must not re-run."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
-    out = eng.step()
-    assert out.next_phase == "REVIEW"
-    assert eng.provider.calls == []  # I9: no second implementation attempt
-    assert eng.state.current_pr_url == REPLACEMENT_PR
-    assert gh.prs[PR].state == "CLOSED"
-    assert len(gh.closed_prs) == 1
-
-
 def test_w3b_a_marked_replacement_the_agent_never_linked_is_found_not_reimplemented(
     tmp_state_dir,
 ):
     """Window 3b / R6-F3: creating the PR and linking it are separate writes.
 
-    A crash between them leaves a PR that carries the transaction marker but
-    matches no issue-shaped filter (an agent of the previous contract wrote
-    them, so this is a D13.3 legacy re-entry). Discovering the candidate set through such
-    a filter would report "nothing exists" and start a *second* implementation
-    attempt on top of the first -- the one outcome crash idempotency forbids.
-    Found repository-wide, it is refused on its merits instead, with the PR
-    named for the human who has to reconcile it.
+    A PR that carries the transaction marker but matches no issue-shaped
+    filter (unlinked, on a branch that says nothing). Discovering the
+    candidate set through such a filter would report "nothing exists" and
+    start a *second* implementation attempt on top of the first -- the one
+    outcome crash idempotency forbids. Found repository-wide at PREPARED with
+    no journaled plan, it is refused as a PR the controller did not create
+    (ADR 0004 D9.8), with the PR named for the human who has to reconcile it.
     """
     gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
+    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED)
     replacement = gh.prs[REPLACEMENT_PR]
     replacement.linked_issue_numbers = []  # `gh pr create` landed, the link did not
     replacement.head_ref = "wip/rewrite"  # ... and the branch says nothing either
     out = eng.step()
     assert out.next_phase == "BLOCKED"
-    assert "not linked to issue #2" in eng.state.block_reason
+    assert "the controller did not create it" in eng.state.block_reason
     assert REPLACEMENT_PR in eng.state.block_reason
     assert eng.provider.calls == []  # no second implementation attempt
     _assert_source_untouched(eng, gh)
@@ -2650,16 +2615,13 @@ def test_w3b_a_marked_replacement_the_agent_never_linked_is_found_not_reimplemen
 def test_w4_recovery_holds_the_same_bar_as_the_control_result_path(tmp_state_dir):
     """Window 4: the agent published a replacement whose attestation is bad.
 
-    Under the previous contract the agent rendered the marker; its legacy
-    re-entry (D13.3) still binds what it published, and holds it to the bar.
-
     There is no CONTROL_RESULT to consult after the crash, so this is exactly
     the case a shape-based recovery used to wave through. The marker carries
     the attestation, so recovery refuses it on the same grounds ``_apply_replan``
     would have.
     """
     gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
+    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.VERIFIED)
     gh.prs[REPLACEMENT_PR].body = _replacement(
         render_marker(
             ReplanAttestation(
@@ -2872,7 +2834,7 @@ def test_replan_reexecute_without_a_transaction_fails_loudly(tmp_state_dir):
 def test_transient_github_failure_while_listing_candidates_stays_resumable(tmp_state_dir):
     """I6: a flaky `gh pr list` must not permanently block a healthy replan."""
     gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PREPARED, legacy=True)
+    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.VERIFIED)
     real = gh.list_open_prs
     calls = {"n": 0}
 
@@ -2886,7 +2848,7 @@ def test_transient_github_failure_while_listing_candidates_stays_resumable(tmp_s
     with pytest.raises(GitHubUnavailableError):
         eng.step()
     assert eng.state.phase == Phase.REPLAN_REEXECUTE and not eng.state.block_reason
-    assert _txn(eng).stage is ReplanStage.PREPARED  # nothing was decided
+    assert _txn(eng).stage is ReplanStage.VERIFIED  # nothing was decided
     out = eng.step()
     assert out.next_phase == "REVIEW"
     assert eng.state.current_pr_url == REPLACEMENT_PR and gh.prs[PR].state == "CLOSED"
@@ -5991,570 +5953,45 @@ def test_r6f1_the_agent_s_issue_claim_is_compared_by_identity(tmp_state_dir):
 
 
 # ---------------------------------------------------------------------------
-# #66 R7-F1: a journal written by the protocol-1 controller is a *protocol*
-# incompatibility, not corruption. It is decided at the state boundary by the
-# version label, never by the journal's shape: a protocol-1 state with no
-# replan in flight is a protocol-2 state and loads as one; an in-flight
-# protocol-1 journal is refused with its stage and PRs named, is never
-# migrated by filling the decision from the run's current PR and issue, and
-# is never handed to the journal loader to be called corrupt.
+# #637: protocol 23 reads no older journal. Labels 1 to 4 each changed the
+# journal's bindings, and until protocol 23 an in-flight journal under them was
+# refused by a rule of its own; now every older file is refused by its label,
+# unchanged, before its journal is read, and is finished with the controller
+# that wrote it. Under protocol 23 a journal missing a field is corruption.
 # ---------------------------------------------------------------------------
 
-_PROTOCOL_1_STAGES = (
-    ReplanStage.PENDING,
-    ReplanStage.PREPARED,
-    ReplanStage.VERIFIED,
-    ReplanStage.SUPERSEDE_INTENT,
-    ReplanStage.COMPENSATING,
-    ReplanStage.SUPERSEDED,
-)
 
-
-def _protocol_1_journal(stage: ReplanStage) -> dict:
-    """Exactly what the protocol-1 controller's ``to_dict`` wrote at ``stage``.
-
-    The key set is the protocol-1 dataclass: every current field except
-    ``decision_pr_url`` (added by protocol 2), ``decision_base_ref`` /
-    ``source_base_ref`` (added by protocol 3) and ``decision_merge_base_sha``
-    / ``source_merge_base_sha`` (added by protocol 4), which did not exist.
-    ``issue_url`` was filled by the prepare step, so a PENDING journal carries
-    it *present and empty*. This is a literal transcription of that
-    controller's serialisation, so that a change to the current schema cannot
-    quietly rewrite what "old" means.
-    """
-    prepared = stage is not ReplanStage.PENDING
-    after_verified = stage in _PROTOCOL_1_STAGES[2:]
-    data = {
-        "transaction_id": TXN_ID if prepared else "",
-        "stage": stage.value,
-        "issue_url": ISSUE if prepared else "",
-        "decision_head_sha": SHA_A,
-        "decision_branch": BRANCH,
-        "source_pr_url": PR if prepared else "",
-        "source_branch": BRANCH if prepared else "",
-        "source_head_sha": SHA_A if prepared else "",
-        "source_review_round": 20 if prepared else 0,
-        "base_branch": "main" if prepared else "",
-        "evidence_finding_count": 3 if prepared else 0,
-        "rendered_findings": "- R20-F1 (round 20, blocked): fix it" if prepared else "",
-        "rendered_observations": "(none)" if prepared else "",
-        "rendered_verification_failures": "(none)" if prepared else "",
-        "pr_number_watermark": 42 if prepared else 0,
-        "preexisting_pr_urls": [PR] if prepared else [],
-        "expected_execution_attempt": 2 if prepared else 0,
-        "replacement_pr_url": REPLACEMENT_PR if after_verified else "",
-        "replacement_branch": REPLACEMENT_BRANCH if after_verified else "",
-        "replacement_head_sha": SHA_B if after_verified else "",
-        "attested_findings_considered": 4 if after_verified else 0,
-        "attested_unique_constraints": 2 if after_verified else 0,
-        "close_intent_at": "2026-01-01T00:00:00+00:00" if stage in _PROTOCOL_1_STAGES[3:] else "",
-        "superseded_at": "2026-01-01T00:00:01+00:00" if stage is ReplanStage.SUPERSEDED else "",
-        "compensating_at": "2026-01-01T00:00:01+00:00" if stage is ReplanStage.COMPENSATING else "",
-        "compensation_reason": (
-            "the replan checkpoint no longer held at the close"
-            if stage is ReplanStage.COMPENSATING
-            else ""
-        ),
-        "rejection_reason": "",
-        "rejected_pr_url": "",
-        "escalation": {"trigger": "hard_review_round_threshold"},
-    }
-    assert "decision_pr_url" not in data
-    assert "decision_base_ref" not in data and "source_base_ref" not in data
-    assert "decision_merge_base_sha" not in data and "source_merge_base_sha" not in data
-    return data
-
-
-def _protocol_2_journal(stage: ReplanStage) -> dict:
-    """Exactly what the protocol-2 controller's ``to_dict`` wrote at ``stage``.
-
-    Protocol 2 added ``decision_pr_url`` to protocol 1 and had REVIEW record
-    ``issue_url`` with the decision; protocol 3 then added the two base
-    fields and protocol 4 the two merge-base fields. So the key set is the
-    current one minus those four, spelled out here as a literal for the same
-    reason as :func:`_protocol_1_journal`.
-    """
-    data = _protocol_1_journal(stage)
-    data["issue_url"] = ISSUE
-    data["decision_pr_url"] = PR
-    assert "decision_base_ref" not in data and "source_base_ref" not in data
-    assert "decision_merge_base_sha" not in data and "source_merge_base_sha" not in data
-    return data
-
-
-def _protocol_3_journal(stage: ReplanStage) -> dict:
-    """Exactly what the protocol-3 controller's ``to_dict`` wrote at ``stage``.
-
-    Protocol 3 added ``decision_base_ref`` (recorded by REVIEW) and
-    ``source_base_ref`` (checkpointed by the prepare step) to protocol 2;
-    protocol 4 then added ``decision_merge_base_sha`` and
-    ``source_merge_base_sha`` the same way (#96). So the key set is the
-    current one minus the two merge-base fields.
-    """
-    prepared = stage is not ReplanStage.PENDING
-    data = _protocol_2_journal(stage)
-    data["decision_base_ref"] = "main"
-    data["source_base_ref"] = "main" if prepared else ""
-    assert "decision_merge_base_sha" not in data and "source_merge_base_sha" not in data
-    return data
-
-
-def _protocol_4_journal(stage: ReplanStage) -> dict:
-    """Exactly what the protocol-4 controller's ``to_dict`` wrote at ``stage``.
-
-    Protocol 4 added the two merge-base fields to protocol 3; protocol 5 then
-    added ``source_closed_event_count`` and ``close_attempts``, written with
-    the close intent (#69). So the key set is the current one minus those two
-    -- and at every stage before SUPERSEDE_INTENT the values are the current
-    controller's too, since both fields are zero until the intent is written.
-    """
-    data = _protocol_3_journal(stage)
-    data["decision_merge_base_sha"] = MERGE_BASE
-    data["source_merge_base_sha"] = MERGE_BASE if stage is not ReplanStage.PENDING else ""
-    assert "source_closed_event_count" not in data and "close_attempts" not in data
-    return data
-
-
-_PROTOCOL_4_REFUSED_STAGES = (
-    ReplanStage.SUPERSEDE_INTENT,
-    ReplanStage.COMPENSATING,
-    ReplanStage.SUPERSEDED,
-)
-_PROTOCOL_4_LOADED_STAGES = (ReplanStage.PENDING, ReplanStage.PREPARED, ReplanStage.VERIFIED)
-_VALIDATION_FIELDS = (
-    "validation_records",
-    "validation_attempt",
-    "review_evidence",
-    "review_certificate",
-    "producer_validation_failure",
-    "validation_override_seq",
-)
-
-
-def _protocol_1_state_file(
-    eng, journal: dict, *, protocol: str = "1", local_fields: Callable[[dict], dict] | None = None
-) -> dict:
-    """Rewrite the engine's state file as the ``protocol`` controller left it.
-
-    ``local_fields`` (the conftest fixture) gives it LOCAL's twelve fields at
-    their empty values or none of them (ADR 0009 D8, #385).
-    """
-    data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
-    if local_fields is not None:
-        local_fields(data)
-    data["protocol_version"] = protocol
-    data.pop("acceptance_outcomes", None)  # protocol 8's own field (#211)
-    data.pop("config_fingerprint", None)  # protocol 9's own field (#219)
-    for key in _VALIDATION_FIELDS:  # protocol 10's own fields (#172)
-        data.pop(key, None)
-    data.pop("operator_comment_outcomes", None)  # protocol 11's own field (#243)
-    data.pop("sandbox_pin", None)  # protocol 12's own field (#280)
-    data.pop("pr_body_outcomes", None)  # protocol 15's own field (#423)
-    data.pop("stop_code", None)  # protocol 16's own field (#374)
-    data.pop("partial_fix", None)  # protocol 17's own field (#433)
-    data.pop("auto_recovery", None)  # protocol 18's own field (#434)
-    data.pop("delivered_reply", None)  # protocol 19's own field (#479)
-    data.pop("issue_memory", None)
-    data.pop("launch_seq", None)
-    data["phase"] = Phase.REPLAN_REEXECUTE.value
-    data["current_issue_url"] = ISSUE
-    data["current_pr_url"] = PR
-    data["current_branch"] = BRANCH
-    data["current_head_sha"] = SHA_A
-    data["replan_transaction"] = journal
-    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
-    return data
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_1_STAGES, ids=lambda s: s.value)
-def test_r7f1_a_protocol_1_journal_is_refused_by_the_journal_loader_only_as_corruption(stage):
-    """What the fix rules out: under protocol 2 the journal loader can only
-    call the old shape corrupt, so it must never be reached from a protocol-1
-    file. (Reached from a protocol-2 file, the same shape *is* corruption.)"""
-    txn = ReplanTransaction.from_dict(_protocol_1_journal(stage))
-    assert txn.stage is ReplanStage.REJECTED
-    assert "persisted replan transaction is corrupt" in txn.rejection_reason
-    missing = f"decision_pr_url is required at stage {stage.value!r} but missing"
-    assert missing in txn.journal_defects
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_1_STAGES, ids=lambda s: s.value)
-def test_r7f1_an_in_flight_protocol_1_journal_is_refused_at_the_state_boundary(
-    tmp_state_dir, stage, local_fields
-):
-    """Every in-flight stage written by the protocol-1 controller, the close
-    window included: the state file does not load, nothing is read from or
-    written to GitHub, no agent runs, and the file is left byte-for-byte."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, stage)
-    eng.save()
-    data = _protocol_1_state_file(eng, _protocol_1_journal(stage), local_fields=local_fields)
-    before = eng.paths.state_file.read_bytes()
-    with pytest.raises(StateError) as info:
-        eng.load()
-    message = str(info.value)
-    assert "protocol_version '1'" in message and "replan in flight" in message
-    assert f"stage {stage.value!r}" in message
-    assert "did not record the PR and issue the replan decision was made on" in message
-    assert "does not reconstruct them from the run's current PR and issue" in message
-    assert "Finish or undo the replan with the controller that wrote it" in message
-    assert "start a new run" in message
-    # Never diagnosed as corruption, and never a claim about a close that the
-    # journal cannot prove either way.
-    assert "corrupt" not in message
-    assert "nothing was closed or merged" not in message
-    if stage is ReplanStage.PENDING:
-        assert "source PR (none)" in message and "no PR was closed" in message
-    else:
-        assert f"transaction {TXN_ID}" in message and f"source PR {PR}" in message
-    if stage in _PROTOCOL_1_STAGES[2:]:
-        assert f"replacement PR {REPLACEMENT_PR}" in message
-    if stage is ReplanStage.SUPERSEDE_INTENT:
-        assert "may have done so" in message
-        assert "<!-- autoforge-replan-close: <transaction id> -->" in message
-    if stage is ReplanStage.COMPENSATING:
-        assert "the source PR may still be CLOSED" in message
-    if stage is ReplanStage.SUPERSEDED:
-        assert "confirmed the close" in message
-    assert eng.paths.state_file.read_bytes() == before
-    assert json.loads(before)["replan_transaction"] == data["replan_transaction"]
-    assert gh.closed_prs == [] and gh.reopened_prs == [] and gh.commented_prs == []
-    assert gh.prs[PR].state == "OPEN" and eng.provider.calls == []
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_1_STAGES, ids=lambda s: s.value)
-def test_a_protocol_2_journal_is_refused_by_the_journal_loader_only_as_corruption(stage):
-    """The 2 -> 3 step is the 1 -> 2 step again, for the base (#68): the
-    journal loader can only call the protocol-2 shape corrupt, so it must
-    never be reached from a protocol-2 file."""
-    txn = ReplanTransaction.from_dict(_protocol_2_journal(stage))
-    assert txn.stage is ReplanStage.REJECTED
-    assert "persisted replan transaction is corrupt" in txn.rejection_reason
-    missing = f"decision_base_ref is required at stage {stage.value!r} but missing"
-    assert missing in txn.journal_defects
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_1_STAGES, ids=lambda s: s.value)
-def test_an_in_flight_protocol_2_journal_is_refused_at_the_state_boundary(
-    tmp_state_dir, stage, local_fields
-):
-    """Every in-flight stage written by the protocol-2 controller is refused
-    the way a protocol-1 one is, naming the binding it lacks -- the base --
-    rather than the PR and issue; nothing is read from or written to GitHub,
-    no agent runs, and the file is left byte-for-byte (#68)."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, stage)
-    eng.save()
-    data = _protocol_1_state_file(
-        eng, _protocol_2_journal(stage), protocol="2", local_fields=local_fields
-    )
-    before = eng.paths.state_file.read_bytes()
-    with pytest.raises(StateError) as info:
-        eng.load()
-    message = str(info.value)
-    assert "protocol_version '2'" in message and "replan in flight" in message
-    assert f"stage {stage.value!r}" in message
-    assert "did not record the base branch the review that decided the replan was bound to" in (
-        message
-    )
-    assert "does not reconstruct it from the source PR's current base" in message
-    assert "PR and issue" not in message  # protocol 2 recorded those
-    assert "Finish or undo the replan with the controller that wrote it" in message
-    assert "corrupt" not in message
-    if stage is ReplanStage.PENDING:
-        assert "source PR (none)" in message and "no PR was closed" in message
-    else:
-        assert f"transaction {TXN_ID}" in message and f"source PR {PR}" in message
-    assert eng.paths.state_file.read_bytes() == before
-    assert json.loads(before)["replan_transaction"] == data["replan_transaction"]
-    assert gh.closed_prs == [] and gh.reopened_prs == [] and gh.commented_prs == []
-    assert gh.prs[PR].state == "OPEN" and eng.provider.calls == []
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_1_STAGES, ids=lambda s: s.value)
-def test_a_protocol_3_journal_is_refused_by_the_journal_loader_only_as_corruption(stage):
-    """The 3 -> 4 step is the 2 -> 3 step again, for the merge base (#96):
-    the journal loader can only call the protocol-3 shape corrupt, so it
-    must never be reached from a protocol-3 file."""
-    txn = ReplanTransaction.from_dict(_protocol_3_journal(stage))
-    assert txn.stage is ReplanStage.REJECTED
-    assert "persisted replan transaction is corrupt" in txn.rejection_reason
-    missing = f"decision_merge_base_sha is required at stage {stage.value!r} but missing"
-    assert missing in txn.journal_defects
-    if stage is not ReplanStage.PENDING:
-        assert f"source_merge_base_sha is required at stage {stage.value!r} but missing" in (
-            txn.journal_defects
-        )
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_1_STAGES, ids=lambda s: s.value)
-def test_an_in_flight_protocol_3_journal_is_refused_at_the_state_boundary(
-    tmp_state_dir, stage, local_fields
-):
-    """Every in-flight stage written by the protocol-3 controller is refused
-    the way a protocol-2 one is, naming the binding it lacks -- the merge
-    base -- and never migrated by reading the merge base GitHub reports now
-    (the base may have been rewritten since, which is what the field exists
-    to detect); nothing is read from or written to GitHub, no agent runs,
-    and the file is left byte-for-byte (#96)."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, stage)
-    eng.save()
-    data = _protocol_1_state_file(
-        eng, _protocol_3_journal(stage), protocol="3", local_fields=local_fields
-    )
-    before = eng.paths.state_file.read_bytes()
-    with pytest.raises(StateError) as info:
-        eng.load()
-    message = str(info.value)
-    assert "protocol_version '3'" in message and "replan in flight" in message
-    assert f"stage {stage.value!r}" in message
-    assert "did not record the merge base the review that decided the replan was bound to" in (
-        message
-    )
-    assert "does not reconstruct it from the merge base GitHub reports now" in message
-    assert "PR and issue" not in message and "base branch" not in message
-    assert "Finish or undo the replan with the controller that wrote it" in message
-    assert "corrupt" not in message
-    assert eng.paths.state_file.read_bytes() == before
-    assert json.loads(before)["replan_transaction"] == data["replan_transaction"]
-    assert gh.closed_prs == [] and gh.reopened_prs == [] and gh.commented_prs == []
-    assert not [call for call in gh.calls if call[0] == "get_merge_base_sha"]
-    assert gh.prs[PR].state == "OPEN" and eng.provider.calls == []
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_4_REFUSED_STAGES, ids=lambda s: s.value)
-def test_a_protocol_4_journal_past_the_write_is_refused_by_the_loader_only_as_corruption(stage):
-    """The journal loader can only call a protocol-4 intent corrupt (it lacks
-    the fields the intent must carry), so it must never be reached from a
-    protocol-4 file at these stages."""
-    txn = ReplanTransaction.from_dict(_protocol_4_journal(stage))
-    assert txn.stage is ReplanStage.REJECTED
-    assert "persisted replan transaction is corrupt" in txn.rejection_reason
-    assert f"close_attempts is required at stage {stage.value!r} but missing" in (
-        txn.journal_defects
-    )
-    assert f"source_closed_event_count is required at stage {stage.value!r} but missing" in (
-        txn.journal_defects
-    )
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_4_REFUSED_STAGES, ids=lambda s: s.value)
-def test_an_in_flight_protocol_4_journal_past_the_write_is_refused_at_the_state_boundary(
-    tmp_state_dir, stage, local_fields
-):
-    """A protocol-4 journal at or after SUPERSEDE_INTENT is refused the way
-    the earlier protocols' are, naming the binding it lacks -- the closed-event
-    watermark and attempt count -- and never migrated by reading the count
-    GitHub reports now (that would record the very close the watermark exists
-    to detect as if it predated the intent); nothing is read from or written
-    to GitHub, no agent runs, and the file is left byte-for-byte (#69)."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, stage)
-    eng.save()
-    data = _protocol_1_state_file(
-        eng, _protocol_4_journal(stage), protocol="4", local_fields=local_fields
-    )
-    before = eng.paths.state_file.read_bytes()
-    with pytest.raises(StateError) as info:
-        eng.load()
-    message = str(info.value)
-    assert "protocol_version '4'" in message and "replan in flight" in message
-    assert f"stage {stage.value!r}" in message
-    assert "did not record the source PR's closed-event count and the number of close" in message
-    assert "does not reconstruct them from the events GitHub reports now" in message
-    assert "merge base" not in message and "PR and issue" not in message
-    assert "Finish or undo the replan with the controller that wrote it" in message
-    assert "corrupt" not in message
-    assert eng.paths.state_file.read_bytes() == before
-    assert json.loads(before)["replan_transaction"] == data["replan_transaction"]
-    assert gh.calls == [] and eng.provider.calls == []
-    assert gh.closed_prs == [] and gh.prs[PR].state == "OPEN"
-
-
-@pytest.mark.parametrize("stage", _PROTOCOL_4_LOADED_STAGES, ids=lambda s: s.value)
-def test_a_protocol_4_journal_before_the_write_loads_and_relabels(tmp_state_dir, stage):
-    """The 4 -> 5 step touched only the intent's record, so a protocol-4
-    journal before the write is byte-for-byte what protocol 5 writes there:
-    it loads as current, the label is rewritten on the next save, and the
-    reducer continues from it -- the watermark it needs is read at the intent,
-    from the timeline as it stands then, not reconstructed on load."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, stage)
-    eng.save()
-    _protocol_1_state_file(eng, _protocol_4_journal(stage), protocol="4")
-    loaded = eng.load()
-    assert loaded.protocol_version == "22"
-    txn = _txn(eng)
-    assert txn.stage is stage and not txn.journal_defects
-    assert txn.source_closed_event_count == 0 and txn.close_attempts == 0
-    eng.save()
-    assert json.loads(eng.paths.state_file.read_text())["protocol_version"] == "22"
-    if stage is ReplanStage.VERIFIED:
-        # The write proceeds from the relabelled journal and records the
-        # watermark the protocol-4 controller never did.
-        gh.add_close_event(PR)  # a close-and-reopen in the source's earlier life
-        attempts: list[tuple[int, int]] = []
-        gh.close_race = lambda g: attempts.append(
-            (_txn(eng).source_closed_event_count, _txn(eng).close_attempts)
-        )
-        assert eng.step().next_phase == "REVIEW"
-        assert attempts == [(1, 1)]
-        assert len(gh.closed_prs) == 1
-
-
-def test_an_unreadable_stage_in_a_protocol_4_journal_is_still_a_refusal(
-    tmp_state_dir, local_fields
-):
-    """The stage scoping of the protocol-4 gap applies to stages this
-    controller knows; a stage it cannot read is refused as in-flight legacy,
-    never handed to the loader as corruption."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PENDING)
-    eng.save()
-    journal = _protocol_4_journal(ReplanStage.PREPARED)
-    journal["stage"] = "from_a_future_version"
-    _protocol_1_state_file(eng, journal, protocol="4", local_fields=local_fields)
-    before = eng.paths.state_file.read_bytes()
-    with pytest.raises(StateError) as info:
-        eng.load()
-    assert "protocol_version '4' with a replan in flight" in str(info.value)
-    assert "corrupt" not in str(info.value)
-    assert eng.provider.calls == [] and gh.closed_prs == []
-    assert eng.paths.state_file.read_bytes() == before
-
-
-def test_the_legacy_journal_refusal_knows_only_the_legacy_protocols():
-    """The refusal describes a gap per protocol; asked about a label it has no
-    description for (the current one included) it fails loudly rather than
-    describe the wrong gap."""
-    from autoforge.replan_txn import LEGACY_JOURNAL_PROTOCOLS, legacy_journal_refusal
-
-    assert LEGACY_JOURNAL_PROTOCOLS == frozenset({"1", "2", "3", "4"})
-    journal = _seed_dict(ReplanStage.PREPARED)
-    for protocol in (
-        "5",
-        "7",
-        "8",
-        "9",
-        "10",
-        "11",
-        "12",
-        "13",
-        "14",
-        "15",
-        "16",
-        "17",
-        "18",
-        "19",
-        "0",
-        "",
-    ):
-        with pytest.raises(ValueError, match="not a legacy journal protocol"):
-            legacy_journal_refusal(journal, protocol=protocol, written_by="0.1.0")
-    for protocol in ("1", "2", "3"):
-        assert legacy_journal_refusal({}, protocol=protocol, written_by="0.1.0") == ""
-        assert legacy_journal_refusal(journal, protocol=protocol, written_by="0.1.0")
-    # Protocol 4's gap is scoped to the stages whose record changed.
-    assert legacy_journal_refusal({}, protocol="4", written_by="0.1.0") == ""
-    assert legacy_journal_refusal(journal, protocol="4", written_by="0.1.0") == ""
-    intent = _seed_dict(ReplanStage.SUPERSEDE_INTENT)
-    assert legacy_journal_refusal(intent, protocol="4", written_by="0.1.0")
-
-
-@pytest.mark.parametrize("protocol", ["1", "2", "3", "4"])
-def test_r7f1_a_legacy_state_without_a_replan_in_flight_loads_as_current(tmp_state_dir, protocol):
-    """A legacy file with an empty or terminal journal is a current file with
-    an old label (the 2 -> 3 review-binding rule of #68 and the 3 -> 4 rule
-    of #96 only concern a file parked in READY_FOR_MERGE / MERGE, which
-    these are not); the label is rewritten on the next save."""
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.VERIFIED)
-    eng.save()
-    rejected = {
-        "stage": "rejected",
-        "rejection_reason": "the replacement attests tests_passed=false",
-    }
-    for journal in ({}, rejected):
-        data = _protocol_1_state_file(eng, journal, protocol=protocol)
-        data["phase"] = "REVIEW" if not journal else "BLOCKED"
-        eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
-        loaded = eng.load()
-        assert loaded.protocol_version == "22"
-        assert loaded.replan_transaction == journal
-        eng.save()
-        assert json.loads(eng.paths.state_file.read_text())["protocol_version"] == "22"
-    # A legacy file that predates the journal field altogether is the same
-    # case: no replan in flight.
-    data = json.loads(eng.paths.state_file.read_text())
-    data["protocol_version"] = protocol
-    del data["replan_transaction"], data["acceptance_outcomes"], data["config_fingerprint"]
-    for key in _VALIDATION_FIELDS:
-        del data[key]
-    del data["operator_comment_outcomes"], data["sandbox_pin"], data["pr_body_outcomes"]
-    del data["stop_code"], data["partial_fix"], data["auto_recovery"], data["delivered_reply"]
-    del data["issue_memory"], data["launch_seq"]
-    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
-    assert eng.load().replan_transaction == {}
-
-
-def test_r7f1_a_rejected_protocol_1_journal_replays_its_block_under_protocol_2(tmp_state_dir):
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.VERIFIED)
-    eng.save()
-    journal = _protocol_1_journal(ReplanStage.VERIFIED)
-    journal["stage"] = "rejected"
-    journal["rejection_reason"] = "the replacement attests tests_passed=false"
-    _protocol_1_state_file(eng, journal)
-    eng.load()
-    out = eng.step()
-    assert out.next_phase == "BLOCKED"
-    assert "the replacement attests tests_passed=false" in eng.state.block_reason
-    assert "corrupt" not in eng.state.block_reason
-    _assert_source_untouched(eng, gh)
-    assert eng.provider.calls == []
-
-
-def test_r7f1_the_version_label_decides_not_the_journal_shape(tmp_state_dir):
-    """A legacy journal that happens to carry the current fields is still
-    refused (an in-flight legacy transaction is one whatever a hand edit
-    added), and a current-protocol journal missing them is corruption, not a
-    legacy journal (the label says this controller wrote it)."""
+@pytest.mark.parametrize("label", ["1", "2", "3", "4", "5", "22"])
+def test_an_older_state_with_a_replan_in_flight_is_refused_unchanged(tmp_state_dir, label):
+    """An older controller's file with a replan in flight is refused as an
+    older protocol, byte for byte unchanged: nothing is read from GitHub,
+    closed, launched or migrated, whatever the journal holds."""
     gh = FakeGitHub()
     eng, txn = _seeded_engine(tmp_state_dir, gh, ReplanStage.SUPERSEDE_INTENT)
     eng.save()
-    for legacy in ("1", "2", "3", "4"):
-        data = _protocol_1_state_file(eng, txn.to_dict())
-        data["protocol_version"] = legacy
-        eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
-        with pytest.raises(
-            StateError, match=f"protocol_version {legacy!r} with a replan in flight"
-        ):
-            eng.load()
-    # Under the current protocol the same gap is corruption: the label says
-    # this controller wrote the journal, so a missing field is a missing
-    # field, whichever protocol step introduced it.
     data = json.loads(eng.paths.state_file.read_text())
-    data["protocol_version"] = "22"
-    data["acceptance_outcomes"] = []
-    data["config_fingerprint"] = {}
-    data["operator_comment_outcomes"] = []
-    data["sandbox_pin"] = {}
-    data["pr_body_outcomes"] = []
-    data["stop_code"] = ""
-    data["partial_fix"] = {}
-    data["auto_recovery"] = {}
-    data["issue_memory"] = {}
-    data["launch_seq"] = 0
-    data["delivered_reply"] = {}
-    data.update(
-        validation_records=[],
-        validation_attempt={},
-        review_evidence={},
-        review_certificate={},
-        producer_validation_failure={},
-        validation_override_seq=None,
-    )
+    data["protocol_version"] = label
+    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
+    before = eng.paths.state_file.read_bytes()
+    calls = len(gh.calls)
+    with pytest.raises(StateProtocolError) as info:
+        eng.load()
+    assert info.value.support == "unsupported-older" and info.value.older == label
+    assert "an older AutoForge wrote it" in str(info.value)
+    assert eng.paths.state_file.read_bytes() == before
+    assert len(gh.calls) == calls and eng.provider.calls == []
+    assert gh.closed_prs == [] and gh.prs[PR].state == "OPEN"
+
+
+def test_a_protocol_23_journal_missing_a_field_is_corruption(tmp_state_dir):
+    """The label says this controller wrote the journal, so a missing field is
+    a missing field, whichever protocol step introduced it: the transaction
+    blocks as corrupt, and nothing is closed or launched."""
+    gh = FakeGitHub()
+    eng, txn = _seeded_engine(tmp_state_dir, gh, ReplanStage.SUPERSEDE_INTENT)
+    eng.save()
+    data = json.loads(eng.paths.state_file.read_text())
+    assert data["protocol_version"] == "23"
     data["phase"] = Phase.REPLAN_REEXECUTE.value
     data["block_reason"] = ""
     for missing in (
@@ -6574,24 +6011,6 @@ def test_r7f1_the_version_label_decides_not_the_journal_shape(tmp_state_dir):
             eng.state.block_reason
         )
     assert gh.closed_prs == [] and eng.provider.calls == []
-
-
-def test_r7f1_an_unreadable_stage_in_a_protocol_1_journal_is_still_a_refusal(
-    tmp_state_dir, local_fields
-):
-    gh = FakeGitHub()
-    eng, _ = _seeded_engine(tmp_state_dir, gh, ReplanStage.PENDING)
-    eng.save()
-    journal = _protocol_1_journal(ReplanStage.PENDING)
-    journal["stage"] = 7
-    _protocol_1_state_file(eng, journal, local_fields=local_fields)
-    before = eng.paths.state_file.read_bytes()
-    with pytest.raises(StateError) as info:
-        eng.load()
-    assert "unreadable stage 7" in str(info.value)
-    assert "cannot be determined from local state" in str(info.value)
-    assert eng.provider.calls == [] and gh.closed_prs == []
-    assert eng.paths.state_file.read_bytes() == before
 
 
 # =============================================================================

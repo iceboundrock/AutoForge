@@ -2091,25 +2091,26 @@ def test_an_adoption_keeps_the_adopted_prs_own_body_as_it_is():
     assert effects.records[1].body == compose_append(base, CLOSING)
 
 
-def test_a_record_publishes_the_marker_of_its_own_run_or_a_legacy_ownerless_one():
+def test_a_record_publishes_the_marker_of_its_own_run_only():
     """#414 (ADR 0004 D9.4a): K2's and K3's marker names the run that owns the
-    record, and K7's closing block names it too. A record saved before #414
-    carries the ownerless marker and still loads, so a run persisted then
-    completes its plan; a record whose marker names another run is corrupt,
-    since the controller never journals a PR another run owns."""
-    for marker in (IMPL_MARKER, LEGACY_IMPL_MARKER):
-        closing = f"Closes #2\n\n{marker}"
-        assert impl_record(marker=marker).body.endswith(closing)
-        assert adopt_record(marker=marker).payload["block"] == closing
-    with pytest.raises(StateError, match="marker owned by another run than its owner's"):
-        impl_record(marker=FOREIGN_IMPL_MARKER)
-    with pytest.raises(StateError, match="marker owned by another run than its owner's"):
-        adopt_record(marker=FOREIGN_IMPL_MARKER)
-    for marker_owner in (RUN_ID, None):
-        record = replacement_record(marker_owner=marker_owner)
-        assert implementation_closing_block(ISSUE, marker_owner) in record.body
-    with pytest.raises(StateError, match="the closing block of its owner's issue"):
-        replacement_record(marker_owner="run-161")
+    record, and K7's closing block names it too. A record whose marker names
+    another run is corrupt, since the controller never journals a PR another
+    run owns; so is one whose marker names no run (#637): only a record saved
+    before #414 carried one, and protocol 23 refuses such a file by its label,
+    so in a protocol-23 file it is a hand edit or a foreign record."""
+    closing = f"Closes #2\n\n{IMPL_MARKER}"
+    assert impl_record(marker=IMPL_MARKER).body.endswith(closing)
+    assert adopt_record(marker=IMPL_MARKER).payload["block"] == closing
+    for marker in (FOREIGN_IMPL_MARKER, LEGACY_IMPL_MARKER):
+        with pytest.raises(StateError, match="marker that does not name its owner's run"):
+            impl_record(marker=marker)
+        with pytest.raises(StateError, match="marker that does not name its owner's run"):
+            adopt_record(marker=marker)
+    record = replacement_record(marker_owner=RUN_ID)
+    assert implementation_closing_block(ISSUE, RUN_ID) in record.body
+    for marker_owner in ("run-161", None):
+        with pytest.raises(StateError, match="the closing block of its owner's issue"):
+            replacement_record(marker_owner=marker_owner)
 
 
 # -- operations: success and adoption (all GitHub kinds) --------------------------------

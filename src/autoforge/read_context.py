@@ -435,11 +435,6 @@ def _fix_line(entry: dict) -> str:
     if entry.get("result") != "needs_fix":
         return "none: only a needs_fix round has a FIX"
     records = round_fix_resolutions(entry)
-    if records is None:
-        return (
-            "unknown: the round was recorded before the controller kept each round's FIX "
-            "resolutions, so what its FIX claimed is not known"
-        )
     if "fix_resolutions" not in entry:
         return "none recorded: no FIX of this round completed"
     if entry.get("fix_resolutions_truncated"):
@@ -494,7 +489,7 @@ def render_review_history(history: list[dict], current_round: int) -> str:
     for entry in shown:
         rnd = int(entry.get("round", 0) or 0)
         findings = [f for f in entry.get("findings") or [] if isinstance(f, dict)]
-        records = round_fix_resolutions(entry) or []
+        records = round_fix_resolutions(entry)
         by_id = {str(r.get("finding_id", "")): r for r in records}
         lines += [
             f"## Round {rnd}: {_cell(entry.get('result', '(unknown)'))}",

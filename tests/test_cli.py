@@ -1,6 +1,5 @@
 """CLI: --help, doctor, run/step/resume/status with injected fakes (no real gh/agents)."""
 
-import hashlib
 import json
 import os
 import shlex
@@ -14,7 +13,6 @@ import pytest
 
 from autoforge import cli
 from autoforge import github as github_module
-from autoforge.auto_recovery import StepKey
 from autoforge.engine import ControllerEngine, StepOutcome
 from autoforge.errors import (
     ExecutionError,
@@ -28,7 +26,6 @@ from autoforge.errors import (
 from autoforge.executor import ExecutionResult, execute
 from autoforge.github import GitHubClient, HttpsReply
 from autoforge.locking import ControllerLock, IssueRunLock, repository_lock_path
-from autoforge.memory import Action, Actor, Kind, MemoryScope
 from autoforge.provenance import MAX_PATH_CHARS
 from autoforge.providers import ProviderRegistry, ScriptedProvider
 from autoforge.redaction import redact, redact_obj
@@ -146,347 +143,6 @@ def test_status_without_state_errors(tmp_path, capsys, monkeypatch):
     assert "no state" in capsys.readouterr().err.lower()
 
 
-def test_memory_seed_and_retraction_are_checkpoint_only(tmp_path, monkeypatch, capsys, fakes):
-    monkeypatch.chdir(tmp_path)
-    config = _config(
-        tmp_path / "af.json",
-        memory={"enabled": True},
-        profiles={
-            "analyze_execute": {
-                "provider": "pi",
-                "model": "openai/fixture-model",
-                "effort": "high",
-                "options": {"context_files": False, "require_oauth": False},
-            }
-        },
-    )
-    args = ["--config", config]
-    seed = tmp_path / "seed.txt"
-    text = "A note about the repository.\r\n"
-    seed.write_bytes(text.encode())
-    assert cli.main([*args, *_run_argv_of(1), "--memory-seed", str(seed)]) == 0
-    state_file = tmp_path / ".autoforge" / "state.json"
-    before = state_file.read_bytes()
-    capsys.readouterr()
-    assert cli.main([*args, "memory", "show", "--json"]) == 0
-    catalog = json.loads(capsys.readouterr().out)
-    assert catalog["records"][0]["text"] == text
-    assert state_file.read_bytes() == before
-    calls = list(fakes["gh"].calls)
-    assert cli.main([*args, "memory", "retract", "1", "--reason", "wrong lesson"]) == 0
-    checkpoint = load_state(state_file)
-    assert checkpoint.launch_seq == 0 and checkpoint.phase is Phase.ANALYZE_EXECUTE
-    assert checkpoint.memory().catalog(ISSUE)["records"][0]["status"] == "retracted"
-    assert text.strip() not in state_file.read_text()
-    assert fakes["provider"].calls == [] and fakes["gh"].calls == calls
-
-
-def test_memory_retract_withdraws_a_record_with_memory_off(tmp_path, monkeypatch, capsys, fakes):
-    """R5-F3 of PR #526: a run whose Memory was turned off keeps its records,
-    and `memory retract` withdraws one without turning Memory on, launching,
-    transitioning or reaching GitHub. The record stays withdrawn when Memory
-    is turned on again; another issue's record is still refused unchanged."""
-    monkeypatch.chdir(tmp_path)
-    pi = {
-        "analyze_execute": {
-            "provider": "pi",
-            "model": "openai/fixture-model",
-            "effort": "high",
-            "options": {"context_files": False, "require_oauth": False},
-        }
-    }
-    config = _config(tmp_path / "af.json", memory={"enabled": True}, profiles=pi)
-    seed = tmp_path / "seed.txt"
-    seed.write_text("A wrong lesson about issue 2.\n", encoding="utf-8")
-    assert cli.main(["--config", config, *_run_argv_of(1), "--memory-seed", str(seed)]) == 0
-    state_file = tmp_path / ".autoforge" / "state.json"
-    off = load_state(state_file)
-    off.issue_memory = off.memory_setting(False)
-    save_state(off, state_file)
-    off_config = _config(tmp_path / "off.json", memory={"enabled": False}, profiles=pi)
-    args = ["--config", off_config]
-    before = load_state(state_file)
-    calls = list(fakes["gh"].calls)
-    capsys.readouterr()
-    assert cli.main([*args, "memory", "retract", "1", "--reason", "wrong lesson"]) == 0
-    assert "Withdrew Memory record M1" in capsys.readouterr().out
-    after = load_state(state_file)
-    assert after.memory().enabled is False and after.issue_memory["enabled"] is False
-    (record,) = after.memory().catalog(ISSUE)["records"]
-    assert record["status"] == "retracted"
-    assert "A wrong lesson" not in state_file.read_text()
-    # Nothing of the run moved: no launch, no transition, no GitHub call.
-    assert (after.phase, after.launch_seq, after.step_count, after.attempt) == (
-        before.phase,
-        before.launch_seq,
-        before.step_count,
-        before.attempt,
-    )
-    assert fakes["provider"].calls == [] and fakes["gh"].calls == calls
-    # Memory on again: still withdrawn.
-    on = load_state(state_file)
-    on.issue_memory = on.memory_setting(True)
-    save_state(on, state_file)
-    (record,) = load_state(state_file).memory().catalog(ISSUE)["records"]
-    assert record["status"] == "retracted" and record["text"] == ""
-    # Off again, a record of an earlier issue is refused with nothing written.
-    moved = load_state(state_file)
-    moved.issue_memory = moved.memory_setting(False)
-    moved.reset_for_new_issue(ISSUE3)
-    save_state(moved, state_file)
-    unchanged = state_tree(tmp_path / ".autoforge")
-    assert cli.main([*args, "memory", "retract", "1", "--reason", "wrong lesson"]) == 2
-    assert "not a record of the run's current issue" in capsys.readouterr().err
-    assert state_tree(tmp_path / ".autoforge") == unchanged
-
-
-def test_memory_retract_refuses_an_earlier_issues_record(tmp_path, monkeypatch, capsys, fakes):
-    """R1-F3 of PR #526: `memory show` hides an earlier issue's records, and
-    `memory retract` leaves them as they are and writes nothing."""
-    monkeypatch.chdir(tmp_path)
-    config = _config(
-        tmp_path / "af.json",
-        memory={"enabled": True},
-        profiles={
-            "analyze_execute": {
-                "provider": "pi",
-                "model": "openai/fixture-model",
-                "effort": "high",
-                "options": {"context_files": False, "require_oauth": False},
-            }
-        },
-    )
-    args = ["--config", config]
-    seed = tmp_path / "seed.txt"
-    seed.write_text("A lesson about issue 2.\n", encoding="utf-8")
-    assert cli.main([*args, *_run_argv_of(1), "--memory-seed", str(seed)]) == 0
-    state_file = tmp_path / ".autoforge" / "state.json"
-    moved = load_state(state_file)
-    moved.reset_for_new_issue(ISSUE3)
-    save_state(moved, state_file)
-    before = state_tree(tmp_path / ".autoforge")
-    capsys.readouterr()
-    assert cli.main([*args, "memory", "show", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["records"] == []
-    assert cli.main([*args, "memory", "retract", "1", "--reason", "wrong lesson"]) == 2
-    assert "not a record of the run's current issue; nothing was written" in (
-        capsys.readouterr().err
-    )
-    assert state_tree(tmp_path / ".autoforge") == before
-    (record,) = load_state(state_file).memory().catalog(ISSUE)["records"]
-    assert record["status"] == "current" and record["text"] == "A lesson about issue 2.\n"
-    assert fakes["provider"].calls == []
-
-
-def _memory_config(tmp_path) -> list[str]:
-    """``--config`` for a Memory run on Pi with context files off."""
-    config = _config(
-        tmp_path / "af.json",
-        memory={"enabled": True},
-        profiles={
-            "analyze_execute": {
-                "provider": "pi",
-                "model": "openai/fixture-model",
-                "effort": "high",
-                "options": {"context_files": False, "require_oauth": False},
-            }
-        },
-    )
-    return ["--config", config]
-
-
-def test_status_and_memory_show_json_stay_issue_scoped_after_an_issue_switch(
-    tmp_path, monkeypatch, capsys, fakes
-):
-    """R2-F6 of PR #526: neither JSON view prints an earlier issue's Memory."""
-    monkeypatch.chdir(tmp_path)
-    args = _memory_config(tmp_path)
-    seed = tmp_path / "seed.txt"
-    text = "A lesson about issue 2, kept out of later views.\n"
-    seed.write_text(text, encoding="utf-8")
-    digest = hashlib.sha256(text.encode()).hexdigest()
-    assert cli.main([*args, *_run_argv_of(1), "--memory-seed", str(seed)]) == 0
-    capsys.readouterr()
-    assert cli.main([*args, "status", "--json"]) == 0
-    printed = json.loads(capsys.readouterr().out)
-    assert "issue_memory" not in printed
-    assert printed["memory"]["records"] == {"current": 1} and printed["memory"]["enabled"]
-    state_file = tmp_path / ".autoforge" / "state.json"
-    moved = load_state(state_file)
-    moved.reset_for_new_issue(ISSUE3)
-    save_state(moved, state_file)
-    before = state_tree(tmp_path / ".autoforge")
-    for words in (["status", "--json"], ["memory", "show", "--json"]):
-        assert cli.main([*args, *words]) == 0
-        out = capsys.readouterr().out
-        assert text.strip() not in out and digest not in out and "issue_memory" not in out
-        printed = json.loads(out)
-        if words[0] == "status":
-            assert printed["memory"]["records"] == {} and printed["memory"]["enabled"]
-            assert printed["current_issue_url"] == ISSUE3
-        else:
-            assert printed["records"] == []
-    assert state_tree(tmp_path / ".autoforge") == before
-    # The earlier issue's record is still in the ledger, unchanged.
-    (record,) = load_state(state_file).memory().catalog(ISSUE)["records"]
-    assert record["status"] == "current" and record["text"] == text
-
-
-class Crash(BaseException):
-    """A kill at one point of an operator Memory command (ADR 0015 D11, W9)."""
-
-
-def _github_writes(gh) -> str:
-    """Everything a GitHub write of the fake would change."""
-    return repr(
-        (
-            gh.issues,
-            gh.prs,
-            gh.comments,
-            gh.merges,
-            gh.closed_prs,
-            gh.reopened_prs,
-            gh.deleted_branches,
-        )
-    )
-
-
-def _crash_at(patch, boundary: str) -> None:
-    """Interrupt the next ``state.json`` publication just before or just after it."""
-    if boundary == "before":
-        import autoforge.safefs as safefs
-
-        real_replace = os.replace
-
-        def crash_replace(src, dst, *a, **k):
-            # The rename that publishes the checkpoint, and nothing else.
-            if dst == "state.json":
-                raise Crash()
-            return real_replace(src, dst, *a, **k)
-
-        patch.setattr(safefs.os, "replace", crash_replace)
-    else:
-        import autoforge.state as state_module
-
-        real_save = state_module.save_state
-
-        def save_then_crash(*a, **k):
-            real_save(*a, **k)
-            raise Crash()
-
-        import autoforge.engine as engine_module
-
-        # Every name the checkpoint's save is called through: the engine's
-        # (the seed's save is the run's first) and the CLI's (a retraction).
-        for module in (state_module, engine_module, cli):
-            patch.setattr(module, "save_state", save_then_crash)
-
-
-@pytest.mark.parametrize("boundary", ["before", "after"])
-def test_an_interrupted_memory_seed_leaves_no_run_or_the_whole_new_one(
-    tmp_path, monkeypatch, capsys, fakes, boundary
-):
-    """R2-F8 of PR #526, ADR 0015 D11 W9: the seed is saved with the run's
-    first checkpoint. Interrupted before that save is published there is no
-    run; after it, the fresh load is the whole new run, seed included, with
-    no launch, no transition and no GitHub write."""
-    monkeypatch.chdir(tmp_path)
-    args = _memory_config(tmp_path)
-    seed = tmp_path / "seed.txt"
-    text = "A lesson saved with the run, whole or not at all.\n"
-    seed.write_text(text, encoding="utf-8")
-    state_file = tmp_path / ".autoforge" / "state.json"
-    writes = _github_writes(fakes["gh"])
-    with monkeypatch.context() as patch:
-        _crash_at(patch, boundary)
-        with pytest.raises(Crash):
-            cli.main([*args, *_run_argv_of(1), "--memory-seed", str(seed)])
-    capsys.readouterr()
-    assert fakes["provider"].calls == [] and _github_writes(fakes["gh"]) == writes
-    if boundary == "before":
-        assert not state_file.exists()
-        assert cli.main([*args, "status", "--json"]) == 2
-        # Nothing to reconcile: the run is started again and holds one seed.
-        assert cli.main([*args, *_run_argv_of(1), "--memory-seed", str(seed)]) == 0
-        (record,) = load_state(state_file).memory().catalog(ISSUE)["records"]
-        assert record["text"] == text
-        return
-    fresh = load_state(state_file)
-    assert fresh.phase is Phase.INITIALIZING
-    assert (fresh.launch_seq, fresh.step_count, fresh.attempt) == (0, 0, 0)
-    catalog = fresh.memory().catalog(ISSUE)
-    assert catalog["enabled"] and catalog["revision"] == 1
-    (record,) = catalog["records"]
-    assert (record["kind"], record["status"], record["text"]) == ("seed", "current", text)
-
-
-@pytest.mark.parametrize("boundary", ["before", "after"])
-def test_an_interrupted_memory_retraction_leaves_the_old_or_the_whole_new_checkpoint(
-    tmp_path, monkeypatch, capsys, fakes, boundary
-):
-    """R2-F8 of PR #526, ADR 0015 D11 W9: the retraction is one save.
-    Interrupted before it is published the old checkpoint stands, byte for
-    byte; after it, the fresh load is the whole new checkpoint, the record
-    retracted and nothing else changed, with no launch, no transition and no
-    GitHub write."""
-    monkeypatch.chdir(tmp_path)
-    args = _memory_config(tmp_path)
-    seed = tmp_path / "seed.txt"
-    text = "A wrong lesson.\n"
-    seed.write_text(text, encoding="utf-8")
-    assert cli.main([*args, *_run_argv_of(1), "--memory-seed", str(seed)]) == 0
-    state_file = tmp_path / ".autoforge" / "state.json"
-    before = state_file.read_bytes()
-    old = load_state(state_file)
-    expected = (
-        old.memory()
-        .revise(Action.RETRACT, 1, actor=Actor.OPERATOR, reason="wrong lesson", issue=ISSUE)
-        .store.encode()
-    )
-    writes = _github_writes(fakes["gh"])
-    capsys.readouterr()
-    with monkeypatch.context() as patch:
-        _crash_at(patch, boundary)
-        with pytest.raises(Crash):
-            cli.main([*args, "memory", "retract", "1", "--reason", "wrong lesson"])
-    capsys.readouterr()
-    assert fakes["provider"].calls == [] and _github_writes(fakes["gh"]) == writes
-    if boundary == "before":
-        assert state_file.read_bytes() == before
-        assert load_state(state_file).memory().catalog(ISSUE)["records"][0]["status"] == "current"
-        # Nothing to reconcile: the operator retracts again.
-        assert cli.main([*args, "memory", "retract", "1", "--reason", "wrong lesson"]) == 0
-    fresh = load_state(state_file)
-    assert fresh.issue_memory == expected
-    assert fresh.memory().catalog(ISSUE)["records"][0]["status"] == "retracted"
-    assert text.strip() not in state_file.read_text()
-    unchanged = {"issue_memory", "updated_at"}
-    assert {k: v for k, v in fresh.to_dict().items() if k not in unchanged} == {
-        k: v for k, v in old.to_dict().items() if k not in unchanged
-    }
-
-
-@pytest.mark.parametrize("output_format", ["text", "stream-json"])
-def test_memory_refuses_unproved_claude_before_any_checkpoint(
-    tmp_path,
-    monkeypatch,
-    capsys,
-    fakes,
-    output_format,
-):
-    monkeypatch.chdir(tmp_path)
-    config = _config(
-        tmp_path / "af.json",
-        memory={"enabled": True},
-        profiles={"analyze_execute": {"options": {"output_format": output_format}}},
-    )
-    assert cli.main(["--config", config, *_run_argv_of(1)]) == 2
-    assert "fresh-context" in capsys.readouterr().err
-    assert not (tmp_path / ".autoforge").exists()
-    assert not repository_lock_path(tmp_path).exists()
-    assert fakes["provider"].calls == []
-
-
 @pytest.mark.parametrize("bad_git", [False, True])
 @pytest.mark.parametrize(
     "words",
@@ -494,10 +150,9 @@ def test_memory_refuses_unproved_claude_before_any_checkpoint(
         ["step"],
         ["resume"],
         ["unblock", "--reason", "test"],
-        ["memory", "retract", "1", "--reason", "test"],
         ["run", "--epic", EPIC, "--issue", ISSUE, "--force", "--max-steps", "1"],
     ],
-    ids=("step", "resume", "unblock", "retract", "force"),
+    ids=("step", "resume", "unblock", "force"),
 )
 def test_checkpoint_writers_refuse_foreign_clone_even_if_git_discovery_fails(
     tmp_path, monkeypatch, fakes, bad_git, words
@@ -548,10 +203,9 @@ def _foreign_checkpoint(tmp_path) -> Path:
         ["step"],
         ["resume"],
         ["unblock", "--reason", "test"],
-        ["memory", "retract", "1", "--reason", "test"],
         ["run", "--epic", EPIC, "--issue", ISSUE, "--force", "--max-steps", "1"],
     ],
-    ids=("step", "resume", "unblock", "retract", "force"),
+    ids=("step", "resume", "unblock", "force"),
 )
 def test_checkpoint_writers_ask_git_about_the_directory_they_open(
     tmp_path, monkeypatch, capsys, fakes, spelling, words
@@ -582,15 +236,14 @@ _ALIASED_WRITERS = [
     ["step"],
     ["resume"],
     ["unblock", "--reason", "test"],
-    ["memory", "retract", "1", "--reason", "test"],
     ["run", "--epic", EPIC, "--issue", ISSUE, "--force", "--max-steps", "1"],
     ["rebind-epic", "--issue", ISSUE, "--from", EPIC, "--to", ISSUE3, "--reason", "test"],
 ]
-_ALIASED_IDS = ("step", "resume", "unblock", "retract", "force", "rebind")
+_ALIASED_IDS = ("step", "resume", "unblock", "force", "rebind")
 
 
-def _memory_checkpoint(state_dir: Path, run_id: str) -> None:
-    """A run with Memory on and one seeded record, saved in ``state_dir``."""
+def _checkpoint(state_dir: Path, run_id: str) -> None:
+    """A run in ANALYZE_EXECUTE, saved in ``state_dir``."""
     saved = AutoForgeState(
         run_id=run_id,
         repository="owner/repo",
@@ -600,28 +253,21 @@ def _memory_checkpoint(state_dir: Path, run_id: str) -> None:
         created_at="2026-01-01T00:00:00+00:00",
         updated_at="2026-01-01T00:00:00+00:00",
     )
-    saved.issue_memory = saved.memory_setting(True)
-    scope = MemoryScope(StepKey(Phase.INITIALIZING, ISSUE, "", 0, 1))
-    seeded = saved.memory().add(
-        actor=Actor.OPERATOR, kind=Kind.SEED, scope=scope, text="A lesson of this run.\n"
-    )
-    assert seeded.status == "applied"
-    saved.issue_memory = seeded.store.encode()
     save_state(saved, state_dir / "state.json")
 
 
 @pytest.mark.parametrize("words", _ALIASED_WRITERS, ids=_ALIASED_IDS)
-def test_a_foreign_memory_checkpoint_under_a_dotdot_alias_is_refused_by_every_writer(
+def test_a_foreign_checkpoint_under_a_dotdot_alias_is_refused_by_every_writer(
     tmp_path, monkeypatch, capsys, fakes, words
 ):
     """R3-F3 of PR #526: as spelled, ``link/..`` is this checkout, whose
     ``.af`` is absent; normalized, as the state root opens it, it is another
-    clone's Memory checkpoint. Every writer, ``rebind-epic`` included, asks
+    clone's checkpoint. Every writer, ``rebind-epic`` included, asks
     git about the directory it opens and leaves the checkpoint unchanged."""
     monkeypatch.chdir(tmp_path)
     foreign = git_repo(tmp_path / "other-clone")
     state_dir = foreign / ".af"
-    _memory_checkpoint(state_dir, "foreign-run")
+    _checkpoint(state_dir, "foreign-run")
     (tmp_path / "sub").mkdir()
     (foreign / "link").symlink_to(tmp_path / "sub")
     spelled = foreign / "link" / ".." / ".af"
@@ -651,7 +297,7 @@ def test_a_scheduler_checkpoint_under_a_dotdot_alias_is_refused_by_every_standal
     monkeypatch.chdir(tmp_path)
     namespace = _namespace_state_dir(tmp_path, 7).parent
     namespace.mkdir(parents=True)
-    _memory_checkpoint(namespace / "state", "af-namespace")
+    _checkpoint(namespace / "state", "af-namespace")
     (tmp_path / "outside" / "sub").mkdir(parents=True)
     (namespace / "link").symlink_to(tmp_path / "outside" / "sub")
     spelled = namespace / "link" / ".." / "state"
@@ -680,7 +326,7 @@ def test_the_scheduler_root_is_refused_again_on_the_directory_the_state_root_ope
     monkeypatch.chdir(tmp_path)
     namespace = _namespace_state_dir(tmp_path, 7).parent
     namespace.mkdir(parents=True)
-    _memory_checkpoint(namespace / "state", "af-namespace")
+    _checkpoint(namespace / "state", "af-namespace")
     from autoforge.config import AutoForgeConfig
 
     engine = ControllerEngine(
@@ -701,48 +347,6 @@ def test_the_scheduler_root_is_refused_again_on_the_directory_the_state_root_ope
         engine.require_checkpoint_owner(standalone="step")
     assert engine.require_checkpoint_owner() is True  # unblock's check: no refusal
     engine.close()
-
-
-def test_status_json_reads_a_legacy_memory_off_checkpoint_with_no_issue_url(
-    tmp_path, monkeypatch, capsys, fakes
-):
-    """R3-F6 of PR #526: the state loader accepts a protocol-19 checkpoint
-    whose run names no issue, and loads it with Memory off. ``status --json``
-    and ``memory show --json`` read it, the empty store summarized without
-    Memory's scope rules, and write nothing."""
-    monkeypatch.chdir(tmp_path)
-    state_dir = tmp_path / ".autoforge"
-    state_dir.mkdir()
-    data = AutoForgeState(
-        run_id="af-legacy",
-        repository="owner/repo",
-        epic_url=EPIC,
-        current_issue_url="",
-        phase=Phase.INITIALIZING,
-        step_count=3,
-        created_at="2026-01-01T00:00:00+00:00",
-        updated_at="2026-01-01T00:00:00+00:00",
-    ).to_dict()
-    data["protocol_version"] = "19"
-    del data["launch_seq"], data["issue_memory"]
-    (state_dir / "state.json").write_text(json.dumps(data))
-    loaded = load_state(state_dir / "state.json")
-    assert loaded.current_issue_url == "" and loaded.issue_memory == {}
-    before = state_tree(state_dir)
-    assert cli.main(["--state-dir", str(state_dir), "status", "--json"]) == 0
-    printed = json.loads(capsys.readouterr().out)
-    assert printed["memory"] == {
-        "enabled": False,
-        "revision": 0,
-        "digest": hashlib.sha256(b"{}").hexdigest(),
-        "refusals": 0,
-        "records": {},
-    }
-    assert "issue_memory" not in printed and printed["launch_seq"] == 3
-    assert cli.main(["--state-dir", str(state_dir), "memory", "show", "--json"]) == 0
-    shown = json.loads(capsys.readouterr().out)
-    assert (shown["enabled"], shown["records"], shown["revision"]) == (False, [], 0)
-    assert state_tree(state_dir) == before
 
 
 @pytest.mark.parametrize("spelling", ["missing/../.autoforge", "a/b/.autoforge"])
@@ -780,27 +384,13 @@ def test_a_state_directory_created_in_a_foreign_clone_after_the_check_is_refused
     engine.close()
 
 
-def _memory_off_checkpoint(state_dir: Path, run_id: str) -> None:
-    """A Memory-off run saved in ``state_dir``."""
-    saved = AutoForgeState(
-        run_id=run_id,
-        repository="owner/repo",
-        epic_url=EPIC,
-        current_issue_url=ISSUE,
-        phase=Phase.ANALYZE_EXECUTE,
-        created_at="2026-01-01T00:00:00+00:00",
-        updated_at="2026-01-01T00:00:00+00:00",
-    )
-    save_state(saved, state_dir / "state.json")
-
-
 @pytest.mark.parametrize("other", ["foreign-clone", "scheduler-namespace"])
 def test_run_force_on_an_external_state_directory_cannot_replace_a_checkpoint_linked_in_later(
     tmp_path, tmp_path_factory, monkeypatch, capsys, fakes, other
 ):
-    """R4-F1 of PR #526: with Memory off, ``--state-dir`` names a missing
-    directory outside every repository, which both owner checks, the one
-    under the lock included, admit as the legacy external use. Its parent is
+    """R4-F1 of PR #526: ``--state-dir`` names a missing directory outside
+    every repository, which both owner checks, the one under the lock
+    included, admit as an external state directory. Its parent is
     then made a link to another checkout's run, or to a scheduler
     namespace's. The state root opens that directory, is asked about again,
     and refuses it: ``run --force`` replaces nothing, and nothing runs."""
@@ -812,7 +402,7 @@ def test_run_force_on_an_external_state_directory_cannot_replace_a_checkpoint_li
         state_dir = _namespace_state_dir(tmp_path, 7)
         refusal = "inside the parallel EPIC scheduler's root"
     state_dir.mkdir(parents=True)
-    _memory_off_checkpoint(state_dir, "af-other")
+    _checkpoint(state_dir, "af-other")
     external = Path(os.path.realpath(tmp_path_factory.mktemp("external")))
     spelled = external / "a" / "state"
     answers: list[bool] = []
@@ -835,11 +425,11 @@ def test_run_force_on_an_external_state_directory_cannot_replace_a_checkpoint_li
     assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
 
 
-def test_an_external_memory_off_state_directory_still_runs_and_is_bound_to_it(
+def test_an_external_state_directory_still_runs_and_is_bound_to_it(
     tmp_path, tmp_path_factory, monkeypatch, capsys, fakes
 ):
     """R4-F1 of PR #526: a state directory outside every repository stays
-    usable with Memory off: created by ``run``, replaced by ``run --force``
+    usable: created by ``run``, replaced by ``run --force``
     and continued by ``step``. The owner check binds it to the directory it
     found, so one put in its place after the check is refused, not read."""
     monkeypatch.chdir(tmp_path)
@@ -850,7 +440,7 @@ def test_an_external_memory_off_state_directory_still_runs_and_is_bound_to_it(
     first = load_state(state_dir / "state.json").run_id
     assert cli.main([*argv, *_run_argv_of(1), "--force"]) == 0
     second = load_state(state_dir / "state.json")
-    assert second.run_id != first and second.issue_memory == {}
+    assert second.run_id != first
     capsys.readouterr()
     # Admitted, the step launches; the scripted agent returns no result.
     cli.main([*argv, "step"])
@@ -1499,9 +1089,10 @@ def test_status_json_carries_none_of_the_local_fields_since_protocol_13(
     tmp_path, capsys, monkeypatch, fakes
 ):
     """#388 (ADR 0009 D8, D10): protocol 13 removed LOCAL's twelve fields from
-    the state file, so ``status --json`` prints none of them, for a run this
-    controller created and for a protocol-12 file that still carries them
-    empty, which loads with them dropped and is not rewritten by the read."""
+    the state file, so ``status --json`` prints none of them for a run this
+    controller created. A protocol-12 file that still carries them is an
+    older controller's (#637): refused, exit 2, and not rewritten by the read;
+    a protocol-23 file carrying them is refused for its unknown fields."""
     monkeypatch.chdir(tmp_path)
     sd = str(tmp_path / ".autoforge")
     assert (
@@ -1511,26 +1102,23 @@ def test_status_json_carries_none_of_the_local_fields_since_protocol_13(
     capsys.readouterr()
     assert cli.main(["--state-dir", sd, "status", "--json"]) == 0
     printed = json.loads(capsys.readouterr().out)
-    assert printed["protocol_version"] == "22" and printed["mode"] == "REMOTE"
+    assert printed["protocol_version"] == "23" and printed["mode"] == "REMOTE"
     assert not set(LOCAL_STATE_FIELDS) & set(printed)
     state_file = tmp_path / ".autoforge" / "state.json"
     data = json.loads(state_file.read_text())
     assert not set(LOCAL_STATE_FIELDS) & set(data)
-    data["protocol_version"] = "12"
-    del data["pr_body_outcomes"]  # protocol 15's own field (#423)
-    del data["stop_code"]  # protocol 16's own field (#374)
-    del data["partial_fix"]  # protocol 17's own field (#433)
-    del data["auto_recovery"]  # protocol 18's own field (#434)
-    del data["delivered_reply"]  # protocol 19's own field (#479)
-    del data["issue_memory"], data["launch_seq"]
     data.update({name: type(empty)() for name, empty in LOCAL_STATE_FIELDS.items()})
-    state_file.write_text(json.dumps(data))
-    before = state_file.read_bytes()
-    assert cli.main(["--state-dir", sd, "status", "--json"]) == 0
-    printed = json.loads(capsys.readouterr().out)
-    assert not set(LOCAL_STATE_FIELDS) & set(printed)
-    assert printed["protocol_version"] == "22"
-    assert state_file.read_bytes() == before
+    for label, refusal in (
+        ("12", "unsupported protocol_version '12' (controller speaks '23'): an older AutoForge"),
+        ("23", "state file has unknown field(s) "),
+    ):
+        data["protocol_version"] = label
+        state_file.write_text(json.dumps(data))
+        before = state_file.read_bytes()
+        assert cli.main(["--state-dir", sd, "status", "--json"]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == "" and refusal in captured.err, label
+        assert state_file.read_bytes() == before
 
 
 def test_status_describes_a_corrupt_replan_transaction_instead_of_crashing(
@@ -2038,12 +1626,14 @@ def test_status_json_keeps_journal_entries_whose_redacted_keys_collide(
     assert state_file.read_text() == raw
 
 
-def test_status_and_resume_refuse_an_in_flight_protocol_1_replan(
+def test_status_and_resume_send_an_older_in_flight_replan_back_to_its_controller(
     tmp_path, capsys, monkeypatch, fakes, local_fields
 ):
-    """#66 R7-F1: a protocol-1 state with a replan in the close window is a
-    protocol incompatibility reported at the boundary -- not a corrupt journal,
-    not a resumed close -- and `run` will not replace it without --force."""
+    """#66 R7-F1, since protocol 23 (#637): a protocol-1 state with a replan
+    in the close window is an older controller's run, refused at the label
+    before its journal is read: not a corrupt journal, not a resumed close,
+    and ``run`` will not replace it, nor suggest ``--force``; the controller
+    that wrote it finishes the close. Nothing on GitHub is closed or reopened."""
     monkeypatch.chdir(tmp_path)
     sd = str(tmp_path / ".autoforge")
     assert (
@@ -2066,18 +1656,18 @@ def test_status_and_resume_refuse_an_in_flight_protocol_1_replan(
     }
     raw = json.dumps(data)
     state_file.write_text(raw)
+    older = "unsupported protocol_version '1' (controller speaks '23'): an older AutoForge"
     for argv in (["status"], ["resume"]):
         assert cli.main(["--state-dir", sd, *argv]) == 2
         err = capsys.readouterr().err
-        assert "protocol_version '1'" in err and "stage 'supersede_intent'" in err
-        assert PR in err and "pull/43" in err
-        assert "may have done so" in err and "autoforge-replan-close" in err
-        assert "controller that wrote it" in err
-        assert "corrupt" not in err.lower()
+        assert older in err and "finish or archive the run with the AutoForge" in err
+        assert "'Upgrading to protocol 23' in docs/usage.md" in err
+        assert "corrupt" not in err.lower() and "--force" not in err
         assert state_file.read_text() == raw
     rc = cli.main(["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE, "--max-steps", "1"])
     err = capsys.readouterr().err
-    assert rc == 2 and "--force" in err and "protocol_version '1'" in err
+    assert rc == 2 and older in err and "--force" not in err
+    assert "refusing to start a new run over " in err
     assert state_file.read_text() == raw
     assert fakes["gh"].closed_prs == [] and fakes["gh"].reopened_prs == []
 
@@ -2799,10 +2389,13 @@ def test_run_refuses_invalid_utf8_state_without_force(tmp_path, capsys, monkeypa
 
 
 def test_run_refuses_foreign_protocol_state_without_force(tmp_path, capsys, monkeypatch, fakes):
+    """A protocol-23 file with a phase no protocol has is unreadable: ``run``
+    refuses it, offering ``--force``, and leaves it as it was."""
     monkeypatch.chdir(tmp_path)
     sd = tmp_path / ".autoforge"
-    sd.mkdir()
-    raw = json.dumps({"phase": "TELEPORT", "run_id": "x"})
+    _a_newer_state_at(sd)
+    data = json.loads((sd / "state.json").read_text(encoding="utf-8"))
+    raw = json.dumps({**data, "protocol_version": "23", "phase": "TELEPORT"})
     (sd / "state.json").write_text(raw, encoding="utf-8")
     rc = cli.main(
         ["--state-dir", str(sd), "run", "--epic", EPIC, "--issue", ISSUE, "--max-steps", "1"]
@@ -3083,8 +2676,8 @@ def test_run_refuses_a_state_that_does_not_load_and_force_moves_it_aside_whole(
 # and points at a compatible controller without suggesting a repair.
 
 
-def _newer_controllers_run(tmp_path, capsys) -> tuple[Path, bytes]:
-    """A run started in ``tmp_path/.autoforge``, then relabelled as protocol 23 wrote it.
+def _newer_controllers_run(tmp_path, capsys, label: str = "24") -> tuple[Path, bytes]:
+    """A run started in ``tmp_path/.autoforge``, then relabelled as protocol ``label`` wrote it.
 
     Its phase is one this controller does not have, so a refusal that read
     the phase before the label would misreport it. The run's logs stay.
@@ -3096,8 +2689,8 @@ def _newer_controllers_run(tmp_path, capsys) -> tuple[Path, bytes]:
     state_file = sd / "state.json"
     data = json.loads(state_file.read_text(encoding="utf-8"))
     data.update(
-        protocol_version="23",
-        phase="A_PHASE_OF_PROTOCOL_23",
+        protocol_version=label,
+        phase=f"A_PHASE_OF_PROTOCOL_{label}",
         controller_version="0.2.0",
         run_id="af-written-by-protocol-20",
         # The run's own recovery decisions name its run id (#434): none of this one's.
@@ -3111,16 +2704,16 @@ def _assert_the_newer_run_is_named(err: str, state_file: Path, flags: str) -> No
     import autoforge
 
     assert (
-        f"autoforge: error: state file {state_file}: unsupported protocol_version '23' "
-        "(controller speaks '22'): a newer AutoForge wrote it\n"
+        f"autoforge: error: state file {state_file}: unsupported protocol_version '24' "
+        "(controller speaks '23'): a newer AutoForge wrote it\n"
     ) in err
     assert "AutoForge controller/state protocol mismatch" in err
-    assert f"  state:      {state_file} (protocol_version '23')" in err
+    assert f"  state:      {state_file} (protocol_version '24')" in err
     assert "  recorded:   run af-written-by-protocol-20, written by autoforge 0.2.0" in err
     assert f"  import:     {os.path.abspath(autoforge.__file__)}\n" in err
     assert f"  python:     {sys.executable}\n" in err
     assert f"  cwd:        {os.getcwd()}\n" in err
-    assert f"<an autoforge that speaks protocol 23> {flags}status\n" in err
+    assert f"<an autoforge that speaks protocol 24> {flags}status\n" in err
     assert "unknown phase" not in err and "--force" not in err and "repair" not in err
     _assert_the_result_claims_only_what_holds(err)
 
@@ -3177,6 +2770,50 @@ def test_a_newer_controllers_run_is_refused_before_anything_is_written(
     assert (len(fakes["gh"].calls), len(fakes["provider"].calls)) == calls
 
 
+@pytest.mark.parametrize("label", ["22", "12", "1"])
+@pytest.mark.parametrize("words", _NEWER_RUN_COMMANDS, ids=" ".join)
+def test_an_older_controllers_run_is_refused_and_sent_back_to_it(
+    tmp_path, capsys, monkeypatch, fakes, words, label
+):
+    """#637: protocol 23 is a baseline that migrates no older state. A run an
+    older controller wrote is refused like a newer one's, exit 2, nothing on
+    stdout, before the lock, under every command and its dry run, with the
+    state directory, its logs and the lock as they were; the diagnostic
+    sends the run back to the controller that wrote it and suggests neither
+    an edit nor ``run --force``. No GitHub call and no agent launch."""
+    monkeypatch.chdir(tmp_path)
+    sd, _ = _newer_controllers_run(tmp_path, capsys, label)
+    state_file = sd / "state.json"
+    lock_dir = repository_lock_path(tmp_path).parent
+    before = (state_tree(sd), state_tree(lock_dir))
+    calls = (len(fakes["gh"].calls), len(fakes["provider"].calls))
+    for _ in range(2):
+        assert cli.main(["--state-dir", ".autoforge", *words]) == 2
+        captured = capsys.readouterr()
+        err = captured.err
+        assert captured.out == ""
+        assert (
+            f"autoforge: error: state file {state_file}: unsupported protocol_version "
+            f"'{label}' (controller speaks '23'): an older AutoForge wrote it, and this "
+            "controller does not migrate it; finish or archive the run with the AutoForge "
+            "that wrote it\n"
+        ) in err
+        assert "AutoForge controller/state protocol mismatch" in err
+        assert f"  state:      {state_file} (protocol_version '{label}')" in err
+        assert "  recorded:   run af-written-by-protocol-20, written by autoforge 0.2.0" in err
+        assert (
+            f"  next:       an older controller wrote this run, under protocol {label}. "
+            "Protocol 23 is a baseline that migrates no older file"
+        ) in err
+        assert "'Upgrading to protocol 23' in docs/usage.md" in err
+        assert "neither an edit nor setting it aside continues the run" in err
+        for advice in ("--force", "repair", "corrupt-", "unknown phase", "speaks protocol"):
+            assert advice not in err, advice
+        _assert_the_result_claims_only_what_holds(err)
+        assert (state_tree(sd), state_tree(lock_dir)) == before
+    assert (len(fakes["gh"].calls), len(fakes["provider"].calls)) == calls
+
+
 def test_run_force_still_moves_a_newer_controllers_run_aside_whole(
     tmp_path, capsys, monkeypatch, fakes
 ):
@@ -3209,7 +2846,7 @@ def test_a_state_a_newer_controller_replaced_after_the_first_load_is_refused_und
     sd, newer = _newer_controllers_run(tmp_path, capsys)
     state_file = sd / "state.json"
     data = json.loads(newer)
-    data.update(protocol_version="22", phase="ANALYZE_EXECUTE")
+    data.update(protocol_version="23", phase="ANALYZE_EXECUTE")
     state_file.write_text(json.dumps(data), encoding="utf-8")
     assert load_state(state_file).phase is Phase.ANALYZE_EXECUTE
     real = ControllerEngine.locked
@@ -3232,6 +2869,47 @@ def test_a_state_a_newer_controller_replaced_after_the_first_load_is_refused_und
     assert len(fakes["provider"].calls) == calls
 
 
+@pytest.mark.parametrize(
+    "words", (["step"], ["resume"], ["unblock", "--reason", "looked"]), ids=" ".join
+)
+def test_a_state_an_older_controller_put_back_after_the_first_load_is_refused_under_the_lock(
+    tmp_path, capsys, monkeypatch, fakes, words
+):
+    """#637, the older twin of the test above: an older controller's run that
+    replaces the file as the lock is taken is refused by the load under the
+    lock, left as it was written, the logs untouched, no agent launched."""
+    monkeypatch.chdir(tmp_path)
+    sd, older = _newer_controllers_run(tmp_path, capsys, "22")
+    state_file = sd / "state.json"
+    data = json.loads(older)
+    data.update(protocol_version="23", phase="ANALYZE_EXECUTE")
+    state_file.write_text(json.dumps(data), encoding="utf-8")
+    assert load_state(state_file).phase is Phase.ANALYZE_EXECUTE
+    real = ControllerEngine.locked
+    swaps = []
+
+    def locked(self, *args, **kwargs):
+        state_file.write_bytes(older)
+        swaps.append(1)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(ControllerEngine, "locked", locked)
+    logs = state_tree(sd / "logs")
+    calls = len(fakes["provider"].calls)
+    assert cli.main(["--state-dir", ".autoforge", *words]) == 2
+    captured = capsys.readouterr()
+    assert swaps == [1] and captured.out == ""
+    assert (
+        "unsupported protocol_version '22' (controller speaks '23'): an older AutoForge wrote it"
+    ) in captured.err
+    assert "'Upgrading to protocol 23' in docs/usage.md" in captured.err
+    assert "--force" not in captured.err
+    _assert_the_result_claims_only_what_holds(captured.err)
+    assert state_file.read_bytes() == older
+    assert state_tree(sd / "logs") == logs
+    assert len(fakes["provider"].calls) == calls
+
+
 def test_the_refusal_under_the_lock_claims_no_more_than_it_established(
     tmp_path, capsys, monkeypatch, fakes
 ):
@@ -3243,7 +2921,7 @@ def test_the_refusal_under_the_lock_claims_no_more_than_it_established(
     sd, newer = _newer_controllers_run(tmp_path, capsys)
     state_file = sd / "state.json"
     data = json.loads(newer)
-    data.update(protocol_version="22", phase="ANALYZE_EXECUTE")
+    data.update(protocol_version="23", phase="ANALYZE_EXECUTE")
     state_file.write_text(json.dumps(data), encoding="utf-8")
     lock_file = repository_lock_path(tmp_path)
     real = ControllerEngine.locked
@@ -3264,7 +2942,7 @@ def test_the_refusal_under_the_lock_claims_no_more_than_it_established(
     assert (len(fakes["gh"].calls), len(fakes["provider"].calls)) == calls
 
 
-@pytest.mark.parametrize("label", ["6", "0", "14.0", 14, None], ids=repr)
+@pytest.mark.parametrize("label", ["6", "0", "23.0", 23], ids=repr)
 def test_run_over_a_label_no_protocol_has_suggests_no_force(
     tmp_path, capsys, monkeypatch, fakes, label
 ):
@@ -3289,7 +2967,7 @@ def test_run_over_a_label_no_protocol_has_suggests_no_force(
         err = captured.err
         assert captured.out == ""
         assert (
-            f"unsupported protocol_version {label!r} (controller speaks '22'): no AutoForge "
+            f"unsupported protocol_version {label!r} (controller speaks '23'): no AutoForge "
             "protocol has that label\n"
         ) in err
         assert "AutoForge controller/state protocol mismatch" in err
@@ -3306,7 +2984,7 @@ def test_run_over_a_label_no_protocol_has_suggests_no_force(
 
 
 def _a_newer_state_at(sd: Path) -> None:
-    """A protocol-14 state at ``sd``, saved by this controller and relabelled."""
+    """A protocol-24 state at ``sd``, saved by this controller and relabelled."""
     sd.mkdir(parents=True, exist_ok=True)
     state = AutoForgeState(
         run_id="af-written-by-protocol-20",
@@ -3319,7 +2997,7 @@ def _a_newer_state_at(sd: Path) -> None:
     )
     save_state(state, sd / "state.json")
     data = json.loads((sd / "state.json").read_text(encoding="utf-8"))
-    data.update(protocol_version="23")
+    data.update(protocol_version="24")
     (sd / "state.json").write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -3370,9 +3048,9 @@ def test_an_odd_state_dir_or_config_never_reaches_the_diagnostic_raw(
         assert line.isprintable(), line
         assert len(line) <= 2 * MAX_PATH_CHARS + 300, len(line)
         assert not line.startswith("autoforge: error: forged")
-    (command,) = [line for line in lines if "<an autoforge that speaks protocol 23>" in line]
+    (command,) = [line for line in lines if "<an autoforge that speaks protocol 24>" in line]
     assert command.strip() == (
-        "<an autoforge that speaks protocol 23> --config <the --config value this command was "
+        "<an autoforge that speaks protocol 24> --config <the --config value this command was "
         "given> --state-dir <the --state-dir value this command was given> status"
     )
     assert "put back the value you typed" in err
@@ -3462,7 +3140,6 @@ def test_help_lists_no_local_command(capsys):
         "resume",
         "unblock",
         "rebind-epic",
-        "memory",
         "status",
         "epic",
     }
@@ -3562,7 +3239,32 @@ def test_doctor_writes_no_state_directory_for_a_configuration_it_refused(
 
 
 # Every label a state file has had (1 to the current one), the next one, and none.
-_EVERY_LABEL = (*(str(n) for n in range(1, 15)), None)
+_EVERY_LABEL = (*(str(n) for n in range(1, 25)), None)
+
+
+def _local_refusal(label: str | None, garbage: bool) -> str:
+    """What the loader refuses a hand-built LOCAL state for, by its label (#637).
+
+    The label is read first: a file without one is corrupt, an older label
+    is refused as an older controller's, 6 as no protocol's and 24 as a
+    newer one's. Only a protocol-23 file reaches its fields: an unknown one
+    (``garbage``) and then the mode are refused."""
+    if label is None:
+        return "state file missing required field 'protocol_version'"
+    if label == "6":
+        return "unsupported protocol_version '6' (controller speaks '23'): no AutoForge protocol"
+    if label == "24":
+        return "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge"
+    if label != "23":
+        return (
+            f"unsupported protocol_version '{label}' (controller speaks '23'): an older "
+            "AutoForge wrote it"
+        )
+    if garbage:
+        return "state file has unknown field(s) "
+    return "state file has unknown mode 'LOCAL'"
+
+
 # What a hand-built LOCAL state carries beside its mode when it is garbage: a
 # field no protocol knows, a field of the wrong type, and LOCAL's fields not
 # empty. The phase stays one LOCAL had: the loader reads it before the mode.
@@ -3614,15 +3316,17 @@ def test_a_local_state_is_refused_under_every_label_and_left_alone(
     tmp_path, capsys, monkeypatch, fakes, label, garbage
 ):
     """ADR 0009 D4: the loader refuses ``mode: "LOCAL"`` like any unknown
-    mode, before it reads the label, so every command that loads it exits 2
-    naming the mode, from ``--state-dir`` and from the configured location,
-    and the directory, its log included, is as it was; ``run`` refuses it as
-    an unreadable state. ``run --force`` over it is S1b's audit, on its
-    ``local-mode`` row."""
+    mode; since protocol 23 (#637) only after its label, so a LOCAL file of
+    any other label is refused by the label (older, unknown, newer, or none)
+    and one of label 23 by its unknown fields or its mode. Every command that
+    loads it exits 2 naming the refusal, from ``--state-dir`` and from the
+    configured location, and the directory, its log included, is as it was;
+    ``run`` refuses it as a state it cannot read. ``run --force`` over it is
+    S1b's audit, on its ``local-mode`` row."""
     monkeypatch.chdir(tmp_path)
     sd = tmp_path / ".autoforge"
     _write_local_state(sd, label, garbage)
-    refusal = "state file has unknown mode 'LOCAL'"
+    refusal = _local_refusal(label, garbage)
     before = state_tree(sd)
     calls = (len(fakes["gh"].calls), len(fakes["provider"].calls))
     commands = (
@@ -3636,12 +3340,12 @@ def test_a_local_state_is_refused_under_every_label_and_left_alone(
         for words in commands:
             assert cli.main([*where, *words]) == 2, words
             captured = capsys.readouterr()
-            assert f"autoforge: error: {refusal}" in captured.err, words
+            assert "autoforge: error: " in captured.err and refusal in captured.err, words
             assert captured.out == "", words
             assert state_tree(sd) == before, words
         assert cli.main([*where, *_run_argv_of(1)]) == 2
         err = capsys.readouterr().err
-        assert refusal in err and "refusing to start a new run over an unreadable" in err
+        assert refusal in err and "refusing to start a new run over " in err
         assert state_tree(sd) == before
     assert (len(fakes["gh"].calls), len(fakes["provider"].calls)) == calls
 
@@ -3657,9 +3361,7 @@ _LOCKING_COMMANDS = (
 
 @pytest.mark.parametrize("lock_file", ["absent", "existing"])
 @pytest.mark.parametrize(
-    "label",
-    ["12", "13", "14", "15", "16", "17", "18", "19", None],
-    ids=lambda label: f"label-{label}",
+    "label", ["12", "22", "23", "24", None], ids=lambda label: f"label-{label}"
 )
 def test_a_local_state_in_the_locks_directory_is_refused_without_taking_the_lock(
     tmp_path, capsys, monkeypatch, fakes, label, lock_file
@@ -3677,7 +3379,7 @@ def test_a_local_state_in_the_locks_directory_is_refused_without_taking_the_lock
     if lock_file == "existing":
         # The PID record of a controller that has exited.
         lock.write_text(f"{os.getpid() + 1}\n", encoding="ascii")
-    refusal = "state file has unknown mode 'LOCAL'"
+    refusal = _local_refusal(label, False)
     before = state_tree(sd)
     calls = (len(fakes["gh"].calls), len(fakes["provider"].calls))
     acquired = _count_lock_acquisitions(monkeypatch)
@@ -3710,7 +3412,7 @@ def test_a_state_that_loads_before_the_lock_is_read_again_under_it(
     elif words[0] != "run":
         save_state(_other_controller_state("af-stale"), sf)
     other = tmp_path / "other"
-    raw = _write_local_state(other, "12", False)
+    raw = _write_local_state(other, "23", False)
     fakes["handler"] = implement
     fired = _interleave_before_first_lock(monkeypatch, lambda: os.replace(other / "state.json", sf))
     assert cli.main(["--state-dir", str(sd), *words]) == 2 and fired
@@ -6381,11 +6083,14 @@ def test_resume_dry_run_reports_a_mismatch_and_writes_nothing(tmp_path, capsys, 
     assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
 
 
-def test_an_old_state_file_without_a_recorded_configuration_loads_and_resumes(
+def test_a_state_file_without_a_recorded_configuration_loads_and_resumes(
     tmp_path, capsys, monkeypatch, fakes
 ):
-    """A protocol-8 file has no recorded configuration: it is not checked, and
-    the resume records the one it runs on, which later commands are held to."""
+    """A state file whose configuration and sandbox mode are not recorded
+    (empty, as a file from before #219 has them) is not checked, and the
+    resume records the ones it runs on, which later commands are held to.
+    Since protocol 23 (#637) such a file is a protocol-23 one: an older label
+    is refused before this is reached."""
     monkeypatch.chdir(tmp_path)
     sd = str(tmp_path / ".autoforge")
     assert cli.main(["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE,
@@ -6393,25 +6098,9 @@ def test_an_old_state_file_without_a_recorded_configuration_loads_and_resumes(
     state_file = os.path.join(sd, "state.json")
     with open(state_file, encoding="utf-8") as handle:
         data = json.load(handle)
-    del data["config_fingerprint"]
-    for key in (
-        "validation_records",
-        "validation_attempt",
-        "review_evidence",
-        "review_certificate",
-        "producer_validation_failure",
-        "validation_override_seq",
-    ):
-        del data[key]  # protocol 10's own fields (#172)
-    del data["operator_comment_outcomes"]  # protocol 11's own field (#243)
-    del data["sandbox_pin"]  # protocol 12's own field (#280)
-    del data["pr_body_outcomes"]  # protocol 15's own field (#423)
-    del data["stop_code"]  # protocol 16's own field (#374)
-    del data["partial_fix"]  # protocol 17's own field (#433)
-    del data["auto_recovery"]  # protocol 18's own field (#434)
-    del data["delivered_reply"]  # protocol 19's own field (#479)
-    del data["issue_memory"], data["launch_seq"]
-    data["protocol_version"] = "8"
+    assert data["protocol_version"] == "23"
+    data["config_fingerprint"] = {}
+    data["sandbox_pin"] = {}
     with open(state_file, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
     cfg = _config(tmp_path / "autoforge.json", profiles={"analyze_execute": {"model": "opus"}})
@@ -6428,7 +6117,7 @@ def test_an_old_state_file_without_a_recorded_configuration_loads_and_resumes(
     assert f"--config {cfg} is recorded as the run's" in out.err
     assert "ANALYZE_EXECUTE -> REVIEW" in out.out
     saved = load_state(state_file)
-    assert saved.protocol_version == "22"
+    assert saved.protocol_version == "23"
     assert saved.config_fingerprint["source"] == "upgraded"
     assert saved.sandbox_pin["mode"] == "disabled" and saved.sandbox_pin["source"] == "upgraded"
     assert saved.config_fingerprint["profiles"]["analyze_execute"]["model"] == "opus"

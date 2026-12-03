@@ -314,7 +314,7 @@ def test_a_round_3_link_to_a_recorded_finding_is_accepted_and_persisted(tmp_stat
     assert eng.step().next_phase == "FIX"
     assert len(eng.provider.calls) == 1
     s = load_state(eng.paths.state_file)
-    assert s.protocol_version == __protocol_version__ == "22"
+    assert s.protocol_version == __protocol_version__ == "23"
     (record,) = [r for r in s.review_history if r["round"] == 3]
     assert record["findings"][0]["same_root_cause_as"] == ["R2-F2"]
     assert record["findings"][0]["criterion"] == "acceptance criterion 4"
@@ -384,38 +384,14 @@ def _state(**kw) -> AutoForgeState:
     return AutoForgeState(**base)
 
 
-def _saved(tmp_path, state: AutoForgeState, label: str | None = None):
+def _saved(tmp_path, state: AutoForgeState):
     path = tmp_path / "state.json"
     save_state(state, path)
-    if label is not None:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        data["protocol_version"] = label
-        path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
 
-def test_a_protocol_20_file_loads_unchanged_and_is_relabelled(tmp_path):
-    state = _state(
-        phase=Phase.FIX,
-        review_round=2,
-        review_history=_history(),
-        open_findings=[finding("R2-F1", "second"), finding("R2-F2")],
-    )
-    path = _saved(tmp_path, state, "20")
-    before = path.read_bytes()
-    loaded = load_state(path)
-    assert path.read_bytes() == before
-    assert loaded.protocol_version == "22"
-    # #453: its needs_fix round's FIX resolutions are unknown, and marked so.
-    first, stale = state.review_history
-    assert loaded.review_history == [{**first, "fix_resolutions_unknown": True}, stale]
-    assert loaded.open_findings == state.open_findings
-    save_state(loaded, path)
-    assert json.loads(path.read_text(encoding="utf-8"))["protocol_version"] == "22"
-
-
-def test_a_protocol_21_file_keeps_the_claims_it_wrote(tmp_path):
-    """Protocol 21 wrote the claims, so the 22 bump (#453) must not refuse them."""
+def test_a_protocol_23_file_keeps_the_claims_it_wrote(tmp_path):
+    """The claims round-trip in every place a finding is kept, the history included."""
     history = _history()
     history[0]["findings"][0]["criterion"] = "criterion 4"
     state = _state(
@@ -425,41 +401,14 @@ def test_a_protocol_21_file_keeps_the_claims_it_wrote(tmp_path):
         open_findings=[_claimed()],
         prior_findings=[_claimed()],
     )
-    loaded = load_state(_saved(tmp_path, state, "21"))
-    assert loaded.protocol_version == "22"
+    loaded = load_state(_saved(tmp_path, state))
+    assert loaded.protocol_version == "23"
     assert loaded.review_history[0]["findings"][0]["criterion"] == "criterion 4"
     assert loaded.open_findings == loaded.prior_findings == [_claimed()]
 
 
 def _claimed() -> dict:
     return finding("R2-F1", same_root_cause_as=["R1-F1"], criterion="criterion 4")
-
-
-@pytest.mark.parametrize(
-    "where", ["open_findings", "prior_findings", "review_history", "completion_context"]
-)
-@pytest.mark.parametrize("label", ["20", "19"])
-def test_an_older_label_carrying_the_claims_is_refused_unchanged(tmp_path, where, label):
-    path = _saved(tmp_path, _state(phase=Phase.FIX, review_round=2), label)
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if label == "19":
-        del data["issue_memory"], data["launch_seq"]  # protocol 20's own fields (#317)
-    if where == "review_history":
-        data["review_history"] = json.loads(json.dumps(_history()))
-        data["review_history"][1]["findings"][0]["criterion"] = "criterion 4"
-    elif where == "completion_context":
-        data["completion_context"] = {"phase": "REVIEW", "findings": [_claimed()]}
-    else:
-        data[where] = [_claimed()]
-    path.write_text(json.dumps(data), encoding="utf-8")
-    before = path.read_bytes()
-    beside = sorted(p.name for p in tmp_path.iterdir())
-    with pytest.raises(StateError) as exc:
-        load_state(path)
-    assert f"labelled protocol_version {label!r}" in str(exc.value)
-    assert "'same_root_cause_as' or 'criterion'" in str(exc.value)
-    assert path.read_bytes() == before
-    assert sorted(p.name for p in tmp_path.iterdir()) == beside
 
 
 def test_the_current_protocol_keeps_the_claims_and_refuses_a_malformed_one(tmp_path):

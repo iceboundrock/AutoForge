@@ -641,11 +641,13 @@ def test_a_corrupt_state_is_reported_for_its_namespace_only(common):
     _save_in(issue_namespace(common, 12), _state(12))
     corrupt = issue_namespace(common, 11)
     corrupt.state_dir.mkdir()
-    corrupt.state_file.write_text('{"phase": "NO_SUCH_PHASE"}', encoding="utf-8")
+    corrupt.state_file.write_text(
+        json.dumps({**_state(11).to_dict(), "phase": "NO_SUCH_PHASE"}), encoding="utf-8"
+    )
     eleven = load_issue_namespace(common, 11)
     assert eleven.kind is NamespaceKind.BOUND
     assert eleven.state.status is StateStatus.CORRUPT and eleven.state.state is None
-    assert "NO_SUCH_PHASE" in eleven.state.reason or "phase" in eleven.state.reason
+    assert "unknown phase 'NO_SUCH_PHASE'" in eleven.state.reason
     twelve = load_issue_namespace(common, 12)
     assert twelve.state.status is StateStatus.LOADED
     # Reported, never quarantined.

@@ -31,7 +31,7 @@ import sys
 
 import pytest
 
-from autoforge import __protocol_version__, cli
+from autoforge import cli
 from autoforge import engine as engine_module
 from autoforge.certificate import (
     NOT_A_PERMISSION,
@@ -56,7 +56,6 @@ from autoforge.transitions import Phase
 
 from .conftest import (
     BRANCH,
-    LOCAL_STATE_FIELDS,
     PR,
     FakeGitHub,
     analyze_payload,
@@ -473,51 +472,22 @@ def _with_certificate(data: dict) -> dict:
     return {**data, "review_certificate": cert}
 
 
-def _relabelled(data: dict, label: str) -> dict:
-    """``data`` under ``label``: a protocol-12 file carries LOCAL's twelve fields empty."""
-    if label in (__protocol_version__, "21", "20"):
-        # Protocols 21 (#452) and 22 (#453) wrote no new top-level field: a
-        # protocol-20 or -21 file is its shape.
-        return {**data, "protocol_version": label}
-    # An older label never wrote protocol 19's field (#479), one before 18 never
-    # wrote protocol 18's (#434), one before 17 never wrote protocol 17's (#433),
-    # one before 16 never wrote protocol 16's (#374), and one before 15 never
-    # wrote protocol 15's (#423).
-    newer = {
-        "19": (),
-        "18": ("delivered_reply",),
-        "17": ("auto_recovery", "delivered_reply"),
-        "16": ("partial_fix", "auto_recovery", "delivered_reply"),
-        "15": ("stop_code", "partial_fix", "auto_recovery", "delivered_reply"),
-    }.get(
-        label,
-        ("pr_body_outcomes", "stop_code", "partial_fix", "auto_recovery", "delivered_reply"),
-    )
-    data = {k: v for k, v in data.items() if k not in (*newer, "issue_memory", "launch_seq")}
-    if label == "12":
-        return {**data, **LOCAL_STATE_FIELDS, "protocol_version": "12"}
-    return {**data, "protocol_version": label}
-
-
-@pytest.mark.parametrize("label", ["22", "21", "20", "19", "18", "17", "16", "15", "12"])
 @pytest.mark.parametrize(
     ("plant", "needle"),
     [(_with_record, "end_fingerprint"), (_with_certificate, "review_certificate'.kind")],
     ids=["workspace-record", "local-certificate"],
 )
 def test_a_remote_state_carrying_a_local_record_or_certificate_is_refused_unchanged(
-    tmp_state_dir, label, plant, needle
+    tmp_state_dir, plant, needle
 ):
     """A workspace-variant record, or a ``local`` certificate beside its record, in
-    the state a certified REMOTE run saved: refused at load, under the current
-    label and under 12, whose file loads without them. Nothing is written: no
-    relabel, no ``.corrupt-*`` file."""
+    the state a certified REMOTE run saved: refused at load (protocol 23 reads no
+    older label, #637). Nothing is written: no ``.corrupt-*`` file."""
     gh = FakeGitHub()
     eng, _ = certified(tmp_state_dir, gh, PASSES)
     eng.close()
     path = eng.paths.state_file
-    data = _relabelled(json.loads(path.read_text()), label)
-    path.write_text(json.dumps(data))
+    data = json.loads(path.read_text())
     assert load_state(path).review_certificate == data["review_certificate"]
     path.write_text(json.dumps(plant(data)))
     before = path.read_bytes()

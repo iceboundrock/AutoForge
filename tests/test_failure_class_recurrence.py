@@ -22,7 +22,7 @@ import re
 import pytest
 
 from autoforge.config import load_config_file
-from autoforge.errors import ConfigurationError
+from autoforge.errors import ConfigurationError, StateError
 from autoforge.loop_guard import (
     RESULT_CLEAN,
     RESULT_NEEDS_FIX,
@@ -218,12 +218,15 @@ def test_a_chain_whose_earlier_finding_was_not_fixed_does_not_count(resolution):
     assert class_recurrence_reason(history, 3) == ""
 
 
-def test_a_round_whose_fix_is_unknown_never_counts_as_fixed():
+def test_a_round_whose_fix_is_not_recorded_never_counts_as_fixed():
     history = forma_801(3)
-    history[1] = {k: v for k, v in history[1].items() if not k.startswith("fix_resolutions")} | {
-        "fix_resolutions_unknown": True
-    }
+    history[1] = {k: v for k, v in history[1].items() if not k.startswith("fix_resolutions")}
     assert class_recurrence_reason(history, 3) == ""
+    # Protocol 22's mark for a round whose FIX was unknown is refused under
+    # protocol 23 (#637), never read as "not fixed".
+    history[1]["fix_resolutions_unknown"] = True
+    with pytest.raises(StateError, match="fix_resolutions_unknown"):
+        class_recurrence_reason(history, 3)
 
 
 def test_no_fix_in_the_window_ran_in_class_mode_so_the_rule_waits():

@@ -1553,70 +1553,7 @@ def test_a_malformed_partial_fix_record_is_refused(tmp_path, key, value, needle)
     assert needle in str(exc.value)
 
 
-def _protocol_16(data: dict) -> dict:
-    data = dict(data, protocol_version="16")
-    data.pop("partial_fix", None)
-    data.pop("auto_recovery", None)  # protocol 18's own field (#434)
-    data.pop("delivered_reply", None)  # protocol 19's own field (#479)
-    data.pop("issue_memory", None)
-    data.pop("launch_seq", None)
-    context = data.get("completion_context")
-    if isinstance(context, dict):
-        context.pop("unresolved", None)
-        context.pop("message", None)
-    return data
-
-
-def test_a_protocol_16_file_loads_with_no_partial_fix_and_is_relabelled(tmp_path):
-    p = tmp_path / "state.json"
-    data = _protocol_16(make_state(phase=Phase.REVIEW, current_pr_url=PR).to_dict())
-    p.write_text(json.dumps(data), encoding="utf-8")
-    loaded = load_state(p)
-    assert loaded.protocol_version == "22" and loaded.partial_fix == {}
-    save_state(loaded, p)
-    raw = json.loads(p.read_text())
-    assert raw["protocol_version"] == "22" and raw["partial_fix"] == {}
-
-
-def test_a_protocol_16_fix_plan_loads_as_a_plan_that_resolves_every_finding(tmp_state_dir):
-    """A FIX plan an older controller saved gains no unresolved finding and no
-    message: it completes as the full fix it was."""
-    gh = FakeGitHub()
-    eng = in_fix(tmp_state_dir, gh, scripted(lambda req: fix_and_report(req)))
-    _power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
-    with pytest.raises(KeyboardInterrupt):
-        eng.step()
-    data = _protocol_16(json.loads(eng.paths.state_file.read_text()))
-    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
-    again = _resumed(eng, tmp_state_dir, gh, "never")
-    context = again.state.phase_effects().context
-    assert context.unresolved == () and context.message == "" and not context.partial
-    out = again.step()
-    assert out.next_phase == "REVIEW", out.message
-
-
-def fix_and_report(req) -> str:
-    from tests.conftest import fix_payload
-
-    reviewed = reviewed_head_in(req.prompt)
-    head = fix_commit(req)
-    return block(fix_payload(reviewed, head, [fixed(f["id"]) for f in FINDINGS]))
-
-
-@pytest.mark.parametrize("where", ["field", "context"])
-def test_an_older_file_carrying_partial_fix_state_is_refused(tmp_path, where):
-    p = tmp_path / "state.json"
-    data = _protocol_16(_partial_state().to_dict())
-    if where == "field":
-        data["partial_fix"] = {}
-    else:
-        data["completion_context"] = {"phase": "FIX", "unresolved": []}
-    p.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(StateError, match="labelled protocol_version '16', which never wrote"):
-        load_state(p)
-
-
-def test_a_protocol_17_file_without_the_field_is_refused(tmp_path):
+def test_a_current_file_without_the_field_is_refused(tmp_path):
     p = tmp_path / "state.json"
     data = make_state().to_dict()
     del data["partial_fix"]

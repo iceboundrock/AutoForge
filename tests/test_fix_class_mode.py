@@ -163,13 +163,10 @@ def test_a_chain_whose_earlier_findings_were_not_fixed_is_not_class_mode():
 
 
 def test_a_round_whose_fix_is_unknown_never_reads_as_fixed_or_not_fixed():
-    """A protocol-21 round's FIX is unknown (#453): its member says so, and
-    alone it does not start class mode; a fixed member elsewhere still does."""
-    history = forma_801_history()
-    history[0] = {k: v for k, v in history[0].items() if not k.startswith("fix_resolutions")} | {
-        "fix_resolutions_unknown": True
-    }
-    assert recurring_chains(history, [R2_F2]) == {}
+    """A round the history does not hold has an unknown FIX (#453): alone it does
+    not start class mode, a round with no recorded FIX reads "none recorded", and
+    a fixed member elsewhere still does. (Protocol 22's ``fix_resolutions_unknown``
+    mark is refused under protocol 23, #637.)"""
     stale = review_record(2, FIX_R1, RESULT_STALE, [finding("R2-F9", "x", "R1-F2")])
     r3 = finding("R3-F1", "again", "R1-F2", "R2-F9")
     chains = recurring_chains([*forma_801_history()[:1], stale], [r3])
@@ -226,11 +223,9 @@ def test_the_history_file_is_bounded_and_says_what_it_left_out():
 
 
 def test_the_history_file_says_what_it_does_not_know():
-    unknown = forma_801_history()
-    unknown[0] = {k: v for k, v in unknown[0].items() if not k.startswith("fix_resolutions")} | {
-        "fix_resolutions_unknown": True
-    }
-    assert "unknown: the round was recorded before" in render_review_history(unknown, 2)
+    unrecorded = forma_801_history()
+    unrecorded[0] = {k: v for k, v in unrecorded[0].items() if not k.startswith("fix_resolutions")}
+    assert "none recorded: no FIX of this round completed" in render_review_history(unrecorded, 2)
     gap = render_review_history(forma_801_history()[1:], 3)
     assert "Rounds 1 to 1 are not in the history" in gap
     assert "(none: the history holds no round before round 3)" in render_review_history([], 3)

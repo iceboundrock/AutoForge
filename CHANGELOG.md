@@ -5,6 +5,41 @@ so.
 
 ## Unreleased
 
+### State protocol 23: a clean baseline that migrates no older state, and Issue Working Memory removed (#637)
+
+**Breaking for runs in flight.** The state protocol moves from 22 to 23,
+and protocol 23 is a baseline: it reads its own label only and migrates
+nothing. A `state.json` labelled 1 to 22 (6 was never written) is refused,
+byte for byte unchanged, with a new class, `unsupported-older`: the
+refusal says an older AutoForge wrote it and to finish or archive the run
+with that version, and the CLI's protocol mismatch block, `epic status`
+and the scheduler's standalone hold say the same. Before upgrading, finish
+or retire every run, blocked and parked ones included, with the controller
+that started it; [usage.md](docs/usage.md#upgrading-to-protocol-23) lists
+how to find them and what to do with each. Nothing deletes, converts or
+force-replaces an older file.
+
+A protocol-23 file must carry every field: one that lacks a field, or has
+no `protocol_version`, is refused as corrupt instead of being read with a
+default. Content only a migration wrote is refused too: an
+`agent_publishes` launch label, a `fix_resolutions_unknown` round, a
+`review_history` entry without `resolutions`, and an implementation marker
+without an owner run in an effect record. The code that served it is gone
+(the replan journal's legacy refusal, the legacy re-entry that adopted an
+agent-posted EPIC progress comment, the count-only stagnation rule for
+entries without digests). Records with their own schema (`binding.json`,
+`claim.json`, `scheduler.json`, the stop request, the configuration
+fingerprint, the sandbox pin, the validation evidence, the rebind journal)
+are unchanged.
+
+Issue Working Memory is removed completely, as the maintainer decided on
+#574: the `issue_memory` state field, the `memory:` configuration section
+(now refused as an unknown key), the `autoforge memory` command, `run
+--memory-seed`, doctor's Memory row, the `memory.md` read context and the
+Memory section of the ANALYZE_EXECUTE prompt. `launch_seq` stays, the
+run-wide launch ordinal #622 builds on, with its bound now in
+`autoforge.state.MAX_LAUNCH_SEQ`.
+
 ### The REVIEW/FIX loop stops on a failure class that recurs under new wording (#454)
 
 A new loop rule, `workflow.stagnation_class_rounds` (**default 3**; 0

@@ -4,11 +4,11 @@
 FIX answered keeps that FIX's resolutions as compact records (finding id,
 resolution kind, the commit and the follow-up issue when set, never the
 rationale), bounded like the per-finding digests and marked when clipped.
-A file written before protocol 22 loads with its ``needs_fix`` rounds
-marked unknown, never read as a FIX that claimed nothing; an older label
-carrying the new keys and a present malformed value are refused. A FIX of a
-round reviewed before ``review_history`` existed records its round's entry
-from the review the state holds, and the rounds before it read as unknown.
+A present malformed value is refused. Since the protocol-23 baseline (#637)
+no file of an older label loads, so neither protocol 22's
+``fix_resolutions_unknown`` mark nor a FIX of a round reviewed before
+``review_history`` existed is reachable: the mark is refused, and a FIX
+whose round the history does not hold is refused, an empty history included.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from autoforge.loop_guard import (
     RESULT_NEEDS_FIX,
     RESULT_STALE,
     fix_resolutions_of_round,
-    pre_history_review_record,
     require_fix_round,
     review_record,
     round_fix_resolutions,
@@ -52,7 +51,6 @@ from tests.conftest import (
     review_result,
     reviewed_head_in,
 )
-from tests.test_engine import _as_protocol_5, _crash, _in_fix, _resumed
 
 SHA_FIX = "c" * 40
 FOLLOW_UP = "https://github.com/owner/repo/issues/77"
@@ -127,12 +125,8 @@ def test_a_round_with_no_recorded_fix_reads_as_none_claimed_not_unknown():
     assert round_fix_resolutions(history[1]) == []
 
 
-def test_a_fix_recorded_again_replaces_the_earlier_record_and_the_unknown_mark():
-    history = _history()
-    history[0]["fix_resolutions_unknown"] = True
-    assert round_fix_resolutions(history[0]) is None
-    once = with_fix_resolutions(history, 1, [resolution("R1-F1")])
-    assert "fix_resolutions_unknown" not in once[0]
+def test_a_fix_recorded_again_replaces_the_earlier_record():
+    once = with_fix_resolutions(_history(), 1, [resolution("R1-F1")])
     twice = with_fix_resolutions(once, 1, [resolution("R1-F2", "no_change_with_rationale")])
     assert twice[0]["fix_resolutions"] == [
         {"finding_id": "R1-F2", "resolution": "no_change_with_rationale"}
@@ -147,53 +141,30 @@ def test_a_fix_of_a_round_that_is_not_needs_fix_is_refused(round_, needle):
         with_fix_resolutions(_history(), round_, [resolution("R2-F1")])
 
 
-def test_a_fix_of_a_round_reviewed_before_review_history_existed_records_its_round():
-    """R1-F1, R2-F1: #9 added ``review_history`` under protocol 1, with no
-    bump, so a valid older FIX state can hold open findings and no entry of
-    any round. Its FIX goes on and records the round's entry from the review
-    the state holds, its resolutions in it; the earlier rounds stay absent
-    and read as unknown, never as a FIX that claimed nothing."""
-    assert require_fix_round([], 3) is False
-    assert require_fix_round(_history(), 1) is True
-    review = pre_history_review_record(3, SHA_A, [finding("R3-F1")], "https://x/c/1")
-    assert review == review_record(3, SHA_A, RESULT_NEEDS_FIX, [finding("R3-F1")], "https://x/c/1")
-    assert "timestamp" not in review
-    history: list[dict] = []
-    out = with_fix_resolutions(
-        history, 3, [resolution("R3-F1", commit_sha=SHA_FIX)], pre_history_review=review
-    )
-    assert history == [] and "fix_resolutions" not in review
-    assert [r["round"] for r in out] == [3]
-    validate_review_history(out)
-    assert fix_resolutions_of_round(out, 3) == [
-        {"finding_id": "R3-F1", "resolution": "fixed", "commit_sha": SHA_FIX}
-    ]
-    assert fix_resolutions_of_round(out, 1) is None
-    assert fix_resolutions_of_round(out, 2) is None
-
-
-def test_a_fix_of_an_empty_history_without_its_round_s_review_is_refused_not_dropped():
-    with pytest.raises(StateError, match="review_history is empty"):
+def test_a_fix_of_an_empty_history_is_refused_not_recorded_in_a_made_up_entry():
+    """#637: the engine records a round's entry before its FIX is entered, so
+    a protocol-23 history always holds the FIX's round. An empty history (the
+    shape of a pre-history file, which no longer loads) is inconsistent state
+    and refused, never answered with an entry rebuilt from the open findings."""
+    with pytest.raises(StateError, match="no review round 1"):
+        require_fix_round([], 1)
+    with pytest.raises(StateError, match="no review round 1"):
         with_fix_resolutions([], 1, [resolution("R1-F1")])
-    stale = review_record(1, SHA_A, RESULT_STALE, [finding("R1-F1")])
-    with pytest.raises(StateError, match="not as one 'needs_fix' round"):
-        with_fix_resolutions([], 1, [resolution("R1-F1")], pre_history_review=stale)
+    assert require_fix_round(_history(), 1) is None
 
 
-def test_a_round_read_from_the_history_is_unknown_only_when_marked_or_absent():
+def test_a_round_read_from_the_history_is_unknown_only_when_absent():
     history = with_fix_resolutions(_history(), 1, [resolution("R1-F1"), resolution("R1-F2")])
-    history[2] = {**history[2], "fix_resolutions_unknown": True}
     assert [r["finding_id"] for r in fix_resolutions_of_round(history, 1) or []] == [
         "R1-F1",
         "R1-F2",
     ]
     assert fix_resolutions_of_round(history, 2) == []
-    assert fix_resolutions_of_round(history, 3) is None
+    assert fix_resolutions_of_round(history, 3) == []
+    assert fix_resolutions_of_round(history, 4) is None
 
 
-def test_a_history_holding_other_rounds_but_not_the_fix_s_is_still_refused():
-    """Only the empty history is the older shape: one that records rounds,
-    but not the FIX's, was written after the history existed."""
+def test_a_history_holding_other_rounds_but_not_the_fix_s_is_refused():
     with pytest.raises(StateError, match="no review round 4"):
         require_fix_round(_history(), 4)
     with pytest.raises(StateError, match="no review round 1"):
@@ -269,7 +240,7 @@ def _recorded() -> dict:
         (lambda e: e.update(fix_resolutions_truncated="no"), "must be a boolean"),
         (lambda e: e.pop("fix_resolutions_truncated"), "are kept together"),
         (lambda e: e.pop("fix_resolutions"), "are kept together"),
-        (lambda e: e.update(fix_resolutions_unknown=True), "cannot accompany"),
+        (lambda e: e.update(fix_resolutions_unknown=True), "protocol-22 migration marker"),
         (lambda e: e.update(result=RESULT_CLEAN), "only kept on a 'needs_fix' round"),
     ],
 )
@@ -281,15 +252,17 @@ def test_a_present_malformed_value_fails_loudly(edit, needle):
 
 
 @pytest.mark.parametrize(
-    ("entry", "needle"),
+    "entry",
     [
-        ({**_history()[0], "fix_resolutions_unknown": False}, "must be true"),
-        ({**_history()[0], "fix_resolutions_unknown": "yes"}, "must be true"),
-        ({**_history()[1], "fix_resolutions_unknown": True}, "only kept on a 'needs_fix'"),
+        {**_history()[0], "fix_resolutions_unknown": True},
+        {**_history()[0], "fix_resolutions_unknown": False},
+        {**_history()[1], "fix_resolutions_unknown": True},
     ],
 )
-def test_a_malformed_unknown_mark_fails_loudly(entry, needle):
-    with pytest.raises(StateError, match=needle):
+def test_protocol_22_s_unknown_mark_is_refused(entry):
+    """#637: the mark only protocol 22's migration wrote is never written by
+    protocol 23, so an entry carrying it, whatever its value, is refused."""
+    with pytest.raises(StateError, match="protocol-22 migration marker"):
         validate_review_history([entry])
 
 
@@ -312,13 +285,9 @@ def _state(**kw) -> AutoForgeState:
     return AutoForgeState(**base)
 
 
-def _saved(tmp_path, state: AutoForgeState, label: str | None = None):
+def _saved(tmp_path, state: AutoForgeState):
     path = tmp_path / "state.json"
     save_state(state, path)
-    if label is not None:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        data["protocol_version"] = label
-        path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
 
@@ -333,65 +302,24 @@ def test_the_records_round_trip_through_the_state_file(tmp_path):
     )
     path = _saved(tmp_path, _state(review_history=history))
     loaded = load_state(path)
-    assert loaded.protocol_version == __protocol_version__ == "22"
+    assert loaded.protocol_version == __protocol_version__ == "23"
     assert loaded.review_history == history
     save_state(loaded, path)
     assert load_state(path).review_history == history
 
 
-@pytest.mark.parametrize("label", ["21", "20"])
-def test_an_older_file_loads_with_its_fix_rounds_unknown_and_is_relabelled(tmp_path, label):
-    path = _saved(tmp_path, _state(review_history=_history()), label)
-    before = path.read_bytes()
-    loaded = load_state(path)
-    assert path.read_bytes() == before  # loading writes nothing
-    assert loaded.protocol_version == "22"
-    first, stale, third = loaded.review_history
-    assert first["fix_resolutions_unknown"] is True
-    assert third["fix_resolutions_unknown"] is True
-    assert "fix_resolutions_unknown" not in stale
-    assert round_fix_resolutions(first) is None  # unknown, never empty
-    assert round_fix_resolutions(stale) == []
-    expected = _history()
-    assert [
-        {k: v for k, v in e.items() if k != "fix_resolutions_unknown"}
-        for e in loaded.review_history
-    ] == expected
-    save_state(loaded, path)
-    saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["protocol_version"] == "22"
-    again = load_state(path)
-    assert again.review_history == loaded.review_history  # the mark survives a save
-    # The FIX of the open round, recorded after the upgrade, replaces the mark.
-    again.review_history = with_fix_resolutions(
-        again.review_history, 3, [resolution("R3-F1", commit_sha=SHA_FIX)]
-    )
-    save_state(again, path)
-    third = load_state(path).review_history[2]
-    assert "fix_resolutions_unknown" not in third
-    assert round_fix_resolutions(third) == [
-        {"finding_id": "R3-F1", "resolution": "fixed", "commit_sha": SHA_FIX}
-    ]
-    assert round_fix_resolutions(load_state(path).review_history[0]) is None
-
-
-@pytest.mark.parametrize(
-    "key", ["fix_resolutions", "fix_resolutions_truncated", "fix_resolutions_unknown"]
-)
-@pytest.mark.parametrize("label", ["21", "20"])
-def test_an_older_label_carrying_the_new_keys_is_refused_unchanged(tmp_path, key, label):
-    path = _saved(tmp_path, _state(review_history=_history()), label)
+def test_a_protocol_23_file_carrying_the_unknown_mark_is_refused_unchanged(tmp_path):
+    """#637: a protocol-22 file whose rounds its migration marked unknown
+    is refused by its label; the mark itself in a protocol-23 file is refused
+    on load, and the file is left unchanged."""
+    path = _saved(tmp_path, _state(review_history=_history()))
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["review_history"][0][key] = [] if key == "fix_resolutions" else True
+    data["review_history"][0]["fix_resolutions_unknown"] = True
     path.write_text(json.dumps(data), encoding="utf-8")
     before = path.read_bytes()
-    beside = sorted(p.name for p in tmp_path.iterdir())
-    with pytest.raises(StateError) as exc:
+    with pytest.raises(StateError, match="protocol-22 migration marker"):
         load_state(path)
-    assert f"labelled protocol_version {label!r}" in str(exc.value)
-    assert "FIX resolutions" in str(exc.value)
     assert path.read_bytes() == before
-    assert sorted(p.name for p in tmp_path.iterdir()) == beside
 
 
 def test_a_corrupt_record_in_the_current_protocol_fails_on_load(tmp_path):
@@ -421,124 +349,6 @@ def test_a_resolution_of_another_round_fails_on_load(tmp_path):
 
 
 # -- the engine -------------------------------------------------------------------
-
-
-def _pre_history(eng, label: str) -> None:
-    """Rewrite the state file as an older controller left a FIX it entered
-    before ``review_history`` existed: open findings and no history at all."""
-    if label == "5":
-        _as_protocol_5(eng, attempt=0)
-    data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
-    data["protocol_version"] = label
-    del data["review_history"]
-    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
-
-
-@pytest.mark.parametrize("label", ["5", "21"])
-def test_an_older_fix_state_with_no_history_resumes_and_records_its_round(tmp_state_dir, label):
-    """R1-F1, R2-F1: the FIX of a round reviewed before ``review_history``
-    existed is entered and completed after the upgrade, not refused, and its
-    round's entry is recorded from the review the state holds, with the
-    FIX's resolutions in it."""
-    gh = FakeGitHub()
-    eng = _in_fix(tmp_state_dir, gh, fixer(fixed("R1-F1")), origin=True)
-    eng.state.review_history = []
-    eng._save()
-    _pre_history(eng, label)
-    eng2 = _resumed(eng, tmp_state_dir, gh, fixer(fixed("R1-F1")))
-    assert eng2.state.phase == Phase.FIX and eng2.state.review_history == []
-    reviewed = eng2.state.reviewed_head_sha
-    comment = eng2.state.last_review_comment_url
-    out = eng2.step()
-    assert out.next_phase == "REVIEW", out.message
-    assert len(eng2.provider.calls) == 1
-    s = load_state(eng2.paths.state_file)
-    assert s.protocol_version == __protocol_version__
-    (entry,) = s.review_history
-    assert {k: entry[k] for k in ("round", "reviewed_head_sha", "result", "finding_count")} == {
-        "round": 1,
-        "reviewed_head_sha": reviewed,
-        "result": RESULT_NEEDS_FIX,
-        "finding_count": 1,
-    }
-    assert entry["review_comment_url"] == comment and "timestamp" not in entry
-    assert [f["id"] for f in entry["findings"]] == ["R1-F1"]
-    assert round_fix_resolutions(entry) == [{"finding_id": "R1-F1", "resolution": "fixed"}]
-    assert [r["finding_id"] for r in s.last_fix_resolutions] == ["R1-F1"]
-
-
-def test_an_older_planned_fix_with_no_history_completes_from_its_plan(tmp_state_dir, monkeypatch):
-    """R1-F1, R2-F1: a FIX planned by an older controller for such a round
-    (its file relabelled since, the history still empty) completes from the
-    persisted plan with no launch, and records its round's entry with the
-    FIX's resolutions."""
-    from autoforge.engine import ControllerEngine
-
-    gh = FakeGitHub()
-    eng = _in_fix(tmp_state_dir, gh, fixer(no_change("R1-F1"), commit=False), origin=True)
-    eng.state.review_history = []
-    monkeypatch.setattr(ControllerEngine, "_complete_fix", _crash)
-    with pytest.raises(KeyboardInterrupt):
-        eng.step()
-    monkeypatch.undo()
-    _pre_history(eng, "21")
-    eng2 = _resumed(eng, tmp_state_dir, gh, "never")
-    assert eng2.state.completion_context and eng2.state.review_history == []
-    out = eng2.step()
-    assert out.next_phase == "REVIEW", out.message
-    assert "completed from the persisted FIX plan; no fixer launched" in out.message
-    assert eng2.provider.calls == []
-    s = load_state(eng2.paths.state_file)
-    (entry,) = s.review_history
-    assert entry["round"] == 1 and entry["result"] == RESULT_NEEDS_FIX
-    assert round_fix_resolutions(entry) == [
-        {"finding_id": "R1-F1", "resolution": "no_change_with_rationale"}
-    ]
-    assert [r["resolution"] for r in s.last_fix_resolutions] == ["no_change_with_rationale"]
-
-
-def test_an_older_fix_state_s_claims_survive_the_next_fix(tmp_state_dir):
-    """R2-F1: an older file in FIX for review round 3, reviewed before
-    ``review_history`` existed, resumes; its FIX is recorded in round 3's
-    entry, and the FIX of round 4 replaces ``last_fix_resolutions`` but not
-    round 3's claims. Rounds 1 and 2 predate the history and read as
-    unknown, never as rounds whose FIX claimed nothing."""
-    gh = FakeGitHub()
-    eng = _in_fix(tmp_state_dir, gh, "never", findings=[finding("R3-F1")], origin=True)
-    eng.config.workflow.max_review_rounds = 10
-    eng.state.review_round = 3
-    eng.state.review_history = []
-    eng._save()
-    _pre_history(eng, "21")
-    reviewed = eng.state.reviewed_head_sha
-    pushed: dict[int, str] = {}
-
-    def agent(req):
-        if req.phase == "REVIEW":
-            return block(review_result(4, gh.prs[PR].head_sha, [finding("R4-F1", "second")]))
-        prev = reviewed_head_in(req.prompt)
-        head = fix_commit(req)
-        rnd = 3 if prev == reviewed else 4
-        pushed[rnd] = head
-        return block(fix_payload(prev, head, [fixed(f"R{rnd}-F1", commit_sha=head)]))
-
-    eng2 = _resumed(eng, tmp_state_dir, gh, agent)
-    eng2.config.workflow.max_review_rounds = 10
-    assert eng2.state.review_history == []
-    assert eng2.step().next_phase == "REVIEW"
-    assert eng2.step().next_phase == "FIX"
-    assert eng2.step().next_phase == "REVIEW"
-    s = load_state(eng2.paths.state_file)
-    assert [r["round"] for r in s.review_history] == [3, 4]
-    assert fix_resolutions_of_round(s.review_history, 3) == [
-        {"finding_id": "R3-F1", "resolution": "fixed", "commit_sha": pushed[3]}
-    ]
-    assert fix_resolutions_of_round(s.review_history, 4) == [
-        {"finding_id": "R4-F1", "resolution": "fixed", "commit_sha": pushed[4]}
-    ]
-    assert [r["finding_id"] for r in s.last_fix_resolutions] == ["R4-F1"]
-    assert fix_resolutions_of_round(s.review_history, 1) is None
-    assert fix_resolutions_of_round(s.review_history, 2) is None
 
 
 def _in_review(tmp_state_dir, gh: FakeGitHub, script):

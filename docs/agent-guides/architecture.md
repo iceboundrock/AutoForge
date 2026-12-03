@@ -427,7 +427,8 @@ it is held to the same contract:
   invocation (a child still running is killed at `finish()`). stderr goes
   to the same head/tail capture as `execute()` and is never a record;
 - a caller that must bound how much it reads before examining a reply
-  (Memory's local Git reader, #541) uses `StdoutMode.PULL`. `read_stdout`
+  uses `StdoutMode.PULL` (added for Issue Working Memory's local Git
+  reader, #541; no caller is left since #637 removed Memory). `read_stdout`
   returns at most the requested bytes, without framing or read-ahead.
   Only stderr is drained in the background. Unread stdout can block the
   child until the teardown, which hands stdout to a drain that discards

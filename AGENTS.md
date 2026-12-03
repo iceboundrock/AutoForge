@@ -249,7 +249,8 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        what reopens it and the SSH-first direction
                                        for a reopening, which is not a go);
                                        task state below a phase and Issue Memory
-                                       (accepted, nothing implemented): task
+                                       (accepted; the Issue Working Memory built
+                                       on it was removed by #637): task
                                        identities, states and transitions, the
                                        TaskResult / PhaseResult split, launch intent,
                                        the reducer's types, roles and one mutating
@@ -379,12 +380,15 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   runtime endpoint over TCP or SSH), read
   `docs/adr/0014-remote-execution-sandboxes-contract-and-no-go.md` in
   addition to ADR 0013.
-- If implementing Issue Working Memory (#317, #333), a persisted task or
-  the task reducer (#332), or roles below a phase (#319), or changing what
-  a launch is shown of earlier launches or how an adapter starts a fresh
-  session, read `docs/adr/0015-task-state-issue-memory-and-crash-order.md`.
+- If implementing a persisted task or the task reducer (#332), or roles
+  below a phase (#319), or changing what a launch is shown of earlier
+  launches or how an adapter starts a fresh session, read
+  `docs/adr/0015-task-state-issue-memory-and-crash-order.md`. Issue
+  Working Memory (#317, #333, #324) was removed completely by #637 on the
+  maintainer's decision on #574; ADR 0015's Memory design is not
+  implemented, and proposing it again starts from ADR 0016.
 - Before starting new capability work, or work on the REVIEW/FIX loop,
-  multi-agent roles, Issue Working Memory, the SDK providers or a sandbox
+  multi-agent roles, the SDK providers or a sandbox
   backend, read
   `docs/adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md`:
   its D9 says which of those lines stop.

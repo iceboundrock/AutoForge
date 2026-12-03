@@ -663,7 +663,8 @@ case "$*" in
   --help) echo "usage: autoforge {doctor,run,step,resume,unblock,status,epic}";;
   local*) echo "autoforge: error: argument command: invalid choice: 'local'" >&2; exit 2;;
   --config*) echo "autoforge: error: c: unknown key(s) under 'the top level': local" >&2; exit 2;;
-  *) echo "autoforge: error: state file has unknown mode 'LOCAL'" >&2; exit 2;;
+  *) echo "autoforge: error: state file: unsupported protocol_version '12' \
+(controller speaks '23'): an older AutoForge wrote it" >&2; exit 2;;
 esac
 """
 
@@ -857,7 +858,7 @@ def test_the_local_refusal_check_covers_each_way_in_adr_0009_names():
     ways = {words: (status, refusal) for words, status, refusal in dist_check._LOCAL_WAYS_IN}
     assert {w for w in ways if w[0] == "local"} >= {("local",), ("local", "doctor")}
     assert ways[("--config", "{config}", "status")][1].endswith("'the top level': local")
-    loading = {w for w, (_, refusal) in ways.items() if "unknown mode 'LOCAL'" in refusal}
+    loading = {w for w, (_, refusal) in ways.items() if refusal == dist_check._LOCAL_STATE_REFUSAL}
     assert {w[0] if w[0] != "--state-dir" else w[2] for w in loading} == {
         "status",
         "step",

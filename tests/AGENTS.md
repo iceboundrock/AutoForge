@@ -344,6 +344,11 @@ byte-exact export and its proof       test_materialize.py (the merge gate's: tes
                                       test_engine.py)
 effect operations, git transport      test_effects.py, test_git_transport.py
 state, filesystem boundary            test_state.py, test_state_root.py, test_safefs.py
+protocol 23 baseline: one label,      test_state.py, test_protocol_compat.py (older, newer,
+every field (#637)                    unknown and unlabelled files refused unchanged; the
+                                      mismatch block), test_state_fuzz.py, test_fix_history.py,
+                                      test_loop_guard.py, test_effects.py (migration-only
+                                      content refused)
 the controller's git reader           test_git_workspace.py (hardened reads)
 the shared coverage of LOCAL's        test_git_workspace.py (A), test_state_fuzz.py (B),
 removal (ADR 0009 S1a, #386)          test_state_root.py (C), test_findings_fence.py (D),
@@ -363,10 +368,9 @@ S2, #387)                             a LOCAL state under every label and in the
                                       test_state.py (the loader),
                                       test_ownership.py, test_epic_commands.py (the scheduler,
                                       the epic commands' refusal of the key)
-protocol 13: LOCAL's state fields     test_state.py (the drop step on main's own protocol-12
-and evidence kinds removed (ADR 0009  saves in every phase, tests/fixtures/state_protocol_12,
-S3, #388)                             and on built files; one refusal per field, a
-                                      protocol-13 or unlabelled file carrying one),
+protocol 13: LOCAL's state fields     test_state.py (under protocol 23 each of the twelve is
+and evidence kinds removed (ADR 0009  an unknown field, and a LOCAL file of label 12 or older
+S3, #388)                             is refused as older),
                                       test_cli.py (status --json carries none of them),
                                       test_evidence.py, test_certificate.py,
                                       test_review_certificate.py (LOCAL kinds refused as

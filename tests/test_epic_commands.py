@@ -1570,12 +1570,12 @@ def _a_standalone_state_labelled(standalone: Path, issue: int, label: object) ->
     return state_file
 
 
-@pytest.mark.parametrize("label", ["23", "99", "6", "22.0", 22], ids=repr)
+@pytest.mark.parametrize("label", ["24", "99", "22", "1", "6", "23.0", 23], ids=repr)
 def test_a_standalone_state_of_a_protocol_this_controller_does_not_read_admits_nothing(
     epic, tmp_path, label
 ):
-    """#265 R1-F1: the standalone run a newer controller (or no protocol)
-    wrote names #2, but this controller did not load it, so it cannot know
+    """#265 R1-F1: the standalone run a newer controller, an older one
+    (#637) or no protocol wrote names #2, but this controller did not load it, so it cannot know
     which issue that run holds and trusts no field of it. ``epic run`` and
     ``epic resume`` admit nothing at all, neither #2 nor the ready #3, as
     global uncertainty (exit 1, ``degraded``): no namespace, binding, claim
@@ -1593,12 +1593,18 @@ def test_a_standalone_state_of_a_protocol_this_controller_does_not_read_admits_n
     b.issue(3)
     state_file = _a_standalone_state_labelled(standalone, 2, label)
     before = state_tree(standalone)
-    newer = isinstance(label, str) and label.isdigit() and label != "6"
-    hint = (
-        f"a controller that speaks protocol {label} reads it and holds only the issue it runs"
-        if newer
-        else "no AutoForge protocol has its label"
-    )
+    numbered = isinstance(label, str) and label.isdigit() and label != "6"
+    if numbered and int(label) > 23:
+        hint = (
+            f"a controller that speaks protocol {label} reads it and holds only the issue it runs"
+        )
+    elif numbered:
+        hint = (
+            f"an older controller wrote it under protocol {label}, and this one migrates no "
+            "older state: finish or retire that run with the controller that wrote it"
+        )
+    else:
+        hint = "no AutoForge protocol has its label"
     for go in (e.run, e.resume):
         code, _, _ = go()
         assert code == 1 and b.admitted() == [], e.said
@@ -1628,7 +1634,7 @@ def test_a_standalone_state_of_a_protocol_this_controller_does_not_read_admits_n
     assert state_tree(standalone) == before
 
     data = json.loads(state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version="22", phase="REVIEW")
+    data.update(protocol_version="23", phase="REVIEW")
     state_file.write_text(json.dumps(data), encoding="utf-8")
     code, _, _ = e.run()
     assert code == 0 and b.admitted() == [3], e.said
@@ -1711,7 +1717,7 @@ def test_every_report_names_the_standalone_state_on_one_printable_bounded_line(
     b = e.b
     b.issue(2)
     if content == "protocol-14":
-        state_file = _a_standalone_state_labelled(standalone, 2, "23")
+        state_file = _a_standalone_state_labelled(standalone, 2, "24")
     else:
         standalone_state(standalone, 2, Phase.REVIEW)
         state_file = standalone / "state.json"
@@ -1728,11 +1734,11 @@ def test_every_report_names_the_standalone_state_on_one_printable_bounded_line(
     held = f"the standalone state {shown} runs it (phase REVIEW)"
     # The refusal and the controller, right after the path the report names.
     refused = (
-        f"{unreadable}unsupported protocol_version '23' (controller speaks '22'): a newer "
+        f"{unreadable}unsupported protocol_version '24' (controller speaks '23'): a newer "
         "AutoForge wrote it, and this controller, autoforge "
     )
     provenance = (
-        f"(protocol 22) imported from {os.path.abspath(autoforge.__file__)}, "
+        f"(protocol 23) imported from {os.path.abspath(autoforge.__file__)}, "
         f"python {sys.executable}, reads protocols "
     )
 
@@ -1835,13 +1841,13 @@ def test_a_namespace_state_a_newer_controller_wrote_is_held_with_this_controller
     _bind(b, 2, issue_id=b.graph.issue(2, R).id)
     standalone_state(b.ns(2).state_dir, 2, Phase.REVIEW)
     data = json.loads(b.ns(2).state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version="23", phase="A_PHASE_OF_PROTOCOL_23")
+    data.update(protocol_version="24", phase="A_PHASE_OF_PROTOCOL_24")
     b.ns(2).state_file.write_text(json.dumps(data), encoding="utf-8")
     before = (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes())
     code, _, _ = e.run()
     assert code == 0 and b.admitted() == [] and b.claims(2) is None, e.said
     headline = (
-        "unsupported protocol_version '23' (controller speaks '22'): a newer AutoForge wrote it"
+        "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote it"
     )
     imported = os.path.abspath(autoforge.__file__)
     named = f"; state file {shown_path(str(b.ns(2).state_file))}"
@@ -1851,9 +1857,62 @@ def test_a_namespace_state_a_newer_controller_wrote_is_held_with_this_controller
     assert row["category"] == "uncertain"
     assert row["classification"] == "uncertain(state-corrupt)"
     assert headline in row["detail"] and f"imported from {imported}" in row["detail"]
-    assert "a controller that speaks protocol 23 reads and continues it" in row["detail"]
+    assert "a controller that speaks protocol 24 reads and continues it" in row["detail"]
     assert "epic archive" not in row["detail"] and "by hand" not in row["detail"]
     assert row["next"] == []
+    assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
+
+
+@pytest.mark.parametrize("label", ["22", "12", "1"])
+def test_a_namespace_state_an_older_controller_wrote_is_held_and_sent_back_to_it(epic, label):
+    """#637: protocol 23 migrates no older state, so a namespace state an
+    older controller wrote (labels 1 to 22 but 6) is held as uncertain like
+    any state that does not load, and never admitted. Its row names the
+    controller that refused it and sends the operator back to the controller
+    that wrote it, to finish the run ('epic resume') or retire it ('epic
+    archive') with that controller; it offers no repair by hand, no newer
+    controller and no next step of this one. Nothing of the namespace
+    changes."""
+    import autoforge
+
+    e = epic()
+    b = e.b
+    b.issue(2)
+    _bind(b, 2, issue_id=b.graph.issue(2, R).id)
+    standalone_state(b.ns(2).state_dir, 2, Phase.REVIEW)
+    data = json.loads(b.ns(2).state_file.read_text(encoding="utf-8"))
+    data.update(protocol_version=label, issue_memory={})
+    b.ns(2).state_file.write_text(json.dumps(data), encoding="utf-8")
+    before = (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes())
+    code, _, _ = e.run()
+    assert code == 0 and b.admitted() == [] and b.claims(2) is None, e.said
+    headline = (
+        f"unsupported protocol_version {label!r} (controller speaks '23'): an older AutoForge "
+        "wrote it, and this controller does not migrate it"
+    )
+    imported = f"imported from {os.path.abspath(autoforge.__file__)}"
+    assert f"issue #2 is uncertain: {headline}" in e.said and imported in e.said
+    then = (
+        f"an older controller wrote it under protocol {label}, and this one migrates no older "
+        "state: with the controller that wrote it, finish the run ('epic resume') or retire it "
+        "('epic archive')"
+    )
+    code, doc = e.status()
+    assert code == 1
+    row = e.rows()[2]
+    assert row["category"] == "uncertain"
+    assert row["classification"] == "uncertain(state-corrupt)"
+    assert headline in row["detail"] and imported in row["detail"] and then in row["detail"]
+    assert "'Upgrading to protocol 23' in docs/usage.md" in row["detail"]
+    assert all(
+        advice not in row["detail"]
+        for advice in ("by hand", "repair", "--force", "a controller that speaks protocol")
+    )
+    assert row["next"] == []
+    code, out, _ = e.cli("epic", "status", EPIC)
+    assert code == 1 and "next:" not in out
+    (line,) = [line for line in out.splitlines() if line.startswith("  #2 ")]
+    assert headline in line and then in line
     assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
 
 
@@ -1881,7 +1940,7 @@ def test_a_namespace_state_of_a_label_no_protocol_has_offers_no_repair_or_archiv
     code, _, _ = e.run()
     assert code == 0 and b.admitted() == [] and b.claims(2) is None, e.said
     headline = (
-        f"unsupported protocol_version {label!r} (controller speaks '22'): no AutoForge "
+        f"unsupported protocol_version {label!r} (controller speaks '23'): no AutoForge "
         "protocol has that label"
     )
     imported = f"imported from {os.path.abspath(autoforge.__file__)}"
@@ -1948,17 +2007,17 @@ def test_every_report_of_a_refused_namespace_state_keeps_the_controller_however_
     _bind(b, 2, issue_id=b.graph.issue(2, R).id)
     standalone_state(b.ns(2).state_dir, 2, Phase.REVIEW)
     data = json.loads(b.ns(2).state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version="23", phase="A_PHASE_OF_PROTOCOL_23")
+    data.update(protocol_version="24", phase="A_PHASE_OF_PROTOCOL_24")
     b.ns(2).state_file.write_text(json.dumps(data), encoding="utf-8")
     before = (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes())
     shown = shown_path(str(b.ns(2).state_file))
     assert (shown == str(b.ns(2).state_file)) == (length <= MAX_PATH_CHARS)
     refused = (
-        "unsupported protocol_version '23' (controller speaks '22'): a newer AutoForge wrote "
+        "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote "
         "it, and this controller, autoforge "
     )
     provenance = (
-        f"(protocol 22) imported from {os.path.abspath(autoforge.__file__)}, "
+        f"(protocol 23) imported from {os.path.abspath(autoforge.__file__)}, "
         f"python {sys.executable}, reads protocols "
     )
     named = f"; state file {shown}"
@@ -1983,14 +2042,14 @@ def test_every_report_of_a_refused_namespace_state_keeps_the_controller_however_
     code, out, _ = e.cli("epic", "status", EPIC)
     assert code == 1
     row = keeps_the_provenance(out, f"  #2 uncertain: {corrupt}")
-    assert "a controller that speaks protocol 23 reads and continues it" in row
+    assert "a controller that speaks protocol 24 reads and continues it" in row
     keeps_the_provenance(out, f"problem: issue #2: {corrupt}")
     code, doc = e.status()
     assert code == 1
     (child,) = [row for row in doc["children"] if row["number"] == 2]
     assert child["detail"].startswith(f"{corrupt}{refused}")
     keeps_the_provenance(child["detail"], corrupt)
-    assert "a controller that speaks protocol 23 reads and continues it" in child["detail"]
+    assert "a controller that speaks protocol 24 reads and continues it" in child["detail"]
     keeps_the_provenance("\n".join(doc["problems"]), f"issue #2: {corrupt}")
     assert (state_tree(b.ns(2).state_dir), b.ns(2).binding_file.read_bytes()) == before
 

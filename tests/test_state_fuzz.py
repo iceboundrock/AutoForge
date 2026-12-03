@@ -44,7 +44,7 @@ from .conftest import EPIC, ISSUE, MERGE_BASE, PR, SHA_A, make_engine
 # =============================================================================
 
 
-def test_a_remote_state_file_with_an_unknown_field_is_corruption(tmp_path, local_fields):
+def test_a_remote_state_file_with_an_unknown_field_is_corruption(tmp_path):
     """An unknown field is refused, never dropped; a newer protocol is named as such.
 
     Dropping a field the loader does not recognise would turn a state file
@@ -62,7 +62,7 @@ def test_a_remote_state_file_with_an_unknown_field_is_corruption(tmp_path, local
     eng.save()
     eng.close()
     path = Path(eng.paths.state_file)
-    payload = local_fields(json.loads(path.read_text(encoding="utf-8")))
+    payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["mode"] == "REMOTE"
 
     bad = dict(payload, remote_future_checkpoint="something this controller ignores")
@@ -382,7 +382,7 @@ def test_random_corruption_of_a_remote_state_either_fails_or_is_legal(tmp_path, 
         return  # a refusal is always an acceptable answer
     holds_every_remote_invariant(state)
     # Every field of the file is in the state as the file holds it: no
-    # mutation here labels an older protocol, so nothing is migrated.
+    # file loads under any label but the current one, so nothing is migrated.
     loaded = state.to_dict()
     assert {k: loaded.get(k, "(dropped)") for k in payload} == payload
 
@@ -402,53 +402,15 @@ WELL_FORMED_CHECKPOINTS = (
 
 
 _CHECKPOINT_REFUSALS = {
-    # Protocol 13 has no such field: each is unknown (ADR 0009 D8 step 4).
-    "22": (
+    # Protocol 23 has no such field: each is unknown (ADR 0009 D8 step 4).
+    __protocol_version__: (
         "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
+        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version "
+        f"{__protocol_version__!r}"
     ),
-    "21": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "20": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "19": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "18": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "17": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "16": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "15": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "14": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    "13": (
-        "state file has unknown field(s) 'local_pending_attempts', "
-        "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '22'"
-    ),
-    # An older label's LOCAL fields are dropped only when empty (D8 step 3).
-    "12": (
-        "state file is labelled protocol_version '12' and carries LOCAL mode's "
-        "'local_pending_attempts', 'local_pending_fingerprint', 'local_pending_phase' "
-        "with a value"
-    ),
+    # An older label is refused by the label alone (#637): nothing of it is read.
+    "22": "unsupported protocol_version '22' (controller speaks '23'): an older AutoForge",
+    "12": "unsupported protocol_version '12' (controller speaks '23'): an older AutoForge",
 }
 
 
@@ -461,10 +423,11 @@ def test_a_remote_state_carrying_a_well_formed_local_checkpoint_is_refused(
 ):
     """A REMOTE run has no working-tree checkpoint, so one on its file is corruption.
 
-    The file is :func:`good_remote` in ``phase``, which loads under either
-    label, with a checkpoint that is complete and consistent with that phase:
-    under protocol 13 its three fields are unknown, and under protocol 12
-    they hold what only LOCAL code wrote (ADR 0009 D8, #388). The refusal
+    The file is :func:`good_remote` in ``phase``, which loads under the
+    current label, with a checkpoint that is complete and consistent with that
+    phase: under protocol 23 its three fields are unknown (ADR 0009 D8, #388),
+    and a file labelled 22 or 12, where an older controller could have kept
+    them, is refused by its label before any field is read (#637). The refusal
     names them; ``load_state``, an engine's ``load`` and ``existing_run``
     all refuse it, and none of them writes the file. The random mutations
     above never build such a checkpoint, so without this test they pass
@@ -474,24 +437,13 @@ def test_a_remote_state_carrying_a_well_formed_local_checkpoint_is_refused(
     tests/test_local.py::test_a_state_file_with_a_malformed_pending_checkpoint_is_refused
     """
     payload = dict(good_remote(), phase=phase.value, protocol_version=label)
-    if label not in (__protocol_version__, "21", "20"):
-        del payload["issue_memory"], payload["launch_seq"]
-    if label not in (__protocol_version__, "21", "20", "19"):
-        del payload["delivered_reply"]  # protocol 19's own field (#479)
-    if label not in (__protocol_version__, "21", "20", "19", "18"):
-        del payload["auto_recovery"]  # protocol 18's own field (#434)
-    if label not in (__protocol_version__, "21", "20", "19", "18", "17"):
-        del payload["partial_fix"]  # protocol 17's own field (#433)
-    if label not in (__protocol_version__, "21", "20", "19", "18", "17", "16"):
-        del payload["stop_code"]  # protocol 16's own field (#374)
-    if label not in (__protocol_version__, "21", "20", "19", "18", "17", "16", "15"):
-        del payload["pr_body_outcomes"]  # protocol 15's own field (#423)
     if phase is Phase.BLOCKED or phase is Phase.FAILED:
         payload["block_reason"] = "the run stopped on an unverified launch"
     state_dir = tmp_path / ".autoforge"
     state_dir.mkdir()
     path = write(state_dir / "state.json", payload)
-    holds_every_remote_invariant(load_state(path))
+    if label == __protocol_version__:
+        holds_every_remote_invariant(load_state(path))
     payload.update(
         local_pending_phase=pending.value,
         local_pending_fingerprint="a" * 64,

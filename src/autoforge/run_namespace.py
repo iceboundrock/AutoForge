@@ -507,11 +507,13 @@ class NamespaceState:
     unknown protocol, not a regular file, or reached through a link.
     ``refused_protocol`` is set on a ``CORRUPT`` state refused for its
     ``protocol_version`` alone (#265): the
-    :class:`~autoforge.state.ProtocolSupport` value, ``unsupported-newer``
-    or ``unsupported-unknown``, ``""`` for any other reason. Such a state is
-    still corrupt to this controller, but it is not damage to repair or set
-    aside: ``newer_protocol`` is the label of one a newer controller wrote,
-    which that controller continues, ``""`` otherwise; one of a label no
+    :class:`~autoforge.state.ProtocolSupport` value, ``unsupported-older``,
+    ``unsupported-newer`` or ``unsupported-unknown``, ``""`` for any other
+    reason. Such a state is still corrupt to this controller, but it is not
+    damage to repair or set aside: ``newer_protocol`` is the label of one a
+    newer controller wrote, which that controller continues, and
+    ``older_protocol`` the label of one an older controller wrote, which that
+    controller finishes or archives (#637), ``""`` otherwise; one of a label no
     protocol has is read by no controller as it is (#265 R2-F2). Its
     ``reason`` is :func:`~autoforge.provenance.refusal_report`'s: the
     refusal and the refusing controller's protocol, import path and
@@ -525,6 +527,7 @@ class NamespaceState:
     reason: str = ""
     refused_protocol: str = ""
     newer_protocol: str = ""
+    older_protocol: str = ""
 
 
 @dataclass(frozen=True)
@@ -670,6 +673,7 @@ def _read_state(issue_root: SafeRoot, namespace: IssueNamespace) -> NamespaceSta
             reason=refusal_report(exc),
             refused_protocol=exc.support,
             newer_protocol=exc.newer,
+            older_protocol=exc.older,
         )
     except StateError as exc:
         return NamespaceState(StateStatus.CORRUPT, reason=_bounded_reason(str(exc)))

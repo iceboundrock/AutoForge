@@ -935,10 +935,9 @@ UPDATE_EPIC, below). Otherwise the EPIC's comments are read for the marker:
 - exactly one that no record of this phase explains: `BLOCKED` without
   launching, naming the comment (D9.7). It is never adopted and never
   duplicated: delete it (the controller then posts its own) or finish the
-  EPIC update by hand. The one exception is the one-shot re-entry of a run
-  persisted by the previous protocol whose agent had already been launched
-  under the contract in which it posted the comment (D13.7): that comment
-  is adopted with no record, and the launch asks for the selection only.
+  EPIC update by hand. (Protocol 22 and older also adopted, once, the
+  comment an agent of the previous contract had posted, D13.7; protocol 23
+  refuses such a run by its label, #637, and adopts nothing.)
 - two or more, or one whose marker cannot be read: `BLOCKED` without
   launching the agent
 - a comment for another issue or PR on the same EPIC is not this entry's

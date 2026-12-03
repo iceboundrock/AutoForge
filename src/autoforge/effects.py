@@ -583,31 +583,18 @@ KIND_PHASES: Mapping[EffectKind, frozenset[Phase]] = {
 JOURNAL_ONLY_KINDS = frozenset({EffectKind.RECOVERY_AUDIT_COMMENT})
 
 # D13.3: the contract a launch ran under, recorded in every pre-launch save of
-# a publishing phase. A phase is controller-published once the running version
-# performs its writes itself; #161-#164 added theirs as they landed, so every
-# publishing phase now is.
+# a publishing phase. Every publishing phase is controller-published (#161-#164).
+# Protocol 22 and older also wrote ``agent_publishes`` for a launch made under
+# the agent-publishing contract; protocol 23 refuses such a file by its label
+# (#637), so a protocol-23 file holds only these two.
 LABEL_NONE = ""
-LABEL_AGENT_PUBLISHES = "agent_publishes"
 LABEL_CONTROLLER_PUBLISHES = "controller_publishes"
-LAUNCH_LABELS = frozenset({LABEL_NONE, LABEL_AGENT_PUBLISHES, LABEL_CONTROLLER_PUBLISHES})
-CONTROLLER_PUBLISHED_PHASES = frozenset(
-    {Phase.ANALYZE_EXECUTE, Phase.REVIEW, Phase.FIX, Phase.REPLAN_REEXECUTE, Phase.UPDATE_EPIC}
-)
+LAUNCH_LABELS = frozenset({LABEL_NONE, LABEL_CONTROLLER_PUBLISHES})
 
 
 def launch_label_for(phase: Phase) -> str:
     """The label the pre-launch save of ``phase`` records (D13.3)."""
-    if phase not in PUBLISHING_PHASES:
-        return LABEL_NONE
-    if phase in CONTROLLER_PUBLISHED_PHASES:
-        return LABEL_CONTROLLER_PUBLISHES
-    return LABEL_AGENT_PUBLISHES
-
-
-def is_legacy_reentry(phase: Phase, attempt: int, label: str) -> bool:
-    """D13.3: a resumed launch ran under the agent-publishing contract of a phase
-    this version publishes itself, so its objects are pre-existing, once."""
-    return attempt >= 1 and label == LABEL_AGENT_PUBLISHES and phase in CONTROLLER_PUBLISHED_PHASES
+    return LABEL_CONTROLLER_PUBLISHES if phase in PUBLISHING_PHASES else LABEL_NONE
 
 
 # -- field checks ------------------------------------------------------------------
@@ -1505,10 +1492,11 @@ def _check_owner_issue_marker(record: EffectRecord, kind: MarkerKind, what: str)
     ):
         _fail(what, "carries a marker for another issue than its owner's")
     # #414: an implementation marker names the run that publishes it, which
-    # is the record's own run; one saved before #414 names none.
-    owner_run_id = getattr(claim, "owner_run_id", None)
-    if owner_run_id is not None and owner_run_id != record.owner.run_id:
-        _fail(what, "carries a marker owned by another run than its owner's")
+    # is the record's own run. A record saved before #414 named none; protocol
+    # 23 refuses such a file by its label (#637), so an ownerless one is a
+    # hand edit or a foreign record.
+    if kind is IMPLEMENTATION and getattr(claim, "owner_run_id", None) != record.owner.run_id:
+        _fail(what, "carries a marker that does not name its owner's run")
     pr = getattr(claim, "pr", None)
     if pr is not None and not _same_url(pr.canonical, record.owner.pr_url, parse_pr_url):
         _fail(what, "carries a marker for another PR than its owner's")
@@ -1552,21 +1540,18 @@ def _owner_closing_blocks(record: EffectRecord, repository: str, what: str) -> t
 
     ``Closes #n`` names issue ``n`` of the PR's own repository, so it is the
     owner's issue only when the PR is in that issue's repository. Its marker
-    names the record's own run (#414) or, in a record saved before #414, no
-    run at all: such a record still completes, and its PR is a legacy one.
-    A record whose identity holds the implementation marker (K2, K3) may
-    carry only the block of that marker, so the body and the identity agree
-    on the owner.
+    names the record's own run (#414). A record whose identity holds the
+    implementation marker (K2, K3) may carry only the block of that marker,
+    so the body and the identity agree on the owner.
     """
     if not parse_issue_url(record.owner.issue_url).same_repository(repository):
         _fail(what, "is in another repository than its owner's issue, which 'Closes #n' names")
-    if "marker" in record.identity:
-        owners: tuple[str | None, ...] = (
-            _marker_claim(IMPLEMENTATION, record.identity["marker"]).owner_run_id,
-        )
-    else:
-        owners = (record.owner.run_id, None)
-    return tuple(implementation_closing_block(record.owner.issue_url, o) for o in owners)
+    owner = (
+        _marker_claim(IMPLEMENTATION, record.identity["marker"]).owner_run_id
+        if "marker" in record.identity
+        else record.owner.run_id
+    )
+    return (implementation_closing_block(record.owner.issue_url, owner),)
 
 
 def _cross_implementation_pr(record: EffectRecord, what: str) -> None:
@@ -3230,14 +3215,16 @@ class UpdateEpicContext:
         observation: EntryObservation | None,
         what: str,
     ) -> None:
-        """The progress comment is planned or adopted, never neither (D2.2, D4.6, D13.7).
+        """The progress comment is planned, exactly once (D2.2, D4.6).
 
         Completion publishes only what the plan holds, so an empty plan beside
         this context would finish the phase with no progress comment. The
-        entry observation decides which plan is consistent: no comment
-        carried the marker of (issue, PR) at entry, and the plan is exactly
-        that comment's K8 record; or one did, the entry adopted it (a legacy
-        re-entry, D13.7), and the plan is empty.
+        entry observation records that no comment carried the marker of
+        (issue, PR) at entry, and the plan is exactly that comment's K8
+        record. (Protocol 22 and older could also adopt an agent-posted
+        comment on a legacy re-entry, D13.7, with an empty plan; protocol 23
+        refuses such a file by its label, #637, so an adopted comment here is
+        a hand edit or a foreign record.)
         """
         if observation is None:
             _fail(what, "is persisted without the entry observation read before its launch")
@@ -3246,9 +3233,11 @@ class UpdateEpicContext:
             _fail(what, "has an entry observation that does not record its progress marker")
         adopted = observation.objects[marker]
         if adopted is not None:
-            if records:
-                _fail(what, f"plans a progress comment beside the adopted {adopted}")
-            return
+            _fail(
+                what,
+                f"has an entry observation that records the progress comment {adopted} as "
+                "adopted, which only the legacy re-entry of protocol 22 and older did",
+            )
         if (
             len(records) != 1
             or records[0].kind != EffectKind.PROGRESS_COMMENT

@@ -1,6 +1,6 @@
 """Which controller is running, and what a protocol refusal tells the operator (#265).
 
-A state file written by a newer controller is refused by
+A state file written by a newer or an older controller (#637) is refused by
 :meth:`autoforge.state.AutoForgeState.from_dict`
 (:class:`~autoforge.errors.StateProtocolError`). The refusal is correct;
 what the operator needs next is which controller refused it. With several
@@ -291,6 +291,16 @@ def mismatch_lines(
             "as a; print(a.__protocol_version__, a.__file__)'",
             "              Leave the state file as it is: no edit of it, and no older "
             "controller, continues this run.",
+        ]
+    elif exc.older:
+        lines += [
+            "  next:       an older controller wrote this run, under protocol "
+            f"{exc.older}. Protocol {identity.protocol} is a baseline that migrates no older "
+            "file, so this controller never continues it. With the AutoForge that wrote it, "
+            "finish the run or retire it, then start a new run with this one; see "
+            "'Upgrading to protocol 23' in docs/usage.md.",
+            "              Leave the state file as it is: neither an edit nor setting it "
+            "aside continues the run.",
         ]
     else:
         lines += [

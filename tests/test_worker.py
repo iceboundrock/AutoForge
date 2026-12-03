@@ -537,12 +537,23 @@ def test_a_start_claim_over_an_existing_state_is_refused(world, capsys):
     assert w.ns.state_file.read_bytes() == before and w.provider.calls == []
 
 
-def test_a_state_a_newer_controller_wrote_since_the_admission_is_refused_unchanged(world, capsys):
+@pytest.mark.parametrize(
+    ("label", "why"),
+    [
+        ("24", "a newer AutoForge wrote it"),
+        ("22", "an older AutoForge wrote it, and this controller does not migrate it"),
+    ],
+    ids=["newer", "older"],
+)
+def test_a_state_a_newer_controller_wrote_since_the_admission_is_refused_unchanged(
+    world, capsys, label, why
+):
     """#265 R3: the worker's own load under L0 is authoritative. A namespace
     state replaced by a newer controller's after the claim was opened is
     refused (exit 2) with the controller that refused it named, before any
     step: no agent is launched and nothing under the coordination root's
-    ``autoforge`` directory is written."""
+    ``autoforge`` directory is written. So is one an older controller wrote
+    (#637): this controller migrates no older state."""
     import autoforge
 
     w = world({})
@@ -554,16 +565,14 @@ def test_a_state_a_newer_controller_wrote_since_the_admission_is_refused_unchang
     to_ready(w)
     args = w.admit()
     data = json.loads(w.ns.state_file.read_text(encoding="utf-8"))
-    data.update(protocol_version="23", phase="A_PHASE_OF_PROTOCOL_23")
+    data.update(protocol_version=label, phase=f"A_PHASE_OF_PROTOCOL_{label}")
     w.ns.state_file.write_text(json.dumps(data), encoding="utf-8")
     capsys.readouterr()
     before = w.tree()
     calls = len(w.provider.calls)
     assert w.run(args) == 2
     err = capsys.readouterr().err
-    assert (
-        "unsupported protocol_version '23' (controller speaks '22'): a newer AutoForge wrote it"
-    ) in err
+    assert f"unsupported protocol_version '{label}' (controller speaks '23'): {why}" in err
     assert f"imported from {os.path.abspath(autoforge.__file__)}" in err
     assert w.tree() == before and len(w.provider.calls) == calls
 

@@ -492,12 +492,13 @@ in it.
 - **LOCAL gains no `unblock` edge.**
   (`tests/test_stop_classification.py::test_a_local_state_is_refused_never_given_an_unblock`,
   `tests/test_recovery_package.py::test_a_local_blocked_state_gets_no_package_and_no_unblock`).
-- **Crash and JSON backward compatibility.** A protocol-15 file loads in
-  every phase with no stop code, and is relabelled. A stop saved without a
-  code is diagnosed `unknown`, and says why. A newer label is refused before
-  its fields are read. The `recovery` keys of `status --json` are stable,
-  and two `status` runs over one state print the same
-  (`tests/test_state.py::test_a_protocol_15_file_loads_in_every_phase_with_no_stop_code_and_is_relabelled`,
+- **Crash and JSON backward compatibility.** A protocol-15 file loaded in
+  every phase with no stop code, and was relabelled, until the protocol-23
+  baseline (#637), which refuses every older label unchanged. A stop saved
+  without a code is diagnosed `unknown`, and says why. A newer label is
+  refused before its fields are read. The `recovery` keys of `status --json`
+  are stable, and two `status` runs over one state print the same
+  (`tests/test_state.py::test_an_older_label_is_refused_as_an_older_protocol_and_left_unchanged`,
   `tests/test_recovery_package.py::test_a_stop_saved_with_no_code_is_diagnosed_unknown_and_says_why`,
   `tests/test_protocol_compat.py::test_a_newer_label_is_refused_before_its_phase_and_fields_are_read`,
   `tests/test_recovery_package.py::test_the_json_keys_are_stable`,

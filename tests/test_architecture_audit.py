@@ -66,8 +66,34 @@ def test_the_audit_names_tests():
     assert len(_named_tests()) > 100
 
 
+# Tests the record names that #637 deleted with the protocol-23 baseline and
+# Issue Working Memory. The record keeps its text, which names them as they
+# were at 4bcda83 (4bcda839a6885962142ae0cdc600926012cc3924); each must stay
+# deleted, so a reappearing name is noticed.
+REMOVED_BY_637 = frozenset(
+    {
+        (
+            "tests/test_memory_handoff.py",
+            "test_a_memory_off_run_renders_and_saves_what_the_release_before_did_but_its_label",
+        ),
+        (
+            "tests/test_memory_handoff.py",
+            "test_no_module_that_decides_imports_memory_and_its_importers_are_known",
+        ),
+        (
+            "tests/test_state.py",
+            "test_a_protocol_12_file_loads_in_every_phase_and_is_relabelled_without_the_local_fields",
+        ),
+    }
+)
+
+
 @pytest.mark.parametrize(("module", "function"), _named_tests())
 def test_every_named_test_exists(module, function):
+    if (module, function) in REMOVED_BY_637:
+        path = REPO_ROOT / module
+        assert not path.is_file() or function not in _test_functions(module)
+        return
     assert (REPO_ROOT / module).is_file(), f"{module} does not exist"
     assert function in _test_functions(module), f"{module} has no test {function}"
 

@@ -32,10 +32,15 @@ DELETED_MODULES = ("autoforge.run_contract", "autoforge.local_workspace")
 
 # The names S3 deleted, each LOCAL's alone: no module of the package may
 # define, import or refer to one again. ``git_transport``'s ``LOCAL_GIT_*``
-# (git run on this host) and ``state``'s ``_LOCAL_FIELDS`` (the drop step of
-# ADR 0009 D8) are not LOCAL mode's and are not listed.
+# (git run on this host) is not LOCAL mode's and is not listed. ``state``'s
+# drop step of ADR 0009 D8 went with the protocol-23 baseline (#637): a file
+# labelled 12 or older is refused as an older protocol, and LOCAL's twelve
+# fields in a protocol-23 file are unknown fields like any other.
 DELETED_NAMES = frozenset(
     {
+        # state.py's protocol-13 drop step (#388), gone with the baseline (#637)
+        "_LOCAL_FIELDS",
+        "_drop_local_fields",
         # transitions.py
         "LOCAL_LEGAL_EDGES",
         "LOCAL_PHASES",

@@ -53,10 +53,11 @@ imports the ``autoforge`` of the source tree:
    mode's ways in, each met by a generic refusal of the installed command
    (ADR 0009 D3 to D5, #389): ``--help`` names no ``local``; ``autoforge
    local`` is argparse's invalid choice; a configuration with a ``local:``
-   block is an unknown key; a ``mode: "LOCAL"`` state is an unknown mode to
-   every command that loads it, ``step``, ``resume`` and ``unblock`` both
-   as dry runs and as the ordinary invocations that would take the lock and
-   launch, and ``run`` over it. Each exits 2, in an environment of its own
+   block is an unknown key; a ``mode: "LOCAL"`` state, labelled 12, is an
+   older controller's to every command that loads it (#637), ``step``,
+   ``resume`` and ``unblock`` both as dry runs and as the ordinary
+   invocations that would take the lock and launch, and ``run`` over it.
+   Each exits 2, in an environment of its own
    (a scratch ``HOME`` and ``TMPDIR``, and recording fakes of ``gh``,
    ``claude``, ``opencode`` and ``pi`` first on ``PATH``, so that a
    regression reaches no service and no model), runs none of the fakes,
@@ -765,24 +766,30 @@ def remote_dry_run(autoforge: str, git: str, work: Path, env: dict[str, str]) ->
 # without the lock, and as the ordinary invocations, which refuse it before
 # the lock and would otherwise take the lock, write and launch (PR #425
 # R1-F3); `run` over the state is refused before the lock as well.
+# What the installed command refuses the LOCAL state below with: the file an
+# operator upgrading from a release with LOCAL mode has is labelled 12, and
+# protocol 23 refuses every older label before it reads the mode (#637).
+_LOCAL_STATE_REFUSAL = (
+    "unsupported protocol_version '12' (controller speaks '23'): an older AutoForge wrote it"
+)
 _LOCAL_WAYS_IN: tuple[tuple[tuple[str, ...], int, str], ...] = (
     (("local",), 2, "invalid choice: 'local'"),
     (("local", "run", "features/add-filter.md"), 2, "invalid choice: 'local'"),
     (("local", "doctor"), 2, "invalid choice: 'local'"),
     (("--config", "{config}", "status"), 2, "unknown key(s) under 'the top level': local"),
-    (("status",), 2, "state file has unknown mode 'LOCAL'"),
-    (("status", "--json"), 2, "state file has unknown mode 'LOCAL'"),
-    (("--state-dir", "{state_dir}", "status"), 2, "state file has unknown mode 'LOCAL'"),
-    (("step", "--dry-run"), 2, "state file has unknown mode 'LOCAL'"),
-    (("resume", "--dry-run"), 2, "state file has unknown mode 'LOCAL'"),
-    (("unblock", "--reason", "looked", "--dry-run"), 2, "state file has unknown mode 'LOCAL'"),
-    (("step",), 2, "state file has unknown mode 'LOCAL'"),
-    (("resume",), 2, "state file has unknown mode 'LOCAL'"),
-    (("unblock", "--reason", "looked"), 2, "state file has unknown mode 'LOCAL'"),
+    (("status",), 2, _LOCAL_STATE_REFUSAL),
+    (("status", "--json"), 2, _LOCAL_STATE_REFUSAL),
+    (("--state-dir", "{state_dir}", "status"), 2, _LOCAL_STATE_REFUSAL),
+    (("step", "--dry-run"), 2, _LOCAL_STATE_REFUSAL),
+    (("resume", "--dry-run"), 2, _LOCAL_STATE_REFUSAL),
+    (("unblock", "--reason", "looked", "--dry-run"), 2, _LOCAL_STATE_REFUSAL),
+    (("step",), 2, _LOCAL_STATE_REFUSAL),
+    (("resume",), 2, _LOCAL_STATE_REFUSAL),
+    (("unblock", "--reason", "looked"), 2, _LOCAL_STATE_REFUSAL),
     (
         ("run", "--epic", REMOTE_EPIC, "--issue", REMOTE_ISSUE),
         2,
-        "state file has unknown mode 'LOCAL'",
+        _LOCAL_STATE_REFUSAL,
     ),
 )
 # What a regression could reach instead of refusing: GitHub through `gh`, a

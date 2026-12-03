@@ -23,7 +23,6 @@ from autoforge.claims import (
 )
 from autoforge.config import default_config
 from autoforge.effects import (
-    LABEL_AGENT_PUBLISHES,
     LABEL_CONTROLLER_PUBLISHES,
     EffectKind,
     Stage,
@@ -45,6 +44,7 @@ from autoforge.errors import (
     GitTransportError,
     InteractionRequiredError,
     StateError,
+    StateProtocolError,
     StateTransitionError,
     VerificationError,
 )
@@ -2643,32 +2643,20 @@ def _assert_unjournaled_review_remedies(reason: str, *, many: bool = False) -> N
     assert reason.endswith("Stop one of the two runs")
 
 
-@pytest.mark.parametrize(
-    ("label", "legacy"),
-    [(LABEL_AGENT_PUBLISHES, True), (LABEL_CONTROLLER_PUBLISHES, False)],
-    ids=["previous-contract", "controller-publishes"],
-)
-def test_review_entry_names_the_previous_contract_only_on_a_legacy_reentry(
-    tmp_state_dir, label, legacy
-):
-    """D13.5: a run upgraded while a reviewer of the previous contract (which
-    posted its own comment) was out re-enters REVIEW with that comment on the
-    PR. The reason says that is the likely author, and still names the others
-    and both remedies (#415); a re-entry of this contract's launch does not.
-    Either way it is a resumed entry: an earlier launch ran or may have run,
-    so the reason never says nothing was launched (R1-F1)."""
+def test_review_reentry_blocks_on_an_unjournaled_comment_after_a_launch(tmp_state_dir):
+    """A re-entry of REVIEW after a launch of this round finds a comment on the
+    PR it did not journal: it blocks, names the others and both remedies
+    (#415), and never names a previous contract (protocol 23 has none, #637).
+    It is a resumed entry: an earlier launch ran or may have run, so the
+    reason never says nothing was launched (R1-F1)."""
     gh = FakeGitHub()
     gh.add_comment(PR, 100, review_comment_body(1, SHA_A, False))
     eng = _in_review(tmp_state_dir, gh, ["never"])
     eng.state.attempt = 1
-    eng.state.launch_label = label
+    eng.state.launch_label = LABEL_CONTROLLER_PUBLISHES
     assert eng.step().next_phase == "BLOCKED" and eng.provider.calls == []
     reason = load_state(eng.paths.state_file).block_reason
-    sentence = (
-        "It was most likely posted by a reviewer of the previous contract, which published "
-        "its own comment before this run was upgraded (ADR 0004 D13.5)."
-    )
-    assert (sentence in reason) is legacy
+    assert "previous contract" not in reason
     assert "An earlier launch of the reviewer for this round (attempt 1) did not" in reason
     assert "Nothing was launched" not in reason
     _assert_unjournaled_review_remedies(reason)
@@ -4008,26 +3996,6 @@ def test_fix_reuse_with_an_empty_plan_completes_after_a_crash_without_a_launch(
     assert "completed from the persisted FIX plan; no fixer launched" in out.message
     assert eng2.provider.calls == [] and gh.effect_writes == [] and len(gh.issues) == 3
     s = load_state(eng2.paths.state_file)
-    assert s.last_fix_resolutions[0]["follow_up_issue_url"] == ISSUE3
-
-
-def test_fix_legacy_reentry_hands_over_the_follow_up_a_previous_fixer_created(tmp_state_dir):
-    """D13.6: a run upgraded while a fixer of the previous contract (which
-    created follow-up issues itself) was running. Its re-entry has no entry
-    observation to honor; the issue it created is handed over as found, the
-    relaunched fixer reuses it, and nothing is created twice."""
-    gh = FakeGitHub()
-    eng = _in_fix(tmp_state_dir, gh, fixer(deferred_to("R1-F1", ISSUE3), commit=False), origin=True)
-    eng._save()
-    _as_protocol_5(eng, attempt=1)
-    gh.add_issue(ISSUE3, "follow-up", body=follow_up_issue_body("R1-F1"))  # the old fixer's
-    eng.load()
-    assert eng.state.launch_label == "agent_publishes"
-    out = eng.step()
-    assert out.next_phase == "REVIEW", out.message
-    assert f"- R1-F1: existing issue: {ISSUE3}" in eng.provider.calls[0].prompt
-    assert gh.effect_writes == [] and len(gh.issues) == 3
-    s = load_state(eng.paths.state_file)
     assert s.last_fix_resolutions[0]["follow_up_issue_url"] == ISSUE3
 
 
@@ -10746,7 +10714,7 @@ def test_k8_a_pending_progress_comment_is_never_skipped_by_dropping_an_effect_fi
     truncation or a hand edit). Read as its empty default, a missing
     ``effect_records`` is an empty plan, and the phase would complete from its
     context -- roadmap written, DONE -- with the progress comment never posted.
-    The protocol-7 file is refused instead: nothing is posted or written, the
+    The protocol-23 file is refused instead: nothing is posted or written, the
     agent is not relaunched, and the file is left for the operator."""
     eng = _in_update_epic(tmp_state_dir, fake_github, [_epic_result(None)] * 2)
     data = _crash_with_the_progress_comment_intended(eng)
@@ -10754,7 +10722,7 @@ def test_k8_a_pending_progress_comment_is_never_skipped_by_dropping_an_effect_fi
     eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
     before = eng.paths.state_file.read_bytes()
 
-    with pytest.raises(StateError, match=rf"missing required field\(s\) '{missing}'"):
+    with pytest.raises(StateError, match=rf"missing required field '{missing}'"):
         eng.load()
     _assert_nothing_published_and_left_unchanged(eng, fake_github, before)
 
@@ -10845,7 +10813,7 @@ def _adopt_beside_the_plan(data: dict) -> None:
         (_empty_the_plan, "must be saved with the one progress-comment record of its marker"),
         (_empty_the_plan_and_observation, "is persisted without the entry observation"),
         (_empty_the_plan_and_its_marker, "does not record its progress marker"),
-        (_adopt_beside_the_plan, "plans a progress comment beside the adopted"),
+        (_adopt_beside_the_plan, "records the progress comment .* as adopted"),
     ],
 )
 def test_k8_a_plan_that_does_not_match_its_entry_is_refused_before_any_write(
@@ -11045,121 +11013,62 @@ def test_k8_a_transient_failure_during_reconciliation_leaves_the_state_unchanged
     assert len(_progress_posts(fake_github)) == 1
 
 
-# -- UPDATE_EPIC: a run upgraded while a previous-protocol agent was publishing (D13.7) ----
-def _as_protocol_5(eng, *, attempt: int) -> None:
-    """Rewrite the state file as the previous protocol left it: no effect state."""
-    data = json.loads(eng.paths.state_file.read_text())
-    data["protocol_version"] = "5"
-    del data["issue_memory"], data["launch_seq"]
-    data["attempt"] = attempt
-    for key in (
-        "effect_records",
-        "entry_observation",
-        "completion_context",
-        "launch_label",
-        "acceptance_outcomes",
-        "config_fingerprint",
-        "validation_records",
-        "validation_attempt",
-        "review_evidence",
-        "review_certificate",
-        "producer_validation_failure",
-        "validation_override_seq",
-        "operator_comment_outcomes",
-        "pr_body_outcomes",
-        "stop_code",
-        "partial_fix",
-        "auto_recovery",
-        "delivered_reply",
-        "sandbox_pin",
-    ):
-        data.pop(key, None)
-    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
-
-
-def test_update_epic_legacy_reentry_adopts_the_agents_comment_and_asks_for_the_selection(
-    tmp_state_dir, fake_github
-):
-    """Protocol 5, attempt 1: the agent ran under the contract in which it posted
-    the comment. Its comment is adopted once (D13.7), nothing is posted, and the
-    relaunch is a re-request for the selection that names the adopted comment."""
-    fake_github.add_issue(ISSUE3, "Next")
-    eng = _in_update_epic(
-        tmp_state_dir, fake_github, [_epic_reselect(ISSUE3, roadmap_section=ROADMAP)]
-    )
-    _as_protocol_5(eng, attempt=1)
-    post_progress_comment(fake_github)  # what the previous-protocol agent published
-    eng.load()
-    assert eng.state.launch_label == "agent_publishes"
-
-    out = eng.step()
-    assert out.next_phase == "ANALYZE_EXECUTE"
-    [call] = eng.provider.calls
-    assert "# Phase: UPDATE_EPIC (re-request)" in call.prompt
-    assert comment_url(EPIC, 300) in call.prompt
-    assert "posted by an agent under the previous contract" in call.prompt
-    assert _progress_posts(fake_github) == [] and len(fake_github.comments[EPIC]) == 1
-    s = load_state(eng.paths.state_file)
-    assert s.current_issue_url == ISSUE3 and s.protocol_version == "22"
-    assert s.effect_records == []  # adopted with no record (D13.7)
-
-
-def test_update_epic_legacy_adoption_saved_with_no_record_completes_on_resume(
-    tmp_state_dir, fake_github
-):
-    """The adopted comment's context is saved with an empty plan beside the
-    entry observation that adopted it, and the process dies before completion.
-    That empty plan is the legitimate one (D13.7): it loads, and the next entry
-    completes from it with nothing posted and no agent relaunched."""
-    fake_github.add_issue(ISSUE3, "Next")
-    eng = _in_update_epic(
-        tmp_state_dir, fake_github, [_epic_reselect(ISSUE3, roadmap_section=ROADMAP)]
-    )
-    _as_protocol_5(eng, attempt=1)
-    post_progress_comment(fake_github)
-    eng.load()
-    eng._complete_update_epic = _crash_on_first_call(eng._complete_update_epic)
-    with pytest.raises(RuntimeError, match="power loss"):
-        eng.step()
-    s = load_state(eng.paths.state_file)
-    assert s.effect_records == [] and s.completion_context["next_issue_url"] == ISSUE3
-    marker = render_progress_marker(ISSUE, PR)
-    assert s.entry_observation["objects"] == {marker: comment_url(EPIC, 300)}
-
-    eng.load()
-    out = eng.step()
-    assert out.next_phase == "ANALYZE_EXECUTE" and "no agent launched" in out.message
-    assert comment_url(EPIC, 300) in out.message
-    assert len(eng.provider.calls) == 1 and _progress_posts(fake_github) == []
-    assert load_state(eng.paths.state_file).current_issue_url == ISSUE3
-
-
-def test_update_epic_legacy_state_before_any_launch_does_not_adopt_a_comment(
-    tmp_state_dir, fake_github
-):
-    """Protocol 5, attempt 0: no agent of the previous contract ran for this entry,
-    so a marker comment is unexplained and blocks (D9.7), as on any entry."""
+# -- UPDATE_EPIC: no legacy adoption under protocol 23 (#637) ------------------------
+def test_update_epic_state_of_an_older_protocol_is_refused_unchanged(tmp_state_dir, fake_github):
+    """Protocol 22 and older could adopt, once, a progress comment an agent of
+    the previous contract posted (D13.7). Protocol 23 reads no older file: a
+    protocol-22 state in UPDATE_EPIC with that contract's launch label is
+    refused as an older protocol, unchanged, with nothing launched or posted."""
     eng = _in_update_epic(tmp_state_dir, fake_github, ["never"])
-    _as_protocol_5(eng, attempt=0)
+    data = json.loads(eng.paths.state_file.read_text())
+    data["protocol_version"] = "22"
+    data["attempt"] = 1
+    data["launch_label"] = "agent_publishes"
+    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
     post_progress_comment(fake_github)
-    eng.load()
-    out = eng.step()
-    assert out.next_phase == "BLOCKED" and eng.provider.calls == []
-    assert "D9.7" in load_state(eng.paths.state_file).block_reason
+    before = eng.paths.state_file.read_bytes()
+    with pytest.raises(StateProtocolError) as info:
+        eng.load()
+    assert info.value.support == "unsupported-older" and info.value.older == "22"
+    assert eng.paths.state_file.read_bytes() == before
+    assert eng.provider.calls == [] and _progress_posts(fake_github) == []
 
 
-def test_update_epic_legacy_reentry_is_one_shot(tmp_state_dir, fake_github):
-    """After the first entry of this version persisted its observation, a
-    marker comment found later is no longer the legacy one."""
+def test_update_epic_observation_recording_an_adopted_comment_blocks(tmp_state_dir, fake_github):
+    """Only an older controller's legacy re-entry recorded a progress comment
+    as adopted in the entry observation. In a protocol-23 state that is not
+    this controller's record: the entry blocks (read-back mismatch) with no
+    agent launched and nothing posted, and never adopts the comment."""
     eng = _in_update_epic(tmp_state_dir, fake_github, ["junk", "junk"])
-    _as_protocol_5(eng, attempt=1)
+    with pytest.raises(ControlResultValidationError):
+        eng.step()  # the entry saw no comment, launched, and the result was refused
+    post_progress_comment(fake_github)
+    data = json.loads(eng.paths.state_file.read_text())
+    marker = render_progress_marker(ISSUE, PR)
+    assert data["entry_observation"]["objects"] == {marker: None}
+    data["entry_observation"]["objects"] = {marker: comment_url(EPIC, 300)}
+    eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
     eng.load()
+    launched = len(eng.provider.calls)
+    out = eng.step()
+    assert out.next_phase == "BLOCKED" and len(eng.provider.calls) == launched
+    assert out.stop is not None and out.stop.code is StopReasonCode.READ_BACK_MISMATCH
+    reason = load_state(eng.paths.state_file).block_reason
+    assert comment_url(EPIC, 300) in reason and "as adopted" in reason
+    assert _progress_posts(fake_github) == []
+
+
+def test_update_epic_comment_found_after_the_entry_observation_blocks(tmp_state_dir, fake_github):
+    """Once an entry persisted its observation (no comment), a marker comment
+    found later is unexplained and blocks (D9.7): it is never adopted."""
+    eng = _in_update_epic(tmp_state_dir, fake_github, ["junk", "junk"])
     with pytest.raises(ControlResultValidationError):
         eng.step()  # the entry saw no comment, launched, and the result was refused
     post_progress_comment(fake_github, cid=330)
     eng.load()
+    launched = len(eng.provider.calls)
     out = eng.step()
-    assert out.next_phase == "BLOCKED" and len(eng.provider.calls) == 2
+    assert out.next_phase == "BLOCKED" and len(eng.provider.calls) == launched
     reason = load_state(eng.paths.state_file).block_reason
     assert comment_url(EPIC, 330) in reason and "D9.7" in reason
 

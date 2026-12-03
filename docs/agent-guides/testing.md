@@ -212,9 +212,7 @@ High-priority coverage includes:
   crash during a verification command reruns it after the certificate
   check, a push while the `REVIEW` entry validates is a stale round that
   certifies nothing and the next round certifies the new head, a restart
-  merges, and a legacy state in `REVIEW`,
-  `READY_FOR_MERGE`, `MERGE` or `BLOCKED` reaches a validated, certified
-  merge; Claude Code, OpenCode and Pi route the gate alike
+  merges; Claude Code, OpenCode and Pi route the gate alike
 - a run held at `READY_FOR_MERGE` by the closed merge gate (#447,
   `tests/test_engine.py`, `tests/test_merge_certificate.py`,
   `tests/test_cli.py`): with the gate closed by the configuration, the
@@ -344,9 +342,11 @@ High-priority coverage includes:
   `tests/test_cli.py`, `tests/test_epic_commands.py`, `tests/test_worker.py`,
   `tests/test_ownership.py`, `tests/test_scheduler_state.py`,
   `tests/test_doctor.py`): every label is
-  classified by itself (current, each legacy one, newer, and unknown ones:
-  6, 0, a leading zero, a decimal point, whitespace, a non-string); a newer
-  label is refused before its phase and fields are read, an unknown phase
+  classified by itself (current, each older one, newer, and unknown ones:
+  6, 0, a leading zero, a decimal point, whitespace, a non-string); an older
+  or a newer label is refused before its phase and fields are read, each
+  older one with the `unsupported-older` class and a `next` line that says
+  to finish or retire the run with the controller that wrote it (#637), an unknown phase
   or field under a supported label is still refused as such, and the mode
   still decides first; the refusal names the imported package's file and
   the interpreter, also for a package imported from elsewhere, and an older
@@ -489,24 +489,24 @@ High-priority coverage includes:
   says there is no state at the configured location and `run` starts a
   REMOTE run beside it; and a LOCAL state at `config.state_dir` is the
   scheduler hold's problem, holds nothing, and the pass admits as before
-- protocol 13, which removed LOCAL's twelve fields (ADR 0009 D6, D8, D12
-  S3; #388; `tests/test_state.py`): protocol-12 REMOTE files that
-  `main`'s own controller saved in every phase, each with the state that
-  phase persists (`tests/fixtures/state_protocol_12`, captured byte for
-  byte from 7df9917 by the script beside them and never rebuilt by this
-  tree's serializer), load without a write, keep every other field, and
-  their next save writes label 13 and none of the twelve; so do built
-  protocol-12 files with the fields present or absent, a file under each
-  older label that loads, a protocol-1 file from before LOCAL with none
-  of the fields and one with some of them; a file
-  labelled 12 or older with any one of the twelve non-empty is refused,
-  one case per field, and a protocol-13 or unlabelled file carrying any
-  of them, even empty, is refused, each left byte for byte with no
-  `.corrupt-*` file and no relabel; a workspace-variant validation record
-  and a `local` review certificate in a REMOTE state are refused as
-  unknown kinds; and, structurally, `LOCAL_LEGAL_EDGES`, a LOCAL launch
-  class and `WorkflowMode.LOCAL` do not exist, no module imports a
-  deleted one, and the wheel carries no `local_*.md` template
+- the protocol-23 baseline (#637; `tests/test_state.py`,
+  `tests/test_protocol_compat.py`, `tests/test_state_fuzz.py`,
+  `tests/test_fix_history.py`, `tests/test_loop_guard.py`,
+  `tests/test_effects.py`): every older label (1 to 22 but 6) is refused as
+  `unsupported-older`, 6 and other unknown labels as unknown, a newer one as
+  newer and a file without a label as corrupt, each left byte for byte with
+  no `.corrupt-*` file; a protocol-23 file missing any field, carrying an
+  unknown one (`issue_memory` and LOCAL's twelve included) or another mode
+  is refused; every phase round-trips natively; and the content only a
+  migration wrote is refused in a protocol-23 file: an `agent_publishes`
+  launch label, a `fix_resolutions_unknown` round, a `review_history` entry
+  without `resolutions`, an ownerless implementation marker in an effect
+  record, an `UPDATE_EPIC` observation that adopted a comment, and a FIX of
+  an empty history. LOCAL's structural removal stays tested: a
+  workspace-variant validation record and a `local` review certificate in a
+  state are refused as unknown kinds; `LOCAL_LEGAL_EDGES`, a LOCAL launch
+  class and `WorkflowMode.LOCAL` do not exist, no module imports a deleted
+  one, and the wheel carries no `local_*.md` template
 - the removal's closure (ADR 0009 D12 S4; #389;
   `tests/test_removal_attestation.py`, `tests/test_packaging.py`):
   Appendix C.6 attests every invariant of A.2.4 in its words, each with
@@ -2066,8 +2066,7 @@ a stated reason it has none. The coverage that must keep working:
   a candidate that is the base or does not descend from it are rejections
   with nothing pushed or created; a PR the agent opens itself is never the
   replacement, and a PR carrying the transaction's marker at `PREPARED`
-  with no saved plan is refused, except on the D13.3 / D13.8 legacy re-entry,
-  which binds it; a replacement branch that exists before the launch or
+  with no saved plan is refused; a replacement branch that exists before the launch or
   appears while the agent ran rejects with nothing sent, one moved between
   the push and the create creates no PR, and one moved after the create is
   never bound; a crash after the plan is saved completes it on `resume`
@@ -2286,13 +2285,13 @@ a stated reason it has none. The coverage that must keep working:
   `tests/test_delivered_result.py`); a keeping save that fails
   still recording the launch and leaving nothing kept (R1-F1 of PR #481)
 - the `UPDATE_EPIC` progress comment across every crash window of the
-  effect lifecycle (`test_k8_*` in `tests/test_engine.py`), the one-shot
-  legacy re-entry (D13.7) including a crash after its adoption was saved,
-  and an unjournaled comment blocking (D9.7)
-- an `UPDATE_EPIC` completion context persisted with an empty plan and no
-  adopted comment (or a plan beside an adoption, or no entry observation)
-  is refused on load, with nothing published, and completion without a
-  posted or adopted comment writes no roadmap and switches no issue
+  effect lifecycle (`test_k8_*` in `tests/test_engine.py`), and an
+  unjournaled comment blocking (D9.7)
+- an `UPDATE_EPIC` completion context persisted with an empty plan, an
+  entry observation that records an adopted comment (protocol 22's legacy
+  re-entry, refused under 23), or no entry observation is refused on load,
+  with nothing published, and completion without a posted comment writes
+  no roadmap and switches no issue
 - dry-run executing no effect: the `UPDATE_EPIC` plan is built with a
   GitHub client that fails the test on any use
 - `ANALYZE_EXECUTE` across its crash windows: a crash after the plan was

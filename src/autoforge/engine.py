@@ -168,7 +168,6 @@ from .agent_worktree import (
     holds_objects,
     import_private_objects,
     read_candidate,
-    read_head_id,
     registered_worktree_roots,
     uncommitted_entries,
 )
@@ -317,7 +316,6 @@ from .effects import (
     compose_append,
     follow_up_issue_body,
     implementation_closing_block,
-    is_legacy_reentry,
     launch_label_for,
     load_phase_effects,
     operator_comment_body,
@@ -472,7 +470,6 @@ from .loop_guard import (
     RESULT_STALE,
     class_recurrence_reason,
     next_round_cap_reason,
-    pre_history_review_record,
     recorded_finding_ids,
     recurring_chains,
     require_fix_round,
@@ -485,21 +482,6 @@ from .loop_guard import (
 )
 from .materialize import METHOD as MATERIALIZATION_METHOD
 from .materialize import materialize, read_object_format
-from .memory import MAX_LAUNCH_SEQ
-from .memory_handoff import (
-    MAX_PROPOSALS,
-    MAX_REASON_BYTES,
-    MAX_TEXT_BYTES,
-    MEMORY_FILE,
-    MEMORY_FILE_DESCRIPTION,
-    LaunchBinding,
-    LaunchProjection,
-    admit_proposals,
-    observe_validation_failure,
-    prepare_launch_projection,
-    validation_failure_text,
-)
-from .memory_handoff import supported as memory_supported
 from .premerge import (
     commit_is_local,
     describe_definition_difference,
@@ -521,7 +503,6 @@ from .providers import (
     AgentExecutionResult,
     AgentProvider,
     AgentRequest,
-    FreshContextHost,
     ProviderRegistry,
     provider_for,
 )
@@ -666,6 +647,7 @@ from .sandbox_policy import (
 )
 from .state import (
     MAX_DECLINES_PER_ROUND,
+    MAX_LAUNCH_SEQ,
     STATE_FILENAME,
     AutoForgeState,
     StatePaths,
@@ -1164,8 +1146,6 @@ def render_worktree_state(entries: Sequence[StatusEntry], head_sha: str, branch:
 # (ADR 0006 D5.4, D9.1, D9.2), each rendered from records in state only.
 VALIDATION_EVIDENCE_TEMPLATE = "validation_evidence.md"
 VALIDATION_FAILURE_TEMPLATE = "validation_failure.md"
-# What a Memory launch of ANALYZE_EXECUTE is told of its memory.md (#333).
-MEMORY_CONTEXT_TEMPLATE = "memory_context.md"
 # What ``{{VALIDATION_EVIDENCE}}`` holds outside a launch (a plan or a dry
 # run): the REVIEW entry validates, or reuses, before the reviewer starts.
 VALIDATION_EVIDENCE_PENDING = (
@@ -1735,8 +1715,8 @@ LOGICAL_ISOLATION_ONLY = "logical isolation only"
 def _refuse_a_launch_past_the_last_ordinal(state: AutoForgeState, phase: Phase) -> None:
     """Refuse a launch whose intent save would spend an ordinal past the last.
 
-    ``launch_seq`` is bounded by :data:`autoforge.memory.MAX_LAUNCH_SEQ`, the
-    one bound the loader, the launch-intent save and a projection share. A
+    ``launch_seq`` is bounded by :data:`autoforge.state.MAX_LAUNCH_SEQ`, the
+    one bound the loader and the launch-intent save share. A
     run at that bound has spent its last ordinal, and saving one more would
     leave a checkpoint the loader refuses: nothing is changed, saved or
     launched (R5-F5 of PR #526). Called only once a launch is needed and
@@ -2011,7 +1991,7 @@ class ControllerEngine:
         # directory git was asked from, how far below it the state directory
         # lies, the standalone command whose scheduler-root refusal it
         # decided (``""``: none) and whether it found that directory outside
-        # every repository (the legacy Memory-off use, its answer False);
+        # every repository (its answer False);
         # checked whenever the state root is opened.
         self._checkpoint_probe: tuple[tuple[int, int], int, str, bool] | None = None
         self.workdir = str(workdir)
@@ -2105,9 +2085,6 @@ class ControllerEngine:
         # The progress comment an UPDATE_EPIC entry adopted without a record:
         # posted by an agent under the previous contract (ADR 0004 D13.7), or
         # recorded as pre-existing by the entry observation of that adoption.
-        # Set only by :meth:`_reconcile_update_epic_entry`; it makes the launch
-        # a selection re-request, which never carries progress text.
-        self._adopted_progress_comment_url = ""
         # The EPIC body the UPDATE_EPIC entry read, as GitHub holds it, split
         # around its managed roadmap section (``None`` until the entry has
         # read it: a plan or dry run renders a placeholder). The completion
@@ -2131,24 +2108,6 @@ class ControllerEngine:
         # D10.2): the absolute path of its per-launch directory, set only
         # while `_invoke_phase` renders that launch's prompt.
         self._read_context_dir: str | None = None
-        # The Issue Working Memory projection of the launch whose read
-        # context is being written (#333, ADR 0015 D12): set by
-        # `_invoke_phase` only around that write, so no other launch's read
-        # context, and no other phase's, ever holds a memory.md.
-        self._memory_projection: LaunchProjection | None = None
-        # The Memory proposals of the reply this process parsed for the
-        # launch of ordinal ``launch_seq``, bound to what that launch was
-        # shown and beside the commit it started from (R2-F1, R3-F2 of PR
-        # #536): the controller's own record, never the result's ``memory``
-        # field and never persisted. Set by `_invoke_phase` on a Memory
-        # launch's fresh reply and cleared when it is entered again, so a
-        # reply kept across a restart, or gone on from by a later
-        # invocation, admits nothing.
-        self._memory_binding: LaunchBinding | None = None
-        # The clock Memory's preparation before a launch is timed by, the
-        # ledger's reconstruction included (R4-F4 of PR #536); a test sets
-        # its own so the measurement is held without a wall time.
-        self._memory_clock: Callable[[], float] = time.perf_counter
         # Why the read context of this process's last FIX launch does not show
         # the PR body a K12 update would replace, "" when it shows it whole
         # (#423, PR #467 R1-F2). Not persisted: a result is only ever checked
@@ -2335,12 +2294,10 @@ class ControllerEngine:
         """
         state = self._require_state()
         pin = self._sandbox_pin_record(source)
-        memory = state.memory_setting(self.config.memory.enabled)
         state.config_fingerprint = self._fingerprint_record(
             self.invocation_config_fingerprint(), source
         )
         state.sandbox_pin = pin
-        state.issue_memory = memory
 
     def _fingerprint_record(self, fingerprint: ConfigFingerprint, source: str) -> dict:
         """The persisted form of ``fingerprint`` as this invocation's; ConfigurationError
@@ -2394,12 +2351,6 @@ class ControllerEngine:
         dry run too, before anything is recorded or logged.
         """
         state = self._require_state()
-        memory_change = bool(state.issue_memory.get("enabled")) != self.config.memory.enabled
-        if memory_change and not accept_change:
-            raise ConfigurationDriftError(
-                "memory.enabled differs from the recorded run; restore it or use "
-                "--accept-config-change"
-            )
         recorded: RecordedConfiguration | None = None
         current: ConfigFingerprint | None = None
         changes: list[ConfigChange] = []
@@ -2434,14 +2385,6 @@ class ControllerEngine:
             else None
         )
         accepted = [*changes, *([downgrade] if downgrade else [])]
-        if memory_change:
-            accepted.append(
-                ConfigChange(
-                    "memory.enabled",
-                    json.dumps(not self.config.memory.enabled),
-                    json.dumps(self.config.memory.enabled),
-                )
-            )
         if accepted and not accept_change:
             refusals = []
             if changes:
@@ -2471,7 +2414,6 @@ class ControllerEngine:
             else ""
         )
         new_pin = self._sandbox_pin_record(pin_source) if pin_source else None
-        new_memory = state.memory_setting(self.config.memory.enabled) if memory_change else None
         notices = self._configuration_notices(
             upgrade, accepted, pin, dry_run=dry_run, fingerprint_changed=bool(changes)
         )
@@ -2488,8 +2430,6 @@ class ControllerEngine:
             state.config_fingerprint = fingerprint
         if new_pin is not None:
             state.sandbox_pin = new_pin
-        if new_memory is not None:
-            state.issue_memory = new_memory
         if accepted:
             self.save()
         return "\n".join(notices)
@@ -3378,28 +3318,12 @@ class ControllerEngine:
             else "sandbox.mode is preferred, which a REMOTE run treats as required"
         )
         capability = probe.capability or Capability.UNKNOWN
-        # With Memory on, `disabled` alone is no way out: every Memory
-        # ANALYZE_EXECUTE launch is refused without the outer sandbox (ADR
-        # 0015 D18), so continuing unenforced means turning Memory off too, as
-        # doctor's mode row says (R7-F1 of PR #526). Memory is on as the
-        # launch decides it: configured, or recorded for the run.
-        state = self.state
-        if self.config.memory.enabled or bool(state and state.issue_memory.get("enabled")):
-            remedy = (
-                "memory.enabled is true, and a Memory ANALYZE_EXECUTE launch is refused without "
-                "the outer sandbox, so make the host capable to keep Memory on, or turn Memory "
-                f"off and set sandbox.mode: disabled to run with {LOGICAL_ISOLATION_ONLY}"
-            )
-        else:
-            remedy = (
-                "make the host capable, or set sandbox.mode: disabled to run with "
-                f"{LOGICAL_ISOLATION_ONLY}"
-            )
+        alternatives = f"set sandbox.mode: disabled to run with {LOGICAL_ISOLATION_ONLY}"
         return SandboxCapabilityError(
             f"{why}, and this host cannot enforce the outer sandbox: it cannot provide "
             f"{capability.value} ({probe.reason}). Nothing was launched, saved or charged; the "
-            f"run is as it was. `autoforge doctor` shows the capability check; {remedy} "
-            '(ADR 0005 D12.2; docs/usage.md, "Outer sandbox")',
+            "run is as it was. `autoforge doctor` shows the capability check; make the host "
+            f'capable, or {alternatives} (ADR 0005 D12.2; docs/usage.md, "Outer sandbox")',
             capability.key,
         )
 
@@ -3901,10 +3825,11 @@ class ControllerEngine:
     ) -> bool:
         """Match the write target to L0 before reading a writable snapshot.
 
-        Return False only for the legacy Memory-off use of a directory
-        positively identified as outside Git. Every path to enabling or
-        writing Memory requires a repository match, irrespective of what a
-        previously loaded snapshot said. That answer is bound to the
+        Return False only for a directory positively identified as outside
+        Git, which ``allow_external`` admits; a caller that passes
+        ``allow_external=False`` (``rebind-epic``) requires a repository
+        match, irrespective of what a previously loaded snapshot said. That
+        answer is bound to the
         directory opened like any other (R4-F1 of PR #526): an existing
         target must be the directory found outside Git, and a missing one,
         once created and opened, is asked about again, so a directory that
@@ -3922,7 +3847,7 @@ class ControllerEngine:
         binding, so the call made under the lock is the one that holds.
 
         ``standalone`` names a standalone command (``run``, ``step``,
-        ``resume``, ``memory retract``, ``rebind-epic``): its target must not
+        ``resume``, ``rebind-epic``): its target must not
         lie in the scheduler root (ADR 0008 D17.3), decided on the same
         directory, symbolic links resolved, whose identity git was asked
         about and the state root is bound to, here and again when a missing
@@ -3959,7 +3884,7 @@ class ControllerEngine:
                 probe, identity, target.parts[len(target.parts) - depth :], standalone
             )
         external = theirs is None
-        if external and not (allow_external and not self.config.memory.enabled):
+        if external and not allow_external:
             raise LockError("checkpoint directory is not owned by this checkout's repository lock")
         self._checkpoint_probe = (identity, depth, standalone, external)
         if depth == 0:
@@ -4010,7 +3935,7 @@ class ControllerEngine:
         A target that existed when it was checked must be the directory git
         was asked from. One that did not is asked about again now that it is
         opened: the root's directory itself, under the same rule. A directory
-        found outside every repository (the legacy Memory-off use) is bound
+        found outside every repository is bound
         the same way (R4-F1 of PR #526): one opened after the check must lie
         in this checkout's repository or still in none, and never in the
         scheduler root when a standalone command asked; one found in this
@@ -4395,7 +4320,6 @@ class ControllerEngine:
         """
         validate_required_profiles(self.config, REQUIRED_PROFILES)
         fingerprint_routing(self.config)
-        self.config.validate_memory()
 
     # -- prompt context ---------------------------------------------------
     @staticmethod
@@ -4928,180 +4852,6 @@ class ControllerEngine:
         view = next(r for r in s.validation_evidence() if r.seq == seq)
         return render_validation_failure(view, counter["count"])
 
-    def _format_memory_context(self) -> str:
-        """``{{MEMORY_CONTEXT}}``: the Memory section of ANALYZE_EXECUTE's prompt, or "" (#333).
-
-        Rendered while the run keeps Memory (its recorded setting, which a
-        launch's gate holds to the configuration), whether or not the store
-        holds a record: the section names ``memory.md`` and the optional
-        ``memory`` list, never a record's text. With Memory off it is "", so
-        the prompt holds nothing of Memory. That is not byte for byte the
-        previous release's prompt: a run created now names the label this
-        release moved to (``v19``, ADR 0015 D19) in its first line, which is
-        all a new Memory-off run's prompt differs by
-        (``tests/fixtures/memory_off_baseline/``), and a run created earlier
-        keeps naming the label it was created with (R3-F5 of PR #536).
-        """
-        if not self._require_state().issue_memory.get("enabled"):
-            return ""
-        section = render(
-            load_template(MEMORY_CONTEXT_TEMPLATE),
-            {
-                "MEMORY_FILE": MEMORY_FILE,
-                "MAX_PROPOSALS": MAX_PROPOSALS,
-                "MAX_TEXT_BYTES": MAX_TEXT_BYTES,
-                "MAX_REASON_BYTES": MAX_REASON_BYTES,
-            },
-        )
-        return "\n\n" + section.strip()
-
-    def _memory_step(self, phase: Phase) -> StepKey:
-        """The step Memory binds a record or a projection of ``phase`` to (ADR 0015 D2)."""
-        s = self._require_state()
-        return StepKey(
-            phase=phase,
-            issue_url=s.current_issue_url,
-            pr_url=s.current_pr_url,
-            review_round=s.review_round,
-            execution_attempt=s.execution_attempt,
-        )
-
-    def _launch_memory(self, phase: Phase, cwd: str) -> LaunchProjection | None:
-        """The projection of the launch about to be saved and started (#333, ADR 0015 D12).
-
-        ``None`` for a phase Memory does not support (D13) and for a run whose
-        recorded setting keeps Memory off: the run's own record decides, as
-        every Memory write does, and a configuration that differs from it is
-        accepted onto the run (``--accept-config-change``) before any launch.
-        Otherwise rendered from the snapshot the launch-intent save commits,
-        for the ordinal that save spends, and bound to the launch's candidate:
-        the authenticated worktree ``HEAD`` after the strict
-        import, read as the candidate is but without any object git could
-        fetch (R4-F1 of PR #536), when it is not the entry's base (a relaunch
-        after a validation failure starts from the commit that failed), and
-        none otherwise. The bases of the store's range-bound records the
-        candidate descends from are proved by the controller's own retained
-        validation record of that very commit or by a bounded walk of the
-        shared store's own commits (:meth:`GitTransport.local_commit_parents`,
-        :func:`~autoforge.memory_handoff.local_ancestors`), never by asking
-        GitHub or fetching (R3-F1, R4-F2): one neither proves is left out,
-        so a record bound to it is omitted, never shown as current. The
-        commit read is the launch's input, which keys its proposals (R3-F2);
-        when none could be read the input is unknown, never the base
-        (R4-F3). The whole preparation is timed by :attr:`_memory_clock`,
-        from the ledger's reconstruction on (R4-F4). A store that cannot be
-        rendered refuses the launch here, before anything of it is saved
-        (D18): Memory is never dropped from a Memory launch.
-        """
-        state = self._require_state()
-        if not memory_supported(phase) or not state.issue_memory.get("enabled"):
-            return None
-        entry = self._analyze_entry
-        return prepare_launch_projection(
-            state.memory,
-            self._memory_step(phase),
-            base=entry.base_sha if entry is not None else "",
-            read_head=lambda: self._memory_head_id(cwd),
-            open_parents=lambda head: self._git_transport().local_commit_parents(head),
-            validation_records=state.validation_records,
-            clock=self._memory_clock,
-        )
-
-    def _memory_head_id(self, cwd: str) -> str:
-        """The bound worktree's detached HEAD id, without opening its object (PR #536).
-
-        ``worktrees/<id>/HEAD`` of the admin dir the registry binds the
-        worktree to, through the common dir, as the latest launch's
-        candidate is read (:meth:`_candidate_read`), never through the
-        worktree's ``.git`` file. An earlier launch of the step, the one a
-        correction or a transient retry follows, can rewrite that file to
-        name any git directory, whose ``HEAD`` would then decide which
-        records the projection shows as established. Unlike that read, no
-        object is opened in the shared git directory, whose configuration
-        can name a promisor remote git would fetch a missing object from
-        (R4-F1): the handoff authenticates the id separately through the
-        no-fetch reader. A binding the registry no longer confirms, an
-        attached or unreadable HEAD, or a launch of a backend that seeds
-        (ADR 0013 D4) supplies no id.
-        """
-        try:
-            if self._launch_seeds():
-                return ""
-            read = read_head_id(
-                self.workspace().git_dirs()[-1],
-                self._agent_admin_dir(Path(cwd)),
-                cwd,
-                self._runner,
-            )
-        except (AutoForgeError, OSError):
-            return ""
-        return "" if read.attached or read.problem else read.head
-
-    def _admit_memory(self, phase: Phase) -> None:
-        """Admit an accepted result's proposals into the run's Memory, for the caller's save.
-
-        Called only where the result is accepted, before the save that
-        accepts it: ANALYZE_EXECUTE's plan save, or the stop save of its
-        ``blocked`` or ``failure`` result (ADR 0015 D9.8, D4.6). What is
-        admitted is what this process bound when it parsed the reply of the
-        run's latest launch (:attr:`_memory_binding`,
-        :func:`~autoforge.memory_handoff.bind_proposals`), never the result's
-        ``memory`` field: a matching shape is the agent's, and authorizes
-        nothing (R2-F1 of PR #536). So a step that goes on from a reply kept
-        across a restart (#479) admits none, whichever controller kept it and
-        whether or not its launch was shown Memory, and counts none: the
-        state keeps no controller record of what that launch was shown.
-        Nothing for a phase Memory does not support, with Memory off, or for
-        an entry the step has not read. What the store refuses is counted
-        there and never changes the step.
-        """
-        state = self._require_state()
-        binding, self._memory_binding = self._memory_binding, None
-        entry = self._analyze_entry
-        if not memory_supported(phase) or not state.issue_memory.get("enabled") or entry is None:
-            return
-        if binding is None or binding.launch != state.launch_seq:
-            return
-        # Keyed by the commit the launch started from, as this process read
-        # it before the launch (R3-F2 of PR #536), never the entry's base: a
-        # retry on a failed candidate started from that candidate. When no
-        # commit could be read the input is unknown, and each add is refused
-        # and counted rather than keyed by a guess (R4-F3); the result is
-        # handled as it would be without them.
-        admission = admit_proposals(
-            state.memory(),
-            binding.proposals,
-            step=self._memory_step(phase),
-            attempt=state.launch_seq,
-            input_sha=binding.input_sha,
-        )
-        if admission.offered:
-            state.issue_memory = admission.store.encode()
-
-    def _observe_validation_failure(self, view: RecordView) -> None:
-        """The controller's observation of a failed ANALYZE_EXECUTE candidate, for the next save.
-
-        Called with the producer's failure counter, so the observation lands in
-        the save that counts the failure (ADR 0015 D11 stage 4): the one that
-        appends the record, or, for a record the gate reused, the caller's next
-        save. A record already cited adds nothing, and a reused one not cited
-        yet (appended while Memory was off) is observed then; with Memory off
-        nothing is written.
-        """
-        state = self._require_state()
-        if not state.issue_memory.get("enabled"):
-            return
-        store = state.memory()
-        outcome = observe_validation_failure(
-            store,
-            self._memory_step(Phase.ANALYZE_EXECUTE),
-            view,
-            attempt=state.launch_seq,
-            text=validation_failure_text(_validation_failure_text(view), view),
-        )
-        if outcome is not None and outcome.store is not store:
-            state.issue_memory = outcome.store.encode()
-
     def _prompt_variables(self) -> dict[str, str | int | None]:
         s = self._require_state()
         upcoming_round = s.review_round + 1
@@ -5170,7 +4920,6 @@ class ControllerEngine:
             ),
             "VALIDATION_EVIDENCE": self._format_validation_evidence(),
             "VALIDATION_FAILURE": self._format_validation_failure(),
-            "MEMORY_CONTEXT": self._format_memory_context(),
             **REVIEW_BOUND_VARIABLES,
             **FIX_BOUND_VARIABLES,
         }
@@ -5280,11 +5029,6 @@ class ControllerEngine:
         """
         s = self._require_state()
         context = ReadContext()
-        if self._memory_projection is not None and memory_supported(phase):
-            # First, so the directory's total bound never cuts it: the
-            # projection is bounded on its own (ADR 0015 D12) and rendered from
-            # the snapshot the launch-intent save commits.
-            context.add(MEMORY_FILE, MEMORY_FILE_DESCRIPTION, self._memory_projection.text)
         issue_url = s.current_issue_url
         pr_url = s.current_pr_url
         if phase == Phase.REPLAN_REEXECUTE:
@@ -5651,12 +5395,6 @@ class ControllerEngine:
         elif context is not None and context.selection_void and state.next_issue_rejections:
             reason = (
                 "the controller rejected the previous selection: " + state.next_issue_rejections[-1]
-            )
-        elif context is None and self._adopted_progress_comment_url:
-            reason = (
-                "this run was upgraded while the phase was in progress: the progress comment "
-                "above was posted by an agent under the previous contract, and the controller "
-                "adopts it as this phase's publication"
             )
         else:
             reason = "(none)"
@@ -7123,9 +6861,6 @@ class ControllerEngine:
                 redact(str(payload.get("message", "") or f"agent reported {status}"))
             )
             stop = agent_status(str(status), previous)
-            # #333 (ADR 0015 D4.6, D9.8): the stop is this result's acceptance,
-            # so its Memory proposals are admitted in the same save.
-            self._admit_memory(previous)
             state.phase = nxt
             state.block_reason = message
             # #374: the code goes with the stop it names, for a later status.
@@ -7929,10 +7664,6 @@ class ControllerEngine:
         state.producer_validation_failure = failure_counter(
             phase.value, state.producer_validation_failure, view
         )
-        if memory_supported(phase):
-            # #333: the controller's own observation of the failure, citing
-            # the record, in the save that counts the failure (ADR 0015 D11).
-            self._observe_validation_failure(view)
 
     def _gate_producer(self, phase: Phase, commit: str, base_revision: str) -> str:
         """D5.1, D5.2 for ``ANALYZE_EXECUTE`` and ``FIX``: "" when the candidate passed.
@@ -8413,9 +8144,7 @@ class ControllerEngine:
         marker names, this one included, it is not recovered. The marker is
         public text the shared login can write (D9.3), so it can make a run
         refuse, never adopt; the operator's ``unblock --take-over`` is the
-        one way such a PR is bound. That holds for the one-shot legacy
-        re-entry of D13.4 too: an ownerless marker does not show that this
-        run's agent opened the PR (PR #459 R1-F3).
+        one way such a PR is bound.
         """
         state = self._require_state()
         url = parse_pr_url(pr.url).canonical
@@ -8569,10 +8298,7 @@ class ControllerEngine:
           binds it (#414, ADR 0004 D9.4a). After a launch of this entry no
           marked PR is recovered: the entry observation recorded none, so
           the controller did not open it, and it blocks rather than being
-          adopted. The one exception is the legacy re-entry of a run
-          upgraded while an agent of the previous contract was publishing
-          (D13.4): it has no observation, and recovers a marked PR under the
-          rule above, so only the PR this state persisted.
+          adopted.
         - The run's own closing block must be publishable before the agent
           is launched: its marker carries the run id, which ``state.json``
           may hold in a credential shape (#6), and published text is refused,
@@ -8606,13 +8332,7 @@ class ControllerEngine:
                 Phase.ANALYZE_EXECUTE, plan, problem, code=StopReasonCode.CLAIM_AMBIGUOUS
             )
         observation = effects.observation
-        honored = (
-            observation
-            if observation is not None
-            and state.attempt >= 1
-            and not is_legacy_reentry(Phase.ANALYZE_EXECUTE, state.attempt, state.launch_label)
-            else None
-        )
+        honored = observation if observation is not None and state.attempt >= 1 else None
         if pr is not None:
             if honored is not None:
                 return self._block(
@@ -15358,7 +15078,6 @@ class ControllerEngine:
         else:
             happened = "Nothing was launched or posted."
             rerun = "the reviewer is launched for this round"
-        legacy = is_legacy_reentry(Phase.REVIEW, attempt, state.launch_label)
         status = self.cli_command("status")
 
         def report(what: str) -> str:
@@ -15382,13 +15101,7 @@ class ControllerEngine:
                 f"HEAD {state.current_head_sha.lower()[:12]} on base "
                 f"{state.current_base_ref!r} from merge base "
                 f"{state.current_merge_base_sha[:12]} that the controller did not post: {url}."
-                + (
-                    " It was most likely posted by a reviewer of the previous contract, which "
-                    "published its own comment before this run was upgraded (ADR 0004 D13.5)."
-                    if legacy
-                    else ""
-                )
-                + " The controller cannot tell who did (ADR 0004 D9.3): a human, an agent that "
+                " The controller cannot tell who did (ADR 0004 D9.3): a human, an agent that "
                 "still held a credential, or another AutoForge controller using the same GitHub "
                 "login, on another machine or in another clone or state directory, whose own "
                 "journaled review it then is. The controller posts this round's comment itself "
@@ -15400,13 +15113,7 @@ class ControllerEngine:
             )
         return (
             f"{conflict}."
-            + (
-                " One of them was most likely posted by a reviewer of the previous contract, "
-                "which published its own comment before this run was upgraded (ADR 0004 D13.5)."
-                if legacy
-                else ""
-            )
-            + " The controller cannot tell who posted the comments named (ADR 0004 D9.3): a "
+            " The controller cannot tell who posted the comments named (ADR 0004 D9.3): a "
             "human, an agent that still held a credential, or another AutoForge controller using "
             "the same GitHub login, on another machine or in another clone or state directory, "
             "whose own journaled review one of them then is. The controller posts this round's "
@@ -15458,9 +15165,7 @@ class ControllerEngine:
           launch of this entry (a correction relaunch, or a 'resume' after
           the fixer failed) honors it: a follow-up issue that appeared, or
           disappeared, since is not the controller's and blocks, never
-          adopted (ADR 0004 §2.5). The legacy re-entry of a run upgraded
-          while a fixer of the previous contract was publishing (D13.6) has
-          no observation to honor: its follow-ups are handed over as found.
+          adopted (ADR 0004 §2.5).
 
         The reviewed HEAD is fetched into the shared object store before the
         launch (objects only; no ref moves), so the fixer starts from it
@@ -15479,10 +15184,8 @@ class ControllerEngine:
             raise StateError("FIX phase entered without open findings in state")
         # #453: the FIX is recorded in the entry of the round it answers, so
         # a round the history does not hold as needs_fix is inconsistent
-        # state, refused here before anything is launched or written. An
-        # empty history is a round reviewed before review_history existed
-        # (an older file's FIX): it goes on, and its completion records the
-        # round's entry from the review the state holds.
+        # state, an empty history included, refused here before anything is
+        # launched or written.
         require_fix_round(state.review_history, state.review_round)
         pr = self._require_open_pr()
         reviewed = state.reviewed_head_sha.lower()
@@ -15588,13 +15291,7 @@ class ControllerEngine:
         ref = f"refs/heads/{pr.head_ref}"
         observed = self._fix_observed_objects(pr_ref, open_ids, own)
         observation = effects.observation
-        honored = (
-            observation
-            if observation is not None
-            and state.attempt >= 1
-            and not is_legacy_reentry(Phase.FIX, state.attempt, state.launch_label)
-            else None
-        )
+        honored = observation if observation is not None and state.attempt >= 1 else None
         if honored is not None and (
             dict(honored.objects) != observed or dict(honored.refs) != {ref: reviewed}
         ):
@@ -15937,12 +15634,7 @@ class ControllerEngine:
         - Otherwise the EPIC's comments are read. None carrying the marker of
           (finished issue, merged PR) is the normal case. One that the
           controller did not journal blocks (D9.7): it is never adopted and
-          never duplicated. The two exceptions are a comment this entry
-          already adopted (its URL is in the persisted entry observation) and
-          the one-shot legacy re-entry of a run upgraded while an agent of the
-          previous contract was publishing (D13.3, D13.7), whose comment is
-          adopted and whose launch asks for the selection only. Two or more
-          block without launching anyone.
+          never duplicated. Two or more block without launching anyone.
 
         The EPIC body is read and split around its managed roadmap section
         before every launch: the agent sees the section as
@@ -15953,7 +15645,6 @@ class ControllerEngine:
         as the transient failure it is.
         """
         state = self._require_state()
-        self._adopted_progress_comment_url = ""
         self._epic_roadmap_at_entry = None
         self._epic_section_shown = None
         context = self._update_epic_context()
@@ -15994,28 +15685,24 @@ class ControllerEngine:
             )
         observation = state.phase_effects().observation
         observed = observation.objects.get(marker) if observation is not None else None
-        if holder is not None:
-            journaled = observed is not None and observed == holder.obj.url
-            legacy = observation is None and is_legacy_reentry(
-                Phase.UPDATE_EPIC, state.attempt, state.launch_label
-            )
-            if not (journaled or legacy):
-                return self._block(
-                    Phase.UPDATE_EPIC,
-                    plan,
-                    self._unjournaled_progress_text(holder.obj.url),
-                    code=StopReasonCode.UNJOURNALED_WRITE,
-                )
-            self._adopted_progress_comment_url = holder.obj.url
-        elif observed is not None:
+        if observed is not None:
+            # Only protocol 22's legacy re-entry (D13.7) recorded an adopted
+            # comment; protocol 23 never adopts one it did not post (#637).
             return self._block(
                 Phase.UPDATE_EPIC,
                 plan,
-                f"the progress comment {observed} that this phase adopted is no longer on EPIC "
-                f"{state.epic_url}. The controller does not post a replacement for a comment it "
-                "did not write; restore it or post the progress report by hand, then start a "
-                "new run",
+                f"the entry observation of this phase records the progress comment {observed} "
+                f"on EPIC {state.epic_url} as adopted, which only an older controller's legacy "
+                "re-entry recorded; this controller never adopts a comment it did not post. "
+                "Finish the EPIC update by hand and start a new run",
                 code=StopReasonCode.READ_BACK_MISMATCH,
+            )
+        if holder is not None:
+            return self._block(
+                Phase.UPDATE_EPIC,
+                plan,
+                self._unjournaled_progress_text(holder.obj.url),
+                code=StopReasonCode.UNJOURNALED_WRITE,
             )
         blocked = self._read_entry_roadmap(plan)
         if blocked is not None:
@@ -16030,7 +15717,7 @@ class ControllerEngine:
                     state.current_pr_url,
                     {},
                     None,
-                    {marker: holder.obj.url if holder is not None else None},
+                    {marker: None},
                 )
             )
         return None
@@ -16317,18 +16004,14 @@ class ControllerEngine:
             # Without a plan the controller has created nothing, so a PR
             # carrying this transaction's marker is not its own (ADR 0004
             # D9.8): the id is random and persisted before any launch, and
-            # only the controller renders the marker. The one exception is
-            # the legacy re-entry of a run upgraded while an agent of the
-            # previous contract was publishing (D13.3, D13.8): its PR is bound as
-            # before.
-            legacy = is_legacy_reentry(Phase.REPLAN_REEXECUTE, state.attempt, state.launch_label)
-            refused = self._bind_replacement(txn, unjournaled=not legacy)
+            # only the controller renders the marker.
+            refused = self._bind_replacement(txn, unjournaled=True)
             if refused is not None:
                 return refused
             if not txn.is_bound:
                 # Nothing exists yet: read the base, derive the branch, then
                 # invoke the replan agent.
-                return self._replan_launch_entry(txn, legacy)
+                return self._replan_launch_entry(txn)
         return self._supersede_source(txn)
 
     def _replan_base_moved_text(self, txn: ReplanTransaction, found: str) -> str:
@@ -16339,7 +16022,7 @@ class ControllerEngine:
             "creates nothing more for this transaction"
         )
 
-    def _replan_launch_entry(self, txn: ReplanTransaction, legacy: bool) -> StepOutcome | None:
+    def _replan_launch_entry(self, txn: ReplanTransaction) -> StepOutcome | None:
         """Read the base and derive the branch before a REPLAN_REEXECUTE launch (#164).
 
         The replacement branch is derived from the issue and the transaction
@@ -16360,9 +16043,7 @@ class ControllerEngine:
         state = self._require_state()
         effects = state.phase_effects()
         observation = effects.observation
-        honored = (
-            observation if observation is not None and state.attempt >= 1 and not legacy else None
-        )
+        honored = observation if observation is not None and state.attempt >= 1 else None
         branch = replacement_branch_for(parse_issue_url(txn.issue_url).number, txn.transaction_id)
         ref = f"refs/heads/{branch}"
         base_ref = f"refs/heads/{txn.base_branch}"
@@ -17346,22 +17027,9 @@ class ControllerEngine:
         """
         assert_shared_git_lock_free(f"launch the {phase.value} agent")
         state = self._require_state()
-        # R2-F1 of PR #536: only the reply this invocation parses binds Memory.
-        self._memory_binding = None
         profile = profile_for_phase(self.config, phase, state.review_round)
         provider = self.providers.get(profile)
         provider.validate_profile(profile)
-        # ADR 0015 D14, D18: a Memory launch needs a fresh context. The
-        # profile's half is checked here and at config load; the host's half
-        # before each launch's intent save, below.
-        memory_launch = phase is Phase.ANALYZE_EXECUTE and (
-            self.config.memory.enabled or bool(state.issue_memory.get("enabled"))
-        )
-        if memory_launch and not provider.proves_fresh_context(profile):
-            raise ConfigurationError(
-                "analyze_execute cannot prove fresh context with Memory; "
-                "use Pi with context_files and require_oauth false, or turn Memory off"
-            )
         # What config load refuses, for this launch's provider: a name listed
         # for repository commands alone would reach this agent (#286).
         overlap = self.config.execution.environment_overlap(
@@ -17482,36 +17150,10 @@ class ControllerEngine:
                 cwd, self._runner, env_allowlist=provider.launch_allowlist(env_allowlist)
             )
             provider.integration_preflight(env_allowlist)
-            if memory_launch:
-                # D18's dynamic check, for every launch: an earlier one, this
-                # invocation's included, may have left context behind, and
-                # the launch's own sandbox decides whether any can reach it
-                # (R3-F1 of PR #526).
-                host = FreshContextHost(
-                    enforced=self._sandbox_enforced(),
-                    home=_operator_home(),
-                    operator_paths=tuple(self.config.sandbox.read_only_paths),
-                )
-                refusal = provider.fresh_context_refusal(profile, os.environ, host)
-                if refusal:
-                    raise ConfigurationError(
-                        f"refusing to launch {phase.value} with Memory: profile "
-                        f"{profile.name!r} {refusal}; or turn Memory off"
-                    )
-            # #333 (ADR 0015 D12): a Memory launch's projection, rendered from
-            # the snapshot the intent save below commits and for the ordinal it
-            # spends, then written into the read context as memory.md. A
-            # refusal to render lands here, before anything is saved.
-            memory = self._launch_memory(phase, cwd)
             # What the agent reads from GitHub, read by the controller (it
             # holds no credential to read it itself) and written before the
             # prompt that names it is rendered; nothing is saved yet.
-            read_context = ""
-            self._memory_projection = memory
-            try:
-                read_context = self._write_read_context(phase, state.attempt + 1)
-            finally:
-                self._memory_projection = None
+            read_context = self._write_read_context(phase, state.attempt + 1)
             self._read_context_dir = read_context
             # What an earlier launch left uncommitted in the worktree, read
             # for every launch of a write phase, a relaunch included (#187).
@@ -17588,8 +17230,6 @@ class ControllerEngine:
                 env_allowlist=env_allowlist,
                 loop_detection=self.config.execution.loop_detection,
                 interaction=broker,
-                # The adapter checks the launch it compiles too (D14).
-                fresh_context=memory_launch,
             )
             record = ExecutionRecord(
                 run_id=state.run_id,
@@ -17620,10 +17260,6 @@ class ControllerEngine:
             )
             if worktree_note is not None:
                 record.metadata["worktree_state"] = worktree_note
-            if memory is not None:
-                # What the launch was shown of Memory: counts, sizes, digests
-                # and the render's time, never a record's text (#333).
-                record.metadata["memory"] = memory.metadata()
             if previous_reply is not None:
                 # The quoted reply's sizes, never its text (#393).
                 record.metadata["correction_reply"] = previous_reply.metadata()
@@ -17937,17 +17573,6 @@ class ControllerEngine:
                     continue
                 raise ControlResultValidationError(failed) from exc
             record.parsed_result = payload
-            if memory is not None:
-                # R1-F2 of PR #536: the result's Memory proposals bound to this
-                # launch, once, while what it was shown is known: a revision
-                # only of a record it was shown, at that revision, no text past
-                # the store's bounds or that the redactor would change, and
-                # each reason redacted and bounded (R3-F4), beside the commit
-                # the launch started from (R3-F2). Held here, beside the
-                # payload and never in it (R2-F1, R2-F2): the payload stays
-                # what Memory off would keep, and a kept reply carries no
-                # binding a restart could mistake for the controller's.
-                self._memory_binding = memory.bind(payload.get("memory"), state.launch_seq)
             if launch_failure is not None and delivery is not None:
                 # #479: provisional, never yet accepted (R1-F4 of PR #481).
                 # The launch's end stays on its record as the facts it is
@@ -18643,11 +18268,7 @@ class ControllerEngine:
         planned or sent (ADR 0004 D9.4, K2, K3). The push (K1) and
         the PR (K2 to open it, K3 to adopt) are planned and saved with the
         completion context in one save, and :meth:`_complete_analyze` does
-        the rest from what was saved, as a later entry would. The result's
-        Memory proposals (#333), as the process that parsed its reply bound
-        them, are admitted in that plan save, the save that accepts the
-        result, and in no earlier one: a result that stops before its plan
-        leaves none (ADR 0015 D9.8).
+        the rest from what was saved, as a later entry would.
         """
         state = self._require_state()
         entry = self._analyze_entry
@@ -18767,7 +18388,6 @@ class ControllerEngine:
         # the entry observation the pre-launch save persisted: a plan that
         # fails is never written.
         state.phase_effects()
-        self._admit_memory(Phase.ANALYZE_EXECUTE)
         self._save_plan()
         return self._complete_analyze()
 
@@ -21100,25 +20720,9 @@ class ControllerEngine:
         ]
         # #453: the round's entry keeps them after the next FIX replaces
         # ``last_fix_resolutions``, a partial fix's included: its claims were
-        # read back like a complete fix's. A round reviewed before
-        # review_history existed (an older file's FIX, the history empty)
-        # gets the entry its review would have recorded, from the reviewed
-        # HEAD, open findings and review comment the state still holds; the
-        # rounds before it stay absent, read as unknown.
+        # read back like a complete fix's.
         state.review_history = with_fix_resolutions(
-            state.review_history,
-            context.round,
-            state.last_fix_resolutions,
-            pre_history_review=(
-                None
-                if state.review_history
-                else pre_history_review_record(
-                    context.round,
-                    state.reviewed_head_sha,
-                    state.open_findings,
-                    state.last_review_comment_url,
-                )
-            ),
+            state.review_history, context.round, state.last_fix_resolutions
         )
         self._record_pr_body_outcomes(records, "verified", "")
         self._record_acceptance_outcomes(records, "verified", "")
@@ -22285,14 +21889,13 @@ class ControllerEngine:
         return context if isinstance(context, UpdateEpicContext) else None
 
     def _update_epic_request(self) -> UpdateEpicRequest:
-        """Which result the next UPDATE_EPIC launch asks for (D4.7, D13.7).
+        """Which result the next UPDATE_EPIC launch asks for (D4.7).
 
         ``FULL`` until the progress comment is published. Afterwards the
         agent is launched again only for an input a persisted rejection
         voided, and asked for that input alone: the selection (with the
         roadmap section while merges are uncounted, because a new selection
-        of ``null`` may require one) or the section. The selection asked
-        after adopting a legacy comment (D13.7) follows the same rule.
+        of ``null`` may require one) or the section.
         """
         state = self._require_state()
         if state.phase != Phase.UPDATE_EPIC:
@@ -22300,25 +21903,19 @@ class ControllerEngine:
         context = self._update_epic_context()
         if context is not None and context.section_void and not context.selection_void:
             return UpdateEpicRequest.ROADMAP
-        if (context is not None and context.selection_void) or (
-            context is None and self._adopted_progress_comment_url
-        ):
+        if context is not None and context.selection_void:
             if state.merged_since_epic_update > 0:
                 return UpdateEpicRequest.SELECTION_WITH_ROADMAP
             return UpdateEpicRequest.SELECTION
         return UpdateEpicRequest.FULL
 
     def _published_progress_comment_url(self) -> str:
-        """The progress comment this phase entry posted or adopted, or ``""``."""
+        """The progress comment this phase entry posted, or ``""``."""
         effects = self._require_state().phase_effects()
         for record in effects.records:
             if record.kind == EffectKind.PROGRESS_COMMENT and record.observed:
                 return str(record.observed["url"])
-        if effects.observation is not None:
-            adopted = effects.observation.objects.get(self._progress_marker())
-            if adopted:
-                return adopted
-        return self._adopted_progress_comment_url
+        return ""
 
     def _roadmap_section_required(self, next_issue_url: str | None) -> bool:
         """Whether this entry writes the roadmap section: a batch is due, or the
@@ -22400,8 +21997,7 @@ class ControllerEngine:
         the completion context in one save, after a precondition read finds
         the EPIC exactly as the entry observed it (no comment carries the
         marker; anything else is unexplained and blocks, §2.9). A re-request
-        result replaces only the input a rejection voided (D4.7), and a
-        legacy adoption saves the context with no record (D13.7). Then
+        result replaces only the input a rejection voided (D4.7). Then
         :meth:`_complete_update_epic` does the rest from what was saved, as a
         later entry would.
         """
@@ -22413,8 +22009,6 @@ class ControllerEngine:
             return self._plan_progress_comment(res)
         if context is not None:
             return self._apply_re_request(context, res, request)
-        if self._adopted_progress_comment_url:
-            return self._adopt_legacy_progress(res)
         raise StateError(
             f"an UPDATE_EPIC {request.value} result arrived for issue "
             f"{state.current_issue_url} with no published progress comment to complete"
@@ -22503,36 +22097,6 @@ class ControllerEngine:
             section_void=False,
         )
         self._save_update_epic_context(updated)
-        return self._complete_update_epic()
-
-    def _adopt_legacy_progress(self, res: UpdateEpicResult) -> tuple[Phase, str]:
-        """D13.7: complete around the one legacy progress comment, with no record."""
-        state = self._require_state()
-        adopted = self._adopted_progress_comment_url
-        url, problem = self._precondition_holder()
-        if problem:
-            return _blocked(StopReasonCode.GITHUB_READ_FAILED, problem)
-        if url != adopted:
-            return _blocked(
-                StopReasonCode.READ_BACK_MISMATCH,
-                f"the progress comment {adopted} adopted for issue {state.current_issue_url} "
-                f"is no longer the one comment carrying its marker on EPIC {state.epic_url} "
-                f"(found: {url or 'none'}). Nothing was posted; inspect the EPIC's comments, "
-                "then 'unblock'",
-            )
-        section = (
-            res.roadmap_section if self._roadmap_section_required(res.next_issue_url) else None
-        )
-        entry_digest, spliced_digest = self._section_digests(section)
-        context = UpdateEpicContext(
-            issue_url=state.current_issue_url,
-            pr_url=state.current_pr_url,
-            roadmap_section=section,
-            next_issue_url=res.next_issue_url,
-            entry_outside_sha256=entry_digest,
-            spliced_outside_sha256=spliced_digest,
-        )
-        self._save_update_epic_context(context)
         return self._complete_update_epic()
 
     def _persist_effect(self, record: EffectRecord) -> None:

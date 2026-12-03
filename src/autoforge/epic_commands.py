@@ -520,6 +520,14 @@ def categorize(
                 "continues it ('epic status' and 'epic resume' with that controller, from "
                 "this checkout); leave the namespace as it is"
             )
+        elif refused.older_protocol:
+            then = (
+                f"an older controller wrote it under protocol {refused.older_protocol}, and "
+                "this one migrates no older state: with the controller that wrote it, finish "
+                "the run ('epic resume') or retire it ('epic archive'), from this checkout; "
+                "leave the namespace as it is until then (see 'Upgrading to protocol 23' in "
+                "docs/usage.md)"
+            )
         else:
             # R2-F2: a label no protocol has names no controller to use.
             then = (
