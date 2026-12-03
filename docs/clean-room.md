@@ -6,7 +6,9 @@ newcomer from nothing to a first AutoForge run: install, configure,
 controls ([The target repository](#the-target-repository)). Run it after a
 change to the first-run path ([Getting started](getting-started.md), the
 starter configurations, `doctor`, the installation), and when a release is
-planned. None is scheduled: the Public Alpha this procedure was first
+planned: before its upload, from the commit it will tag, and again after
+it, from PyPI ([The revision under test](#the-revision-under-test)). None
+is scheduled: the Public Alpha this procedure was first
 written for was cancelled
 ([ADR 0016, §5](adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md#5-sequencing-184-owns-the-queue)).
 The check is strongest when the tester is not the documents' author.
@@ -98,7 +100,15 @@ not know, and the guide of another revision describes another program.
 | Run | `ref` | Install (step 2) | Starter (step 4) |
 |---|---|---|---|
 | on a pull request | its head commit, all 40 hexadecimal digits (the copy button of the last commit in the pull request's **Commits** tab gives them) | `uv tool install --python 3.12 "git+https://github.com/iceboundrock/AutoForge@$ref"` | the guide's `curl` with that `ref`, the starter at the head commit |
-| of a release | `v<version>`, the release's tag ([Releasing](releasing.md#version-scheme)), for example `v0.1.0a1` | the guide's PyPI command with the exact version, `autoforge-cli==<version>` in place of `autoforge-cli` | the guide's `curl` with that tag |
+| before a release is published | the commit of `main` the release's tag will name ([Releasing](releasing.md#procedure), steps 2 and 4: the release-prep pull request's merge commit, once `ci` is green on it), all 40 hexadecimal digits | `uv tool install --python 3.12 "git+https://github.com/iceboundrock/AutoForge@$ref"` | the guide's `curl` with that `ref`, the starter at that commit |
+| after a release is published | `v<version>`, the release's tag ([Releasing](releasing.md#version-scheme)), for example `v0.1.0a1` | the guide's PyPI command with the exact version, `autoforge-cli==<version>` in place of `autoforge-cli` | the guide's `curl` with that tag |
+
+The PyPI row works only once the version is on PyPI (step 7 of the
+[release procedure](releasing.md#procedure)); before that, the tag is not
+pushed yet and nothing of the version can be installed from the index, so
+a check before the upload uses the row before it. The two install the
+same source: the tag names that commit, and the release build makes its
+files from it.
 
 The head commit of a pull request whose branch is in this repository, as
 AutoForge's own are, is served by `raw.githubusercontent.com` before the
@@ -124,7 +134,8 @@ Number the steps in your notes as below, and note the time at each.
    kind of run, and keep the exact command you ran and `uv`'s output.
    Run `autoforge --version` and `autoforge --help` from a directory that
    is not a repository; on a pull request the version is `main`'s `.devM`
-   one, of a release the release's. The version alone does
+   one (the release's own on the release-prep pull request), before and
+   after a release is published the release's. The version alone does
    not say which commit is installed; record that, with the Python
    AutoForge runs on and `uv`'s own version:
 
@@ -136,8 +147,9 @@ Number the steps in your notes as below, and note the time at each.
    The `autoforge-cli` line names what was installed and the Python it
    runs on. On a pull request it reads, for example,
    `autoforge-cli v0.1.0a1.dev0 [required:  git+https://github.com/iceboundrock/AutoForge@<ref>] [CPython 3.12.14]`,
-   with `ref`'s 40 digits after the `@`; of a release,
-   `[required: ==<version>]` with the release's version. Anything else
+   with `ref`'s 40 digits after the `@`, and it reads the same way before
+   a release is published; after it, `[required: ==<version>]` with the
+   release's version. Anything else
    means the run is not of the revision under test: stop, and record it
    as a friction point.
 3. **Choose and prepare the repository**
