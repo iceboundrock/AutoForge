@@ -77,7 +77,12 @@ sandbox_backend.py  the backend seam (ADR 0013 D13): the backend-neutral lifecyc
                     executor), its objects and their removal outcomes, bwrap behind
                     it unchanged; the only module that imports sandbox_bwrap;
                     the refusal of a container runtime that is not rootless (#270);
-                    executor layer, no journal, no workflow (#268)
+                    executor layer, no journal, no workflow (#268). bwrap is the only
+                    backend: the container backend's modules were retired in #628, and
+                    the seam's seed, create, stage and export steps stay as the
+                    interface the lifecycle journal's persisted records were written
+                    under (docs/agent-guides/architecture.md, "The retired container
+                    backend")
 sandbox_lifecycle.py  the engine's sequence of that interface: a command's entry
                     (runtime check, reconciliation, probe) and one launch's steps in
                     D13's order (plan, then the environment it establishes),
@@ -89,29 +94,6 @@ sandbox_lifecycle.py  the engine's sequence of that interface: a command's entry
                     the seed step's end binding the git input to the seed's digest,
                     saved before any journal entry, and the seed handed on only
                     while its manifest keeps it (#269); no workflow (#268)
-sandbox_container.py  the container backend's security policy (ADR 0013 D9, D10, D12's
-                    bind sources, D14's mechanisms): the spec a create configures, typed,
-                    with no raw flag, mount or option; D9's network mapping (bridge or
-                    none, no host member); the credential projection (an environment
-                    variable named on the argv and valued only in the runtime client's
-                    environment, a read-only file in the home on bind runtimes) and its
-                    refusals; the create's and the agent exec's arguments, the only
-                    place a container runtime flag is written; the judge of a
-                    measurement, each missing item a ContainerCapability; executor
-                    layer, lstat and realpath only, never a credential's contents;
-                    unreachable before #271 and #273 (#270)
-container_measure.py  what a container enforced, observed from inside as the agent and
-                    printed as JSON for the judge; standard library only, imports
-                    nothing of the package, so the image carries it alone (#270)
-container_auth.py   each provider's model credential under the container backend (ADR
-                    0013 D14): from an adapter's credential_routes and the launch's
-                    environment, one variable projected by #270's environment mechanism,
-                    or a refusal naming variables and kinds, never a value; a rotating
-                    or stored login never projected; of the rest of the environment only
-                    a positive allow-list passed, every store variable set to a fresh
-                    place in the private home, OpenCode's integration isolation set
-                    rather than inherited (ADR 0013 D7); agent launches only; pure,
-                    unreachable before #271 (#290)
 git_input.py        a launch's git input (ADR 0013 D4): the bound revision, typed and
                     immutable (phase, launch, repository, object format, seed, lower
                     boundary, carried commit, seed manifest digest), its entry and
@@ -127,27 +109,6 @@ candidate_source.py the engine's candidate source (ADR 0013 D5): each phase's bo
                     run's candidate receipts beside state.json (seed identity, outcome,
                     carried commit), the two candidate reads (worktree HEAD for bwrap
                     and disabled, the imported artifact otherwise) (#269)
-seed_pack.py        a container launch's seed (ADR 0013 D4, D11): what it holds, read from
-                    the shared store (the bound revision, its merge base and out-of-range
-                    parents as shallow boundaries, the range proven from re-hashed parent
-                    links rather than taken from git, ADR 0004 D7.5; the history settings,
-                    the tags that peel to a seeded commit), the pack and its manifest, the
-                    seed's own checks (index-pack --strict in a quarantine, exact commits
-                    and tag objects, closure, bounds) and D2's support diagnostics; reads
-                    the store's objects only from a private git directory with no promisor
-                    (isolated_store), so no git fetches lazily; writes nothing to the
-                    store; executor layer (#292)
-source_staging.py   the host side of a container launch's source, both forms (ADR 0013 D2,
-                    D12): SourceStaging's seed step, the bind form's staging root (bound
-                    to its launch and journal entry by an owner record published
-                    atomically, created under L1 through safefs with no mount in its
-                    layout, each directory checked on its held descriptor before it is
-                    written, the seed copied while its digest is the input's, the tree
-                    written by materialize_into), its
-                    re-proof before each hand-off (mount ids, owners and modes, seed, read
-                    context, tree), its removal of only the launch's own directory, never
-                    through a mount, the ownership data #271 needs; no runtime, no
-                    journal; unreachable before #271 (#292)
 sandbox_policy.py   which host resources a launch gets by launch class (ADR 0005 §2.5):
                     LaunchFacts from the engine, ProviderRequirements from an adapter,
                     the SandboxPlan, the path-valued environment rewrite (D8.2),
@@ -416,18 +377,11 @@ sandbox.py, sandbox_bwrap.py                      -> docs/agent-guides/architect
                                                      model.md and ADR 0002 §4e
 sandbox_backend.py, sandbox_lifecycle.py,
 git_input.py, candidate_artifact.py,
-candidate_source.py, seed_pack.py,
-source_staging.py                                 -> the same, + docs/adr/0013-container-
+candidate_source.py                               -> the same, + docs/adr/0013-container-
                                                      sandbox-backend-lifecycle-trust-
-                                                     boundaries-and-rollout.md (D2, D4, D5,
-                                                     D11, D12, D13, D16)
-sandbox_container.py, container_measure.py        -> the same, + ADR 0013 D9, D10, D12, D14,
-                                                     D16 and D18, and docs/agent-guides/
-                                                     github-safety.md (Container launch
-                                                     threat model)
-container_auth.py, providers.py
-(credential_routes)                               -> the same, + docs/agent-guides/github-
-                                                     safety.md (Provider credential mapping)
+                                                     boundaries-and-rollout.md (D4, D5,
+                                                     D13; retired by #628, so a record
+                                                     of the seam's design only)
 sandbox_policy.py, providers.py
 (sandbox_requirements), engine.py (launch
 routing, sandbox directories, the pre-launch

@@ -5,6 +5,20 @@ so.
 
 ## Unreleased
 
+### The unreachable container backend is retired, and `sandbox.container` is an unknown key (#628)
+
+**Breaking change for a configuration that sets `sandbox.container`:**
+that section held the seed settings of the container backend, which no
+configuration ever selected, and is now refused at load as an unknown key
+under `sandbox`. Delete it; nothing read it. Nothing else changes for
+operators: bwrap was, and stays, the only sandbox backend, and no launch,
+state field, protocol number or default changes. The backend's
+container-only code is removed (its security policy and measurement, the
+provider credential mapping, the seed and the staged source), and
+[ADR 0013](docs/adr/0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md)
+is marked retired. The entries below that describe container work
+(#270, #290, #292) describe code that no longer exists.
+
 ### The state file is protocol 23, a baseline: an older run is refused, and Issue Working Memory is removed (#637)
 
 **Breaking change:** this controller reads a `state.json` of protocol 23

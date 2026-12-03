@@ -238,10 +238,9 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        acceptance of a result delivered before a
                                        failed launch end (#479), no pre-BLOCK pause;
                                        the container sandbox backend (accepted with
-                                       required changes, nothing implemented): the
-                                       lifecycle seam, the death-watch that replaces
-                                       --die-with-parent, rootless only, bind or
-                                       copy-in per runtime, the invariant map;
+                                       required changes, retired in #628): the
+                                       lifecycle seam, which bwrap still runs
+                                       through, and a record of the rest;
                                        remote execution sandboxes (accepted as a
                                        no-go, nothing in the package): the provider
                                        comparison, the remote contract R1 to R10, the
@@ -370,10 +369,9 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   (`src/autoforge/delivered_result.py`), read
   `docs/adr/0012-recovery-and-escalation-stop-authority-and-advisor-gates.md`
   (D11 for the rule, D12 for the acceptance) in addition to ADR 0011.
-- If adding or changing an outer-sandbox backend, or anything of the
-  container backend (`sandbox.backend`, its lifecycle steps, journal and
-  reconciliation, the image, runtime detection, a container launch's seed
-  or exported artifact), read
+- If adding or changing an outer-sandbox backend, or the backend seam
+  (its lifecycle steps, journal and reconciliation, the git input or an
+  exported artifact), read
   `docs/adr/0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md`
   in addition to
   `docs/adr/0005-outer-sandbox-and-host-resource-capability-model.md`.

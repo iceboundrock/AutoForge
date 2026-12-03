@@ -829,152 +829,43 @@ fact, and `describe()` says which backend enforced a launch, never a
 bare "sandboxed". A field bwrap leaves empty is not recorded, so a bwrap
 record is unchanged.
 
-**The container security policy (ADR 0013 D9, D10, D12's bind sources,
-D14's mechanisms; #270)**, in two modules. Nothing reaches them before
-#271 builds the container backend and #273 makes it selectable:
+**The retired container backend (#628).** The container backend that ADR
+0013 designed was never selectable: no configuration key chose it, and
+`sandbox_backend.default_backend()` and `engine.launch_backend()` return
+bwrap alone. Its container-exclusive modules were deleted in #628, on the
+maintainer's decision recorded on #625 and #574 (F17 of
+`docs/architecture-audit.md`): `sandbox_container.py` (the container
+security policy, #270), `container_measure.py` (its in-container
+measurement, #270), `container_auth.py` with every adapter's
+`credential_routes()` and its route tables (the credential mapping,
+#290), `seed_pack.py` and `source_staging.py` (the seed and the staged
+source, #292), the `sandbox.container` configuration section that only
+the seed read, and `safefs.is_temporary_name()`, which only the staging
+root called. Their tests went with them. None of them had a production
+importer outside that set, and none wrote a persisted record.
 
-- **`sandbox_container.py`** (executor layer) is the only module that
-  writes a container runtime flag, as `sandbox_bwrap.py` is for bwrap. A
-  `ContainerSpec` holds what a create configures that the policy decides,
-  typed, with no field for a raw flag, mount or option: the role (launch,
-  stager, exporter), its `ContainerNetwork` (`bridge` or `none`; the enum
-  has no host member, and `network_for()` maps D9's table), the workspace
-  and cache volumes by name, the staging root bound at `/source` in the
-  bind form, and the launch container's `Projection`. `check_spec()`
-  refuses what D9, D10, D12 and D14 forbid, and `create_argv()` renders
-  the checked spec into `create`'s arguments: the watcher's numeric UID
-  for PID 1, every capability dropped, `no-new-privileges`, a read-only
-  root (Podman's `--read-only-tmpfs=false` keeps `/run` and `/var/tmp`
-  read-only), a PID limit, a private IPC namespace, `--pull=never`, a
-  tmpfs `/tmp` and an agent-owned tmpfs home, the volumes, the read-only
-  binds, and each projected variable by name alone. Its value goes only
-  into the runtime client's environment (`client_environment()`), and a
-  value found on any argument refuses the create. `exec_argv()` runs a
-  command as the agent's UID, with no environment option.
-  `sandbox_backend.runtime_refusal()` refuses a container runtime that
-  does not report itself rootless, and `enter()` applies it before
-  reconciliation; the lifecycle refuses a launch container whose network
-  is not one of `CONTAINER_NETWORKS`.
-- **`container_measure.py`** runs inside a container, as the agent, and
-  prints what the runtime actually enforced: identity, capabilities,
-  `NoNewPrivs`, seccomp, mounts, `pids.max`, writability, the keyring,
-  loopback and abstract-socket reachability, routes, and where fake
-  credentials appear. It imports only the standard library, so the image
-  can carry it alone (#271). `sandbox_container.judge()` judges its
-  output against an `Expectation` built from the spec and names each
-  missing item as a `ContainerCapability`: what the probe (#271, #273)
-  refuses a host for. The agent's UID mapping is judged from the map the
-  host reads for the container's PID 1, never the one seen inside, which
-  is relative to the parent user namespace.
+What stays, and why:
 
-**Each provider's credential under the container backend (ADR 0013 D14,
-#290)** splits the way the sandbox declaration does (ADR 0005 D13.1): the
-adapter states the facts of its CLI, and a provider-neutral module applies
-the rules. `AgentProvider.credential_routes(profile)` declares, as data,
-the variables the profile may take its model credential from, with each
-one's kind and refresh, the variables that would put the CLI on a route the
-container backend refuses, the model provider the launch authenticates
-to, the variables that locate the CLI's own credential store with a place
-for each in the private home, the exact names of the CLI's settings the
-container may receive, and the variables, with their values, that keep the
-CLI's integrations off where its argv cannot (OpenCode's
-`opencode_isolation_env`, with a configuration directory of the private
-home; ADR 0013 D7); the base adapter, the SDK providers and the scripted
-one declare none. `container_auth.plan_credentials` takes that
-declaration, the adapter's `sandbox_requirements` (whose `file-ro`,
-`dir-rw` and `keyring` items are the stored logins) and the launch's
-environment after its allow-list, and returns a `CredentialPlan`: one
-variable, projected by #270's environment mechanism as a `Projection`;
-the launch container's other variables (`container_environment()`: the
-private home, the private stores and the isolation variables, each set
-whatever the launch's environment held, and the names `PASSED_NAMES` and
-the adapter's settings list), which is all #271 may pass of the launch's
-environment; the logins it does not project; and every other variable,
-withheld. Or a `SandboxPolicyError` naming variables and kinds. It reads
-no file and holds the value only in the projection's `Secret`. Nothing
-calls it before #271 builds the launch container's create from it.
-
-**The seed and the staged source (ADR 0013 D2, D4, D11, D12; #292)**, in
-two executor-layer modules that hold no runtime, write no journal and are
-reached by nothing before #271:
-
-- **`seed_pack.py`** builds a launch's seed from its git input alone,
-  never from a revision read again: `select_seed()` reads, from the shared
-  store, the commits D11 names (the bound seed and carried commit, every
-  commit above the lower boundary, and as shallow boundaries the lower
-  boundary and each out-of-range parent; more only by
-  `sandbox.container.history_depth`), and with `history_tags` the store's
-  tags that peel to a seeded commit with their chains' tag objects. The
-  range is proven, never taken from git (ADR 0004 D7.5): git's
-  `rev-list <seed> --not <lower>` only names the commits to read, the
-  range is walked from the seed through the parent links of re-hashed
-  commits, the lower boundary is an ancestor of the seed only when that
-  walk reaches it, and a parent the walk stops at stays out only when a
-  walk from the lower boundary through re-hashed links reaches it. So a
-  rewritten ancestor of the lower boundary, which is never packed, can
-  refuse the seed or enlarge it but never hide a commit from it. Then
-  `build_seed()` packs exactly those objects (`rev-list --objects` and
-  `pack-objects` in a private git directory whose only store is the shared
-  one, as an alternate, with the boundaries in its `shallow` file), writes
-  the manifest (the launch's identity, the boundaries, the tags, the
-  history settings, the pack's size, count and SHA-256; its digest is what
-  the git input binds), and runs `check_seed()`: the files and the
-  manifest strictly, the bounds (`seed_max_bytes`, `seed_max_objects`;
-  a refusal names them and a history setting that grew the seed), then
-  `index-pack --strict` into a quarantine of its own whose `shallow` file
-  names the manifest's boundaries, exact commits, exact tag objects, each
-  tag peeling to a commit of the pack, and the closure. Every refusal is
-  `SandboxLaunchRefusedError`, a setup failure before any journal entry.
-  Nothing is checked out, so no attribute, filter or hook applies. Every
-  git that reads an object of the shared store runs in a private git
-  directory that reads the store as its alternate and no configuration of
-  the store's or the operator's (`isolated_store()`): no promisor remote
-  is configured there, so no git version fetches a partial clone's
-  missing object lazily, and the object refuses the seed instead.
-  `GIT_NO_LAZY_FETCH`, which only git 2.44 and later read, is set as a
-  second guard. The store itself is asked only for its tag refs' names and
-  ids and two configuration values, which read no object. The seed's
-  diagnostics (D2's table) ride on `sandbox_backend.Seed.diagnostics` for
-  #271 to report.
-- **`source_staging.py`**'s `SourceStaging` is what a container backend
-  calls for its source, in the form #271's probe chose
-  (`sandbox_container.StagingMethod`): `seed()` in the seed step;
-  `make_staging_root()` in the create step, bind form only, after the
-  lifecycle journaled the root: refused before anything is created unless
-  the launch's owner (run, issue, phase, launch id), its git input, its
-  seed's manifest and the root's launch id agree; the layout reached
-  through `safefs` with every directory checked to be on the common dir's
-  own mount (by the kernel's mount id) before anything is created in it;
-  the launch's directory created exclusively under L1, its owner record
-  (the sandbox key, the owner and its journal entry's nonce) written
-  first and published atomically through `safefs`'s exclusive create
-  (whole and fsynced before it has its name, PR #504 R2-F2); every
-  directory written in it, the tree writer's included, made exclusively
-  and checked on its held descriptor (on the root's mount, empty) before
-  its mode is set or anything is made in it, and a file written only
-  through a directory reached and checked that way (R2-F1); the seed
-  copied only while its manifest hashes to the input's digest; the read
-  context copied and recorded entry by entry; and the tree written by
-  `materialize.materialize_into()` (the same writer and hash-back proof as
-  the pre-merge export, into a directory held open, reading the store
-  through `isolated_store()`, with the staging root's check of each
-  directory passed as its `check_directory`); `reprove()` right before
-  each create that binds it (no mount in the layout, the same directory by
-  device and inode, its four entries, the same owner record, every entry
-  below it on its own mount, owned and with the exact mode
-  `StagedSource.ownership` records, the same seed, the same read context,
-  the tree proved again by `materialize.prove_tree()`); and
-  `remove_staging_root()`, idempotent, for the release and reconciliation:
-  it removes only a directory that is empty, holds its entry's owner
-  record, or holds only `safefs`'s named temporary of that record's
-  interrupted publication with a prefix of exactly its bytes (a host
-  without `O_TMPFILE`), never one with a partial or foreign record,
-  refuses (uncertain) when a mount is anywhere below it before
-  removing anything, and never descends into a directory on another mount.
-  The bind form needs Linux's mount ids (`/proc/self/fdinfo`). The copy-in
-  form stages nothing on the host. `StagedSource.ownership` records the
-  owner and modes every staged entry has, for #271; nothing here changes
-  ownership for a backend.
+- **The seam** (`sandbox_backend.py`, `sandbox_lifecycle.py`): every
+  enforced launch runs through it, bwrap behind it. Its seed, create,
+  stage and export steps and the container object kinds and checks of
+  `sandbox_lifecycle.py` are the interface the lifecycle journal's
+  records were written under; removing them changes what a persisted
+  record may hold, which waits for or joins #576's part B (#184 rule 3).
+  `tests/test_sandbox_lifecycle.py` drives them through fake backends.
+- **The candidate source** (`git_input.py`, `candidate_artifact.py`,
+  `candidate_source.py`): the git input the engine binds and saves and the
+  candidate receipts beside `state.json` are persisted, and the strict
+  import holds every bwrap candidate.
+- **The engine's seeded-launch branch** (`_launch_seeds()`,
+  `worktree_state_container.md`): unreachable while bwrap is the only
+  backend, kept with the seam it serves.
+- **Shared safeguards** used by the deleted modules and by active code
+  alike: `child_env.undoes_isolation()` and `credential_looking_word()`,
+  `sandbox.NetworkPosition` and `check_declared_path()`,
+  `sandbox_policy`'s `AuthItem`, `AuthMode`, `LaunchClass` and
+  `ProviderRequirements`, `materialize`, `agent_worktree.alternate_entry()`,
+  `git_transport`'s local requests, `locking.SharedGitLock` and `safefs`.
 
 #### Launch routing (ADR 0005, #168)
 
