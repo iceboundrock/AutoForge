@@ -1,5 +1,26 @@
 # ADR 0013. Container sandbox backend: the lifecycle contract, trust boundaries and rollout
 
+- **Retired (2026-12-03, #628).** The maintainer decided on 2026-11-30
+  (on #625 and #574, finding F17 of `docs/architecture-audit.md`) to
+  retire the container backend rather than carry it unreachable. #628
+  removed its container-exclusive code: the security policy and its
+  measurement (#270), the provider credential mapping (#290), the seed
+  and the staged source (#292), and the `sandbox.container`
+  configuration section, which is now an unknown key. No configuration
+  ever selected the backend, so no launch changes. This record is kept
+  as history and decides nothing for new work: the rollout of D20 (#271,
+  #273) will not happen, and the amendments it made to ADRs 0002, 0004,
+  0005, 0006 and 0008, each conditional on that backend being
+  selectable, never take effect. What #628 kept is the seam D13 and D5
+  describe (the backend-neutral lifecycle in `sandbox_backend.py` and
+  `sandbox_lifecycle.py`, the git input and the candidate source),
+  because every bwrap launch runs through it and the lifecycle journal
+  and candidate receipts it writes are persisted records; the
+  retention list and its evidence are in
+  [Architecture](../agent-guides/architecture.md), under "The retired
+  container backend". A backend proposed later starts from a new record,
+  not from this one. Reopening container execution is #266's decision,
+  not this record's.
 - **Status:** accepted with required changes, which makes the acceptance
   conditional. The maintainer accepted this record and its dated
   amendments on 2026-11-08

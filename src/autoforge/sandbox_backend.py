@@ -220,10 +220,7 @@ class LaunchInputs:
     directories (ADR 0005 D8.4 as amended; #269), "" for a launch that
     exports nothing: an exporter's export directory is that path or the
     export is refused, and the verify step reads an artifact from nowhere
-    else. The credential projection is not an input here: it is made from
-    the provider's declaration and the launch's environment when the
-    launch is described (``autoforge.container_auth.plan_credentials``,
-    #290), and #271 hands it to the launch container's create.
+    else.
     """
 
     owner: LaunchOwner
@@ -579,7 +576,7 @@ _BY_LAUNCH: dict[type, SandboxBackend] = {LaunchDescription: BWRAP}
 
 
 def default_backend() -> SandboxBackend:
-    """The backend every enforced launch uses: bwrap, the only one (#273 makes one selectable)."""
+    """The backend every enforced launch uses: bwrap, the only one (ADR 0013 retired; #628)."""
     return BWRAP
 
 

@@ -159,7 +159,6 @@ COVERAGE: Mapping[str, Entry] = {
         "test_validation_gates",
         "test_merge_certificate",
         "test_engine",
-        "test_source_staging",
     ),
     "src/autoforge/ownership.py": ("test_cli", "test_engine"),
     "src/autoforge/pi_rpc.py": ("test_providers", "test_live_pi_support"),
@@ -182,11 +181,6 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/sandbox.py": ("test_sandbox_gate", "test_engine"),
     "src/autoforge/sandbox_backend.py": ("test_engine_sandbox", "test_sandbox_gate"),
     "src/autoforge/sandbox_bwrap.py": ("test_engine_sandbox",),
-    # #270: the container policy and its measurement, unreachable before #271.
-    "src/autoforge/sandbox_container.py": ("test_sandbox_backend",),
-    "src/autoforge/container_measure.py": ("test_sandbox_container", "test_sandbox_backend"),
-    # #290: each provider's credential mapping, unreachable before #271.
-    "src/autoforge/container_auth.py": ("test_sandbox_container",),
     "src/autoforge/sandbox_lifecycle.py": ("test_sandbox_gate", "test_engine_sandbox"),
     "src/autoforge/sandbox_pin.py": ("test_cli", "test_state", "test_worker", "test_engine"),
     "src/autoforge/sandbox_policy.py": ("test_engine_sandbox", "test_engine"),
@@ -197,9 +191,6 @@ COVERAGE: Mapping[str, Entry] = {
     # the packaged helper manifest (#150)
     "src/autoforge/sdk_helpers/": ("test_sdk_profiles", "test_packaging", "test_claude_sdk"),
     "src/autoforge/sdk_policy.py": ("test_cli",),
-    # #292: the seed and the staging root, unreachable before #271.
-    "src/autoforge/seed_pack.py": ("test_source_staging", "test_config"),
-    "src/autoforge/source_staging.py": ("test_seed_pack",),
     # the engine's sinks and the CLI's stop lines import it (#369)
     "src/autoforge/stop_classification.py": ("test_cli", "test_engine"),
     "src/autoforge/worker.py": ("test_scheduler", "test_epic_commands", "test_epic_recovery"),
@@ -209,7 +200,6 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/tmp_path_retention.py": FULL,  # every test's tmp_path
     "tests/ci_durations.py": (),
     "tests/claude_fake.py": (),
-    "tests/credential_fake.py": (),
     "tests/dist_check.py": (),
     "tests/epic_cli.py": ("test_epic_recovery",),
     "tests/review_eval.py": (),

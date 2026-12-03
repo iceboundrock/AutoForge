@@ -212,90 +212,15 @@ mode anyway, repeat the command with `--accept-config-change`: the change
 is written to the run log first, and the run is pinned to the new mode.
 A stronger mode is pinned without asking. `autoforge status` shows the pin.
 
-### The container backend is not selectable yet
+### There is no container backend
 
-A second sandbox backend, rootless Docker or Podman containers, is
-designed
+bwrap is the only sandbox backend. A second one, rootless Docker or
+Podman containers, was designed
 ([ADR 0013](adr/0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md))
-and partly implemented, and no configuration can select it until
-[#273](https://github.com/iceboundrock/AutoForge/issues/273) lands. Its
-security policy is in place and tested without a runtime; it has not run
-on a real runtime yet. When it is selectable, expect this:
-
-- **Rootless only.** A runtime running as root, Docker Desktop's included,
-  is refused before anything of a step is saved or launched. The agent runs
-  as a fixed non-root UID that maps to one of your subordinate UIDs
-  (`/etc/subuid`), never to yours, with every capability dropped,
-  `no-new-privileges`, a read-only root filesystem, the runtime's default
-  seccomp profile and a PID limit. The runtime itself, and an escape from
-  a container, still carry your UID's authority.
-- **No host path but two kinds, read-only:** the launch's staged copy of
-  the repository, and a model credential file where one is delivered. Your
-  home, `~/.ssh`, gh's and git's credentials, the repository's `.git` and
-  the runtime's own socket are never mounted, and no setting adds a mount,
-  a device, `--privileged` or a host namespace. A model credential file
-  inside your checkout, a worktree, the repository's `.git`, or
-  AutoForge's state, run logs or lock, wherever you configured them, is
-  refused: keep it in a directory of its own.
-- **The repository is a snapshot of one commit, not your checkout.** The
-  staged copy is the commit the phase bound, written from the shared
-  object store and proved byte for byte before each container that reads
-  it is created (#292). An edit in your checkout, committed or not, and an
-  untracked or ignored file never reach a container unless the controller
-  snapshots a commit that holds them; the repository's `.git`, hooks and
-  configuration never do. The agent writes only to a private volume; its work leaves
-  only as a commit the controller imports and verifies. With
-  `sandbox.container.history_tags` on, a local tag you never pushed reaches
-  the container when it points into the seeded history
-  ([The container backend's seed](configuration.md#the-container-backends-seed-sandboxcontainer)).
-- **The model credential reaches only the agent's own container,** as an
-  environment variable whose value is on no command line, or as a
-  read-only file (a file must be readable by others, in a directory only
-  you can enter; no provider uses a file yet). Every tool in that container can read it, and the
-  runtime keeps a variable's value in its record of the container until
-  the container is removed.
-- **The network is the container's own, not your host's.** Your host's
-  loopback services and abstract sockets are unreachable, which a probe
-  must prove before a host is accepted. Everything else is reachable: the
-  internet, your LAN (a service listening on a LAN or wildcard address
-  included) and cloud metadata addresses. This does not restrict traffic
-  to model endpoints, so an agent can still send its own model credential
-  anywhere (#257's residuals R3 and R4; egress control is
-  [#294](https://github.com/iceboundrock/AutoForge/issues/294), later).
-
-Which model credential a container launch will take, by provider:
-
-- **Claude Code:** `ANTHROPIC_API_KEY`, or the long-lived token
-  `claude setup-token` prints, as `CLAUDE_CODE_OAUTH_TOKEN`; exactly one
-  of them. The login `claude auth login` keeps in `~/.claude` is never
-  used, since Claude Code refreshes it in place.
-- **OpenCode 2.x:** the API key of the model's provider alone
-  (`ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`
-  or `OPENAI_API_KEY`). OpenCode's account store is never used.
-- **Pi:** with `require_oauth: false`, `DEEPSEEK_API_KEY` or
-  `OPENAI_API_KEY`, forwarded with `execution.agent_env_allowlist_extra`.
-  The ChatGPT sign-in (`require_oauth: true`, the default) is refused:
-  Pi rotates its refresh token, and nothing would bring the refreshed
-  sign-in back to your machine.
-
-Anything else is refused before a container is made, with what to set
-instead. Of the rest of your shell's environment the container gets only
-the locale, the time zone, the terminal type, the git author identity and
-Pi's `PI_OFFLINE`, `PI_SKIP_VERSION_CHECK` and `PI_TELEMETRY`, each by its
-exact name: every other variable stays out whatever its name, and each
-CLI's credential store is a new, empty one in the container's private
-home, never one at your `CLAUDE_CONFIG_DIR`, `OPENCODE_DB` or
-`PI_CODING_AGENT_DIR`. Integrations stay off as on your host: OpenCode's
-isolation settings are AutoForge's own whatever your shell sets, so it
-reads no `opencode.json` or `.opencode/` of the repository and starts
-from an empty configuration directory of the container's. A running
-controller keeps the environment it started with: after you rotate a key,
-restart it from the shell that holds the new one. The provider-by-provider table, how rotation, revocation and
-several workers behave, and which variables redaction recognises are in
-[GitHub safety](agent-guides/github-safety.md#provider-credential-mapping-adr-0013-d14-290).
-
-The full threat model, its capability matrix and the residuals are in
-[GitHub safety](agent-guides/github-safety.md#container-launch-threat-model-adr-0013-d18-270).
+and partly built, but no configuration ever selected it, and its code was
+retired in [#628](https://github.com/iceboundrock/AutoForge/issues/628).
+Nothing in this document describes a container launch, and no setting
+starts one.
 
 ### Redaction is a baseline
 

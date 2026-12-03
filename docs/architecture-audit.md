@@ -38,6 +38,15 @@
   `tests/test_protocol_compat.py::test_an_older_label_is_refused_as_an_older_autoforges_and_left_unchanged`
   holds, and "Upgrading to protocol 23" in `docs/usage.md` is the
   operator's procedure.
+- **Removed since (2026-12-03).** #628 implemented the F17 decision:
+  `sandbox_container.py`, `container_measure.py`, `container_auth.py`
+  (with every adapter's `credential_routes()`), `source_staging.py`,
+  `seed_pack.py`, the `sandbox.container` configuration and their tests
+  are removed. The lifecycle seam, the git input and the candidate
+  source stay, because bwrap runs through them and they write persisted
+  records. F17's "Where", and every figure that counts those modules or
+  tests, are evidence at the pin and are to be read at `e9310f9`, the
+  last commit that holds them.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.

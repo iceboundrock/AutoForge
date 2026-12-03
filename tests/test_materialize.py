@@ -1422,6 +1422,70 @@ def test_a_commit_only_in_a_private_object_directory_is_refused_until_imported(
         assert (tree.root / "b.txt").read_bytes() == b"the agent's work\n"
 
 
+# -- a partial-clone shared store (a known limitation, #505) --------------------------------
+# Moved here from the retired tests/test_source_staging.py (#628, PR #640
+# R2-F1): it characterizes this module's own path, which stays.
+@dataclass(frozen=True)
+class PartialClone:
+    clone: Path
+    commit: str
+    connections: Path
+
+
+# The partial clone's git reads no system or global configuration of the operator's.
+_PARTIAL_CLONE_ENV = {
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_TERMINAL_PROMPT": "0",
+}
+
+
+def _partial_clone(tmp_path: Path) -> PartialClone:
+    """A blobless, unchecked-out clone of a ``file://`` promisor remote, which
+    records every connection made to it in ``connections``."""
+    origin = _init(tmp_path / "origin")
+    commit = _commit(origin, _tree(origin, {"a.txt": b"hello\n", "b": {"c.txt": b"world\n"}}))
+    _git(origin, "update-ref", "refs/heads/main", commit, env=_PARTIAL_CLONE_ENV)
+    _git(origin, "config", "uploadpack.allowFilter", "true", env=_PARTIAL_CLONE_ENV)
+    clone = tmp_path / "clone"
+    _git(
+        tmp_path,
+        "-c",
+        "protocol.file.allow=always",
+        "clone",
+        "-q",
+        "--no-checkout",
+        "--filter=blob:none",
+        f"file://{origin}",
+        str(clone),
+        env=_PARTIAL_CLONE_ENV,
+    )
+    connections = tmp_path / "connections.log"
+    recorder = tmp_path / "recording-upload-pack"
+    recorder.write_text(f'#!/bin/sh\necho "$@" >> {connections}\nexec git-upload-pack "$@"\n')
+    recorder.chmod(0o755)
+    _git(clone, "config", "remote.origin.uploadpack", str(recorder), env=_PARTIAL_CLONE_ENV)
+    assert not connections.exists()
+    return PartialClone(clone, commit, connections)
+
+
+def test_the_materialize_path_still_fetches_a_partial_clones_blob_lazily(tmp_path):
+    """Characterizes a known limitation of this path, deliberately not fixed here (#505).
+
+    ``materialize()`` (the tree of candidate validation and of the
+    pre-merge export) runs the hardened ``local_git_request``, which does
+    not set ``GIT_NO_LAZY_FETCH``: in a partial clone, reading a blob the
+    shared store lacks contacts the promisor remote and writes the fetched
+    objects into the shared store. #505 investigates it. When the path is
+    fixed, this test is turned around to assert that no connection is made
+    (and that the missing blob is not materializable).
+    """
+    store = _partial_clone(tmp_path)
+    with materialize(execute, str(store.clone), store.commit, "sha1", prefix="existing-") as tree:
+        assert (tree.root / "a.txt").read_bytes() == b"hello\n"
+    assert store.connections.exists()
+
+
 # -- hostile names -------------------------------------------------------------------------
 @pytest.mark.parametrize("nested", [False, True], ids=["at-the-root", "below-a-tree"])
 @pytest.mark.parametrize(
