@@ -1458,22 +1458,17 @@ class Doctor:
             for name in (
                 "live_questions",
                 "live_permissions",
-                "durable_replay",
-                "continuation_recovery",
                 "interrupt",
             )
             if getattr(capabilities, name)
         ]
         detail = f"interaction_policy: {', '.join(policies)}; capabilities declared: "
         if declared:
-            detail += (
-                ", ".join(declared) + " (ADR 0007 §3's gates on the pinned pair); no pause (#126)"
-            )
+            detail += ", ".join(declared) + " (ADR 0007 §3's gates on the pinned pair)"
         else:
             detail += (
                 "none yet (ADR 0007 D5.3: one is declared only once its gates pass on the "
-                "pinned pair), so an ask fails the invocation under every policy, and pause "
-                "is refused"
+                "pinned pair), so an ask fails the invocation under every policy"
             )
         return CheckResult(f"{adapter.name} interactions ({names})", True, detail, required=False)
 

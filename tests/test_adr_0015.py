@@ -128,12 +128,23 @@ REMOVED_WITH_ISSUE_WORKING_MEMORY = {
     "test_review_is_shown_no_memory_and_its_launch_reads_no_projection",
     "test_with_memory_off_the_prompt_read_context_state_and_run_are_unchanged",
 }
-REMOVED = REMOVED_WITH_THE_EVALUATION_HARNESS | REMOVED_WITH_ISSUE_WORKING_MEMORY
+# The tests D15 and section 4.1 name for the pause scaffolding, which #632
+# removed under ADR 0016 §7.3. The record's status line pins them to 721cc6b,
+# the last commit that holds them.
+REMOVED_WITH_THE_PAUSE_SCAFFOLDING = {
+    "test_pause_is_refused_until_its_record_and_gates_land",
+    "test_a_pause_needs_the_kinds_live_capability_and_a_way_back_to_the_session",
+}
+REMOVED = (
+    REMOVED_WITH_THE_EVALUATION_HARNESS
+    | REMOVED_WITH_ISSUE_WORKING_MEMORY
+    | REMOVED_WITH_THE_PAUSE_SCAFFOLDING
+)
 
 
 def test_every_test_adr_0015_names_exists():
     """Every test the record names exists, except those the status line says
-    #630 and #637 removed; the exemption holds only while they are named and gone."""
+    #630, #637 and #632 removed; the exemption holds only while they are named and gone."""
     named = set(re.findall(r"`(test_[a-z0-9_]+)`", _text()))
     assert named
     defined = {
@@ -142,7 +153,12 @@ def test_every_test_adr_0015_names_exists():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.FunctionDef)
     }
-    assert not REMOVED_WITH_THE_EVALUATION_HARNESS & REMOVED_WITH_ISSUE_WORKING_MEMORY
+    removals = (
+        REMOVED_WITH_THE_EVALUATION_HARNESS,
+        REMOVED_WITH_ISSUE_WORKING_MEMORY,
+        REMOVED_WITH_THE_PAUSE_SCAFFOLDING,
+    )
+    assert sum(map(len, removals)) == len(REMOVED)  # disjoint
     assert sorted(REMOVED - named) == []
     assert sorted(REMOVED & defined) == []
     assert sorted(named - defined - REMOVED) == []

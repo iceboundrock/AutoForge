@@ -339,12 +339,13 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   read `docs/agent-guides/architecture.md`.
 - If adding an SDK-backed provider or a helper program, or anything that
   lets an agent run ask a human (the interaction contract, its broker or
-  resolver, `interaction_policy`, `pause` and continuation), read
+  resolver, `interaction_policy`), read
   `docs/adr/0007-sdk-providers-isolated-helpers-and-interaction-contract.md`
   in addition to `architecture.md`. If changing what an SDK provider may
   load, its tools or permissions, its roots, its credentials or the
   variables it inherits (`src/autoforge/sdk_policy.py`), read
-  `docs/sdk-policy.md` too.
+  `docs/sdk-policy.md` too. A pause or a continuation is not pursued
+  (ADR 0016 §7.3, #632); proposing one starts there.
 - If implementing the parallel EPIC scheduler (#176: run namespaces,
   dependency snapshots, lock domains, scheduler claims, workers, the `epic`
   commands) or changing the repository lock, read

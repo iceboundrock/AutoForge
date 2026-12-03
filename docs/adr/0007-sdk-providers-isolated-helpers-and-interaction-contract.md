@@ -26,6 +26,28 @@
   server it owns and its adapter). The number is assigned when the record
   merges: if another ADR merges first, this record takes the next free
   number, and its index entries move with it.
+- **Pause and continuation not pursued (2026-12-03, #632).** ADR 0016
+  §7.3 does not pursue the pause and the continuation, since its D4 and
+  D5 put a human's decisions at planned points on GitHub; the pull
+  request for #632 records that acceptance by merging. #632 removed the
+  scaffolding this record had built ahead of #126: the `paused`
+  lifecycle (D5.1, D10.5) and the engine's branch for it, the broker's
+  `Pause` directive and `pause_available`, the `durable_replay` and
+  `continuation_recovery` capabilities and `can_pause` (D5.1), the
+  `SessionIdentity` and `RemoteBinding` a continuation would bind (D5.1,
+  D8.4), and `interaction_policy: pause` (D7.1), now an unknown value
+  that profile validation refuses like any other. The rest of the
+  contract stays: the requests and decisions, the `prompt` and `fail`
+  policies with their limits, the broker, the resolver and the
+  `completed`, `failed` and `interrupted` lifecycles, which the
+  `claude-sdk` permission asks use. An agent that asks for a decision it
+  does not get still ends `failed` (D7.6) or `interrupted` (D7.7). The
+  decisions of this record that belong to #126 (D6.2, D7.5, D7.8, D8.1,
+  D8.4, D9.2 to D9.4's deferral, D9.8, D9.9, and the pause and
+  continuation rows of §3 and §5) are history and decide nothing for new
+  work; a reopening of #126 under ADR 0016 §7.3 starts from a new record.
+  No persisted record ever carried a `paused` lifecycle: the run log kept
+  it, never `state.json`, so no state field or protocol number changes.
 - **Note:** [ADR 0009](0009-removing-local-mode-strict-refusal-protocol-and-sequencing.md) removed LOCAL mode (#388). The LOCAL
   obligations of §1.1, §2.5 (the LOCAL interaction identity), §2.7, D8.2
   and D8.5 are unimplemented, and the child issue that implements them

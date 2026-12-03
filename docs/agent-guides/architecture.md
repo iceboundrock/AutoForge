@@ -218,8 +218,10 @@ implemented (`interaction.py`, below). #151 implements `claude-sdk`'s
 launch: the helper program `sdk_helpers/claude_helper.py`, its envelope and
 session reducer in `claude_sdk.py`, and `ClaudeSdkProvider.execute`, which
 stages the helper, drives it over the duplex handle and maps each ask
-through the broker. `opencode-sdk`'s launch (#152) and `pause` (#126) are
-planned; every `opencode-sdk` launch is still refused before it starts.
+through the broker. `opencode-sdk`'s launch (#152) is planned; every
+`opencode-sdk` launch is still refused before it starts. There is no pause
+and no continuation (#126): ADR 0016 §7.3 does not pursue them, and #632
+removed their scaffolding.
 ADR 0007 decides how an SDK provider fits these boundaries:
 
 - **The policy is data in the provider layer.** `sdk_policy.py` decides
@@ -253,22 +255,21 @@ ADR 0007 decides how an SDK provider fits these boundaries:
   `AgentRequest.interaction`, like `progress`. The adapter mints each
   provider ask through it (`question()` or `permission()`, bounded and
   redacted on construction, with the decisions its `Capabilities` can
-  carry as `offers`) and calls `handle()`, which returns `Deliver`,
-  `Pause` or `Fail`. It reports the outcome as
-  `AgentExecutionResult.interaction` (completed, failed, interrupted or
-  paused). The broker owns the policy, the per-wait and aggregate limits,
+  carry as `offers`) and calls `handle()`, which returns `Deliver` or
+  `Fail`. It reports the outcome as `AgentExecutionResult.interaction`
+  (completed, failed or interrupted). The broker owns the policy, the per-wait and aggregate limits,
   the degradation of a live wait and the capability check; the adapter
   never sees the policy, and the engine never sees an SDK type. Who
   decides is the engine's `interaction_resolver`: the terminal resolver
   of `cli.py` for `run`, `step` and `resume`, and
   `Unattended` (no one to ask) for a library caller or a scheduler's
   worker. The resolver runs inside the launch, so under the repository
-  lock the command holds (D7.2). A failed or paused interaction ends the
-  step with `InteractionRequiredError` and the phase unchanged; it is
-  never corrected or relaunched as transient (D7.6), and nothing is
-  persisted. Until #126 lands the broker never pauses: the `pause`
-  policy, its pending record, the operator commands and recovery are
-  #126's. An adapter declares a capability only once its gate passed on
+  lock the command holds (D7.2). A failed interaction ends the step with
+  `InteractionRequiredError` and the phase unchanged; it is never
+  corrected or relaunched as transient (D7.6), and nothing is persisted.
+  An ask no one answers fails: there is no pause to degrade to, and
+  `interaction_policy: pause` is an unknown value (ADR 0016 §7.3, #632).
+  An adapter declares a capability only once its gate passed on
   its pinned pair (D5.3): `claude-sdk` declares live questions, live
   permissions and interrupt (ADR 0007 §3's amendment of #151); every other
   adapter declares none, so its asks fail whatever the policy. A CLI

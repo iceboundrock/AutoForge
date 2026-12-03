@@ -49,7 +49,7 @@ sdk_assets.py       the SDK helpers' packaged manifest (sdk_helpers/manifest.jso
                     OpenCode runtime's package.json read (the runtime is never run);
                     provider layer, reads files only, runs nothing, imports no SDK (#150)
 interaction.py      provider-neutral interaction contract (requests, decisions,
-                    capabilities, lifecycle, session identity) and the per-launch
+                    capabilities, lifecycle) and the per-launch
                     broker (policy, limits, degradation, capability check, run-log
                     record); no transport, no provider name, persists nothing (#134)
 progress.py         provider-neutral ProgressEvent, cleaning, and the line renderer the

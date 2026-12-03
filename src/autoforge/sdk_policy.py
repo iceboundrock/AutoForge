@@ -62,8 +62,8 @@ WRITE_PROFILES = ("analyze_execute", "fix", "replan_reexecute")
 # -- interaction policy and limits (ADR 0007 D7.1, D7.3) ----------------------
 INTERACTION_FAIL = "fail"
 INTERACTION_PROMPT = "prompt"
-INTERACTION_PAUSE = "pause"
-INTERACTION_POLICIES = (INTERACTION_FAIL, INTERACTION_PROMPT, INTERACTION_PAUSE)
+# There is no ``pause`` (ADR 0016 §7.3, #632): it is an unknown value like any other.
+INTERACTION_POLICIES = (INTERACTION_FAIL, INTERACTION_PROMPT)
 DEFAULT_MAX_WAIT_SECONDS = 120
 DEFAULT_MAX_INTERACTIONS = 8
 # Bounds on what an operator may configure: a wait is a person at a
@@ -81,8 +81,8 @@ class InteractionSettings:
     """A profile's ``interaction_policy`` and its limits, validated.
 
     ``fail`` (the default) fails the invocation on any ask; ``prompt`` asks
-    the operator live. ``pause`` is refused until #126 lands and the
-    provider's pause gates pass (ADR 0007 D7.1, D9.4, D3.4).
+    the operator live (ADR 0007 D7.1). There is no ``pause``: it was removed
+    with the pause and continuation it needed (ADR 0016 §7.3, #632).
     """
 
     policy: str = INTERACTION_FAIL
@@ -120,13 +120,6 @@ def interaction_settings(options: Mapping[str, str], where: str) -> InteractionS
         raise ConfigurationError(
             f"{where}: option interaction_policy must be one of "
             f"{', '.join(INTERACTION_POLICIES)}, got {policy!r}"
-        )
-    if policy == INTERACTION_PAUSE:
-        raise ConfigurationError(
-            f"{where}: interaction_policy pause is not available: a pause needs the durable "
-            "pending-interaction record of #126 and the provider's pause gates (ADR 0007 "
-            "D7.1: G-C6 and G-C7 for Claude; G-O6 and, for a permission, G-O11 for OpenCode), "
-            "and none has landed. Use fail (the default) or prompt"
         )
     return InteractionSettings(
         policy=policy,
@@ -476,9 +469,8 @@ class ClaudeSdkPolicy:
         return {"CLAUDE_CONFIG_DIR": str(roots.config), **CLAUDE_SDK_FIXED_ENV}
 
     def digest(self) -> str:
-        """The policy digest of ADR 0007 D5.1's ``SessionIdentity``: the fields
-        and the fixed environment, not the per-issue roots (the identity
-        records the session root on its own)."""
+        """The policy digest: the fields and the fixed environment, not the
+        per-issue roots."""
         return _digest({"start": self.start_fields(), "env": CLAUDE_SDK_FIXED_ENV})
 
     def init_problems(self, init: Mapping[str, object]) -> list[str]:
@@ -738,7 +730,8 @@ class OpenCodeSdkPolicy:
         }
 
     def digest(self) -> str:
-        """The policy digest of ``SessionIdentity`` (ADR 0007 D5.1)."""
+        """The policy digest: the fields, the configuration document and the
+        fixed environment."""
         return _digest(
             {
                 "start": self.start_fields(),

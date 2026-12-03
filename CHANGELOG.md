@@ -5,6 +5,27 @@ so.
 
 ## Unreleased
 
+### `interaction_policy: pause` is an unknown value, and the pause scaffolding is removed (#632)
+
+**Breaking change for a configuration that names `interaction_policy:
+pause`:** it was always refused, with a message saying it waited for
+#126. ADR 0016 §7.3 does not pursue the pause and the continuation, so
+`pause` is now an unknown value, refused by the same validation and with
+the same message as any other (`option interaction_policy must be one of
+fail, prompt, got 'pause'`). It is never read as `fail` or `prompt`. Use
+`fail` (the default) or `prompt`. Nothing else changes for operators: no
+launch could pause before, an agent that asks for a decision it does not
+get still fails the step (or ends it as interrupted) exactly as before,
+and no state field, protocol number or default changes. A failed live
+wait's message no longer ends with "and no pause is available for it",
+`doctor`'s interactions row no longer mentions a pause, and OpenCode's
+refused-question message no longer says a question waits for #126. The
+interaction contract loses its `paused` lifecycle, its `Pause`
+directive, the `durable_replay` and `continuation_recovery`
+capabilities and the session identity a continuation would have bound;
+[ADR 0007](docs/adr/0007-sdk-providers-isolated-helpers-and-interaction-contract.md)
+carries a dated note.
+
 ### The unreachable container backend is retired, and `sandbox.container` is an unknown key (#628)
 
 **Breaking change for a configuration that sets `sandbox.container`:**

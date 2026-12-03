@@ -378,7 +378,6 @@ from .interaction import (
     DecisionKind,
     Deliver,
     Deny,
-    Fail,
     InteractionBroker,
     InteractionOutcome,
     Lifecycle,
@@ -610,10 +609,9 @@ class AgentExecutionResult:
     # How an invocation through which the agent could ask ended (ADR 0007
     # D10.5, #134): ``completed``, ``failed`` (the adapter also reports
     # ``provider_failure``, and the engine raises InteractionRequiredError,
-    # never correcting or relaunching), ``interrupted``, or ``paused`` with
-    # the pending request (#126 persists it). ``None`` for a launch without
-    # a broker, with one exception: a CLI adapter, which has no broker and
-    # declares no capability, reports ``failed`` when its CLI's output shows
+    # never correcting or relaunching), or ``interrupted``. ``None`` for a
+    # launch without a broker, with one exception: a CLI adapter, which has
+    # no broker and declares no capability, reports ``failed`` when its CLI's output shows
     # that a request the CLI refused is what failed the run (#258, D7.6).
     interaction: InteractionOutcome | None = None
 
@@ -2314,8 +2312,6 @@ class OpenCodeProvider(AgentProvider):
                 if any(kind is RequestKind.PERMISSION for kind, _ in refused)
                 else "Change the issue so the agent need not ask"
             )
-            if any(kind is RequestKind.QUESTION for kind, _ in refused):
-                remedy += "; a question cannot be answered until #126 lands"
             ended_by_it = (
                 f"OpenCode refused {'them' if len(refused) > 1 else 'it'} and exited 1 with no "
                 f"error of its own. {remedy}. 'resume' starts a fresh session, which may ask "
@@ -3435,8 +3431,8 @@ CLAUDE_SDK_ASK_FAILED_BEFORE_LIMIT = "claude-sdk: an ask for a decision had fail
 # (G-C4), and an interrupt (G-C5); probed through this adapter and helper
 # on SDK 0.2.163 with its bundled Claude Code 2.1.286 against a loopback
 # stand-in of the Messages API. Never a session approval (the policy writes
-# no permission rule: docs/sdk-policy.md §3), and no pause: replay and
-# continuation are #126's, gated by G-C6 and G-C7.
+# no permission rule: docs/sdk-policy.md §3). There is no pause, replay or
+# continuation to declare (ADR 0016 §7.3, #632).
 CLAUDE_SDK_CAPABILITIES = Capabilities(
     live_questions=True,
     live_permissions=True,
@@ -3893,8 +3889,7 @@ class ClaudeSdkProvider(_SdkProvider):
         ask the broker cannot be given (no broker, data past its bounds or not
         renderable) fails the same way (D10.4); so does a modified input the
         tool would not take, an empty one included
-        (:func:`~autoforge.claude_sdk.modified_input_problem`). A ``Pause``
-        cannot come (no pause is available until #126) and fails too."""
+        (:func:`~autoforge.claude_sdk.modified_input_problem`)."""
         reason = ""
         request = None
         if broker is None:
@@ -3946,13 +3941,8 @@ class ClaudeSdkProvider(_SdkProvider):
                     guidance = decision.guidance if isinstance(decision, Deny) else None
                     self._send(child, session, session.decide(ask, "deny", guidance=guidance))
                     return
-            elif isinstance(directive, Fail):
-                reason = directive.reason
             else:
-                reason = (
-                    f"the agent asked for a decision ({request.what}) and the broker paused, "
-                    "but no pending-interaction record exists to pause into (#126)"
-                )
+                reason = directive.reason
         asked.append(clean(reason, 400))
         self._send(
             child,

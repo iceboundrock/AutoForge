@@ -139,9 +139,14 @@ def test_interaction_defaults_to_fail_with_the_adr_limits():
     assert interaction_settings({"interaction_policy": "prompt"}, "p").live
 
 
-def test_pause_is_refused_until_its_record_and_gates_land():
-    with pytest.raises(ConfigurationError, match=r"pause is not available.*#126"):
+def test_pause_is_an_unknown_policy_and_refused_like_any_other():
+    """ADR 0016 §7.3 (#632): ``pause`` was removed, so a profile that still
+    names it is refused as an unknown value, never read as another policy."""
+    with pytest.raises(ConfigurationError) as info:
         interaction_settings({"interaction_policy": "pause"}, "profile 'fix'")
+    assert str(info.value) == (
+        "profile 'fix': option interaction_policy must be one of fail, prompt, got 'pause'"
+    )
 
 
 @pytest.mark.parametrize(
@@ -221,7 +226,7 @@ def test_claude_hook_denies_every_call_the_policy_did_not_list(tool):
         ({"mcp_servers": "{}"}, "unknown claude-sdk option"),
         ({"plugins": "x"}, "unknown claude-sdk option"),
         ({"extra_args": "--x"}, "unknown claude-sdk option"),
-        ({"interaction_policy": "pause"}, "pause is not available"),
+        ({"interaction_policy": "pause"}, "must be one of fail, prompt, got 'pause'"),
     ],
 )
 def test_claude_policy_fails_closed_on_any_other_option_or_value(options, match):
@@ -412,7 +417,7 @@ def test_opencode_document_and_environment_load_nothing_of_the_operators(tmp_pat
                 "credential_env": "OPENAI_API_KEY",
                 "interaction_policy": "pause",
             },
-            "pause is not available",
+            "must be one of fail, prompt, got 'pause'",
         ),
     ],
 )

@@ -13081,7 +13081,7 @@ REFUSAL_GUIDE = "docs/usage.md, 'An agent asked for permission or input'"
     ("line", "asked", "remedy"),
     [
         (OC_PERMISSION, "permission (read: .env)", "options.auto_approve: true approves"),
-        (OC_QUESTION, "an answer to a question", "cannot be answered until #126 lands"),
+        (OC_QUESTION, "an answer to a question", "Change the issue so the agent need not ask"),
     ],
     ids=["permission", "question"],
 )

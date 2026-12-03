@@ -10,10 +10,8 @@ everything the engine, an adapter and a resolver share about one:
   the agent it came from, and ``offers``, the decisions its provider can
   carry for it;
 - the decision: :class:`Answer`, :class:`Allow`, :class:`Deny` or
-  :class:`Cancel`. Deferral is not one of them: it is the broker's
-  directive, never an operator's decision;
-- the :class:`SessionIdentity` a pause binds (#126 records it; nothing here
-  persists anything);
+  :class:`Cancel`. Deferral is not one of them, and no directive defers
+  either;
 - the :class:`Resolver` the engine supplies: the terminal resolver of
   :mod:`autoforge.cli`, :class:`Unattended` when there is no one to ask, or
   a scripted one in tests;
@@ -30,7 +28,7 @@ creates one per launch and hands it to the adapter as
 mints each provider ask through it (:meth:`InteractionBroker.question`,
 :meth:`InteractionBroker.permission`) and calls
 :meth:`InteractionBroker.handle`, which returns a directive:
-:class:`Deliver`, :class:`Pause` or :class:`Fail`. The broker owns the
+:class:`Deliver` or :class:`Fail`. The broker owns the
 policy (D7.1), the per-wait and aggregate limits (D7.3), the degradation of
 a live wait (D7.4), the capability check (a decision the provider cannot
 carry is never offered, and never delivered) and a bounded, redacted record
@@ -53,10 +51,10 @@ redacted and clipped. A refusal is an
 rule, never the value; the adapter then answers the ask as it answers
 :class:`Fail` (D10.4).
 
-``pause`` (D7.5), its pending record, the operator commands and recovery are
-#126's. Until it lands the engine passes ``pause_available=False``, so the
-broker never answers :class:`Pause`, and config validation refuses
-``interaction_policy: pause`` (:func:`autoforge.sdk_policy.interaction_settings`).
+There is no pause and no continuation (ADR 0016 §7.3, #632): a request no
+one answers fails the invocation (D7.6), and ``interaction_policy: pause`` is
+an unknown value that config validation refuses
+(:func:`autoforge.sdk_policy.interaction_settings`).
 """
 
 from __future__ import annotations
@@ -74,7 +72,6 @@ from typing import Protocol
 from .errors import InteractionDataError
 from .sdk_policy import (
     INTERACTION_FAIL,
-    INTERACTION_PAUSE,
     INTERACTION_PROMPT,
     MAX_ANSWER_CHARS,
     MAX_OPTION_CHARS,
@@ -94,8 +91,6 @@ from .sdk_policy import (
 # An identity the controller compares or sends back verbatim: the
 # controller's request id, the provider's, a subagent's name, a session id.
 MAX_IDENTITY_CHARS = 256
-# A path a session identity binds (the working directory, the session root).
-MAX_PATH_CHARS = 4096
 # What an operator is shown of a question's header and an option's
 # description, and of a permission's input (sdk_policy.permission_summary).
 MAX_HEADER_CHARS = 100
@@ -105,7 +100,6 @@ MAX_SUMMARY_CHARS = 3 * MAX_SHOWN_CHARS
 MAX_REASON_CHARS = 400
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_GIT_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 class RequestKind(enum.StrEnum):
@@ -148,7 +142,6 @@ class InteractionPolicy(enum.StrEnum):
     """``options.interaction_policy`` (D7.1); :mod:`autoforge.sdk_policy` validates it."""
 
     PROMPT = INTERACTION_PROMPT
-    PAUSE = INTERACTION_PAUSE
     FAIL = INTERACTION_FAIL
 
 
@@ -158,7 +151,6 @@ class Lifecycle(enum.StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
-    PAUSED = "paused"
 
 
 def _identity(value: object, what: str, limit: int = MAX_IDENTITY_CHARS) -> str:
@@ -570,25 +562,19 @@ class Capabilities:
     adapter declares until then.
 
     ``live_questions`` and ``live_permissions``: a decision reaches the
-    provider while it waits. ``durable_replay``: the provider replays the
-    same structured request after a restart. ``continuation_recovery``: the
-    same session continues after an explicit message. ``interrupt``: a turn
-    can be interrupted. ``unsupported``: the decisions the provider cannot
-    carry even live (a session approval, a modified input, a custom answer).
+    provider while it waits. ``interrupt``: a turn can be interrupted.
+    ``unsupported``: the decisions the provider cannot carry even live (a
+    session approval, a modified input, a custom answer).
     """
 
     live_questions: bool = False
     live_permissions: bool = False
-    durable_replay: bool = False
-    continuation_recovery: bool = False
     interrupt: bool = False
     unsupported: frozenset[DecisionKind] = field(default_factory=frozenset)
 
     def __post_init__(self) -> None:
-        for name in ("live_questions", "live_permissions", "durable_replay"):
+        for name in ("live_questions", "live_permissions", "interrupt"):
             _flag(getattr(self, name), f"a capability's {name}")
-        _flag(self.continuation_recovery, "a capability's continuation_recovery")
-        _flag(self.interrupt, "a capability's interrupt")
         try:
             unsupported = frozenset(DecisionKind(kind) for kind in self.unsupported)
         except (TypeError, ValueError):
@@ -609,13 +595,6 @@ class Capabilities:
             possible = possible - {DecisionKind.CUSTOM_ANSWER}
         return frozenset(possible - self.unsupported)
 
-    def can_pause(self, kind: RequestKind) -> bool:
-        """Whether a request of ``kind`` can be paused and its decision delivered
-        later: the provider carries that kind's decision at all, and the session
-        comes back by replay or by continuation. A pause also needs #126, which
-        the broker is told separately (``pause_available``)."""
-        return self.live(kind) and (self.durable_replay or self.continuation_recovery)
-
 
 # What every adapter declares until a gate passes (D5.3).
 NO_CAPABILITIES = Capabilities()
@@ -630,13 +609,6 @@ class Deliver:
 
 
 @dataclass(frozen=True)
-class Pause:
-    """End the provider's turn its own way and stop durably (#126, D7.5)."""
-
-    request: InteractionRequest
-
-
-@dataclass(frozen=True)
 class Fail:
     """Deny or reject the ask and fail the invocation (D7.6). ``reason`` is
     bounded and names no value the provider sent; the adapter reports it as
@@ -645,94 +617,18 @@ class Fail:
     reason: str
 
 
-Directive = Deliver | Pause | Fail
+Directive = Deliver | Fail
 
 
 @dataclass(frozen=True)
 class InteractionOutcome:
     """``AgentExecutionResult.interaction`` (D10.5): how an invocation through
-    which the agent could ask ended, and, on a pause, the pending request.
-    #126 persists it; nothing here does."""
+    which the agent could ask ended. Nothing persists it."""
 
     lifecycle: Lifecycle
-    pending: InteractionRequest | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "lifecycle", Lifecycle(self.lifecycle))
-        if (self.lifecycle is Lifecycle.PAUSED) != (self.pending is not None):
-            raise InteractionDataError("a pending request belongs to a paused outcome only")
-
-
-# -- the session a pause binds ----------------------------------------------------
-@dataclass(frozen=True)
-class RemoteBinding:
-    """The workflow identity a REMOTE launch is bound to (D5.1): repository
-    (``owner/name``), issue, phase, attempt, review round, and the PR and
-    HEAD where the phase has them."""
-
-    repository: str
-    issue: int
-    phase: str
-    attempt: int
-    review_round: int
-    pr_url: str = ""
-    head_sha: str = ""
-
-    def __post_init__(self) -> None:
-        _identity(self.repository, "a repository")
-        _identity(self.phase, "a phase")
-        _counter(self.issue, "an issue number", 1)
-        _counter(self.attempt, "an attempt", 1)
-        _counter(self.review_round, "a review round", 0)
-        if self.pr_url:
-            _identity(self.pr_url, "a pull request URL")
-        if self.head_sha and not _GIT_SHA.fullmatch(self.head_sha):
-            raise InteractionDataError("a HEAD binding is not a full commit id")
-
-
-@dataclass(frozen=True)
-class SessionIdentity:
-    """What a pending interaction binds (D5.1, D8.4): a continuation launches
-    only when the current launch would produce an equal identity.
-
-    The provider and its pair's versions (D4.1, D4.2), the policy digest
-    (#149's ``digest()``), the profile and the digest of its routing fields
-    and options, the working directory and the session root (D2.7), the
-    provider's session id, and the workflow binding.
-    """
-
-    provider: str
-    sdk_version: str
-    runtime_version: str
-    policy_digest: str
-    profile: str
-    profile_digest: str
-    cwd: str
-    session_root: str
-    session_id: str
-    workflow: RemoteBinding
-
-    def __post_init__(self) -> None:
-        for name in ("provider", "sdk_version", "runtime_version", "profile", "session_id"):
-            _identity(getattr(self, name), f"a session's {name}")
-        for name in ("policy_digest", "profile_digest"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not _SHA256.fullmatch(value):
-                raise InteractionDataError(f"a session's {name} is not a SHA-256")
-        _path(self.cwd, "a session's cwd")
-        _path(self.session_root, "a session's root")
-        if not isinstance(self.workflow, RemoteBinding):
-            raise InteractionDataError("a session's workflow binding is of no known mode")
-
-
-def _counter(value: object, what: str, low: int) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < low:
-        raise InteractionDataError(f"{what} is not a whole number of at least {low}")
-
-
-def _path(value: object, what: str) -> None:
-    if not _identity(value, what, MAX_PATH_CHARS).startswith("/"):
-        raise InteractionDataError(f"{what} is not an absolute path")
 
 
 # -- the broker ---------------------------------------------------------------------
@@ -774,23 +670,18 @@ class InteractionBroker:
 
     ``settings`` is the profile's validated ``interaction_policy`` and
     limits, ``capabilities`` the adapter's declaration, ``resolver`` the
-    engine's. ``pause_available`` is whether a durable pending-interaction
-    record exists to pause into: #126's, so the engine passes ``False``
-    until it lands. ``clock`` is ``time.monotonic``, the clock of
+    engine's. ``clock`` is ``time.monotonic``, the clock of
     ``invocation_due``.
 
     Under ``fail`` every request fails the invocation. Under ``prompt`` the
     resolver is asked live, until the earlier of ``max_wait_seconds`` after
     the ask and ``invocation_due``; no terminal, the end of the operator's
-    input or the wait's own expiry pause where the request's kind can be
-    paused (:meth:`Capabilities.can_pause`, and ``pause_available``) and
-    fail otherwise, and nothing else degrades (D7.4). A wait the
-    invocation's limit ended is a failure, never a pause: no time is left
-    for the teardown a pause needs (D7.3). Under ``pause`` a request pauses
-    where it can and fails otherwise. ``max_interactions`` bounds the
-    requests handled, answered or not; one more fails (D7.3).
+    input, the wait's own expiry and the invocation's limit falling due
+    during the wait each fail it (D7.3, D7.4: there is no pause to degrade
+    to, ADR 0016 §7.3). ``max_interactions`` bounds the requests handled,
+    answered or not; one more fails (D7.3).
 
-    A :class:`Fail` or a :class:`Pause` ends the invocation's interactions:
+    A :class:`Fail` ends the invocation's interactions:
     every later request fails without reaching the resolver. The resolver
     runs on the caller's thread, under the repository lock the whole
     command holds (D7.2), and one request at a time.
@@ -802,7 +693,6 @@ class InteractionBroker:
         capabilities: Capabilities,
         resolver: Resolver,
         *,
-        pause_available: bool = False,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._policy = InteractionPolicy(settings.policy)
@@ -810,7 +700,6 @@ class InteractionBroker:
         self._max_interactions = settings.max_interactions
         self._capabilities = capabilities
         self._resolver = resolver
-        self._pause_available = pause_available
         self._clock = clock
         self._lock = threading.RLock()
         self._issued = 0
@@ -822,7 +711,7 @@ class InteractionBroker:
         # the first one past it. A provider that keeps asking after that is
         # failed all the same and only counted, so the record stays bounded.
         self._entries: list[_Entry] = []
-        self._ended: Pause | Fail | None = None
+        self._ended: Fail | None = None
 
     @property
     def handled(self) -> int:
@@ -830,7 +719,7 @@ class InteractionBroker:
         return self._handled
 
     @property
-    def ended(self) -> Pause | Fail | None:
+    def ended(self) -> Fail | None:
         """The directive that ended the invocation's interactions, if any."""
         return self._ended
 
@@ -840,13 +729,11 @@ class InteractionBroker:
         return self._ended.reason if isinstance(self._ended, Fail) else None
 
     def outcome(self) -> InteractionOutcome:
-        """The lifecycle the requests imply: failed, paused (with the pending
-        request) or completed. An adapter whose turn was interrupted reports
-        :attr:`Lifecycle.INTERRUPTED` instead of a completed one."""
+        """The lifecycle the requests imply: failed or completed. An adapter
+        whose turn was interrupted reports :attr:`Lifecycle.INTERRUPTED`
+        instead of a completed one."""
         if isinstance(self._ended, Fail):
             return InteractionOutcome(Lifecycle.FAILED)
-        if isinstance(self._ended, Pause):
-            return InteractionOutcome(Lifecycle.PAUSED, pending=self._ended.request)
         return InteractionOutcome(Lifecycle.COMPLETED)
 
     # -- minting ------------------------------------------------------------
@@ -922,16 +809,12 @@ class InteractionBroker:
                 entry.decision = tuple(
                     str(kind) for kind in sorted(required_offers(directive.decision))
                 )
-            elif isinstance(directive, Pause):
-                entry.directive = "pause"
-                self._ended = directive
             else:
                 directive = Fail(shown(directive.reason, MAX_REASON_CHARS))
                 entry.directive = "fail"
                 entry.reason = directive.reason
-                # The first failure ends the invocation, also after a pause
-                # whose provider asked again instead of stopping.
-                if not isinstance(self._ended, Fail):
+                # The first failure ends the invocation's interactions.
+                if self._ended is None:
                     self._ended = directive
             return directive
 
@@ -954,10 +837,6 @@ class InteractionBroker:
             )
         if self._policy is InteractionPolicy.FAIL:
             return Fail(f"{asked}; interaction_policy is fail")
-        if self._policy is InteractionPolicy.PAUSE:
-            if self._pausable(request):
-                return Pause(request)
-            return Fail(f"{asked}; interaction_policy is pause, but no pause is available for it")
         if not request.offers:
             return Fail(
                 f"{asked}; the provider cannot carry a live {request.kind} decision, so "
@@ -983,19 +862,14 @@ class InteractionBroker:
             entry.unavailable = str(reason)
             if reason is UnavailableReason.EXPIRED and invocation_due < wait_due:
                 return Fail(f"{asked}; the invocation's limit fell due during the wait")
-            if self._pausable(request):
-                return Pause(request)
             text = _UNAVAILABLE_TEXT[reason]
             if reason is UnavailableReason.EXPIRED:
                 text = f"no decision came within max_wait_seconds ({self._max_wait}s)"
-            return Fail(f"{asked}; {text}, and no pause is available for it")
+            return Fail(f"{asked}; {text}")
         problem = decision_problem(request, outcome)
         if problem is not None:
             return Fail(f"{asked}; the decision was not delivered: {problem}")
         return Deliver(outcome)
-
-    def _pausable(self, request: InteractionRequest) -> bool:
-        return self._pause_available and self._capabilities.can_pause(request.kind)
 
     def record(self) -> dict[str, object]:
         """A bounded, redacted account of the launch's requests for the run

@@ -699,7 +699,10 @@ SDK, no helper environment and no Node.
     `resume`. With no terminal on stdin, when the input
     ends or the wait expires, the ask fails the invocation, and so does a
     decision the provider cannot carry: it is never offered.
-  - `pause`: refused until #126 lands.
+
+  Any other value is refused, `pause` included: there is no pause and no
+  continuation (ADR 0016 §7.3, #632), so a profile that still names it
+  fails validation as an unknown value, never read as `fail` or `prompt`.
 
   `options.max_wait_seconds` (default 120) must be below the profile's idle
   timeout and its `max_runtime_seconds` under `prompt`. A wait also ends

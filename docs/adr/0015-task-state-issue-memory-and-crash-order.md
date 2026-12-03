@@ -114,6 +114,23 @@
     `tests/test_memory_handoff.py`;
     `test_every_test_adr_0015_names_exists` exempts exactly those, and
     `test_issue_working_memory_left_the_package` holds the removal.
+  - *Pause scaffolding removed* on 2026-12-03 (#632), under ADR 0016
+    §7.3, which does not pursue the pause and the continuation of #126.
+    The broker no longer takes `pause_available`, and the `paused`
+    lifecycle, the `Pause` directive, the `durable_replay` and
+    `continuation_recovery` capabilities and `interaction_policy: pause`
+    left the package. D15 holds as it reads for every launch: nothing
+    pauses, and `pause` is still refused by configuration validation, now
+    as an unknown value
+    (`test_pause_is_an_unknown_policy_and_refused_like_any_other`,
+    `test_there_is_no_pause_or_continuation_in_the_contract`). The two
+    tests D15 and §4.1 name for the removed code,
+    `test_pause_is_refused_until_its_record_and_gates_land` and
+    `test_a_pause_needs_the_kinds_live_capability_and_a_way_back_to_the_session`,
+    are to be read at `main` `721cc6b`
+    (`721cc6b2fc1df136d434a70e14e5491024298c1d`), the last commit that
+    contains them; `test_every_test_adr_0015_names_exists` exempts exactly
+    those two.
   - *Recorded here:* the task identities (D2), lifecycle and transition
     table (D3), the `TaskResult` / `PhaseResult` split (D4), the
     launch-intent protocol (D5), the reducer's input and output types for

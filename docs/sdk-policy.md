@@ -84,7 +84,7 @@ policy names it. A profile cannot carry free text into one.
 
 | Provider | Option | Values |
 |---|---|---|
-| both | `interaction_policy` | `fail` (default), `prompt`. `pause` is refused until #126 lands and the provider's pause gates pass (ADR 0007 D7.1). |
+| both | `interaction_policy` | `fail` (default), `prompt`. Any other value is refused, `pause` included: it was removed with the pause and continuation it needed (ADR 0016 §7.3, #632). |
 | both | `max_wait_seconds` | a whole number from 1 to 86400; default 120. Under `prompt`, it must be below the profile's idle timeout and its ceiling (D7.3). |
 | both | `max_interactions` | a whole number from 1 to 64; default 8. |
 | both | `tools` | a comma-separated subset of the provider's inventory (§3, §8), with no spaces and no duplicates. The default depends on the profile (§3). |
@@ -468,7 +468,7 @@ field and the rule, never the value.
 - **Names only.** Every policy message (validation, the `init` check, the
   auth checks) names variables, fields and tools, never a value.
 - **Nothing credential-shaped is persisted.** The policy digest
-  (`digest()`, part of ADR 0007 D5.1's `SessionIdentity`) covers the flat
+  (`digest()`, shown in a dry run's plan) covers the flat
   fields and the fixed environment, never a root path or a credential.
 
 ## Residual risks and follow-ups
