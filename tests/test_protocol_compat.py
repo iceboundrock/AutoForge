@@ -704,64 +704,65 @@ def _is_restore_advice(paragraph: str) -> bool:
     return any(w in low for w in _RESTORE_WORDS) and any(w in low for w in _BACKUP_WORDS)
 
 
-def test_the_upgrade_runbook_proves_a_backup_current_only_by_how_it_was_taken():
-    """#637 R3-F1: neither a silent run log nor an agreeing GitHub proves a
-    copy current (a decision is saved before its run-log line, and GitHub
-    shows only what was sent), so the runbook says so, proves a copy only by
-    how it was taken, applies that to the state, claim and binding alike,
-    and sends every unproven copy to the safe stop."""
+def test_the_upgrade_runbook_restores_nothing_from_a_copy():
+    """#637 R2-F1 to R4-F1, the class: every attempt to prove a backup the
+    run's latest state left a writer out (the run log is written after the
+    save, GitHub shows only what was sent, linked worktrees share the
+    scheduler's namespaces), so the runbook offers no restore at all. A
+    damaged state, claim or binding, and every copy, go to the safe stop."""
     section = " ".join(_upgrade_section(_USAGE.read_text(encoding="utf-8")).split())
-    assert "**Neither the run log nor GitHub proves a copy current.**" in section
-    assert "**A copy is proven current only by how it was taken.**" in section
+    assert "**A backup is evidence, not the run's state.**" in section
+    assert "The upgrade restores nothing from a copy" in section
     assert "saves a decision before it writes the run-log line about it" in section
     assert "GitHub shows only what was sent" in section
-    assert "Checks 3 and 4 can only rule a copy out; it is 1 and 2 that prove it." in section
-    assert "only when all of these hold" in section
     assert "take the safe stop" in section
     for name in ("`state.json`", "`claim.json`", "`binding.json`"):
         assert name in section, name
-    # The R2-F1 wording that let a silent run log stand as proof is gone.
+    # The freshness proofs of R2-F1 and R3-F1 are gone, not patched.
+    assert "proven current" not in section
     assert "The run did nothing after it" not in section
-    assert "the run log records no phase" not in section
 
 
-def test_every_restore_advice_points_to_the_one_freshness_rule():
-    """#637 R3-F1, the class rather than the instance: every paragraph of
-    docs/usage.md that advises restoring from a backup or copy is either in
-    the upgrade section, where the rule is, or links to it; and every
-    refusal in the source that offers a backup asks for a copy proven
-    current and names that section. A new
-    restore advice that skips the rule fails here, wherever it is added."""
+def test_the_upgrade_runbook_scopes_writers_to_the_repository():
+    """#637 R4-F1: linked worktrees share the git common dir, where the
+    scheduler's namespaces and the repository lock live, so 'no AutoForge
+    process runs' is a claim about the repository, never one checkout."""
+    section = " ".join(_upgrade_section(_USAGE.read_text(encoding="utf-8")).split())
+    assert "No AutoForge process runs against the repository" in section
+    assert "in any linked worktree of it" in section
+    assert "runs in the checkout" not in section
+
+
+def test_no_restore_advice_offers_a_backup_as_the_runs_state():
+    """#637, the class rather than the instance: no paragraph of
+    docs/usage.md outside the upgrade section advises restoring a backup
+    without pointing to it, and no source refusal says 'restore from
+    backup' or offers a 'proven' backup."""
     text = _USAGE.read_text(encoding="utf-8")
     section = _upgrade_section(text)
     outside = text.replace(section, "")
     stray = [p for p in _paragraphs(outside) if _is_restore_advice(p) and _UPGRADE_LINK not in p]
     assert stray == []
-    offers = 0
     for source in sorted(SRC.rglob("*.py")):
-        body = source.read_text(encoding="utf-8")
-        for line in body.splitlines():
-            stripped = line.strip()
+        for line in source.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip().lower()
             if stripped.startswith("#"):
                 continue
-            if "restore from backup" in stripped.lower():
-                pytest.fail(f"{source.name}: unqualified restore advice: {stripped}")
-        if "_RESTORE_ADVICE" in body:
-            offers += 1
-    assert offers >= 1
-    from autoforge.state import _RESTORE_ADVICE
-
-    assert "only a backup proven current" in _RESTORE_ADVICE
-    assert "'Upgrading to protocol 23'" in _RESTORE_ADVICE
+            if "restore from backup" in stripped or "backup proven current" in stripped:
+                pytest.fail(f"{source.name}: restore advice: {line.strip()}")
 
 
-def test_a_corrupt_state_refusal_offers_only_a_proven_backup(tmp_path):
-    """#637 R3-F1: the corrupt-state refusal no longer says 'restore from
-    backup' unqualified."""
+def test_a_corrupt_state_refusal_offers_no_restore(tmp_path):
+    """#637: the corrupt-state refusal keeps the file for a maintainer and
+    offers no backup as the run's state."""
     path = tmp_path / "state.json"
     path.write_text("{not json", encoding="utf-8")
+    before = path.read_bytes()
     with pytest.raises(StateError) as info:
         load_state(path)
     message = str(info.value)
     assert "restore from backup" not in message
-    assert "only a backup proven current ('Upgrading to protocol 23')" in message
+    assert "proven current" not in message
+    assert "keep it for review, restore no backup" in message
+    assert "'Upgrading to protocol 23'" in message
+    assert path.read_bytes() == before

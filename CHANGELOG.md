@@ -17,12 +17,11 @@ and the scheduler's standalone hold say the same. Before upgrading, finish
 or retire every run, blocked and parked ones included, with the controller
 that started it; [usage.md](docs/usage.md#upgrading-to-protocol-23) lists
 how to find them and what to do with each. Nothing deletes, converts or
-force-replaces an older file. A backup of a run's state, claim or binding
-is restored only when it is proven current, which only how it was taken
-can prove (a run log or GitHub showing nothing newer does not), and a
-corrupt state's refusal now says `restore only a backup proven current
-('Upgrading to protocol 23') or re-run` instead of `restore from backup
-or re-run`.
+force-replaces an older file. The upgrade restores no run's state, claim
+or binding from a backup, since nothing an operator holds proves a copy is
+the run's latest state: a damaged file goes to a maintainer instead. A
+corrupt state's refusal now says `keep it for review, restore no backup
+('Upgrading to protocol 23') or re-run` instead of `restore from backup or re-run`.
 
 A protocol-23 file must carry every field: one that lacks a field, or has
 no `protocol_version`, is refused as corrupt instead of being read with a

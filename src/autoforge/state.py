@@ -90,13 +90,14 @@ TMP_SUFFIX = ".tmp"
 # ``state.json`` -- a same-user process can plant either -- is refused
 # rather than materialised into memory.
 MAX_STATE_FILE_BYTES = 64 * 1024 * 1024
-# What a corrupt state's refusal offers (#637 R3-F1). A backup is restored
-# only when it is proven to be the run's latest state, and only how the copy
-# was taken proves that: no save counter exists, the run log is written after
-# the save it reports, and GitHub shows only what was sent. The runbook
-# section named here (docs/usage.md) is the one rule every restore advice
-# points to; the text stays short, as a corrupt file's refusal is bounded.
-_RESTORE_ADVICE = "restore only a backup proven current ('Upgrading to protocol 23') or re-run"
+# What a corrupt state's refusal offers (#637). It offers no restore from a
+# backup: nothing available to an operator proves a copy is the run's latest
+# state (no save counter exists, the run log is written after the save it
+# reports, GitHub shows only what was sent, and any worktree of the
+# repository can have saved since), so a damaged file is kept for a
+# maintainer. docs/usage.md's 'Upgrading to protocol 23' says why; the text
+# stays short, as a corrupt file's refusal is bounded.
+_CORRUPT_ADVICE = "keep it for review, restore no backup ('Upgrading to protocol 23') or re-run"
 # The highest run-wide launch ordinal (``launch_seq``) a state file holds: the
 # loader's bound and the launch-intent save's (the engine refuses a launch
 # past it, nothing saved). ``launch_seq`` is ADR 0015's ``AttemptID`` ordinal,
@@ -1895,7 +1896,7 @@ def load_state(path: str | Path, *, root: SafeRoot | None = None) -> AutoForgeSt
             raise StateError(
                 f"corrupted state file {p}: larger than {MAX_STATE_FILE_BYTES} bytes, "
                 "which no controller state can be; "
-                f"refusing to overwrite — {_RESTORE_ADVICE}"
+                f"refusing to overwrite — {_CORRUPT_ADVICE}"
             ) from exc
         except OSError as exc:
             raise StateError(f"cannot read state file {p}: {exc}") from exc
@@ -1911,14 +1912,14 @@ def load_state(path: str | Path, *, root: SafeRoot | None = None) -> AutoForgeSt
         # the same fail-loud / quarantine path as unparseable JSON.
         raise StateError(
             f"corrupted state file {p}: not valid UTF-8 ({exc}); "
-            f"refusing to overwrite — {_RESTORE_ADVICE}"
+            f"refusing to overwrite — {_CORRUPT_ADVICE}"
         ) from exc
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise StateError(
             f"corrupted state file {p}: invalid JSON ({exc}); "
-            f"refusing to overwrite — {_RESTORE_ADVICE}"
+            f"refusing to overwrite — {_CORRUPT_ADVICE}"
         ) from exc
     except (ValueError, RecursionError) as exc:
         # The decoder's own limits, which are not JSONDecodeError: an integer
@@ -1928,7 +1929,7 @@ def load_state(path: str | Path, *, root: SafeRoot | None = None) -> AutoForgeSt
         raise StateError(
             f"corrupted state file {p}: exceeds the JSON decoder's integer or nesting "
             f"limit ({type(exc).__name__}); "
-            f"refusing to overwrite — {_RESTORE_ADVICE}"
+            f"refusing to overwrite — {_CORRUPT_ADVICE}"
         ) from exc
     try:
         return AutoForgeState.from_dict(data)
