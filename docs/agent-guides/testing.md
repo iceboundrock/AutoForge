@@ -2803,8 +2803,11 @@ their own boundaries (`tests/test_interaction.py`). Keep covered:
   reaches the pipe, and the terminal's settings come back;
 - the engine: `InteractionRequiredError` with the phase unchanged, one
   launch despite corrections and a transient report, a resolver asked
-  under the repository lock, a broker per launch, a claimed pause with
-  nothing persisted, and a dry run that asks no one.
+  under the repository lock and `prompt` without one failing, a broker per
+  launch whose account of a failure wins over the adapter's, an interrupted
+  turn a failed launch that is not relaunched, and a dry run that asks no
+  one. There is no pause to cover (#632): an ask no one answers ends the
+  launch failed or interrupted.
 
 ### Requests a CLI refused (#258)
 
