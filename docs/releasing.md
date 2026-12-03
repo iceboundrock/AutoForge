@@ -9,21 +9,26 @@ release step. The one workflow that publishes, `pypi-publish`, runs only
 for a version tag the maintainer pushed and uploads only after the
 maintainer approved that run ([Publishing to PyPI](#publishing-to-pypi)).
 
-Cutting the Public Alpha release is the Go/No-Go step of the launch EPIC
-([#255](https://github.com/iceboundrock/AutoForge/issues/255)): its version
-bump, its `CHANGELOG.md` section and the refresh of the
-[compatibility matrix](compatibility.md) are the EPIC's Stage 5
-release-prep pull request, which follows this procedure.
+**No release is scheduled.** This guide was first written for the Public
+Alpha of the launch EPIC
+([#255](https://github.com/iceboundrock/AutoForge/issues/255)), which the
+maintainer cancelled on 2026-11-30 in favour of ADR 0016's direction
+([ADR 0016, §5](adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md#5-sequencing-184-owns-the-queue)).
+A release is planned again once that direction has something to show.
+The Alpha's own gates (its release candidate, its demonstration and its
+Go/No-Go) were cancelled with it and hold no release. What a release
+requires is this procedure, its [security preflight](#security-preflight)
+included, and whatever the issue that plans the next release adds.
 
-**One exception, decided before the Go**
+**History: the registration prerelease.** Before the cancellation, one
+exception was decided
 ([#256 D2](https://github.com/iceboundrock/AutoForge/issues/256#issuecomment-6373954762)):
 the early `autoforge-cli` prerelease of
-[#295](https://github.com/iceboundrock/AutoForge/issues/295) may be
+[#295](https://github.com/iceboundrock/AutoForge/issues/295) could be
 published before #255's Go/No-Go, to register the distribution name on
-PyPI. It is a pre-Alpha snapshot, not validated for unattended production
-use, and it is **not** the Go: the Public Alpha's release candidate,
-security, demonstration and Go/No-Go gates still apply to the Public Alpha
-release.
+PyPI. That is `0.1.0a0`, published on 2026-10-28: a pre-Alpha snapshot,
+not validated for unattended production use, and never the Public
+Alpha.
 
 ## Names
 
@@ -54,9 +59,9 @@ any other form.
 
 | Version | What it is |
 |---|---|
-| `0.1.0a0` | the registration prerelease of #295: the first upload, pre-Alpha, not the Go |
+| `0.1.0a0` | the registration prerelease of #295: the first upload, pre-Alpha |
 | `0.1.0a1.dev0`, `0.1.0a1.dev1`, ... | `main` after `0.1.0a0` is published; never released |
-| `0.1.0a1`, `0.1.0a2`, ... | Public Alpha prereleases; the first one after #255's Go is the Public Alpha |
+| `0.1.0a1`, `0.1.0a2`, ... | alpha prereleases, once a release is planned again |
 | `0.1.0b1`, `0.1.0rc1`, `0.1.0` | later, when the project decides |
 
 - A version is used once. PyPI never accepts a file name again, even
@@ -158,7 +163,8 @@ the `gh` commands of steps 3 and 8 find the repository from it.
 10. **Record** the tag, the commit, the workflow run, the SHA-256 of each
     file, the PyPI URL, the image digest the `publish` step's log names
     ([The workflow](#the-workflow)) and the verification on the release's
-    issues (for `0.1.0a0`, #295, #256 and #255; for the Public Alpha, #255).
+    issues: the issue that planned the release (for `0.1.0a0`, #295, #256
+    and #255).
 11. **Follow-up pull request, right after the upload.** From a feature
     branch:
     - set `main` to the next development version, in both places (after
@@ -172,7 +178,7 @@ the `gh` commands of steps 3 and 8 find the repository from it.
     - in [Security boundaries: open security issues](security.md#open-security-issues),
       say which release carries the fixes of the rows marked *Fixed on
       `main`*, whose introduction says that no release does yet;
-    - link the record of step 10 on #256 and #255 from the pull request.
+    - link the record of step 10 from the pull request.
 
 ## Publishing to PyPI
 
@@ -394,16 +400,17 @@ Optional, and not needed for `0.1.0a0`:
 | PyPI answers `400 File already exists` | That version was uploaded before (perhaps by an earlier attempt). PyPI never accepts a file name twice: release the next version. Never set `skip-existing`. |
 | The name `autoforge-cli` is taken, or PyPI refuses it | Someone registered it before the first upload, or PyPI does not allow it: stop, and reopen D2 on #256. |
 
-### Not before the Go, and not the Go
+### No upload on its own
 
 - No upload happens on its own: the workflow runs only for a tag the
   maintainer pushed, and uploads only after the maintainer approved it.
-  Before #255's Go/No-Go, the only upload is #295's registration
-  prerelease `0.1.0a0`.
-- **The first upload is not #255's Go.** `0.1.0a0` registers the name; it
-  is a pre-Alpha snapshot, not validated for unattended production use.
-  The Public Alpha's release candidate, security, demonstration and
-  Go/No-Go gates all still apply to the Public Alpha release.
+- **History.** `0.1.0a0`, #295's registration prerelease, was uploaded
+  before #255's Go/No-Go, by the exception the
+  [introduction](#releasing) describes. It registered the name; it is a
+  pre-Alpha snapshot, not validated for unattended production use, and it
+  was not the Public Alpha. That Alpha and its gates were cancelled
+  afterwards (ADR 0016, §5): the next upload is the next release this
+  procedure cuts, when one is planned.
 
 ### Security preflight
 
@@ -458,4 +465,5 @@ High, and the repository's **Security** tab lists no advisory rated
 Critical or High that is still in triage or a draft (a private
 vulnerability report arrives there in triage,
 [`SECURITY.md`](../SECURITY.md#reporting-a-vulnerability)). Record the
-output on #295 with the commit it checked.
+output, with the commit it checked, on the issue that planned the release
+(for `0.1.0a0`, #295).

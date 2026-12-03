@@ -13,9 +13,8 @@ itself.
 
 > **Status: pre-Alpha, under active development.** The issue → PR → review
 > → fix → `READY_FOR_MERGE` loop works end to end. It is not production
-> ready, and no public end-to-end demonstration has been recorded yet
-> ([demo procedure](docs/demo.md)). Agents run as you on your machine, and
-> every real run calls models you pay for. Read
+> ready. Agents run as you on your machine, and every real run calls
+> models you pay for. Read
 > [Safety and trust boundaries](#safety-and-trust-boundaries) before your
 > first real run.
 

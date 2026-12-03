@@ -551,7 +551,13 @@ fix, and a FIX plan saved before the upgrade completes as before.
 
 ### A procedure for the end-to-end demonstration, with none recorded yet (#261)
 
-[`docs/demo.md`](docs/demo.md) is the procedure behind Gate 3 of the Public
+*Historical (2026-12-03, #633): the Public Alpha was cancelled (ADR 0016,
+§5), and the procedure and its test were removed. This entry describes
+them as they were at `639696c` (`639696c44cc1582df70165832764d28162fcf6d1`),
+the last commit that contains them, from which a planned release can
+restore them.*
+
+[`docs/demo.md`](https://github.com/iceboundrock/AutoForge/blob/639696c44cc1582df70165832764d28162fcf6d1/docs/demo.md) is the procedure behind Gate 3 of the Public
 Alpha. Gate 3 asks for one real run on a public repository, from an issue to
 a pull request a separate reviewer passed, published so that anyone can
 check what it claims. The page covers:

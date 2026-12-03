@@ -41,10 +41,9 @@ passed the Python 3.11 and 3.12 test and dist jobs on Linux x86_64. Those
 jobs build their own artifacts; the exact files for a release still need
 their own checks. The other cells retain their recorded evidence from
 2026-10-23; this check did not re-verify current agent CLI releases or
-other hosts. The EPIC's release-candidate step
-([#255](https://github.com/iceboundrock/AutoForge/issues/255), Stage 5)
-re-checks every cell against the release candidate's commit and the
-then-current releases of each tool.
+other hosts. Step 1 of the [release procedure](releasing.md#procedure)
+re-checks every cell against the release's commit and the then-current
+releases of each tool.
 
 ## Operating system and architecture
 
