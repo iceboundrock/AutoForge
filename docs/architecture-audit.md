@@ -215,9 +215,12 @@ engine members, 383 times" and "6 module-level `autoforge.engine.*` names
 patched". Its own regex,
 `grep -rlE '(engine|eng|self\.engine)\._[a-z_]+' tests`, matches **42**
 `tests/test_*.py` files, not 24; the 383 references are right. An AST
-reading that follows every receiver bound to a `ControllerEngine` and
-string-target patches (`monkeypatch.setattr(eng, "_x", ...)`) finds more
-(Appendix A gives the script and its definitions):
+reading that recognizes a bounded set of receivers (fixed names,
+parameters annotated `ControllerEngine`, and names assigned from a
+recognized engine factory; it follows no other alias, so references
+through other receiver names are missed) and string-target patches
+(`monkeypatch.setattr(eng, "_x", ...)`) finds more (Appendix A gives the
+script and its definitions):
 
 | Measure | ADR 0016 | At the pin |
 |---|---|---|

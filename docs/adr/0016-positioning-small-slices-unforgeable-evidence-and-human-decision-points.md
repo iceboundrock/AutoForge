@@ -947,7 +947,16 @@ command matches 42 test files, and how 24 was arrived at is not known.
 through two receiver spellings counts twice. The AST count is the
 script of the audit's Appendix A. A private member is a single-underscore
 name `ControllerEngine` defines in its class body or assigns on `self`.
-The script follows every receiver bound to a `ControllerEngine` and
+The script recognizes a bounded set of receivers, not every name bound
+to a `ControllerEngine`: `engine`, `eng`, `self.engine`, a parameter
+annotated `ControllerEngine`, a name assigned from a call to
+`ControllerEngine` or to a recognized engine factory (a function the
+test files define that is annotated to return one or named `*engine`),
+and the class itself, also through a module alias. It does not follow
+other aliases, so a reference made through any other receiver name is
+missed: 89 members and 448 references are a floor under these rules,
+and a later measurement compares with them only under the same rules,
+since a new receiver name is unseen until the rule is extended. It also
 counts string-target and module-alias patches. It is repeatable, and
 #582 diffs against it (audit §8). `_save`, a class-level alias of the
 public `save`, accounts for 150 of the 448 references; that is a
