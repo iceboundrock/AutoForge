@@ -12,7 +12,11 @@
   `failure` routed to `BLOCKED`, and F17's dormant container backend
   retired. It approves the decisions only; none of them is implemented
   here. The rest of this document is unchanged evidence at the pin, so §7
-  still lists F14 and F17 as open, as they were at `fdee87e`.
+  still lists F14 and F17 as open, as they were at `fdee87e`. ADR 0016
+  §8 (2026-12-04, #626) records these decisions in the ADR, with
+  composition rather than permanent mixins for #576 part A, and corrects
+  its §1.2 and D10 figures from §3, as F3's remedy left to the
+  maintainer.
 - **Removed since (2026-12-02).** #630 removed the #318 evaluation
   harness (`tests/evaluation.py`, `tests/evaluation_fixture.py`, their
   tests and `docs/evaluation-protocol.md`). §4.2's K2 row no longer cites
@@ -211,9 +215,12 @@ engine members, 383 times" and "6 module-level `autoforge.engine.*` names
 patched". Its own regex,
 `grep -rlE '(engine|eng|self\.engine)\._[a-z_]+' tests`, matches **42**
 `tests/test_*.py` files, not 24; the 383 references are right. An AST
-reading that follows every receiver bound to a `ControllerEngine` and
-string-target patches (`monkeypatch.setattr(eng, "_x", ...)`) finds more
-(Appendix A gives the script and its definitions):
+reading that recognizes a bounded set of receivers (fixed names,
+parameters annotated `ControllerEngine`, and names assigned from a
+recognized engine factory; it follows no other alias, so references
+through other receiver names are missed) and string-target patches
+(`monkeypatch.setattr(eng, "_x", ...)`) finds more (Appendix A gives the
+script and its definitions):
 
 | Measure | ADR 0016 | At the pin |
 |---|---|---|

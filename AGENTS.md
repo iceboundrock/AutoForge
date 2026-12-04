@@ -263,7 +263,13 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        slices, evidence the agent cannot forge,
                                        human decisions where change is
                                        expensive, the plan gate and its tiers,
-                                       slices as native sub-issues, what stops)
+                                       slices as native sub-issues, what stops;
+                                       amended with the decisions on #574's
+                                       audit: incremental, seam-first engine
+                                       decomposition by composition, Memory
+                                       removed, protocol 23, the container
+                                       backend retired, an agent's `failure`
+                                       routed to BLOCKED (#627, pending))
 docs/README.md                         human-oriented documentation index, by intent
 docs/non-code-rules.md                 writing and publishing rules for every non-code artifact
 docs/getting-started.md                operator guide: a first run from nothing, step by step, and the
