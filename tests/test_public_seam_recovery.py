@@ -10,14 +10,20 @@ module-level ``save_state`` keyed on what the save would persist:
   K12 held only through ``_persist_effect``: the next process completes each
   plan from the journal with one write per effect and no agent.
 - G3: #479's kept reply across a restart, at the save that keeps it, and
-  the window before it, where the reply is lost and the agent runs again.
+  the window before it, where the reply is lost and the agent runs again;
+  every kept-reply window the suite holds by patching ``_verify_and_apply``
+  (a moved base, merge base or candidate, another launch binding, an
+  applied reply, the last launch ordinal) has its twin here, and a test
+  reading the suite's sources fails for one that has none.
 
 - G4: the operator's checkout moving while an agent runs blocks the step in
   every agent phase, not only ANALYZE_EXECUTE, and nothing the agent claimed
   is published.
 - G7: a dry run over a journaled plan (a write that did not land, waiting
   for ``resume``) launches nothing and writes nothing: not to GitHub, not to
-  the git remote and not to the state file.
+  the git remote and not to the state file. The same per effect kind, every
+  member of :class:`EffectKind` (a journaled K11 takeover and a pending K13
+  recovery audit included), checked against the enum.
 - G10: a restart in INITIALIZING after a GitHub outage completes the
   preflight in the next process.
 - G5: FIX dying on the save of its plan relaunches the fixer and sends
@@ -35,40 +41,56 @@ Behaviour is unchanged; these tests pin what the engine already does.
 
 from __future__ import annotations
 
+import ast
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from autoforge import engine as engine_module
+from autoforge.auto_recovery import RecoveryJournal
 from autoforge.claims import render_follow_up_marker
 from autoforge.delivered_result import KeptReply
 from autoforge.effects import EffectKind, Stage, compose_append
-from autoforge.errors import GitHubUnavailableError
-from autoforge.state import load_state
+from autoforge.errors import GitHubUnavailableError, StateError
+from autoforge.state import MAX_LAUNCH_SEQ, load_state
 from autoforge.transitions import Phase
 from tests.conftest import (
     BRANCH,
     EPIC,
     ISSUE,
     ISSUE3,
+    MERGE_BASE,
+    MERGE_BASE_B,
     PR,
     SHA_A,
     FakeGitHub,
     acceptance,
     block,
+    commit_in,
     controller_review_comment,
     deferred_to,
     fixed,
     fixer,
     implement,
+    implementation_pr_body,
     make_engine,
     new_follow_up,
     pr_body_update,
     review_result,
     scripted,
 )
-from tests.test_delivered_result import IDLE, _analyzing, _Ends, _no_agent, _settled
+from tests.test_auto_recovery import IDLE as RECOVERY_IDLE
+from tests.test_auto_recovery import _Launches
+from tests.test_delivered_result import (
+    IDLE,
+    _analyzing,
+    _Ends,
+    _no_agent,
+    _settled,
+    _settlements,
+)
 from tests.test_engine import (
     ISSUE43,
     _accepting,
@@ -735,3 +757,486 @@ def test_a_review_kept_before_the_process_died_is_posted_once_without_the_review
     assert later.calls == [] and len(provider.calls) == 1
     assert controller_review_comment(eng2, 1) is not None
     assert [w[0] for w in fake_github.effect_writes] == ["create_pr_comment"]
+
+
+def _reviewing_kept(tmp_state_dir, gh):
+    """REVIEW whose reviewer answers and is then idle-killed, the review kept."""
+    eng = _in_review(tmp_state_dir, gh, [])
+    provider = _Ends((block(review_result(1, SHA_A, [])), IDLE))
+    eng.providers._overrides = {"claude": provider, "opencode": provider}
+    eng.provider = provider
+    eng.save()
+    return eng, provider
+
+
+@pytest.mark.parametrize("moved", ["base", "merge-base"])
+def test_a_kept_review_whose_diff_moved_before_the_restart_stops_without_posting(
+    tmp_state_dir, fake_github, moved
+):
+    """G3 (R2-F1 of PR #481), at the state file: the review was kept with the
+    revision it decided on and the process ended on that save. Before the
+    restart the PR's base was retargeted, or its merge base moved, with its
+    HEAD unchanged. The restart binds the PR again as it is, so the kept
+    verdict would certify another diff: BLOCKED, no comment, no round
+    recorded, no reviewer launched, and the reply dropped."""
+    eng, provider = _reviewing_kept(tmp_state_dir, fake_github)
+    _killed(eng, _reply_kept, saved=True)
+    kept = KeptReply.from_dict(load_state(eng.paths.state_file).delivered_reply)
+    assert kept.revision() == (SHA_A, "main", MERGE_BASE)
+    if moved == "base":
+        fake_github.prs[PR] = replace(fake_github.prs[PR], base_ref="release")
+    else:
+        fake_github.merge_base = MERGE_BASE_B
+
+    eng2 = _next_process(eng, fake_github)
+    later = _no_agent(eng2)
+    out = eng2.step()
+    assert out.next_phase == "BLOCKED", out.message
+    assert later.calls == [] and len(provider.calls) == 1
+    assert fake_github.effect_writes == [] and fake_github.comments.get(PR, []) == []
+    s = load_state(eng2.paths.state_file)
+    assert s.phase is Phase.BLOCKED and s.effect_records == []
+    assert s.stop_code == "control-result-invalid" and s.delivered_reply == {}
+    assert s.review_round == 0 and s.review_history == []
+    assert "it was kept while the run was bound to HEAD aaaaaaaaaaaa on base main" in (
+        s.block_reason
+    )
+    now = "on base release from merge base dddd" if moved == "base" else "on base main from"
+    assert now in s.block_reason
+
+
+def test_a_kept_analysis_whose_candidate_moved_before_the_restart_stops_without_publishing(
+    tmp_state_dir, fake_github
+):
+    """G3 (candidate revalidation), at the state file: after the save that
+    kept the reply, and before the restart, the worktree gained a commit,
+    so the reply names a HEAD the worktree no longer has. The restart
+    refuses it: BLOCKED, nothing pushed or opened, no agent launched, the
+    reply dropped, and 'unblock' named as the way on."""
+    eng, provider = _analyzing(tmp_state_dir, fake_github, (implement, IDLE))
+    _killed(eng, _reply_kept, saved=True)
+    kept = KeptReply.from_dict(load_state(eng.paths.state_file).delivered_reply)
+    commit_in(provider.calls[0].cwd, "a commit after the reply")
+
+    eng2 = _resumed(eng, tmp_state_dir, fake_github)
+    later = _no_agent(eng2)
+    out = eng2.step()
+    assert out.next_phase == "BLOCKED", out.message
+    assert later.calls == [] and len(provider.calls) == 1
+    assert fake_github.effect_writes == [] and fake_github.prs == {}
+    assert eng2.origin.head(BRANCH) != kept.candidate
+    s = load_state(eng2.paths.state_file)
+    assert s.phase is Phase.BLOCKED and s.effect_records == []
+    assert s.delivered_reply == {} and s.stop_code == "control-result-invalid"
+    assert "no longer passes the checks of a clean exit's reply" in s.block_reason
+    assert "'unblock'" in s.block_reason
+
+
+def test_a_kept_reply_bound_to_another_launch_stops_and_is_recorded_not_accepted(
+    tmp_state_dir, fake_github
+):
+    """G3 (the launch binding), at the state file: the reply was kept and the
+    process ended on that save; the state on disk then names another
+    review round than the reply's binding (a hand edit). The restart never
+    goes on from it: BLOCKED naming the binding, nothing sent, no agent,
+    and the reply settled as not accepted with the stop's code."""
+    eng, provider = _analyzing(tmp_state_dir, fake_github, (implement, IDLE))
+    _killed(eng, _reply_kept, saved=True)
+    eng2 = _resumed(eng, tmp_state_dir, fake_github)
+    eng2.state.delivered_reply = {**eng2.state.delivered_reply, "review_round": 4}
+    eng2.save()
+
+    later = _no_agent(eng2)
+    out = eng2.step()
+    assert out.next_phase == "BLOCKED", out.message
+    assert later.calls == [] and len(provider.calls) == 1
+    assert fake_github.effect_writes == [] and fake_github.prs == {}
+    assert "review round 4" in eng2.state.block_reason
+    assert "this step ended without going on from it, so it was not accepted" in out.message
+    (settled,) = _settlements(eng2)
+    assert (settled["outcome"], settled["reason"]) == ("not-accepted", "control-result-invalid")
+    assert settled["kept_across_restart"] is True and settled["applied_before_restart"] is False
+    s = load_state(eng2.paths.state_file)
+    assert s.phase is Phase.BLOCKED and s.delivered_reply == {} and s.effect_records == []
+
+
+def test_an_applied_kept_reply_whose_plan_is_gone_is_settled_and_the_agent_launched_afresh(
+    tmp_state_dir, fake_github
+):
+    """G3 (R3-F2 of PR #481), at the state file: a kept reply marked applied
+    is provenance, never a reply to go on from. With its plan gone and the
+    phase asking again (marked by hand here, as in the private-patch test),
+    the restart records it accepted and launches the agent afresh; the PR is
+    opened once, from the new launch's reply."""
+    eng, provider = _analyzing(tmp_state_dir, fake_github, (implement, IDLE))
+    _killed(eng, _reply_kept, saved=True)
+    eng2 = _resumed(eng, tmp_state_dir, fake_github)
+    old = KeptReply.from_dict(eng2.state.delivered_reply)
+    eng2.state.delivered_reply = replace(old, applied=True).to_dict()
+    eng2.save()
+    fresh = _Ends((implement, {}))
+    eng2.providers._overrides = {"claude": fresh, "opencode": fresh}
+    eng2.provider = fresh
+
+    out = eng2.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert len(provider.calls) == 1 and len(fresh.calls) == 1
+    assert [w[0] for w in fake_github.effect_writes] == ["create_pull_request"]
+    assert eng2.state.current_head_sha == _worktree_head(fresh.calls[0])
+    (settled,) = _settlements(eng2)
+    assert settled["outcome"] == "accepted" and settled["applied_before_restart"] is True
+    assert settled["launch_step"] == old.run_log
+    assert load_state(eng2.paths.state_file).delivered_reply == {}
+
+
+def test_a_reply_kept_at_the_last_launch_ordinal_is_settled_after_a_restart_without_a_launch(
+    tmp_state_dir, fake_github
+):
+    """G3 (R6-F2 of PR #526), at the state file: the launch spent the run's
+    last launch ordinal and its reply was kept on the save the process
+    ended on. Going on from it spends no ordinal, so the restart settles it
+    and opens the PR once, launching nothing; the review's launch that
+    would follow is refused with nothing of it written."""
+    eng, provider = _analyzing(tmp_state_dir, fake_github, (implement, IDLE))
+    eng.state.launch_seq = MAX_LAUNCH_SEQ - 1
+    _killed(eng, _reply_kept, saved=True)
+    on_disk = load_state(eng.paths.state_file)
+    assert on_disk.launch_seq == MAX_LAUNCH_SEQ and len(provider.calls) == 1
+    kept = KeptReply.from_dict(on_disk.delivered_reply)
+
+    eng2 = _resumed(eng, tmp_state_dir, fake_github)
+    later = _no_agent(eng2)
+    out = eng2.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert later.calls == []
+    assert eng2.state.current_head_sha == kept.candidate
+    assert [w[0] for w in fake_github.effect_writes] == ["create_pull_request"]
+    assert _settled(eng2)["outcome"] == "accepted"
+    settled = load_state(eng2.paths.state_file)
+    assert settled.delivered_reply == {} and settled.launch_seq == MAX_LAUNCH_SEQ
+    with pytest.raises(StateError, match="spent its last launch ordinal"):
+        eng2.step()
+    assert later.calls == [] and [w[0] for w in fake_github.effect_writes] == [
+        "create_pull_request"
+    ]
+
+
+# -- G3, as a class: no kept-reply restart window is held only by a private patch --------------
+#
+# #479's restart windows were first written against ``_verify_and_apply``
+# patched to raise. Each such test in the suite has its twin above, at the
+# state file. The check below finds the private-patch tests by reading the
+# test sources, not from a list, so a new window written that way fails it
+# until its public-seam twin exists.
+
+_G3_TWINS = {
+    "test_a_provisional_reply_is_kept_in_the_state_before_the_step_goes_on_from_it": (
+        "test_an_analysis_kept_before_the_process_died_opens_the_pr_once_without_the_agent"
+    ),
+    "test_a_reply_kept_at_the_last_launch_ordinal_is_settled_after_a_restart": (
+        "test_a_reply_kept_at_the_last_launch_ordinal_is_settled_after_a_restart_without_a_launch"
+    ),
+    "test_a_kept_review_is_posted_once_after_a_restart_and_the_reviewer_not_run_again": (
+        "test_a_review_kept_before_the_process_died_is_posted_once_without_the_reviewer"
+    ),
+    "test_a_kept_review_whose_diff_moved_before_the_restart_stops_safely": (
+        "test_a_kept_review_whose_diff_moved_before_the_restart_stops_without_posting"
+    ),
+    "test_a_kept_reply_whose_candidate_moved_before_the_restart_stops_safely": (
+        "test_a_kept_analysis_whose_candidate_moved_before_the_restart_stops_without_publishing"
+    ),
+    "test_a_kept_reply_bound_to_another_launch_is_never_gone_on_from": (
+        "test_a_kept_reply_bound_to_another_launch_stops_and_is_recorded_not_accepted"
+    ),
+    "test_an_applied_reply_whose_plan_is_gone_is_settled_and_never_gone_on_from": (
+        "test_an_applied_kept_reply_whose_plan_is_gone_is_settled_and_the_agent_launched_afresh"
+    ),
+    "test_a_kept_reply_the_restart_refuses_is_recorded_not_accepted": (
+        "test_a_kept_reply_bound_to_another_launch_stops_and_is_recorded_not_accepted"
+    ),
+}
+
+_TESTS = Path(__file__).resolve().parent
+
+
+def _patches_verify_and_apply(source: str) -> set[str]:
+    """The test functions of ``source`` that stop the process by patching
+    ``_verify_and_apply``: directly, or through a helper of the same module
+    that does."""
+    tree = ast.parse(source)
+    functions = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+
+    def names_it(node: ast.AST) -> bool:
+        return any(
+            isinstance(c, ast.Constant) and c.value == "_verify_and_apply" for c in ast.walk(node)
+        )
+
+    patching = {name for name, fn in functions.items() if names_it(fn)}
+    grown = True
+    while grown:
+        callers = {
+            name
+            for name, fn in functions.items()
+            if any(
+                isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id in patching
+                for c in ast.walk(fn)
+            )
+        }
+        grown = not callers <= patching
+        patching |= callers
+    return {name for name in patching if name.startswith("test_")}
+
+
+def test_every_kept_reply_window_held_by_a_private_patch_has_a_twin_at_the_state_file():
+    """G3 as a class: every test in the suite that stops the process by
+    patching ``_verify_and_apply`` is mapped to a test of this module that
+    stops it at the save keeping the reply (``_reply_kept``). A new
+    private-patch window fails here until its twin is written."""
+    found: set[str] = set()
+    for path in sorted(_TESTS.glob("test_*.py")):
+        if path.name == Path(__file__).name:
+            continue
+        found |= _patches_verify_and_apply(path.read_text(encoding="utf-8"))
+    assert found, "the scan found none of the known private-patch windows"
+    assert found == set(_G3_TWINS), (
+        f"without a twin: {sorted(found - set(_G3_TWINS))}; gone: {sorted(set(_G3_TWINS) - found)}"
+    )
+    here = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    tests = {n.name: n for n in here.body if isinstance(n, ast.FunctionDef)}
+    for twin in set(_G3_TWINS.values()):
+        assert twin in tests, twin
+        used = {n.id for n in ast.walk(tests[twin]) if isinstance(n, ast.Name)}
+        assert {"_killed", "_reply_kept"} <= used, f"{twin} does not stop at the keeping save"
+
+
+# -- G7, as a class: a dry run over a journaled record of every effect kind --------------------
+#
+# The dry run's guarantee holds by structure only (the audit's G7): ``step``
+# returns the plan before anything else. Each case below ends a real step
+# at the save that journals a record of one kind, before that record's
+# write (for the operator's notes, which the controller never writes: one
+# verified, one not yet), and runs a dry run in the next process. The cases
+# are keyed by :class:`EffectKind` and checked against it, so a kind added
+# to the closed set fails here until it has a case: K11's takeover and K13's
+# recovery audit included, which live outside a phase's plan.
+
+
+def _audit_at(stage: Stage):
+    """The first save whose recovery journal holds a K13 audit at ``stage``."""
+
+    def when(state) -> bool:
+        if not state.auto_recovery:
+            return False
+        journal = RecoveryJournal.from_dict(state.auto_recovery, state.run_id)
+        return any(d.audit.stage is stage for d in journal.decisions)
+
+    return when
+
+
+def _dry_fix(tmp_state_dir, gh):
+    eng, _ = _fix_with_every_effect(tmp_state_dir, gh)
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_analyze(tmp_state_dir, gh):
+    eng = make_engine(tmp_state_dir, implement, github=gh, origin=True)
+    assert eng.step().next_phase == "ANALYZE_EXECUTE"
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_adopt(tmp_state_dir, gh):
+    eng, _ = _adopting(tmp_state_dir, gh)
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_review(tmp_state_dir, gh):
+    eng = _in_review(tmp_state_dir, gh, [block(review_result(1, SHA_A, [_finding(1)]))])
+    eng.save()
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_replan(tmp_state_dir, gh):
+    eng = _park_at_hard_threshold(tmp_state_dir, gh, _replan_agent(gh))
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_update_epic(tmp_state_dir, gh):
+    eng = _in_update_epic(tmp_state_dir, gh, [_epic_result(None)])
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_acceptance(tmp_state_dir, gh):
+    eng = _acceptance_fix(tmp_state_dir, gh)
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_operator_notes(tmp_state_dir, _):
+    # ``_notes_run`` builds its own GitHub (the issue body names the targets).
+    eng, gh2, _, run = _notes_run(tmp_state_dir, [])
+    for target, record in _operator_records(eng).items():
+        gh2.add_comment(target, 9000 + int(target.rsplit("/", 1)[1]), record.body)
+    assert eng.unblock("posted both notes").phase == "FIX"
+    return eng, lambda e: _restarted(e, tmp_state_dir, gh2, run)
+
+
+TAKEN_FROM = "af-20261103T000000Z-0a1b2c"  # the run the takeover takes the PR from
+
+
+def _dry_takeover(tmp_state_dir, gh):
+    gh.add_pr(head_sha=SHA_A, body=implementation_pr_body(owner_run_id=TAKEN_FROM))
+    eng = make_engine(tmp_state_dir, [], github=gh)
+    eng.state.phase = Phase.BLOCKED
+    eng.state.block_reason = "stuck"
+    eng.save()
+    assert eng.unblock("the operator takes the PR over", take_over=PR).unblocked
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_pr_body(tmp_state_dir, gh):
+    eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)))
+    return eng, lambda e: _resumed(e, tmp_state_dir, gh)
+
+
+def _dry_recovery_audit(tmp_state_dir, gh):
+    eng = make_engine(tmp_state_dir, [], github=gh, origin=True)
+    provider = _Launches(RECOVERY_IDLE, implement)
+    eng.providers._overrides = {"claude": provider, "opencode": provider}
+    eng.provider = provider
+    eng.state.phase = Phase.ANALYZE_EXECUTE
+
+    def restart(e):
+        again = _resumed(e, tmp_state_dir, gh)
+        relaunch = _Launches(implement)
+        again.providers._overrides = {"claude": relaunch, "opencode": relaunch}
+        again.provider = relaunch
+        return again
+
+    return eng, restart
+
+
+def _operator_note_observed(state) -> bool:
+    """The first save holding a verified operator note (K10, never issued by the controller)."""
+    return (EffectKind.OPERATOR_COMMENT.value, Stage.OBSERVED.value) in _records(state)
+
+
+# kind: (arrange, the save the process ends on, whether the resume relaunches an agent)
+_DRY_RUN_CASES = {
+    EffectKind.PUSH: (_dry_fix, _holds(EffectKind.PUSH, Stage.ATTEMPTED), False),
+    EffectKind.IMPLEMENTATION_PR: (
+        _dry_analyze,
+        _holds(EffectKind.IMPLEMENTATION_PR, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.ADOPT_PR: (_dry_adopt, _holds(EffectKind.ADOPT_PR, Stage.ATTEMPTED), False),
+    EffectKind.REVIEW_COMMENT: (
+        _dry_review,
+        _holds(EffectKind.REVIEW_COMMENT, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.FOLLOW_UP_ISSUE: (
+        _dry_fix,
+        _holds(EffectKind.FOLLOW_UP_ISSUE, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.FOLLOW_UP_APPEND: (
+        _dry_fix,
+        _holds(EffectKind.FOLLOW_UP_APPEND, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.REPLACEMENT_PR: (
+        _dry_replan,
+        _holds(EffectKind.REPLACEMENT_PR, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.PROGRESS_COMMENT: (
+        _dry_update_epic,
+        _holds(EffectKind.PROGRESS_COMMENT, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.ACCEPTANCE_COMMENT: (
+        _dry_acceptance,
+        _holds(EffectKind.ACCEPTANCE_COMMENT, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.OPERATOR_COMMENT: (_dry_operator_notes, _operator_note_observed, False),
+    EffectKind.OWNER_TAKEOVER: (
+        _dry_takeover,
+        _holds(EffectKind.OWNER_TAKEOVER, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.PR_BODY_UPDATE: (
+        _dry_pr_body,
+        _holds(EffectKind.PR_BODY_UPDATE, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.RECOVERY_AUDIT_COMMENT: (_dry_recovery_audit, _audit_at(Stage.ATTEMPTED), True),
+}
+
+
+def test_every_effect_kind_has_a_dry_run_case():
+    """G7 as a class: the dry-run cases are exactly the closed effect-kind set."""
+    assert set(_DRY_RUN_CASES) == set(EffectKind)
+
+
+def _recovery_journal(eng) -> RecoveryJournal:
+    state = load_state(eng.paths.state_file)
+    return RecoveryJournal.from_dict(state.auto_recovery, state.run_id)
+
+
+def _github_of(eng) -> FakeGitHub:
+    gh = eng.github
+    assert isinstance(gh, FakeGitHub)
+    return gh
+
+
+@pytest.mark.parametrize("kind", list(EffectKind), ids=[k.value for k in EffectKind])
+def test_a_dry_run_over_a_journaled_record_of_any_kind_launches_and_writes_nothing(
+    tmp_state_dir, kind
+):
+    """G7, per effect kind: the process ended at the save journaling a
+    ``kind`` record whose write was not yet sent (K11's takeover after
+    'unblock --take-over', K13's audit after the recovery decision). A dry
+    run in the next process (``step`` and ``run`` alike) launches no agent,
+    writes nothing to GitHub or the git remote, settles no recovery decision
+    and leaves the state file byte for byte. The real resume
+    then sends every write once and, except where the recovery decision
+    itself relaunches the agent, launches nothing."""
+    arrange, when, relaunches = _DRY_RUN_CASES[kind]
+    eng, restart = arrange(tmp_state_dir, FakeGitHub())
+    gh = _github_of(eng)
+    with _dies_at_save(when, saved=True), pytest.raises(_ProcessDied):
+        # K13's decision is ``run``'s, whose loop has a next step to give it.
+        eng.run(max_steps=5) if kind is EffectKind.RECOVERY_AUDIT_COMMENT else eng.step()
+    before = load_state(eng.paths.state_file)
+    if kind is EffectKind.RECOVERY_AUDIT_COMMENT:
+        (decision,) = RecoveryJournal.from_dict(before.auto_recovery, before.run_id).decisions
+        assert decision.audit.pending
+    else:
+        assert kind.value in {k for k, _ in _records(before)}, "the record is journaled"
+
+    resumed = restart(eng)
+    state_bytes = resumed.paths.state_file.read_bytes()
+    writes = _github_writes(gh)
+    refs = _origin_refs(resumed)
+    out = resumed.step(dry_run=True)
+    assert out.plan is not None and out.plan.phase == before.phase.value
+    (looped,) = resumed.run(max_steps=1, dry_run=True)
+    assert looped.plan is not None and looped.plan.phase == before.phase.value
+    assert resumed.provider.calls == []
+    assert _github_writes(gh) == writes
+    assert _origin_refs(resumed) == refs
+    assert resumed.paths.state_file.read_bytes() == state_bytes
+    assert resumed.state.phase is before.phase
+
+    done = resumed.step()
+    assert done.next_phase != "BLOCKED", done.message
+    assert len(resumed.provider.calls) == (1 if relaunches else 0)
+    sent = [(w[0], w[1]) for w in gh.effect_writes]
+    assert len(sent) == len(set(sent)), f"a write was sent twice: {sent}"
+    if kind is EffectKind.RECOVERY_AUDIT_COMMENT:
+        (decision,) = _recovery_journal(resumed).decisions
+        assert decision.audit.stage is Stage.OBSERVED
+        assert len([w for w in gh.effect_writes if w[0] == "create_issue_comment"]) == 1
+    else:
+        assert load_state(resumed.paths.state_file).effect_records == []

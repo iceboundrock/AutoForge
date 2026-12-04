@@ -1908,8 +1908,16 @@ a stated reason it has none. The coverage that must keep working:
   of ANALYZE_EXECUTE, REVIEW, FIX or UPDATE_EPIC (a write that did not
   land, waiting for `resume`) launches nothing, writes nothing to GitHub or
   the git remote and leaves the state file byte for byte, and the resume
-  that follows completes the plan without a launch; a restart in
-  INITIALIZING after an outage advances in the next process
+  that follows completes the plan without a launch. The same holds per
+  effect kind, keyed by `EffectKind` and checked against it so that a new
+  kind fails until it has a case: the process ends at the save journaling a
+  record of each kind (K1 to K12, K11's takeover after `unblock
+  --take-over` included, K10's notes one verified) before its write, or,
+  for K13, at the save of a pending recovery audit after `run`'s decision;
+  a dry run in the next process, through `step` and `run` alike, launches
+  nothing, writes nothing, settles no recovery decision and leaves the
+  state file byte for byte, and the real resume sends each write once. A
+  restart in INITIALIZING after an outage advances in the next process
 - crash windows at the state file, not at a private engine member (#579,
   the audit's G2, G3, G5 and G6; `tests/test_public_seam_recovery.py`): a
   wrapper of the module-level `save_state` ends the process at the first
@@ -1920,7 +1928,15 @@ a stated reason it has none. The coverage that must keep working:
   K8, K10 and K12, each completed by the next process from the journal with
   one write per effect and no agent; G3's kept reply (ANALYZE_EXECUTE and
   REVIEW go on from it without the agent; a lost keeping save relaunches
-  it, and the PR is opened once); G5, FIX dying on the save of its plan,
+  it, and the PR is opened once; a kept review whose PR base or merge base
+  moved, a kept reply whose candidate moved or whose launch binding no
+  longer matches, each stops in BLOCKED with nothing published, no agent
+  launched and the reply dropped; an applied kept reply is settled and the
+  agent launched afresh; a reply kept at the last launch ordinal is settled
+  without a launch). Every test in the suite that holds a kept-reply window
+  by patching `_verify_and_apply` has its twin at the state file: a test
+  finds those by reading the test sources' syntax trees and fails for one
+  without a twin; G5, FIX dying on the save of its plan,
   which relaunches the fixer and sends each effect once; G6, K9 landed with
   its observation's save lost, or its reply lost, adopted and never posted
   again. The audit's other two gaps stay open, ranked by risk: G9 (no
