@@ -9,6 +9,16 @@
   and authorized through its own issue and the ADR amendments it needs;
   none is implemented by this record. §7 lists what the maintainer has
   not decided yet.
+- **Amended (2026-12-04, #626).** §8 records the decisions the
+  maintainer took on 2026-11-30 on #574's architecture audit: corrected
+  coupling figures for §1.2 and D10, an incremental, seam-first engine
+  decomposition, composition rather than permanent mixins, Issue Working
+  Memory removed unconditionally, protocol 23 as the state baseline, the
+  container backend retired, and an agent's `failure` routed by the
+  controller to `BLOCKED`. The passages they supersede are kept as
+  written and marked. The amendment changes no code, protocol number or
+  gate; each decision says what `main` does and which issue owns the
+  rest.
 - **Written at:** `main` `17c0d54` (2026-11-29). Every figure in §1.2 not
   attributed to the local audit was measured there.
 - **Changes no code, configuration key, state field, protocol number,
@@ -26,7 +36,11 @@
   decision packet, drift), #520 (the review packet), #524 (post-merge
   outcomes), #595 (WIP and admission pacing), #616 (admission exclusion), #574
   (architecture audit), #576 (engine decomposition), #617 (run
-  scorecard), #318 and #582 (evaluation of EPIC #315).
+  scorecard), #318 and #582 (evaluation of EPIC #315). The 2026-12-04
+  amendment (§8) adds ADR 0009 (the protocol 23 baseline), ADR 0012 (the
+  stop matrix #627 amends), ADR 0013 (the retired container backend), ADR
+  0015 (Memory's removal), `docs/architecture-audit.md` (#574's audit,
+  decided on #625), #579 and #627, #628 and #637 (the decisions' owners).
 
 ## 1. Context
 
@@ -166,6 +180,11 @@ is the rule D4 and D6 encode.
 | Their size (additions + deletions) | p25 619, **median 1,710**, p75 3,637, p90 5,992; 10% at 200 lines or fewer, 39% at 1,000 or fewer | same |
 | Tests | 6,626 test functions; 6 module-level `autoforge.engine.*` names patched; 24 of 134 test files reference 76 private engine members, 383 times | `grep` over `tests/`; the private-member count is lexical (`(engine\|eng\|self\.engine)\._[a-z_]+`), an order of magnitude |
 
+*Corrected on 2026-12-04 (§8, A1).* The Tests row is kept as written
+and understates the coupling: its own regex matches 42 test files, not
+24, and an AST reading finds 89 private members, 448 references and 16
+patched `autoforge.engine` names. The other rows were not re-examined.
+
 Most of this code was produced through AutoForge's own loop. A
 read-only audit of the maintainer's local runtime state on 2026-11-30
 found 50 of 60 runs reaching `READY_FOR_MERGE`; it is local, has a
@@ -248,7 +267,9 @@ that; they do not close it.
   is a metric is accepted on D6's measured delta, not by an agent's
   judgment.
 - Not a sandbox platform. `bwrap` (ADR 0005) stays; further backends
-  stay frozen.
+  stay frozen. *Superseded in part on 2026-12-04 (§8, A6):* the
+  container backend is retired, not frozen, and #628 removed its code.
+  `bwrap` stays and no other backend is pursued.
 
 ### D3. The kernel stays, stops growing, and its workarounds expire
 
@@ -641,10 +662,14 @@ their own (they are not ADR 0012's advisor, which acts on a stop):
   and is scoped on its own, without the reducer. #320 and its PR #533 are
   audited for parts justified without the reducer; neither is assumed to
   land whole, and #184 records the dispositions.
-- The container backend (#266), already frozen.
+- The container backend (#266), already frozen. *Superseded on
+  2026-12-04 (§8, A6):* retired, and its container-exclusive code
+  removed by #628.
 
 Issue Working Memory and the SDK providers are open questions (§7), not
-decisions of this record.
+decisions of this record. *Superseded for Memory on 2026-12-04 (§8,
+A4):* Memory is removed unconditionally. The SDK providers stay an open
+question.
 
 ### D10. The engine's decomposition may be a re-implementation
 
@@ -661,6 +686,15 @@ safety invariants, crash windows, external-effect ordering and recovery
 behaviour to the tests that hold them, names the gaps and sets an
 independent characterization baseline before either option is chosen.
 This record approves neither.
+
+*Superseded on 2026-12-04 (§8, A1 to A3).* The figures above
+understate the coupling: 42 test files, 89 private members, 448
+references and 16 patched module names, with 45 of the 63
+engine-driving test files depending on the engine's internals. The
+premise of limited patch coupling does not hold. #574 answered the
+question this decision left open, and the maintainer chose incremental
+decomposition, seam first, into composed modules rather than permanent
+mixins. A re-implementation is not pursued.
 
 ## 3. Alternatives considered
 
@@ -745,7 +779,8 @@ show; until then no Alpha gate holds any item below.
    baseline (run outcomes, review and fix churn, `BLOCKED` events, the
    duration and cost available, explicit missingness), with the rest of
    D8 following incrementally; the changed-lines budget in shadow.
-2. Then: #574's audit, which also decides D10; #576 part A; D4's path
+2. Then: #574's audit, which also decides D10 (done; decided in §8,
+   A2 and A3); #576 part A; D4's path
    contracts; D6's checks in shadow, starting with `checker-altered` and
    the shared ADR 0006 amendment for the pre-patch failure and named
    promises; the controller-rendered verification section and the change
@@ -781,7 +816,9 @@ needs one of those to change, it amends that record, not this one.
 
 The [review on PR #621](https://github.com/iceboundrock/AutoForge/pull/621#issuecomment-7273342087)
 records a recommendation for each; they stay recommendations until the
-maintainer decides.
+maintainer decides. Two are decided: 1 on 2026-11-30 (§8, A4) and 3
+with #632. Questions 2 and 4 to 7 are still open, and §8 decides none
+of them.
 
 1. **Issue Working Memory (#317, #333, #324).** It was built to carry
    lessons between the fresh launches of one issue, so an agent would not
@@ -797,7 +834,10 @@ maintainer decides.
    to know of earlier ones from controller-observed facts only. The one
    source of §1.1 that runs such a distillation reports that it first
    kept every correction, and that maintaining memory, not recording
-   it, is the hard part.
+   it, is the hard part. **Decided on 2026-11-30, superseding the
+   escape clause above (§8, A4):** Memory is removed with no exception
+   for an evaluation, and the #318 evaluation is not run. #637
+   implemented the removal.
 2. **SDK providers (ADR 0007, EPIC #147).** The maintainer's purpose for
    `claude-sdk` is more insight into a Claude run than the CLI gives,
    transparent to the user. As implemented, the helper forwards each SDK
@@ -849,3 +889,209 @@ maintainer decides.
    product writes in a user's repository. Whether a controller-opened PR
    says it was agent-produced, and in what words, is the maintainer's
    decision.
+
+## 8. Amendment of 2026-12-04: the decisions taken on #574's audit (#626)
+
+#574's audit (`docs/architecture-audit.md`, of `main` at `fdee87e`)
+answered the evidence question D10 left open and raised four further
+questions it did not decide. On 2026-11-30 the maintainer decided them
+in the
+[decision record on PR #625](https://github.com/iceboundrock/AutoForge/pull/625#issuecomment-7295548787),
+recorded on #574. This section writes those decisions into this ADR
+so that its active text no longer contradicts them. It decides nothing
+that record did not, and leaves §7's questions 2 and 4 to 7 open.
+
+Written at `main` `11ae4dd` (2026-12-04). Like the rest of this record,
+it changes no code, configuration key, state field, protocol number,
+prompt, gate or default. Several decisions were implemented between
+the decision and this amendment, by their own issues. So each one
+below gives the approved policy and what `main` actually does at
+`11ae4dd`, and names the issue that owns the rest. A passage this
+section supersedes is kept as written and marked where it stands (§1.2,
+D2, D9, D10, §5, §7.1).
+
+| | Decision | Supersedes | On `main` at `11ae4dd` | Owner |
+|---|---|---|---|---|
+| A1 | §1.2's and D10's coupling figures corrected | §1.2's Tests row; D10's figures | this amendment (documentation) | #626 |
+| A2 | D10: incremental decomposition, seam first; no re-implementation | D10's "approves neither" | not started | #579 (R1), #576 part A (R2, then the moves) |
+| A3 | Composition, not permanent mixins | D10's "moves of methods into mixins" | not started; `ControllerEngine` has no base class | #576 part A |
+| A4 | Issue Working Memory removed unconditionally | §7.1's escape clause; D9's last paragraph for Memory | implemented (#637, PR #639) | #637; ADR 0015 |
+| A5 | Protocol 23 as the state baseline | nothing (the choice was open) | implemented (#637, PR #639) | #637; ADR 0009 |
+| A6 | The dormant container backend retired | D2's frozen backends, for the container; D9's container bullet | implemented (#628, PR #640) | #628; ADR 0013 |
+| A7 | An agent's `failure` routed to `BLOCKED` by controller policy | nothing (F14 was open) | not implemented | #627; ADR 0012 |
+
+### A1. The coupling figures, corrected
+
+§1.2 and D10 read: "6 module-level `autoforge.engine.*` names patched;
+24 of 134 test files reference 76 private engine members, 383 times".
+The audit re-measured them at `fdee87e`, whose `src/` and `tests/` are
+byte-identical to `17c0d54`, where §1.2 was measured (audit §3, F3):
+
+| Measure | §1.2 and D10 | Lexical, §1.2's own regex | AST, the audit's Appendix A |
+|---|---|---|---|
+| Test files reaching a private engine member | 24 | 42 `tests/test_*.py` | 42, plus `tests/conftest.py` |
+| Distinct private members reached | 76 | 76 matched strings, where `engine._x` and `eng._x` count twice | 89 |
+| References | 383 | 383 | 448: 217 calls, 154 patches, 77 reads |
+| `autoforge.engine` names patched | 6 | 6 dotted `autoforge.engine.X` strings | 16 |
+
+**The two methods.** The lexical count is
+`grep -E '(engine|eng|self\.engine)\._[a-z_]+'` over `tests/`, which
+§1.2 labelled an order of magnitude. It sees three spellings of a
+receiver and nothing else. It misses a string-target patch
+(`monkeypatch.setattr(eng, "_x", ...)`), an engine bound to another
+name, and a patch made through a module alias
+(`monkeypatch.setattr(engine_module, "GitTransport", ...)`). Its
+reference total reproduces exactly. Its file count does not: the
+command matches 42 test files, and how 24 was arrived at is not known.
+76 reproduces only as distinct matched strings, so a member reached
+through two receiver spellings counts twice. The AST count is the
+script of the audit's Appendix A. A private member is a single-underscore
+name `ControllerEngine` defines in its class body or assigns on `self`.
+The script follows every receiver bound to a `ControllerEngine` and
+counts string-target and module-alias patches. It is repeatable, and
+#582 diffs against it (audit §8). `_save`, a class-level alias of the
+public `save`, accounts for 150 of the 448 references; that is a
+rename, not coupling.
+
+**The direct coupling and the fault seams.** A hand reading of each test
+found that 45 of the 63 test files that drive the engine reach a private
+member or patch an `autoforge.engine` name. The other 18 use only public
+entry points and conftest's public fakes. Of the private names tests
+patch to crash, spy or race at one point (the audit's F class, 45
+names), 38 have no public seam to replace them (162 references). These
+include the crash-window tests that are the suite's evidence for ADR
+0004's effect ordering and for recovery, such as `_persist_effect`,
+`_complete_analyze` and `_complete_fix`.
+
+**What changes in the argument.** D10 leaned on "only 6 module-level
+names are patched", which suggested limited patch coupling. The
+coupling is not limited. A re-implementation would break 45 files
+directly and 51 of 63 through conftest. The part it breaks is the
+crash-safety evidence, which would have to be rewritten together with
+the code it checks. The 16 module-level patches, including the autouse
+offline guard on `GitRemote` and `GitTransport`, would go silent, not
+fail, once the code that looks them up moves to another module.
+
+**Limits.** These are measurements at one pin. The 45 of 63 and the 38
+unseamed names are one reader's classification, not recorded per name
+or file, so a later reading cannot be diffed against them. They are
+context for this decision, not a baseline (audit §8, §9). The suite's
+coverage, which the audit gives as 93.3% of the engine's statements,
+was measured once, on macOS, where Linux-only tests skip. Only §1.2's
+Tests row is corrected here.
+
+### A2. D10: incremental decomposition, seam first
+
+`ControllerEngine` is decomposed incrementally. A re-implementation
+held to the unchanged suite is not pursued, because A1 shows the
+suite would not stay unchanged under it. The order is the audit's
+(§7):
+
+1. **R1, #579:** characterization tests at public seams for the gaps
+   the audit's §4 found. The first is F20: the check that refuses an
+   illegal transition can be deleted at 11 of the engine's 13 apply
+   sites with the suite green.
+2. **R2, #576 part A's first step:** named public seams for the faults
+   the crash tests inject. That means a `git_remote=` constructor
+   parameter, the effect journal's persist callback and a named crash
+   point, and injected collaborators for the lifecycle journal, the
+   candidate source and the clock. Each module patch moves to the
+   module that owns the name, with a negative test that fails when the
+   path it stands in for no longer reaches the double.
+3. **The moves of #576 part A**, the operator and `unblock` cluster
+   first. A method leaving `ControllerEngine` takes its fault seam with
+   it, so the suite still notices when its crash point disappears.
+
+R1 and R2 change no behaviour. At `11ae4dd` none of them has landed:
+`_git_remote` is still a private attribute that conftest sets. This
+record sets no condition for reconsidering a re-implementation. Such a
+proposal would need new evidence and a new decision.
+
+### A3. Composition, not permanent mixins
+
+D10 described #576 part A as moves of methods into mixins, then explicit
+phase handlers. Code that leaves `ControllerEngine` goes into modules
+with explicit interfaces and explicit dependencies, which the engine
+constructs and calls. That is the shape D3 already asks of a new
+capability. A mixin moves code into another file but keeps one object,
+shared `self` state and every private-name coupling of A1. A test that
+patches `self._x` keeps passing against it, which hides that nothing was
+decoupled. A mixin may serve as an intermediate step within one move. It
+is never the end state (the audit's F4 non-goals). At `11ae4dd`
+`ControllerEngine` has no base class and no mixin exists.
+
+### A4. Issue Working Memory removed, unconditionally
+
+§7.1 proposed removing Memory "unless the opt-in real-model evaluation of
+#318's protocol ends in a go". That escape clause is withdrawn. Memory
+is removed with no evaluation run, and no evaluation result brings it
+back. What a later launch needs from earlier ones comes from
+controller-observed facts (D6's change brief), not from agent-proposed
+text kept across launches. Reintroducing such a memory would need a new
+decision. This record leaves no exception for it.
+
+Implemented: #630 removed the #318 harness and its protocol on
+2026-12-02 (to be read at `d367a14`). #637 (PR #639) removed Memory on
+2026-12-03: its modules, the `issue_memory` state field, the `memory:`
+configuration, its commands and prompt section. ADR 0015's status line
+records what left and keeps its text as history, to be read at
+`4bcda83`.
+
+### A5. Protocol 23 as the state baseline
+
+The state protocol baseline is 23. A state file reads its own label
+alone and migrates nothing, and an older label is refused explicitly,
+never coerced into a newer state. The audit (§5.2) left the choice
+between 22 and 23 open, and Memory's removal (A4) is what decided it:
+one cut carries both.
+
+Implemented by #637 (PR #639): `__protocol_version__` is `"23"`, the
+migration chain is gone, and ADR 0009's status line records the
+baseline. The operator's procedure is "Upgrading to protocol 23" in
+`docs/usage.md`. This amendment makes no protocol change of its own.
+
+### A6. The dormant container backend retired
+
+D2 and D9 kept the container backend frozen. It is retired instead:
+no configuration could select it (the audit's F17), and frozen code
+still costs, as §4 says. D2's position stands: `bwrap` (ADR 0005) is
+the outer sandbox, and AutoForge is not a sandbox platform. A backend
+proposed later starts from a new record, and reopening container
+execution is #266's decision.
+
+Implemented by #628 (PR #640): the container-exclusive modules, every
+adapter's `credential_routes()` and the `sandbox.container`
+configuration section, which is now an unknown key, left the package.
+The backend-neutral lifecycle seam (`sandbox_backend.py`,
+`sandbox_lifecycle.py`), the git input and the candidate source stay,
+because every `bwrap` launch runs through them and they write persisted
+records. ADR 0013's retired-status line and "The retired container
+backend" in `docs/agent-guides/architecture.md` record the rest.
+
+### A7. An agent's `failure` is a claim; the controller owns what follows
+
+The audit's F14: today an agent's `status: "failure"` puts the run in
+`FAILED`, which has no outgoing edge. An agent's claim thus decides a
+terminal state, the reverse of "agent output is a claim". The approved
+policy is that an agent's `failure` lands in `BLOCKED`, with an
+`unblock` route, like any other stop whose way on is a human's
+decision. The stop is the controller's policy, read from the claim, not
+the claim's own verdict.
+
+Not implemented: at `11ae4dd` the engine still maps `failure` to
+`FAILED` (`src/autoforge/engine.py:6852`), and `FAILED` has no edge
+(`src/autoforge/transitions.py`). #627 owns the change. It amends ADR
+0012's stop matrix (the `failed` row and the `agent-failure` route) and
+`docs/agent-guides/workflow.md`. If the change touches `LEGAL_EDGES`, it
+records D3's justification. This policy relaxes none of the other
+refusals F14 lists, which stay ADR 0012's fail-closed choices. It also
+gives the agent no new route: `BLOCKED` still has operator edges only.
+
+### What this amendment preserves
+
+The safety invariants of `AGENTS.md` and §6's list are unchanged. That
+includes the controller's authority, `bwrap` and Landlock, credential
+isolation, exact-candidate binding and FULL evidence, the review
+certificate, typed effects with their journal and recovery, the
+required CI and the merge gate with its default. Each decision is
+carried out by its owning issue, through the ADR amendments it needs.
