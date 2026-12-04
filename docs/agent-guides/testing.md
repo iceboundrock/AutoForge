@@ -1910,6 +1910,64 @@ a stated reason it has none. The coverage that must keep working:
   the git remote and leaves the state file byte for byte, and the resume
   that follows completes the plan without a launch; a restart in
   INITIALIZING after an outage advances in the next process
+- crash windows at the state file, not at a private engine member (#579,
+  the audit's G2, G3, G5 and G6; `tests/test_public_seam_recovery.py`): a
+  wrapper of the module-level `save_state` ends the process at the first
+  save whose persisted content matches (a record of kind K at stage S, a
+  plan of `intended` records, a kept reply), either right after that save
+  or with it lost, and no later save of that process reaches the disk.
+  Held that way: the FIX matrix (K5, K6 and K1, eleven windows), K3, K4,
+  K8, K10 and K12, each completed by the next process from the journal with
+  one write per effect and no agent; G3's kept reply (ANALYZE_EXECUTE and
+  REVIEW go on from it without the agent; a lost keeping save relaunches
+  it, and the PR is opened once); G5, FIX dying on the save of its plan,
+  which relaunches the fixer and sends each effect once; G6, K9 landed with
+  its observation's save lost, or its reply lost, adopted and never posted
+  again. The audit's other two gaps stay open, ranked by risk: G9 (no
+  `step` test derives a branch equal to the default branch; the refusal is
+  held at the transport and effect level, so its risk is a regression in
+  the engine's own routing) before G8 (no crash test around
+  `disable_auto_merge`, which is harmless to repeat)
+- seeded property and state-machine tests (#579;
+  `tests/test_recovery_properties.py`). Inventory they were chosen from:
+  the repository had seeded randomized tests for the state loader
+  (`tests/test_state_fuzz.py`), the EPIC graph (`tests/test_epic_graph.py`)
+  and lock domains (`tests/test_lock_domains.py`), exhaustive enumeration
+  of the transition topology (`tests/test_transitions.py`), and
+  example-based crash windows for each effect kind
+  (`tests/test_effects.py`), but nothing that composed faults across
+  entries or generated adversarial agent results. The properties: (1) every
+  GitHub effect kind (K2 to K9) driven through a random schedule of
+  outages, lost and unanswered writes, crashes in a save and human
+  imposters lands at most once, never writes without a persisted attempt
+  covering it, keeps the attempt bound, and settles as `observed` (one
+  object) or `conflict` (blocked, with its reason); (2) a FIX run with K9,
+  K5, K6 and K1 under random process deaths at a save, write faults, dry
+  runs and, under `approve`, the operator's approval at a random point,
+  never sends an effect twice, never relaunches the fixer over a plan on
+  disk, sends nothing while the acceptance action awaits the operator, and
+  settles in REVIEW with each effect once or in BLOCKED with its reason;
+  (3) a REVIEW or FIX result with one to three adversarial edits (a stale
+  or abbreviated HEAD, another round, unknown, missing or duplicate
+  findings or resolutions, another phase or status, a dropped key) is
+  refused with nothing published, or is published only binding the real
+  HEAD and exactly the result's findings, and results carrying only edits
+  that change no claim are accepted. Reproducible: each case draws from
+  `random.Random(seed)` with the seed as its test id. Minimized: a failing
+  schedule is shrunk (events dropped, then made plain) and the failure
+  prints the seed and the smallest schedule found. Bounded: fixed seed
+  ranges and schedule lengths, fault-free settling steps, about 15 seconds
+  for the module on one core. Checked by mutation on #579: removing the
+  attempt's save before a write, or sending a landed write again instead
+  of adopting it, fails (1) with a one-event schedule; removing that save, or the K9 hold
+  for an unapproved action, fails (2); removing both REVIEW HEAD checks
+  fails (3). Limits: Hypothesis is not a dependency (its addition was not
+  authorized), so generation is a hand-written catalogue rather than
+  schema-driven; faults are the fakes' injection points; property (2)
+  keys deaths on a process's save count, so the pinned windows above stay
+  the deterministic cases; removing the FIX `head_sha` check alone leaves
+  (3) green, because the candidate checks after it still refuse a stale
+  HEAD
 - bounded automatic recovery (#434, ADR 0012 D11; `tests/test_auto_recovery.py`):
   the rule alone (each failure's one category from typed facts or its class,
   only the allowlist relaunched, the order of the refusals, a usage limit
