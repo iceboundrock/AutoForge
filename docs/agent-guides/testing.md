@@ -1558,11 +1558,18 @@ a stated reason it has none. The coverage that must keep working:
   directory before the strict import (it exports after it), and anything
   but a full commit id are not materializable; a replacement object changes
   nothing; the directory is removed after a pass, a failure and an
-  exception. One test characterizes a known limitation rather than a
-  guarantee: in a blobless partial clone, `materialize()` still fetches a
-  missing blob lazily from its recording promisor remote, which it
-  contacts (#505; moved from the retired staging tests in #628, and turned
-  around to assert no connection when the path is fixed). `materialize_into()`'s caller check runs on every directory
+  exception. A partial-clone store fetches nothing (#505): in a clone of
+  a recording `file://` promisor remote, which the repository's own git
+  does contact for a missing blob, a blob a blobless clone lacks, a
+  commit it never fetched and a treeless clone's root tree are each not
+  materializable, `tree_differences`' sized listing refuses a blob it
+  lacks, and the existence check of the pre-merge gate (`holds_commit`)
+  answers no, each with no connection and the store's files byte-identical
+  before and after; every process that reads an object runs in a git
+  directory of the controller's own, at the store's object directory
+  (a linked worktree's and an alternate's objects still read), with no
+  system or global configuration, `GIT_NO_LAZY_FETCH` and
+  `protocol.allow=never`. `materialize_into()`'s caller check runs on every directory
   the writer uses (the root, each tree and gitlink), on its descriptor,
   empty and before its mode is set, and one it refuses is left empty with
   its `mkdir`'s mode, nothing written past it (PR #504 R2-F1). Its comparison of a working tree with a commit

@@ -157,7 +157,9 @@ review_provenance.py  status's read-only report of an unjournaled review comment
                     implementation marker; GitHub reads and strict local loads only, names
                     no author, nothing that decides imports it
 premerge.py         controller-produced pre-merge evidence (check definitions, tree export)
-materialize.py      byte-exact export of a candidate commit from the shared object store
+materialize.py      byte-exact export of a candidate commit from the shared object store,
+                    read in a git directory of the controller's own so a partial
+                    clone's missing object is refused, never fetched (#505),
                     and its hash-back proof; the pre-merge export's writer (ADR 0006 D6, #171),
                     also into a directory the caller holds open, each directory it
                     writes checked first by the caller's check_directory, and a proof

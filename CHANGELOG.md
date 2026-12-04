@@ -5,6 +5,25 @@ so.
 
 ## Unreleased
 
+### The candidate export no longer fetches a partial clone's missing objects (#505)
+
+When the checkout AutoForge runs in is a partial clone (`git clone
+--filter=blob:none`, say), the pre-merge export of
+`merge.verification_commands`, candidate validation and the agent
+worktree's byte comparison used to fetch any blob the store lacked from
+the clone's promisor remote, through the operator's own configuration,
+and write it into the shared object store. They now read the store
+through a git directory of the controller's own that names no promisor
+remote, on every git version, so a missing commit, tree (the root or
+one below it) or blob is refused as not materializable: no connection is made and the store is
+not written. The same holds for the pre-merge gate's check of whether
+the reviewed HEAD is already local, which then fetches it through the
+controller's own transport as before. A partial clone whose objects are
+all present behaves as before; one that lacks a candidate's blobs now
+stops that step with a refusal instead of fetching them: run AutoForge
+from a full clone. No configuration key, state field, protocol number or
+default changes.
+
 ### `interaction_policy: pause` is an unknown value, and the pause scaffolding is removed (#632)
 
 **Breaking change for a configuration that names `interaction_policy:

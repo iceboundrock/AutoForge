@@ -46,25 +46,18 @@ from pathlib import Path
 
 from .errors import GitTransportError, VerificationError
 from .executor import ExecutionRequest, ExecutionResult
-from .git_transport import GitTransport, local_git_request
+from .git_transport import GitTransport
 from .github import WorkflowRunJobs
-from .materialize import materialize, read_object_format
+from .materialize import holds_commit, materialize, read_object_format
 
 Runner = Callable[[ExecutionRequest], ExecutionResult]
 
 # The export is plumbing, never a checkout: objects are read by id and
-# written out by the controller. The operator's index, HEAD, working tree
-# and stash are not read or written.
-_GIT_TIMEOUT_SECONDS = 600
-
+# written out by the controller (:mod:`autoforge.materialize`). The
+# operator's index, HEAD, working tree and stash are not read or written.
 # Where the merge gate's export is created, under the system temporary
 # directory (ADR 0006 D6.2).
 EXPORT_PREFIX = "autoforge-premerge-"
-
-
-def _local_request(repo: str, args: list[str]) -> ExecutionRequest:
-    """One hardened git process in the operator's repository ``repo``."""
-    return local_git_request(["-C", repo, *args], timeout_seconds=_GIT_TIMEOUT_SECONDS)
 
 
 def describe_definition_difference(pr_jobs: WorkflowRunJobs, base_jobs: WorkflowRunJobs) -> str:
@@ -133,11 +126,12 @@ def commit_is_local(runner: Runner, repo: str, sha: str) -> bool:
     """Whether ``repo``'s object store holds a commit named ``sha``.
 
     A missing commit is missing even when a replacement ref or the
-    commit-graph names it: neither is consulted. Existence only; the bytes
-    are not authenticated here.
+    commit-graph names it: neither is consulted. Nor is it fetched from a
+    partial clone's promisor remote: the store is read as the export reads
+    it (:func:`autoforge.materialize.holds_commit`, #505). Existence only;
+    the bytes are not authenticated here.
     """
-    res = runner(_local_request(repo, ["cat-file", "-e", f"{sha}^{{commit}}"]))
-    return not res.timed_out and res.exit_code == 0
+    return holds_commit(runner, repo, sha)
 
 
 def fetch_pr_head(transport: GitTransport, pr_number: int) -> None:

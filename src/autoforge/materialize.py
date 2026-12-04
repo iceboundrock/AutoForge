@@ -13,6 +13,17 @@ uses it, and candidate validation (#172) will.
   :class:`~autoforge.errors.CandidateNotMaterializableError`. The tree id is
   read from the commit's own bytes, re-hashed to its id (ADR 0004 D7.5), so
   a commit object rewritten in the store cannot name another tree.
+- **No lazy fetch (#505).** The store's objects are read through a git
+  directory of the controller's own (``GIT_DIR``), written into a
+  temporary directory and removed afterwards, with ``GIT_OBJECT_DIRECTORY``
+  at the store's object directory and no system or global configuration.
+  The repository's configuration, its promisor remote of a partial clone
+  included, is never read, so on every git version an object the store
+  lacks is missing, a :class:`~autoforge.errors.CandidateNotMaterializableError`,
+  and never fetched into the store: nothing connects to a remote, and the
+  store is not written. ``GIT_NO_LAZY_FETCH`` (git 2.44 and later) and
+  ``protocol.allow=never`` say so again. Only the object format and the
+  object directory's path are read from the repository itself.
 - **Writer (D6.2).** ``git ls-tree -r -t -z --full-tree`` lists the tree;
   the blobs are streamed with ``git cat-file --batch``. Nothing else of git
   takes part: no index, no ``checkout-index``, no attribute, eol conversion,
@@ -73,9 +84,10 @@ uses it, and candidate validation (#172) will.
 Every git process is the hardened local request
 (:func:`~autoforge.git_transport.local_git_request`, ADR 0004 D7.3, D7.5):
 no replacement objects, no commit-graph, no hooks, an allow-listed
-environment. The directory is removed when the context exits, whatever
-happened; a killed process leaves only that directory, which is never read
-again.
+environment; those reading objects run in the controller's own git
+directory as above. The export directory is removed when the context
+exits, whatever happened; a killed process leaves only that directory (and
+the store read's own git directory), which is never read again.
 """
 
 from __future__ import annotations
@@ -95,7 +107,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from .errors import CandidateNotMaterializableError, MaterializationError
+from .errors import CandidateNotMaterializableError, MaterializationError, VerificationError
 from .executor import ExecutionRequest, ExecutionResult
 from .git_transport import local_git_request
 from .redaction import redact
@@ -207,8 +219,57 @@ def _shown(path: bytes) -> str:
     return redact(text) or "(root)"
 
 
-def _request(repo: str, args: list[str]) -> ExecutionRequest:
+def _repo_request(repo: str, args: list[str]) -> ExecutionRequest:
+    """A git process in the operator's repository itself: no object is read there."""
     return local_git_request(["-C", repo, *args], timeout_seconds=_GIT_TIMEOUT_SECONDS)
+
+
+@dataclass(frozen=True)
+class _Store:
+    """The shared object store of ``repo``, read through a git directory of the controller's own.
+
+    ``objects`` is the store's object directory; ``git_dir`` a temporary
+    git directory the controller wrote, with no remote, no promisor, no
+    refs and no configuration but the object format (#505).
+    """
+
+    repo: str
+    objects: str
+    git_dir: Path
+
+
+# The environment a store read runs with, besides ``GIT_DIR`` and
+# ``GIT_OBJECT_DIRECTORY`` (#505): no system or global configuration, so no
+# promisor remote can be configured for it on any git version, and git 2.44
+# or later refuses a lazy fetch outright as well.
+_STORE_ENV = {
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_NO_LAZY_FETCH": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+}
+
+
+def _request(store: _Store, args: list[str]) -> ExecutionRequest:
+    """A git process reading ``store``'s objects, never fetching one (#505).
+
+    ``GIT_DIR`` is the controller's own directory, so the repository's
+    configuration (its ``extensions.partialClone``, its
+    ``remote.<name>.promisor``) is never read and git knows no promisor
+    remote: an object the store lacks is missing, on every git version,
+    rather than fetched into the store. Every transport is off at
+    command-line precedence too, which a nested git process inherits.
+    """
+    return local_git_request(
+        ["-c", "protocol.allow=never", *args],
+        cwd=str(store.git_dir),
+        env={
+            **_STORE_ENV,
+            "GIT_DIR": str(store.git_dir),
+            "GIT_OBJECT_DIRECTORY": store.objects,
+        },
+        timeout_seconds=_GIT_TIMEOUT_SECONDS,
+    )
 
 
 def _failure(res: ExecutionResult, args: list[str]) -> str:
@@ -224,9 +285,12 @@ def _failure(res: ExecutionResult, args: list[str]) -> str:
     return ""
 
 
-def _git(runner: Runner, repo: str, args: list[str], stdin: bytes | None = None) -> str:
-    """One git plumbing command whose whole, short output is the answer."""
-    req = _request(repo, args)
+def _git(runner: Runner, where: str | _Store, args: list[str], stdin: bytes | None = None) -> str:
+    """One git plumbing command whose whole, short output is the answer.
+
+    ``where``: the operator's repository (a path), or the store's objects.
+    """
+    req = _repo_request(where, args) if isinstance(where, str) else _request(where, args)
     req.stdin_data = stdin
     res = runner(req)
     problem = _failure(res, args)
@@ -245,11 +309,75 @@ def read_object_format(runner: Runner, repo: str) -> str:
     return found
 
 
+@contextmanager
+def _store(runner: Runner, repo: str, commit: str, object_format: str) -> Iterator[_Store]:
+    """``repo``'s shared object store, read through a git directory of the controller's own.
+
+    ``commit`` must be a full commit id in ``object_format``, checked before
+    any git process runs.
+
+    The object directory is the one git names for ``repo`` (``rev-parse
+    --git-path objects``: the common directory's, from a linked worktree
+    too); the git directory is written into a temporary directory and
+    removed when the context exits, whatever happened. The store's own
+    alternates still apply, as they do to every read of it (#505).
+    """
+    if object_format not in _HEX_LENGTH:
+        raise MaterializationError(f"unknown object format {object_format!r}")
+    if not _is_oid(commit.encode("ascii", "replace"), object_format):
+        raise CandidateNotMaterializableError(
+            f"{commit!r} is not a full {object_format} commit id of {repo}"
+        )
+    named = _git(runner, repo, ["rev-parse", "--git-path", "objects"]).removesuffix("\n")
+    if not named or "\n" in named:
+        raise MaterializationError(
+            f"{repo} named no readable object directory: {_shown(named.encode())}"
+        )
+    objects = os.path.abspath(os.path.join(repo, named))
+    failed = f"cannot prepare a git directory to read the object store of {repo}"
+    try:
+        scratch = Path(tempfile.mkdtemp(prefix="autoforge-store-"))
+    except OSError as exc:
+        raise MaterializationError(f"{failed}: {exc.strerror or exc}") from exc
+    try:
+        git_dir = scratch / "git"
+        try:
+            for directory in (git_dir, git_dir / "refs", git_dir / "objects"):
+                directory.mkdir()
+            (git_dir / "HEAD").write_text("ref: refs/heads/autoforge-unborn\n", encoding="ascii")
+            (git_dir / "config").write_text(_private_dir_config(object_format), encoding="ascii")
+        except OSError as exc:
+            raise MaterializationError(f"{failed}: {exc.strerror or exc}") from exc
+        yield _Store(repo=repo, objects=objects, git_dir=git_dir)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def holds_commit(runner: Runner, repo: str, commit: str) -> bool:
+    """Whether ``repo``'s shared store holds a commit object named ``commit``.
+
+    Read as :func:`materialize` reads the store: through a git directory of
+    the controller's own, so a commit a partial clone lacks is missing and
+    never fetched from its promisor remote (#505), and no replacement ref or
+    commit-graph answers for it. Existence and type only; the bytes are not
+    authenticated here. Anything but a full commit id of the store's object
+    format, or a store that cannot be read, is ``False``.
+    """
+    try:
+        object_format = read_object_format(runner, repo)
+        with _store(runner, repo, commit, object_format) as store:
+            answer = _git(runner, store, ["cat-file", "--batch-check"], f"{commit}\n".encode())
+    except VerificationError:
+        return False
+    fields = answer.split()
+    return len(fields) == 3 and fields[:2] == [commit, "commit"]
+
+
 def _is_oid(value: bytes, object_format: str) -> bool:
     return len(value) == _HEX_LENGTH[object_format] and _HEX_RE.fullmatch(value) is not None
 
 
-def _commit_tree(runner: Runner, repo: str, commit: str, object_format: str) -> str:
+def _commit_tree(runner: Runner, store: _Store, commit: str, object_format: str) -> str:
     """The tree ``commit`` names, after it is found to be a commit in the store.
 
     The tree id is read from the commit's own bytes, which must hash to
@@ -259,13 +387,8 @@ def _commit_tree(runner: Runner, repo: str, commit: str, object_format: str) -> 
     object rewritten in the store names no other tree under the same id is
     the controller's own (PR #503 R1-F1).
     """
-    if object_format not in _HEX_LENGTH:
-        raise MaterializationError(f"unknown object format {object_format!r}")
-    if not _is_oid(commit.encode("ascii", "replace"), object_format):
-        raise CandidateNotMaterializableError(
-            f"{commit!r} is not a full {object_format} commit id of {repo}"
-        )
-    answer = _git(runner, repo, ["cat-file", "--batch-check"], f"{commit}\n".encode()).split()
+    repo = store.repo
+    answer = _git(runner, store, ["cat-file", "--batch-check"], f"{commit}\n".encode()).split()
     if answer == [commit, "missing"]:
         raise CandidateNotMaterializableError(
             f"commit {commit} is not in the shared object store of {repo}"
@@ -277,7 +400,7 @@ def _commit_tree(runner: Runner, repo: str, commit: str, object_format: str) -> 
         )
     args = ["cat-file", "commit", commit]
     collector = _Collector()
-    req = _request(repo, args)
+    req = _request(store, args)
     req.on_chunk = collector
     req.max_output_bytes = _STREAM_CAPTURE_BYTES
     problem = _failure(runner(req), args)
@@ -323,21 +446,80 @@ def _check_name(name: bytes, path: bytes, commit: str) -> None:
         )
 
 
-def _list_tree(
-    runner: Runner, repo: str, commit: str, tree: str, object_format: str, *, sizes: bool = False
-) -> _Listing:
-    """Every entry of ``tree``, validated before anything is written.
+def _missing_tree(
+    runner: Runner, store: _Store, tree: str, listed: bytes, object_format: str
+) -> tuple[bytes, str] | None:
+    """The first tree of a failed listing the store lacks, if it lacks one.
 
-    ``sizes``: read each blob's size too (``ls-tree -l``), which reads the
-    header of every blob from the store.
+    ``listed``: what the failed ``ls-tree -r -t`` wrote before it stopped.
+    With ``-t`` git writes a tree's own record before it reads the tree to
+    recurse into it, so a descendant tree the store lacks (a partially
+    populated treeless clone holds the root but not every tree below it) is
+    among the trees listed. The answer is the missing tree's path and id,
+    the path ``b""`` for the root ``tree`` itself; ``None`` is a store
+    holding every tree named, whose listing failed for another reason (PR #645 R1-F1). Each id is
+    asked of ``cat-file --batch-check``, which reads the store and fetches
+    nothing.
     """
-    args = ["ls-tree", "-r", "-t", *(["-l"] if sizes else []), "-z", "--full-tree", tree]
+    candidates: list[tuple[bytes, str]] = [(b"", tree)]
+    for record in listed.split(b"\0")[:-1]:
+        meta, tab, path = record.partition(b"\t")
+        fields = meta.split()
+        if tab and len(fields) >= 3 and fields[1] == b"tree" and _is_oid(fields[2], object_format):
+            candidates.append((path, fields[2].decode("ascii")))
+    args = ["cat-file", "--batch-check"]
     collector = _Collector()
-    req = _request(repo, args)
+    req = _request(store, args)
+    req.stdin_data = "".join(f"{oid}\n" for _, oid in candidates).encode()
     req.on_chunk = collector
     req.max_output_bytes = _STREAM_CAPTURE_BYTES
     problem = _failure(runner(req), args)
     if problem:
+        raise MaterializationError(f"listing {tree} failed, and so did {problem}")
+    answers = bytes(collector.data).split(b"\n")
+    if len(answers) != len(candidates) + 1 or answers[-1]:
+        raise MaterializationError(f"`git cat-file --batch-check` answered for {tree} unreadably")
+    for (path, oid), answer in zip(candidates, answers[:-1], strict=True):
+        if answer.split() == [oid.encode(), b"missing"]:
+            return path, oid
+    return None
+
+
+def _list_tree(
+    runner: Runner,
+    store: _Store,
+    commit: str,
+    tree: str,
+    object_format: str,
+    *,
+    sizes: bool = False,
+) -> _Listing:
+    """Every entry of ``tree``, validated before anything is written.
+
+    ``sizes``: read each blob's size too (``ls-tree -l``), which reads the
+    header of every blob from the store; a blob the store lacks is listed
+    with the size ``BAD`` and is not materializable (#505). So is a tree
+    the store lacks, the root or one below it, which fails the listing
+    (:func:`_missing_tree`).
+    """
+    args = ["ls-tree", "-r", "-t", *(["-l"] if sizes else []), "-z", "--full-tree", tree]
+    collector = _Collector()
+    req = _request(store, args)
+    req.on_chunk = collector
+    req.max_output_bytes = _STREAM_CAPTURE_BYTES
+    problem = _failure(runner(req), args)
+    if problem:
+        missing = _missing_tree(runner, store, tree, bytes(collector.data), object_format)
+        if missing is not None and not missing[0]:
+            raise CandidateNotMaterializableError(
+                f"commit {commit}: its tree {tree} is not in the shared object store of "
+                f"{store.repo}"
+            )
+        if missing is not None:
+            raise CandidateNotMaterializableError(
+                f"commit {commit}: the tree {missing[1]} of {_shown(missing[0])} is not in the "
+                f"shared object store of {store.repo}"
+            )
         raise MaterializationError(f"commit {commit}: listing its tree failed: {problem}")
     raw = bytes(collector.data)
     if raw and not raw.endswith(b"\0"):
@@ -355,6 +537,11 @@ def _list_tree(
             shown_size = fields.pop().lstrip(b" ") if len(fields) == 4 else b""
             if shown_size.isdigit() and fields[1] == b"blob":
                 size = int(shown_size)
+            elif shown_size == b"BAD" and fields[1] == b"blob":
+                raise CandidateNotMaterializableError(
+                    f"commit {commit}: the blob {_shown(fields[2])} of {_shown(path)} is not "
+                    f"in the shared object store of {store.repo}"
+                )
             elif shown_size != b"-" or fields[1] == b"blob":
                 fields = []
         if not tab or len(fields) != 3:
@@ -662,16 +849,16 @@ class _BlobStream:
 
 
 def _stream_blobs(
-    runner: Runner, repo: str, commit: str, sink: _BlobSink, blobs: Sequence[str]
+    runner: Runner, store: _Store, commit: str, sink: _BlobSink, blobs: Sequence[str]
 ) -> None:
-    """Stream the blobs ``blobs`` names from ``repo``'s store into ``sink``, in that order.
+    """Stream the blobs ``blobs`` names from ``store`` into ``sink``, in that order.
 
     ``sink.next_blob`` yields the entry of each id in turn; anything but
     exactly those blobs is a :class:`MaterializationError`.
     """
     stream = _BlobStream(sink, commit)
     args = ["cat-file", "--batch", "--buffer"]
-    req = _request(repo, args)
+    req = _request(store, args)
     req.stdin_data = "".join(f"{oid}\n" for oid in blobs).encode("ascii")
     req.on_chunk = stream
     req.stop = stream.stop
@@ -703,7 +890,7 @@ def _open_root(root: Path | int) -> int:
 
 def _write(
     runner: Runner,
-    repo: str,
+    store: _Store,
     commit: str,
     listing: _Listing,
     root: Path | int,
@@ -714,7 +901,7 @@ def _write(
     try:
         blobs = [e.oid for e in listing.entries if e.mode not in (_TREE, _GITLINK)]
         if blobs:
-            _stream_blobs(runner, repo, commit, writer, blobs)
+            _stream_blobs(runner, store, commit, writer, blobs)
         writer.finish()
     finally:
         writer.close()
@@ -1102,8 +1289,12 @@ class _CrlfForms:
         self.forms[form.entry.path] = form
 
 
-def _attribute_dir_config(object_format: str) -> str:
-    """The whole configuration of the git directory the attributes are read in."""
+def _private_dir_config(object_format: str) -> str:
+    """The whole configuration of a git directory of the controller's own.
+
+    The store is read in one (:func:`_store`), the attributes in another
+    (:func:`_eol_conversions`): the object format alone, no remote.
+    """
     lines = [
         "[core]",
         f"\trepositoryformatversion = {1 if object_format == 'sha256' else 0}",
@@ -1254,7 +1445,7 @@ class _LooseObjects:
 
 def _eol_conversions(
     runner: Runner,
-    repo: str,
+    store: _Store,
     commit: str,
     object_format: str,
     listing: _Listing,
@@ -1267,12 +1458,12 @@ def _eol_conversions(
     controller's own. That directory's object directory is its own as well:
     it holds only the ``.gitattributes`` files git reads for ``paths``
     (:func:`_attribute_files`, bound to ``commit`` by re-hashed trees), each
-    copied there from ``repo``'s store once its bytes hash to its id
+    copied there from ``store`` once its bytes hash to its id
     (:class:`_LooseObjects`). ``update-index --index-info`` writes an index
     of exactly those files, at their paths and with their modes, as a
     checkout's index holds them, and ``check-attr --cached`` reads them,
     macros included. Git re-hashes neither a blob ``check-attr`` reads nor
-    a tree below the one it is named, but nothing of ``repo``'s store is
+    a tree below the one it is named, but nothing of the store is
     read here: a blob or a tree rewritten there, before the copy or after
     it, cannot change the attributes (PR #503 R1-F1). Nor is any attribute
     a checkout also reads, and the agent can
@@ -1300,13 +1491,13 @@ def _eol_conversions(
             for directory in (git_dir, git_dir / "refs", objects):
                 directory.mkdir()
             (git_dir / "HEAD").write_text("ref: refs/heads/autoforge-unborn\n", encoding="ascii")
-            (git_dir / "config").write_text(_attribute_dir_config(object_format), encoding="ascii")
+            (git_dir / "config").write_text(_private_dir_config(object_format), encoding="ascii")
         except OSError as exc:
             raise MaterializationError(f"{failed}: {exc.strerror or exc}") from exc
         unique = list({entry.oid: entry for entry in files}.values())
         sink = _LooseObjects(objects, unique, object_format, commit)
         try:
-            _stream_blobs(runner, repo, commit, sink, [entry.oid for entry in unique])
+            _stream_blobs(runner, store, commit, sink, [entry.oid for entry in unique])
         finally:
             sink.close()
         env = {
@@ -1393,7 +1584,7 @@ def _holds_form(root_fd: int, entry: _Entry, form: _CrlfForm) -> bool:
 
 def _crlf_checkouts(
     runner: Runner,
-    repo: str,
+    store: _Store,
     commit: str,
     object_format: str,
     listing: _Listing,
@@ -1409,13 +1600,13 @@ def _crlf_checkouts(
     id as its form is computed (:class:`_CrlfForms`).
     """
     conversions = _eol_conversions(
-        runner, repo, commit, object_format, listing, [entry.path for entry in candidates]
+        runner, store, commit, object_format, listing, [entry.path for entry in candidates]
     )
     converting = [entry for entry in candidates if conversions[entry.path]]
     if not converting:
         return set()
     sink = _CrlfForms(converting, object_format, commit)
-    _stream_blobs(runner, repo, commit, sink, [entry.oid for entry in converting])
+    _stream_blobs(runner, store, commit, sink, [entry.oid for entry in converting])
     held: set[bytes] = set()
     path = b""
     try:
@@ -1503,8 +1694,21 @@ def tree_differences(
     or a tree, an attributes file or a blob on the way is not the bytes its
     id names: never taken as no difference.
     """
-    tree = _commit_tree(runner, repo, commit, object_format)
-    listing = _list_tree(runner, repo, commit, tree, object_format, sizes=True)
+    with _store(runner, repo, commit, object_format) as store:
+        return _tree_differences(runner, store, commit, object_format, root, checkout_eol)
+
+
+def _tree_differences(
+    runner: Runner,
+    store: _Store,
+    commit: str,
+    object_format: str,
+    root: Path,
+    checkout_eol: bool,
+) -> list[TreeDifference]:
+    """:func:`tree_differences`, with the store open."""
+    tree = _commit_tree(runner, store, commit, object_format)
+    listing = _list_tree(runner, store, commit, tree, object_format, sizes=True)
     found: list[TreeDifference] = []
     # The regular files listed as modified: another execute bit, size or bytes.
     rewritten: list[_Entry] = []
@@ -1547,7 +1751,7 @@ def tree_differences(
                 os.close(fd)
     if not checkout_eol or not rewritten:
         return found
-    held = _crlf_checkouts(runner, repo, commit, object_format, listing, root, rewritten)
+    held = _crlf_checkouts(runner, store, commit, object_format, listing, root, rewritten)
     return [difference for difference in found if difference.path not in held]
 
 
@@ -1561,9 +1765,10 @@ def _materialized(
     check: DirectoryCheck | None = None,
 ) -> MaterializedTree:
     """Write ``commit``'s tree below ``root``, prove it (D6.2, D6.3); its record at ``shown``."""
-    tree = _commit_tree(runner, repo, commit, object_format)
-    listing = _list_tree(runner, repo, commit, tree, object_format)
-    _write(runner, repo, commit, listing, root, check)
+    with _store(runner, repo, commit, object_format) as store:
+        tree = _commit_tree(runner, store, commit, object_format)
+        listing = _list_tree(runner, store, commit, tree, object_format)
+        _write(runner, store, commit, listing, root, check)
     _prove(root, listing, commit, object_format)
     return _record(commit, tree, object_format, shown, listing)
 
@@ -1658,7 +1863,8 @@ def prove_tree(
     fails here: a proof says what a directory held when it ran, never what
     it holds later (ADR 0013 D2).
     """
-    tree = _commit_tree(runner, repo, commit, object_format)
-    listing = _list_tree(runner, repo, commit, tree, object_format)
+    with _store(runner, repo, commit, object_format) as store:
+        tree = _commit_tree(runner, store, commit, object_format)
+        listing = _list_tree(runner, store, commit, tree, object_format)
     _prove(root.fd, listing, commit, object_format)
     return _record(commit, tree, object_format, root.path, listing)
