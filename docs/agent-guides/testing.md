@@ -545,6 +545,15 @@ High-priority coverage includes:
 
 - every legal transition
 - illegal transitions
+- the check at every engine site that applies a phase (#579, the audit's
+  F20): each completion path, driven through `step` with the module-level
+  `decide_next_phase` answering an undeclared edge once, raises
+  `StateTransitionError` and leaves the persisted phase unchanged; a path
+  that completes a journaled plan is then finished by the next process
+  with each write sent once (`tests/test_transition_sites.py`). Removing
+  any one of the eleven `validate_transition` calls other than the result
+  step's and `unblock`'s fails its own test there (mutation M1, run again
+  on #579)
 
 ### Routing
 
@@ -1291,7 +1300,10 @@ carries in every mode.
   enters BLOCKED (also when the invocation itself failed, and before any
   relaunch: a launch that moved it and then failed transiently or returned
   a result to correct is neither reconciled nor relaunched); agent commits
-  in its own worktree are not drift
+  in its own worktree are not drift. Held in every agent phase, not only
+  ANALYZE_EXECUTE: REVIEW, FIX, REPLAN_REEXECUTE and UPDATE_EPIC block on a
+  commit to the checkout and publish nothing
+  (`tests/test_public_seam_recovery.py`, #579)
 
 ### No GitHub credential in a launch (#165)
 
@@ -1891,6 +1903,87 @@ a stated reason it has none. The coverage that must keep working:
 
 - external side effect completed before state write
 - resume without duplicating work
+- at public seams only (#579, the audit's G7 and G10;
+  `tests/test_public_seam_recovery.py`): a dry run over the journaled plan
+  of ANALYZE_EXECUTE, REVIEW, FIX or UPDATE_EPIC (a write that did not
+  land, waiting for `resume`) launches nothing, writes nothing to GitHub or
+  the git remote and leaves the state file byte for byte, and the resume
+  that follows completes the plan without a launch. The same holds per
+  effect kind, keyed by `EffectKind` and checked against it so that a new
+  kind fails until it has a case: the process ends at the save journaling a
+  record of each kind (K1 to K12, K11's takeover after `unblock
+  --take-over` included, K10's notes one verified) before its write, or,
+  for K13, at the save of a pending recovery audit after `run`'s decision;
+  a dry run in the next process, through `step` and `run` alike, launches
+  nothing, writes nothing, settles no recovery decision and leaves the
+  state file byte for byte, and the real resume sends each write once. A
+  restart in INITIALIZING after an outage advances in the next process
+- crash windows at the state file, not at a private engine member (#579,
+  the audit's G2, G3, G5 and G6; `tests/test_public_seam_recovery.py`): a
+  wrapper of the module-level `save_state` ends the process at the first
+  save whose persisted content matches (a record of kind K at stage S, a
+  plan of `intended` records, a kept reply), either right after that save
+  or with it lost, and no later save of that process reaches the disk.
+  Held that way: the FIX matrix (K5, K6 and K1, eleven windows), K3, K4,
+  K8, K10 and K12, each completed by the next process from the journal with
+  one write per effect and no agent; G3's kept reply (ANALYZE_EXECUTE and
+  REVIEW go on from it without the agent; a lost keeping save relaunches
+  it, and the PR is opened once; a kept review whose PR base or merge base
+  moved, a kept reply whose candidate moved or whose launch binding no
+  longer matches, each stops in BLOCKED with nothing published, no agent
+  launched and the reply dropped; an applied kept reply is settled and the
+  agent launched afresh; a reply kept at the last launch ordinal is settled
+  without a launch). Every test in the suite that holds a kept-reply window
+  by patching `_verify_and_apply` has its twin at the state file: a test
+  finds those by reading the test sources' syntax trees and fails for one
+  without a twin; G5, FIX dying on the save of its plan,
+  which relaunches the fixer and sends each effect once; G6, K9 landed with
+  its observation's save lost, or its reply lost, adopted and never posted
+  again. The audit's other two gaps stay open, ranked by risk: G9 (no
+  `step` test derives a branch equal to the default branch; the refusal is
+  held at the transport and effect level, so its risk is a regression in
+  the engine's own routing) before G8 (no crash test around
+  `disable_auto_merge`, which is harmless to repeat)
+- seeded property and state-machine tests (#579;
+  `tests/test_recovery_properties.py`). Inventory they were chosen from:
+  the repository had seeded randomized tests for the state loader
+  (`tests/test_state_fuzz.py`), the EPIC graph (`tests/test_epic_graph.py`)
+  and lock domains (`tests/test_lock_domains.py`), exhaustive enumeration
+  of the transition topology (`tests/test_transitions.py`), and
+  example-based crash windows for each effect kind
+  (`tests/test_effects.py`), but nothing that composed faults across
+  entries or generated adversarial agent results. The properties: (1) every
+  GitHub effect kind (K2 to K9) driven through a random schedule of
+  outages, lost and unanswered writes, crashes in a save and human
+  imposters lands at most once, never writes without a persisted attempt
+  covering it, keeps the attempt bound, and settles as `observed` (one
+  object) or `conflict` (blocked, with its reason); (2) a FIX run with K9,
+  K5, K6 and K1 under random process deaths at a save, write faults, dry
+  runs and, under `approve`, the operator's approval at a random point,
+  never sends an effect twice, never relaunches the fixer over a plan on
+  disk, sends nothing while the acceptance action awaits the operator, and
+  settles in REVIEW with each effect once or in BLOCKED with its reason;
+  (3) a REVIEW or FIX result with one to three adversarial edits (a stale
+  or abbreviated HEAD, another round, unknown, missing or duplicate
+  findings or resolutions, another phase or status, a dropped key) is
+  refused with nothing published, or is published only binding the real
+  HEAD and exactly the result's findings, and results carrying only edits
+  that change no claim are accepted. Reproducible: each case draws from
+  `random.Random(seed)` with the seed as its test id. Minimized: a failing
+  schedule is shrunk (events dropped, then made plain) and the failure
+  prints the seed and the smallest schedule found. Bounded: fixed seed
+  ranges and schedule lengths, fault-free settling steps, about 15 seconds
+  for the module on one core. Checked by mutation on #579: removing the
+  attempt's save before a write, or sending a landed write again instead
+  of adopting it, fails (1) with a one-event schedule; removing that save, or the K9 hold
+  for an unapproved action, fails (2); removing both REVIEW HEAD checks
+  fails (3). Limits: Hypothesis is not a dependency (its addition was not
+  authorized), so generation is a hand-written catalogue rather than
+  schema-driven; faults are the fakes' injection points; property (2)
+  keys deaths on a process's save count, so the pinned windows above stay
+  the deterministic cases; removing the FIX `head_sha` check alone leaves
+  (3) green, because the candidate checks after it still refuse a stale
+  HEAD
 - bounded automatic recovery (#434, ADR 0012 D11; `tests/test_auto_recovery.py`):
   the rule alone (each failure's one category from typed facts or its class,
   only the allowlist relaunched, the order of the refusals, a usage limit
