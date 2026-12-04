@@ -1491,7 +1491,10 @@ the marker first and launches no agent.
   per-issue worktree's `git worktree add` and its identity read, the
   candidate read and the strict import, the workspace reader
   (`rev-parse`, `symbolic-ref`, `status`), the lock's common-dir read and
-  the pre-merge export. Hooks and the file-system
+  the pre-merge export (whose object reads run in a git directory of
+  the controller's own at the store's object directory, so a partial
+  clone's promisor remote is never configured for them and nothing is
+  fetched lazily, #505). Hooks and the file-system
   monitor are off at command-line precedence, and so are replacement
   objects and the commit-graph. The child starts from
   `LOCAL_GIT_ENV_ALLOWLIST`, with no token and no `GIT_*` variable of the

@@ -769,8 +769,16 @@ def test_the_byte_comparison_runs_no_git_in_the_worktree_and_reads_only_tracked_
     assert seen
     for request in seen:
         argv = request.command
-        assert argv[argv.index("-C") + 1] == str(common)
-        assert not any(str(worktree) in arg for arg in argv) and request.cwd is None
+        if "-C" in argv:
+            assert argv[argv.index("-C") + 1] == str(common) and request.cwd is None
+        else:
+            # The store's objects, read in a git directory of the controller's own (#505).
+            env = request.env or {}
+            assert env["GIT_OBJECT_DIRECTORY"] == str(common / "objects")
+            assert request.cwd == env["GIT_DIR"]
+            assert not any(str(worktree) in value for value in env.values())
+        assert not any(str(worktree) in arg for arg in argv)
+        assert request.cwd is None or str(worktree) not in request.cwd
     assert any("ls-tree" in request.command for request in seen)
 
 

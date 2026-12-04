@@ -34,6 +34,7 @@ from autoforge.materialize import (
     METHOD,
     MaterializedTree,
     TreeDifference,
+    holds_commit,
     materialize,
     materialize_into,
     read_object_format,
@@ -1422,14 +1423,16 @@ def test_a_commit_only_in_a_private_object_directory_is_refused_until_imported(
         assert (tree.root / "b.txt").read_bytes() == b"the agent's work\n"
 
 
-# -- a partial-clone shared store (a known limitation, #505) --------------------------------
+# -- a partial-clone shared store: no lazy fetch (#505) ------------------------------------
 # Moved here from the retired tests/test_source_staging.py (#628, PR #640
-# R2-F1): it characterizes this module's own path, which stays.
+# R2-F1), and turned around by #505: the store is read, never fetched into.
 @dataclass(frozen=True)
 class PartialClone:
     clone: Path
     commit: str
     connections: Path
+    # A commit of the promisor remote the clone never fetched.
+    unfetched: str
 
 
 # The partial clone's git reads no system or global configuration of the operator's.
@@ -1440,13 +1443,14 @@ _PARTIAL_CLONE_ENV = {
 }
 
 
-def _partial_clone(tmp_path: Path) -> PartialClone:
-    """A blobless, unchecked-out clone of a ``file://`` promisor remote, which
-    records every connection made to it in ``connections``."""
+def _partial_clone(tmp_path: Path, spec: str = "blob:none") -> PartialClone:
+    """An unchecked-out clone, filtered by ``spec``, of a ``file://`` promisor
+    remote, which records every connection made to it in ``connections``."""
     origin = _init(tmp_path / "origin")
     commit = _commit(origin, _tree(origin, {"a.txt": b"hello\n", "b": {"c.txt": b"world\n"}}))
     _git(origin, "update-ref", "refs/heads/main", commit, env=_PARTIAL_CLONE_ENV)
     _git(origin, "config", "uploadpack.allowFilter", "true", env=_PARTIAL_CLONE_ENV)
+    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true", env=_PARTIAL_CLONE_ENV)
     clone = tmp_path / "clone"
     _git(
         tmp_path,
@@ -1455,35 +1459,163 @@ def _partial_clone(tmp_path: Path) -> PartialClone:
         "clone",
         "-q",
         "--no-checkout",
-        "--filter=blob:none",
+        f"--filter={spec}",
         f"file://{origin}",
         str(clone),
         env=_PARTIAL_CLONE_ENV,
     )
+    unfetched = _commit(origin, _tree(origin, {"later.txt": b"later\n"}))
     connections = tmp_path / "connections.log"
     recorder = tmp_path / "recording-upload-pack"
     recorder.write_text(f'#!/bin/sh\necho "$@" >> {connections}\nexec git-upload-pack "$@"\n')
     recorder.chmod(0o755)
     _git(clone, "config", "remote.origin.uploadpack", str(recorder), env=_PARTIAL_CLONE_ENV)
+    # Every transport the clone's own configuration could need, so only
+    # the controller's reading can be what refuses a fetch.
+    _git(clone, "config", "protocol.file.allow", "always", env=_PARTIAL_CLONE_ENV)
+    assert _out(clone, "config", "remote.origin.promisor") == "true"
     assert not connections.exists()
-    return PartialClone(clone, commit, connections)
+    return PartialClone(clone, commit, connections, unfetched)
 
 
-def test_the_materialize_path_still_fetches_a_partial_clones_blob_lazily(tmp_path):
-    """Characterizes a known limitation of this path, deliberately not fixed here (#505).
+def _store_files(repo: Path) -> dict[str, bytes]:
+    """Every file of ``repo``'s git directory, by path, with its bytes."""
+    git_dir = repo / ".git"
+    return {
+        str(path.relative_to(git_dir)): path.read_bytes()
+        for path in sorted(git_dir.rglob("*"))
+        if path.is_file()
+    }
 
-    ``materialize()`` (the tree of candidate validation and of the
-    pre-merge export) runs the hardened ``local_git_request``, which does
-    not set ``GIT_NO_LAZY_FETCH``: in a partial clone, reading a blob the
-    shared store lacks contacts the promisor remote and writes the fetched
-    objects into the shared store. #505 investigates it. When the path is
-    fixed, this test is turned around to assert that no connection is made
-    (and that the missing blob is not materializable).
-    """
+
+def test_the_lazy_fetch_check_contacts_the_promisor_remote_from_the_repositorys_own_git(
+    tmp_path,
+):
+    """The fixture's premise: the repository's own git, asked for a blob the
+    clone lacks, fetches it lazily from the recording promisor remote. So the
+    refusals below are the controller's reading, not a remote that could
+    not be reached."""
     store = _partial_clone(tmp_path)
-    with materialize(execute, str(store.clone), store.commit, "sha1", prefix="existing-") as tree:
-        assert (tree.root / "a.txt").read_bytes() == b"hello\n"
+    blob = _out(store.clone, "rev-parse", f"{store.commit}:a.txt")
+    assert _git(store.clone, "cat-file", "blob", blob, env=_PARTIAL_CLONE_ENV) == b"hello\n"
     assert store.connections.exists()
+
+
+def test_materialize_never_fetches_a_partial_clones_missing_blob(tmp_path, exports):
+    """#505: in a blobless partial clone, a blob the shared store lacks is
+    not materializable. The promisor remote, which records every connection,
+    sees none, and the store's files are byte-identical before and after, on
+    every git version: the store is read through a git directory of the
+    controller's own, which names no promisor remote."""
+    store = _partial_clone(tmp_path)
+    before = _store_files(store.clone)
+    with pytest.raises(CandidateNotMaterializableError, match="not in the shared object store"):
+        with materialize(execute, str(store.clone), store.commit, "sha1", prefix="partial-"):
+            pytest.fail("the body must not run")
+    assert not store.connections.exists()
+    assert _store_files(store.clone) == before
+    assert not _leftovers(exports)
+
+
+def test_a_commit_a_partial_clone_never_fetched_is_not_fetched_either(tmp_path, exports):
+    store = _partial_clone(tmp_path)
+    before = _store_files(store.clone)
+    with pytest.raises(CandidateNotMaterializableError, match="not in the shared object store"):
+        with materialize(execute, str(store.clone), store.unfetched, "sha1", prefix="partial-"):
+            pytest.fail("the body must not run")
+    assert not store.connections.exists()
+    assert _store_files(store.clone) == before
+    assert not _leftovers(exports)
+
+
+def test_the_existence_check_never_fetches_a_partial_clones_missing_commit(tmp_path, exports):
+    """The pre-merge gate asks whether the store holds the reviewed HEAD
+    before it fetches it (``premerge.commit_is_local``): a commit the
+    partial clone lacks is not held, and nothing is fetched to say so."""
+    store = _partial_clone(tmp_path)
+    before = _store_files(store.clone)
+    assert holds_commit(execute, str(store.clone), store.commit)
+    assert not holds_commit(execute, str(store.clone), store.unfetched)
+    assert not holds_commit(execute, str(store.clone), store.unfetched[:12])
+    blob = _out(store.clone, "rev-parse", f"{store.commit}:a.txt")
+    assert not holds_commit(execute, str(store.clone), blob)
+    assert not store.connections.exists()
+    assert _store_files(store.clone) == before
+    assert not _leftovers(exports)
+
+
+def test_a_treeless_partial_clones_missing_tree_is_not_materializable(tmp_path, exports):
+    """With ``--filter=tree:0`` the store lacks the commit's root tree: the
+    listing fails without a fetch, and the missing tree is the refusal."""
+    store = _partial_clone(tmp_path, "tree:0")
+    before = _store_files(store.clone)
+    with pytest.raises(CandidateNotMaterializableError, match="its tree .* is not in the shared"):
+        with materialize(execute, str(store.clone), store.commit, "sha1", prefix="partial-"):
+            pytest.fail("the body must not run")
+    assert not store.connections.exists()
+    assert _store_files(store.clone) == before
+    assert not _leftovers(exports)
+
+
+def test_tree_differences_never_fetches_a_partial_clones_blob_for_its_size(tmp_path, exports):
+    """#505's open question: the comparison lists the tree with every blob's
+    size (``ls-tree -l``), which reads each blob's header. A blob the store
+    lacks lists as ``BAD`` and is a refusal, with no connection made."""
+    store = _partial_clone(tmp_path)
+    root = tmp_path / "worktree"
+    root.mkdir()
+    before = _store_files(store.clone)
+    with pytest.raises(CandidateNotMaterializableError, match="of a.txt is not in the shared"):
+        tree_differences(execute, str(store.clone), store.commit, "sha1", root)
+    assert not store.connections.exists()
+    assert _store_files(store.clone) == before
+    assert not _leftovers(exports)
+
+
+def test_the_store_is_read_through_a_git_directory_of_the_controllers_own(tmp_path, exports):
+    """Only the object format and the object directory's path are read in the
+    repository; every process that reads an object runs with a temporary
+    ``GIT_DIR`` of the controller's (removed afterwards), the store's object
+    directory, no system or global configuration, no lazy fetch and no
+    transport."""
+    repo = _init(tmp_path / "repo")
+    commit = _commit(repo, _tree(repo, {"a.txt": b"a\n"}))
+    seen: list[ExecutionRequest] = []
+    with _export(repo, commit, _recording(seen)) as tree:
+        assert (tree.root / "a.txt").read_bytes() == b"a\n"
+    in_repo = [req for req in seen if "-C" in req.command]
+    assert [req.command[req.command.index("-C") + 2 :] for req in in_repo] == [
+        ["rev-parse", "--show-object-format"],
+        ["rev-parse", "--git-path", "objects"],
+    ]
+    readers = [req for req in seen if req not in in_repo]
+    assert {req.command[-1] for req in readers} >= {"--batch-check", "--buffer"}
+    for req in readers:
+        env = req.env or {}
+        git_dir = Path(env["GIT_DIR"])
+        assert git_dir.is_relative_to(exports) and req.cwd == str(git_dir)
+        assert env["GIT_OBJECT_DIRECTORY"] == str(repo / ".git" / "objects")
+        assert env["GIT_CONFIG_NOSYSTEM"] == env["GIT_NO_LAZY_FETCH"] == "1"
+        assert env["GIT_CONFIG_GLOBAL"] == os.devnull
+        assert "protocol.allow=never" in req.command
+    assert not _leftovers(exports)
+
+
+def test_a_linked_worktree_and_an_alternate_read_the_shared_store(tmp_path):
+    """The object directory is the one git names for the path it is given: a
+    linked worktree reads the common directory's, and the store's own
+    alternates still apply."""
+    base = _init(tmp_path / "base")
+    commit = _commit(base, _tree(base, {"a.txt": b"from the alternate\n"}))
+    repo = _init(tmp_path / "repo")
+    alternates = repo / ".git" / "objects" / "info" / "alternates"
+    alternates.write_text(f"{base / '.git' / 'objects'}\n")
+    _git(repo, "update-ref", "refs/heads/main", commit)
+    linked = tmp_path / "linked"
+    _git(repo, "worktree", "add", "-q", "--detach", str(linked), commit)
+    for where in (repo, linked, repo / ".git"):
+        with _export(where, commit) as tree:
+            assert (tree.root / "a.txt").read_bytes() == b"from the alternate\n"
 
 
 # -- hostile names -------------------------------------------------------------------------

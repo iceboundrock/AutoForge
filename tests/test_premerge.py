@@ -391,10 +391,19 @@ def test_premerge_git_is_hardened_and_runs_no_filter(tmp_path, monkeypatch):
     assert "checkout-index" not in subcommands and "read-tree" not in subcommands
     assert set(subcommands) == {"cat-file", "rev-parse", "ls-tree"}
     for request in requests:
-        assert request.command[1 + len(LOCAL_GIT_SWITCHES) : 3 + len(LOCAL_GIT_SWITCHES)] == [
-            "-C",
-            str(repo),
-        ]
+        # In the repository (``-C``) only ``rev-parse`` runs; every object is
+        # read in a git directory of the controller's own, at the store's
+        # objects, with no lazy fetch (#505).
+        where = request.command[1 + len(LOCAL_GIT_SWITCHES) : 3 + len(LOCAL_GIT_SWITCHES)]
+        env = request.env or {}
+        if where == ["-C", str(repo)]:
+            assert request.command[3 + len(LOCAL_GIT_SWITCHES)] == "rev-parse"
+            assert "GIT_DIR" not in env
+        else:
+            assert where == ["-c", "protocol.allow=never"]
+            assert request.cwd == env["GIT_DIR"] != str(decoy / ".git")
+            assert env["GIT_OBJECT_DIRECTORY"] == str(repo / ".git" / "objects")
+            assert env["GIT_NO_LAZY_FETCH"] == "1"
         assert request.command[: 1 + len(LOCAL_GIT_SWITCHES)] == ["git", *LOCAL_GIT_SWITCHES]
         assert request.env_allowlist == LOCAL_GIT_ENV_ALLOWLIST
         assert not any(name.startswith("GIT_") for name in request.env_allowlist)
