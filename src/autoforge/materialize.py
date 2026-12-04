@@ -446,6 +446,45 @@ def _check_name(name: bytes, path: bytes, commit: str) -> None:
         )
 
 
+def _missing_tree(
+    runner: Runner, store: _Store, tree: str, listed: bytes, object_format: str
+) -> tuple[bytes, str] | None:
+    """The first tree of a failed listing the store lacks, if it lacks one.
+
+    ``listed``: what the failed ``ls-tree -r -t`` wrote before it stopped.
+    With ``-t`` git writes a tree's own record before it reads the tree to
+    recurse into it, so a descendant tree the store lacks (a partially
+    populated treeless clone holds the root but not every tree below it) is
+    among the trees listed. The answer is the missing tree's path and id,
+    the path ``b""`` for the root ``tree`` itself; ``None`` is a store
+    holding every tree named, whose listing failed for another reason (PR #645 R1-F1). Each id is
+    asked of ``cat-file --batch-check``, which reads the store and fetches
+    nothing.
+    """
+    candidates: list[tuple[bytes, str]] = [(b"", tree)]
+    for record in listed.split(b"\0")[:-1]:
+        meta, tab, path = record.partition(b"\t")
+        fields = meta.split()
+        if tab and len(fields) >= 3 and fields[1] == b"tree" and _is_oid(fields[2], object_format):
+            candidates.append((path, fields[2].decode("ascii")))
+    args = ["cat-file", "--batch-check"]
+    collector = _Collector()
+    req = _request(store, args)
+    req.stdin_data = "".join(f"{oid}\n" for _, oid in candidates).encode()
+    req.on_chunk = collector
+    req.max_output_bytes = _STREAM_CAPTURE_BYTES
+    problem = _failure(runner(req), args)
+    if problem:
+        raise MaterializationError(f"listing {tree} failed, and so did {problem}")
+    answers = bytes(collector.data).split(b"\n")
+    if len(answers) != len(candidates) + 1 or answers[-1]:
+        raise MaterializationError(f"`git cat-file --batch-check` answered for {tree} unreadably")
+    for (path, oid), answer in zip(candidates, answers[:-1], strict=True):
+        if answer.split() == [oid.encode(), b"missing"]:
+            return path, oid
+    return None
+
+
 def _list_tree(
     runner: Runner,
     store: _Store,
@@ -459,8 +498,9 @@ def _list_tree(
 
     ``sizes``: read each blob's size too (``ls-tree -l``), which reads the
     header of every blob from the store; a blob the store lacks is listed
-    with the size ``BAD`` and is not materializable (#505). So is a root
-    tree the store lacks, which fails the listing.
+    with the size ``BAD`` and is not materializable (#505). So is a tree
+    the store lacks, the root or one below it, which fails the listing
+    (:func:`_missing_tree`).
     """
     args = ["ls-tree", "-r", "-t", *(["-l"] if sizes else []), "-z", "--full-tree", tree]
     collector = _Collector()
@@ -469,11 +509,16 @@ def _list_tree(
     req.max_output_bytes = _STREAM_CAPTURE_BYTES
     problem = _failure(runner(req), args)
     if problem:
-        held = _git(runner, store, ["cat-file", "--batch-check"], f"{tree}\n".encode()).split()
-        if held == [tree, "missing"]:
+        missing = _missing_tree(runner, store, tree, bytes(collector.data), object_format)
+        if missing is not None and not missing[0]:
             raise CandidateNotMaterializableError(
                 f"commit {commit}: its tree {tree} is not in the shared object store of "
                 f"{store.repo}"
+            )
+        if missing is not None:
+            raise CandidateNotMaterializableError(
+                f"commit {commit}: the tree {missing[1]} of {_shown(missing[0])} is not in the "
+                f"shared object store of {store.repo}"
             )
         raise MaterializationError(f"commit {commit}: listing its tree failed: {problem}")
     raw = bytes(collector.data)

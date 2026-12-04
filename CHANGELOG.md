@@ -14,8 +14,8 @@ worktree's byte comparison used to fetch any blob the store lacked from
 the clone's promisor remote, through the operator's own configuration,
 and write it into the shared object store. They now read the store
 through a git directory of the controller's own that names no promisor
-remote, on every git version, so a missing commit, tree or blob is
-refused as not materializable: no connection is made and the store is
+remote, on every git version, so a missing commit, tree (the root or
+one below it) or blob is refused as not materializable: no connection is made and the store is
 not written. The same holds for the pre-merge gate's check of whether
 the reviewed HEAD is already local, which then fetches it through the
 controller's own transport as before. A partial clone whose objects are

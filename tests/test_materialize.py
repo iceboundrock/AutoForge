@@ -1557,6 +1557,60 @@ def test_a_treeless_partial_clones_missing_tree_is_not_materializable(tmp_path, 
     assert not _leftovers(exports)
 
 
+def _hold_root_tree_only(tmp_path: Path, store: PartialClone) -> str:
+    """Write the commit's root tree, and nothing below it, into a treeless
+    clone's store, as a partially populated treeless clone holds it: the
+    root is read, the tree ``b`` it names is not in the store."""
+    origin = tmp_path / "origin"
+    root = _out(origin, "rev-parse", f"{store.commit}^{{tree}}")
+    nested = _out(origin, "rev-parse", f"{store.commit}:b")
+    loose = Path(root[:2], root[2:])
+    (store.clone / ".git" / "objects" / loose.parent).mkdir(exist_ok=True)
+    (store.clone / ".git" / "objects" / loose).write_bytes(
+        (origin / ".git" / "objects" / loose).read_bytes()
+    )
+    return nested
+
+
+@pytest.mark.parametrize("reading", ["export", "tree_differences"])
+def test_a_partial_clones_missing_nested_tree_is_not_materializable(tmp_path, exports, reading):
+    """PR #645 R1-F1: the store holds the commit and its root tree but not
+    the tree ``b`` below it. The recursive listing fails without a fetch,
+    and the missing descendant tree, not the root, is the refusal, whether
+    the tree is exported or compared with a directory (``ls-tree -l``)."""
+    store = _partial_clone(tmp_path, "tree:0")
+    nested = _hold_root_tree_only(tmp_path, store)
+    root = tmp_path / "worktree"
+    root.mkdir()
+    before = _store_files(store.clone)
+    refused = f"the tree {nested} of b is not in the shared object store"
+    with pytest.raises(CandidateNotMaterializableError, match=refused):
+        if reading == "export":
+            with materialize(execute, str(store.clone), store.commit, "sha1", prefix="partial-"):
+                pytest.fail("the body must not run")
+        else:
+            tree_differences(execute, str(store.clone), store.commit, "sha1", root)
+    assert not store.connections.exists()
+    assert _store_files(store.clone) == before
+    assert not _leftovers(exports)
+
+
+def test_a_nested_tree_missing_from_the_store_is_not_materializable(tmp_path, exports):
+    repo = _init(tmp_path / "repo")
+    never_written = "1" * 40
+    blob = _blob(repo, b"kept\n")
+    tree = _mktree(
+        repo,
+        [("100644", "blob", blob, b"a.txt"), ("040000", "tree", never_written, b"lost")],
+    )
+    with pytest.raises(
+        CandidateNotMaterializableError, match=f"the tree {never_written} of lost is not in"
+    ):
+        with _export(repo, _commit(repo, tree)):
+            pytest.fail("the body must not run")
+    assert not _leftovers(exports)
+
+
 def test_tree_differences_never_fetches_a_partial_clones_blob_for_its_size(tmp_path, exports):
     """#505's open question: the comparison lists the tree with every blob's
     size (``ls-tree -l``), which reads each blob's header. A blob the store
