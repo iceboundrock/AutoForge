@@ -51,6 +51,21 @@
   records. F17's "Where", and every figure that counts those modules or
   tests, are evidence at the pin and are to be read at `e9310f9`, the
   last commit that holds them.
+- **Enforced since (2026-12-05).** #575 implemented R3.
+  `tests/test_module_boundaries.py::test_the_package_keeps_its_boundaries`
+  now holds F6's rules (no `shell=True`, no `os.system` and kin,
+  `subprocess` only in the executor modules, no provider flag or name in
+  the engine), F4's ratchet on the engine's size, the known importers of
+  `engine` with the other dependency directions of
+  `docs/agent-guides/architecture.md` ("What the tests hold"), and F8's
+  verification: no function-local package import outside a named list,
+  each entry with its reason. F8's own remedies, moving
+  `config_file_placement_problem` out of the engine and validating
+  profiles after parsing, are not done; their imports are on that list
+  with that reason. Four function-local imports that closed no cycle
+  (`auto_recovery`, `cli` and `effects` of `claims`, `transitions` of
+  `errors`) became module-level ones. F6's and F8's "Safeguard today" are
+  evidence at the pin.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.

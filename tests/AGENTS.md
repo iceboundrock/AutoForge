@@ -515,6 +515,13 @@ the architecture audit (#574)         test_architecture_audit.py (every test
                                       Confirmed or Hypothesis, with a severity; Appendix A's
                                       coupling script runs and its totals match its rows, a
                                       decoupled tree's zeros included)
+module boundaries, dependency         test_module_boundaries.py (reads src/autoforge with ast:
+directions, the engine ratchet        the dependency directions, the listed function-local
+(#575)                                imports, no module-level cycle, processes only through
+                                      the executor, flags only in their owners, the engine's
+                                      size pins, the offline guards' reach; each rule shown to
+                                      fail on a planted violation with its diagnostic;
+                                      docs/agent-guides/architecture.md, "What the tests hold")
 tmp_path retention (#396)             test_tmp_path_retention.py (a synthetic suite in a pytest
                                       process of its own, wired as conftest.py wires this one)
 packaging, built artifacts (#256)     test_packaging.py (metadata, license, version, declared package

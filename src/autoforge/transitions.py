@@ -53,7 +53,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from .errors import StateTransitionError
+from .errors import ControlResultValidationError, StateTransitionError
 
 if TYPE_CHECKING:
     # Typing only: the state module imports this one for Phase.
@@ -236,7 +236,6 @@ def decide_next_phase(current: Phase, result: dict) -> Phase:
     Missing/invalid decision fields raise ControlResultValidationError;
     terminal phases raise StateTransitionError.
     """
-    from .errors import ControlResultValidationError
 
     def need(key: str):  # helper with a meaningful error
         if key not in result:

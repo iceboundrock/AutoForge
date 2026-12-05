@@ -72,7 +72,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from . import errors
-from .claims import RECOVERY_AUDIT, scan
+from .claims import RECOVERY_AUDIT, render_recovery_audit_marker, scan
 from .effects import (
     EffectKind,
     EffectOwner,
@@ -1004,8 +1004,6 @@ def audit_text(
 
 def audit_record(owner: EffectOwner, seq: int, text: str) -> EffectRecord:
     """The ``intended`` K13 record of decision ``seq``, validated as it will be on load."""
-    from .claims import render_recovery_audit_marker  # one renderer, kept beside its kind
-
     marker = render_recovery_audit_marker(owner.issue_url, owner.run_id, seq)
     target = audit_target(owner)
     return EffectRecord.plan(

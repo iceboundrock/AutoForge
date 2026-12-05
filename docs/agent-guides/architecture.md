@@ -9,6 +9,62 @@ long prompt as a Python string literal.
 
 ---
 
+## What the tests hold
+
+`tests/test_module_boundaries.py` (#575, R3 of #574's audit) reads
+`src/autoforge` with `ast` and fails, naming the file, the line, the rule
+and what to do instead, when a change breaks one of these:
+
+- **Dependency directions.** Only `cli`, `doctor`, `doctor_sandbox`,
+  `epic_commands`, `scheduler` and `worker` import `engine`, and only
+  `worker` imports `cli`. The engine reaches a provider only through
+  `providers.py`, never a wire-protocol or policy module (`pi_rpc`,
+  `claude_stream`, `claude_sdk`, `sdk_policy`, `sdk_assets`,
+  `executor_duplex`, `sandbox_bwrap`). The provider adapters know no
+  workflow module, no GitHub client and no git transport; the executor and
+  sandbox layer know no workflow module and no provider; the GitHub client
+  knows no workflow module and no provider; `effects.py` imports neither
+  the engine nor what performs an effect (`effect_ops`, `github`,
+  `git_transport`, the executor); and `errors`, `redaction`, `validation`
+  and `safefs` import only each other. A typing-only import counts: a rule
+  about who may know a module holds for its types too.
+- **No hidden cycle.** The module-level import graph is acyclic. Each
+  function-local import of a package module is listed, with its reason, in
+  the test's `LOCAL_IMPORTS`. Each but one closes a cycle a module-level
+  import would make, alone or with the other side of its pair; `doctor`'s
+  import of `engine` closes none, and stays until the configuration check
+  it reaches moves out of the engine (audit F8). An entry no import needs
+  any more fails too. The package makes no
+  dynamic import (`importlib.import_module`, `__import__`), which the graph
+  could not see.
+- **Processes start only through the executor.** No `shell=True`
+  anywhere, no `os.system`, `os.popen`, `os.exec*`, `os.spawn*`,
+  `os.fork`, `pty` or `asyncio.create_subprocess_*`, and `subprocess`
+  imported only by `executor.py`, `executor_duplex.py` and
+  `executor_supervised.py`. `scheduler.py` imports it only to name
+  `subprocess.SubprocessError`. The one shell the controller starts, the
+  login-shell probe of `child_env.py`, goes through the executor as an argv
+  list (`[shell, "-l", "-c", script]`): the probe exists to see what a
+  login shell's startup files do.
+- **Flags stay with their owners.** A flag literal of `providers.py` appears
+  in no other module, nor one of `sandbox_bwrap.py`, except the flags other
+  programs share (`--version`, `--help`, gh's `--json`, git's and python's
+  `-c`, python's `-I` and `-m`). No string in `engine.py` outside a
+  docstring names a provider.
+- **The engine does not grow.** A ratchet pins `engine.py`'s lines and
+  `ControllerEngine`'s lines and methods. A change that grows them fails;
+  raising a pin is a decision for review. A change that shrinks them lowers
+  the pins in the same change.
+- **The offline guards stay effective.** Every call of `GitTransport`,
+  `GitRemote` or `github.https_get` looks the name up in a module whose
+  binding the autouse guards of `tests/conftest.py` patch, today
+  `engine.py` for the first two and `github.py` for the third. Code that
+  moves such a call elsewhere (#576) moves the guard with it.
+
+What they do not see: an edge made through an object passed in at run time,
+a flag spelled inside a longer message, and any test double other than the
+offline guards (#576's R2 owns those).
+
 ## Architectural boundaries
 
 Keep these responsibilities separate.

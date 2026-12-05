@@ -74,6 +74,7 @@ from .auto_recovery import ALLOWLIST as RECOVERY_ALLOWLIST
 from .auto_recovery import MAX_AUTOMATIC_RELAUNCHES_PER_STEP, RecoveryJournal, RunLogStage
 from .certificate import NOT_A_PERMISSION
 from .certificate import describe as describe_certificate
+from .claims import ACCEPTANCE, OPERATOR_COMMENT, scan
 from .config import (
     ACCEPTANCE_ACTIONS_OFF,
     MAX_PARALLEL_BOUNDS,
@@ -3020,8 +3021,6 @@ def _acceptance_actions(state: AutoForgeState) -> list[dict]:
     verification_failed, declined or stale. ``verified`` comes only from an
     observed record or a recorded outcome, never from an acknowledgement.
     """
-    from .claims import ACCEPTANCE, scan
-
     out: list[dict] = []
     for record in _acceptance_records(state):
         claim = scan(ACCEPTANCE, record.marker).claims[0]
@@ -3257,8 +3256,6 @@ def _render_acceptance_actions(state: AutoForgeState, engine: ControllerEngine) 
 
     Next steps: :data:`SEE_RECOVERY`.
     """
-    from .claims import ACCEPTANCE, scan
-
     lines: list[str] = []
     records = state.phase_effects().records
     push = next((r for r in records if r.kind is EffectKind.PUSH), None)
@@ -3413,8 +3410,6 @@ def _operator_actions(state: AutoForgeState) -> list[dict]:
     stale. ``verified`` comes only from an observed record or a recorded
     outcome, never from an assertion.
     """
-    from .claims import OPERATOR_COMMENT, scan
-
     out: list[dict] = []
     for record in _operator_records(state):
         claim = scan(OPERATOR_COMMENT, record.marker).claims[0]
@@ -3467,8 +3462,6 @@ def _render_operator_actions(state: AutoForgeState, engine: ControllerEngine) ->
 
     Next steps: :data:`SEE_RECOVERY`.
     """
-    from .claims import OPERATOR_COMMENT, scan
-
     records = _operator_records(state)
     lines: list[str] = []
     findings: dict[str, list[EffectRecord]] = {}
