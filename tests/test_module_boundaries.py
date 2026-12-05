@@ -22,18 +22,21 @@ below and the reason for each exception beside it:
   cannot keep an exception nothing needs (F8);
 - **processes start only through the executor**: no ``shell=True``, no
   ``os.system`` and kin anywhere, and ``subprocess`` imported only by the
-  executor modules (F6);
+  executor modules, but for the scheduler, whose every use of the module,
+  under any name an ``import`` gives it, names its exception type (F6);
 - **CLI flags stay with their owners**: a provider's flags only in
   ``providers.py``, a ``bwrap`` flag only in ``sandbox_bwrap.py``, and the
   engine names no provider (F6);
 - **the engine does not grow**: a ratchet on ``ControllerEngine``'s lines and
   methods and on ``engine.py``'s lines, which fails both when they grow and
   when they shrink without the pin following (F4);
-- **the offline guard stays effective**: every call of the controller's git
-  transport and remote, and of the exact read's HTTPS transport, looks the
-  name up where the autouse guards of ``tests/conftest.py`` patch it, so a
-  code move cannot route a test to the network unseen (ADR 0016 §8 A1, in
-  coordination with #576's R2 seams).
+- **the offline guard stays effective**: every runtime lookup of the
+  controller's git transport and remote, and of the exact read's HTTPS
+  transport, under whatever name or module alias an import gives it, reads
+  the very binding an active autouse fixture of ``tests/conftest.py``
+  patches (decorated ``@pytest.fixture(autouse=True)``, patching before its
+  test runs), so a code move or an alias cannot route a test to the network
+  unseen (ADR 0016 §8 A1, in coordination with #576's R2 seams).
 
 Each checker takes the package directory, so the second half of this module
 plants each kind of violation in a package of its own under ``tmp_path`` and
@@ -565,6 +568,32 @@ def _import_aliases(tree: ast.Module) -> dict[str, str]:
     return aliases
 
 
+def _parents(tree: ast.AST) -> dict[int, ast.AST]:
+    """Each node's parent, by the child's id."""
+    return {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+
+def _subprocess_uses(tree: ast.Module) -> Iterator[tuple[ast.AST, str | None, str]]:
+    """Every use of a name the module binds to ``subprocess``, under whatever alias
+    ``import`` gave it: the node, the attribute it names (``SubprocessError`` for
+    ``sp.SubprocessError``) or None for any other use of the module itself (a
+    call, an argument, a rebinding, ``getattr``), and how the source spells it."""
+    bound = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] == "subprocess":
+                    bound.add(alias.asname or "subprocess")
+    parents = _parents(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in bound:
+            parent = parents.get(id(node))
+            if isinstance(parent, ast.Attribute) and parent.value is node:
+                yield parent, parent.attr, f"subprocess.{parent.attr} (as {node.id}.{parent.attr})"
+            else:
+                yield node, None, f"the module subprocess itself (as {node.id})"
+
+
 def process_violations(src: Path) -> list[str]:
     found = []
     executor = (
@@ -607,23 +636,21 @@ def process_violations(src: Path) -> list[str]:
                 if PROCESS_CALLS.match(dotted):
                     found.append(f"{where}:{node.lineno}: {name} calls {dotted}(). {executor}")
         for module, line in sorted(imported_process_modules):
-            if module == "subprocess" and name in SUBPROCESS_OWNERS:
-                continue
-            if module == "subprocess" and name in SUBPROCESS_EXCEPTIONS:
-                allowed = SUBPROCESS_EXCEPTIONS[name]
-                for node in ast.walk(tree):
-                    if (
-                        isinstance(node, ast.Attribute)
-                        and isinstance(node.value, ast.Name)
-                        and node.value.id == "subprocess"
-                        and node.attr not in allowed
-                    ):
-                        found.append(
-                            f"{where}:{node.lineno}: {name} uses subprocess.{node.attr}; it "
-                            f"imports subprocess only to name {sorted(allowed)}. {executor}"
-                        )
+            if module == "subprocess" and (
+                name in SUBPROCESS_OWNERS or name in SUBPROCESS_EXCEPTIONS
+            ):
                 continue
             found.append(f"{where}:{line}: {name} imports {module}. {executor}")
+        if name in SUBPROCESS_EXCEPTIONS and name not in SUBPROCESS_OWNERS:
+            allowed = SUBPROCESS_EXCEPTIONS[name]
+            for node, attr, spelled in sorted(
+                _subprocess_uses(tree), key=lambda use: (use[0].lineno, use[0].col_offset)
+            ):
+                if attr not in allowed:
+                    found.append(
+                        f"{where}:{node.lineno}: {name} uses {spelled}; it imports "
+                        f"subprocess only to name {sorted(allowed)}. {executor}"
+                    )
     return found
 
 
@@ -817,8 +844,9 @@ def ratchet_violations(src: Path, pins: Mapping[str, int] = ENGINE_RATCHET) -> l
 # The production names the autouse guards of tests/conftest.py replace, so
 # that no test reaches the network: the controller's git transport and remote
 # (``_no_network_git_remote``) and the exact read's HTTPS transport
-# (``_no_network_exact_read``). Each guard patches the name in the module
-# that looks it up; a lookup anywhere else would not see the patch.
+# (``_no_network_exact_read``), each by the module that defines it. Each guard
+# patches one module's binding of the name; a lookup of any other binding
+# (another module's, or the same object under an alias) would not see the patch.
 GUARDED_NAMES: Mapping[str, str] = {
     "GitTransport": "git_transport",
     "GitRemote": "git_transport",
@@ -826,84 +854,241 @@ GUARDED_NAMES: Mapping[str, str] = {
 }
 
 
-def _guarded_modules(conftest: Path) -> dict[str, set[str]]:
-    """For each guarded name, the modules whose binding of it conftest patches."""
-    tree = _parse(conftest)
-    patched: dict[str, set[str]] = {}
-    for func in ast.walk(tree):
-        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        aliases = {}
-        for node in ast.walk(func):
+@dataclass(frozen=True)
+class _Module:
+    """A name bound to a package module (``""`` for the package itself)."""
+
+    name: str
+
+
+@dataclass(frozen=True)
+class _Member:
+    """A name bound to the attribute ``attr`` of the package module ``module``."""
+
+    module: str
+    attr: str
+
+
+def _stem(node: ast.ImportFrom, importer: str, is_package: bool) -> str | None:
+    """The package module an ``from ... import`` statement reads from, or None
+    for a module outside the package."""
+    if node.level:
+        base = importer.split(".") if importer else []
+        if not is_package:
+            base = base[:-1]
+        if node.level > 1:
+            base = base[: len(base) - (node.level - 1)]
+        return ".".join(base + ([node.module] if node.module else []))
+    if node.module == PACKAGE:
+        return ""
+    if (node.module or "").startswith(PACKAGE + "."):
+        return node.module[len(PACKAGE) + 1 :]
+    return None
+
+
+def _bindings(src: Path) -> dict[str, dict[str, _Module | _Member]]:
+    """For each package module, what each name an import statement of it binds
+    stands for, whatever alias the statement gives it."""
+    known = modules(src)
+    out: dict[str, dict[str, _Module | _Member]] = {}
+    for name, path in known.items():
+        is_package = path.name == "__init__.py"
+        bound: dict[str, _Module | _Member] = {}
+        for node in ast.walk(_parse(path)):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name.startswith(PACKAGE + ".") and alias.asname:
-                        aliases[alias.asname] = alias.name[len(PACKAGE) + 1 :]
-        for node in ast.walk(func):
+                    if alias.name != PACKAGE and not alias.name.startswith(PACKAGE + "."):
+                        continue
+                    if alias.asname:
+                        bound[alias.asname] = _Module(alias.name[len(PACKAGE) + 1 :])
+                    else:
+                        bound[PACKAGE] = _Module("")
+            elif isinstance(node, ast.ImportFrom):
+                stem = _stem(node, name, is_package)
+                if stem is None:
+                    continue
+                for alias in node.names:
+                    sub = f"{stem}.{alias.name}" if stem else alias.name
+                    local = alias.asname or alias.name
+                    bound[local] = _Module(sub) if sub in known else _Member(stem, alias.name)
+        out[name] = bound
+    return out
+
+
+def _origin(
+    bindings: Mapping[str, Mapping[str, _Module | _Member]], module: str, attr: str
+) -> str | None:
+    """The guarded name the binding ``attr`` of ``module`` holds, followed through
+    imports and re-exports, or None."""
+    seen = set()
+    while (module, attr) not in seen:
+        seen.add((module, attr))
+        if GUARDED_NAMES.get(attr) == module:
+            return attr
+        ref = bindings.get(module, {}).get(attr)
+        if not isinstance(ref, _Member):
+            return None
+        module, attr = ref.module, ref.attr
+    return None
+
+
+def _annotation_nodes(tree: ast.AST) -> set[int]:
+    """The ids of every node inside an annotation, which runs nothing."""
+    roots: list[ast.expr | None] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args
+            for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
+                if arg is not None:
+                    roots.append(arg.annotation)
+            roots.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            roots.append(node.annotation)
+    return {id(inner) for root in roots if root is not None for inner in ast.walk(root)}
+
+
+def _is_autouse_fixture(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """``@pytest.fixture(autouse=True)`` (or ``@fixture(autouse=True)``) decorates it."""
+    for decorator in func.decorator_list:
+        if (
+            isinstance(decorator, ast.Call)
+            and _dotted(decorator.func) in ("pytest.fixture", "fixture")
+            and any(
+                kw.arg == "autouse"
+                and isinstance(kw.value, ast.Constant)
+                and kw.value.value is True
+                for kw in decorator.keywords
+            )
+        ):
+            return True
+    return False
+
+
+def _guarded_modules(conftest: Path) -> dict[str, set[str]]:
+    """For each guarded name, the modules whose binding of it conftest's active
+    autouse fixtures patch.
+
+    A patch counts only when it is ``monkeypatch.setattr(<module alias>,
+    "<name>", ...)`` on the fixture's own ``monkeypatch`` parameter, as a
+    statement of the fixture's body that runs before the test does: not in a
+    nested block or function, not after a ``yield``, and in a module-level
+    function of conftest decorated ``@pytest.fixture(autouse=True)`` that no
+    later definition of the same name replaces.
+    """
+    tree = _parse(conftest)
+    module_aliases = {}
+    fixtures: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import):
+            module_aliases.update(_package_module_aliases(stmt))
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fixtures[stmt.name] = stmt
+    patched: dict[str, set[str]] = {}
+    for func in fixtures.values():
+        params = {arg.arg for arg in (*func.args.posonlyargs, *func.args.args)}
+        if not _is_autouse_fixture(func) or "monkeypatch" not in params:
+            continue
+        aliases = dict(module_aliases)
+        for stmt in func.body:
+            if any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(stmt)):
+                break
+            if isinstance(stmt, ast.Import):
+                aliases.update(_package_module_aliases(stmt))
+                continue
+            call = stmt.value if isinstance(stmt, ast.Expr) else None
             if (
-                isinstance(node, ast.Call)
-                and _dotted(node.func).endswith("monkeypatch.setattr")
-                and len(node.args) >= 2
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id in aliases
-                and isinstance(node.args[1], ast.Constant)
-                and node.args[1].value in GUARDED_NAMES
+                isinstance(call, ast.Call)
+                and _dotted(call.func) == "monkeypatch.setattr"
+                and len(call.args) >= 2
+                and isinstance(call.args[0], ast.Name)
+                and call.args[0].id in aliases
+                and isinstance(call.args[1], ast.Constant)
+                and call.args[1].value in GUARDED_NAMES
             ):
-                patched.setdefault(node.args[1].value, set()).add(aliases[node.args[0].id])
+                patched.setdefault(call.args[1].value, set()).add(aliases[call.args[0].id])
     return patched
 
 
-def offline_guard_violations(src: Path, conftest: Path = CONFTEST) -> list[str]:
-    """Every call of a guarded name looks it up where a guard patches it.
+def _package_module_aliases(node: ast.Import) -> dict[str, str]:
+    """``engine_module`` for ``engine`` after ``import autoforge.engine as engine_module``."""
+    return {
+        alias.asname: alias.name[len(PACKAGE) + 1 :]
+        for alias in node.names
+        if alias.asname and alias.name.startswith(PACKAGE + ".")
+    }
 
-    ``GitTransport(...)`` in module M looks the name up in M, and
-    ``git_transport.GitTransport(...)`` in the owning module: the call is
-    guarded when conftest patches that module's binding. A guarded name used
-    only in an annotation starts nothing and is not asked about.
+
+def _lookups(
+    tree: ast.Module, name: str, bindings: Mapping[str, Mapping[str, _Module | _Member]]
+) -> Iterator[tuple[ast.AST, str, str, str]]:
+    """Every runtime lookup of a guarded name in the module ``name``: the node,
+    the guarded name, the module whose binding it reads and that binding's name.
+
+    ``X`` reads the module's own binding ``X``, whatever object an import gave
+    it; ``m.X`` reads the binding ``X`` of the package module ``m`` stands for,
+    whatever alias ``m`` is. A use inside an annotation runs nothing and is not
+    a lookup.
+    """
+    own = bindings.get(name, {})
+    skip = _annotation_nodes(tree)
+    for node in ast.walk(tree):
+        if id(node) in skip:
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            ref = own.get(node.id)
+            if isinstance(ref, _Member):
+                origin = _origin(bindings, ref.module, ref.attr)
+            elif ref is None and node.id in GUARDED_NAMES:
+                origin = node.id
+            else:
+                origin = None
+            if origin:
+                yield node, origin, name, node.id
+        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+            head, *rest = _dotted(node.value).split(".")
+            ref = own.get(head)
+            if not isinstance(ref, _Module):
+                continue
+            module = ".".join(filter(None, (ref.name, *rest)))
+            if module not in bindings:
+                continue
+            origin = _origin(bindings, module, node.attr)
+            if origin:
+                yield node, origin, module, node.attr
+
+
+def offline_guard_violations(src: Path, conftest: Path = CONFTEST) -> list[str]:
+    """Every runtime lookup of a guarded name reads a binding a guard patches.
+
+    ``GitTransport(...)`` in module M reads M's binding ``GitTransport``,
+    ``Transport(...)`` after ``from .git_transport import GitTransport as
+    Transport`` reads M's binding ``Transport``, and ``gt.GitTransport(...)``
+    reads the binding ``GitTransport`` of the module ``gt`` stands for. The
+    lookup is guarded when an active autouse fixture of conftest patches that
+    very binding. A guarded name used only in an annotation starts nothing and
+    is not asked about.
     """
     patched = _guarded_modules(conftest)
+    bindings = _bindings(src)
     found = []
     for name, path in modules(src).items():
-        tree = _parse(path)
-        called = _calls_in(tree)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and node.id in GUARDED_NAMES:
-                used, looked_up_in = node.id, name
-            elif (
-                isinstance(node, ast.Attribute)
-                and node.attr in GUARDED_NAMES
-                and isinstance(node.value, ast.Name)
-                and node.value.id == GUARDED_NAMES[node.attr]
-            ):
-                used, looked_up_in = node.attr, GUARDED_NAMES[node.attr]
-            else:
+        lookups = sorted(
+            _lookups(_parse(path), name, bindings),
+            key=lambda found: (found[0].lineno, found[0].col_offset),
+        )
+        for node, origin, looked_up_in, binding in lookups:
+            if looked_up_in in patched.get(binding, set()):
                 continue
-            if id(node) not in called or looked_up_in in patched.get(used, set()):
-                continue
+            spelled = origin if binding == origin else f"{origin} (as {binding})"
             found.append(
-                f"{_display(path)}:{node.lineno}: {name} calls {used} as bound in "
-                f"{looked_up_in}, where no autouse offline guard of tests/conftest.py "
-                f"replaces it (they patch it in {sorted(patched.get(used, set())) or 'nothing'}), "
-                "so a test reaching this line could reach the network. Build it where the "
-                "guard patches it, or extend the guard to this binding (ADR 0016 §8 A1, "
-                "#576's R2 seams)."
+                f"{_display(path)}:{node.lineno}: {name} looks up {spelled} as bound in "
+                f"{looked_up_in}, where no active autouse offline guard of tests/conftest.py "
+                f"replaces it (they patch {origin} in "
+                f"{sorted(patched.get(origin, set())) or 'nothing'}), so a test reaching this "
+                "line could reach the network. Build it where the guard patches it, under its "
+                "own name, or extend the guard to this binding (ADR 0016 §8 A1, #576's R2 seams)."
             )
     return found
-
-
-def _calls_in(tree: ast.Module) -> frozenset[int]:
-    """The ids of every expression a module calls or passes as an argument."""
-    out: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            out.add(id(node.func))
-            if isinstance(node.func, ast.Attribute):
-                out.add(id(node.func.value))
-            out.update(id(arg) for arg in node.args)
-            out.update(id(kw.value) for kw in node.keywords)
-        elif isinstance(node, ast.BoolOp):
-            out.update(id(value) for value in node.values)
-    return frozenset(out)
 
 
 # ------------------------------------------------------------------ the tree
@@ -1136,6 +1321,66 @@ def test_the_executor_may_import_subprocess_and_the_scheduler_only_name_its_erro
     assert "scheduler.py:2: scheduler uses subprocess.run" in violation
 
 
+def test_the_scheduler_names_its_error_under_an_alias(tmp_path: Path) -> None:
+    src = _plant(
+        tmp_path,
+        {
+            "scheduler.py": (
+                "import subprocess as sp\ntry:\n    pass\n"
+                "except (OSError, sp.SubprocessError):\n    pass\n"
+            ),
+        },
+    )
+    assert process_violations(src) == []
+    (src / "scheduler.py").write_text(
+        "import subprocess\nimport subprocess as sp\nsp.run(['x'])\n"
+        "except_ = subprocess.SubprocessError\n"
+    )
+    (violation,) = process_violations(src)
+    assert "scheduler.py:3: scheduler uses subprocess.run (as sp.run)" in violation
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("import subprocess as sp\nsp.run(['x'])\n", "uses subprocess.run (as sp.run)"),
+        (
+            "import subprocess as sp\nsp.Popen(['x']).wait()\n",
+            "uses subprocess.Popen (as sp.Popen)",
+        ),
+        (
+            "import subprocess as sp\ngetattr(sp, 'run')(['x'])\n",
+            "uses the module subprocess itself (as sp)",
+        ),
+        (
+            "import subprocess\nlaunch = subprocess\nlaunch.run(['x'])\n",
+            "uses the module subprocess itself (as subprocess)",
+        ),
+        (
+            "import subprocess as sp\ndef f(m=sp):\n    m.check_call(['x'])\n",
+            "uses the module subprocess itself (as sp)",
+        ),
+    ],
+)
+def test_the_scheduler_launching_a_process_through_any_binding_is_refused(
+    tmp_path: Path, text: str, expected: str
+) -> None:
+    src = _plant(
+        tmp_path,
+        {
+            "scheduler.py": (
+                text + "try:\n    pass\nexcept subprocess.SubprocessError:\n    pass\n"
+                if text.startswith("import subprocess\n")
+                else text + "try:\n    pass\nexcept sp.SubprocessError:\n    pass\n"
+            )
+        },
+    )
+    (violation,) = process_violations(src)
+    assert "scheduler.py:2: scheduler " + expected in violation, violation
+    assert "it imports subprocess only to name ['SubprocessError']" in violation
+    assert "autoforge.executor" in violation
+
+
 def test_a_provider_flag_outside_the_adapter_is_refused_and_a_shared_one_is_not(
     tmp_path: Path,
 ) -> None:
@@ -1209,34 +1454,42 @@ def test_the_ratchet_refuses_a_bigger_engine_and_asks_to_lower_it_for_a_smaller_
     assert shrunk.startswith("engine.py lines: 6, below its pin of 9. Lower ENGINE_RATCHET")
 
 
+_GUARD = (
+    "import pytest\n"
+    "@pytest.fixture(autouse=True)\n"
+    "def _guard(monkeypatch):\n"
+    "    import autoforge.engine as engine_module\n"
+    "    import autoforge.github as github_module\n"
+    '    monkeypatch.setattr(engine_module, "GitTransport", object)\n'
+    '    monkeypatch.setattr(engine_module, "GitRemote", object)\n'
+    '    monkeypatch.setattr(github_module, "https_get", object)\n'
+)
+
+_GUARDED_PACKAGE = {
+    "git_transport.py": "class GitRemote: ...\nclass GitTransport: ...\n",
+    "github.py": "def https_get(r): ...\nclass C:\n    def __init__(s, h=None):\n"
+    "        s.h = h or https_get\n",
+    "engine.py": (
+        "from .git_transport import GitRemote, GitTransport\n"
+        "def f(r):\n    return GitTransport(remote=r or GitRemote.https('x'))\n"
+    ),
+    "effect_ops.py": (
+        "from .git_transport import GitTransport\n"
+        "def f(t: GitTransport) -> GitTransport:\n    return t\n"
+    ),
+}
+
+
+def _where(violations: list[str]) -> list[str]:
+    return [v.split(": ")[0].rsplit("/", 1)[1] for v in violations]
+
+
 def test_a_transport_built_where_the_offline_guard_does_not_patch_is_refused(
     tmp_path: Path,
 ) -> None:
     conftest = tmp_path / "conftest.py"
-    conftest.write_text(
-        "def _guard(monkeypatch):\n"
-        "    import autoforge.engine as engine_module\n"
-        "    import autoforge.github as github_module\n"
-        '    monkeypatch.setattr(engine_module, "GitTransport", object)\n'
-        '    monkeypatch.setattr(engine_module, "GitRemote", object)\n'
-        '    monkeypatch.setattr(github_module, "https_get", object)\n'
-    )
-    src = _plant(
-        tmp_path,
-        {
-            "git_transport.py": "class GitRemote: ...\nclass GitTransport: ...\n",
-            "github.py": "def https_get(r): ...\nclass C:\n    def __init__(s, h=None):\n"
-            "        s.h = h or https_get\n",
-            "engine.py": (
-                "from .git_transport import GitRemote, GitTransport\n"
-                "def f(r):\n    return GitTransport(remote=r or GitRemote.https('x'))\n"
-            ),
-            "effect_ops.py": (
-                "from .git_transport import GitTransport\n"
-                "def f(t: GitTransport) -> GitTransport:\n    return t\n"
-            ),
-        },
-    )
+    conftest.write_text(_GUARD)
+    src = _plant(tmp_path, _GUARDED_PACKAGE)
     assert offline_guard_violations(src, conftest) == []
     (src / "premerge.py").write_text(
         "from . import git_transport, github\n"
@@ -1247,12 +1500,124 @@ def test_a_transport_built_where_the_offline_guard_does_not_patch_is_refused(
         "    return github.C(h=https_get)\n"
     )
     violations = offline_guard_violations(src, conftest)
-    assert [v.split(": ")[0].rsplit("/", 1)[1] for v in violations] == [
-        "premerge.py:5",
-        "premerge.py:6",
+    assert _where(violations) == ["premerge.py:5", "premerge.py:6", "premerge.py:8"], violations
+    assert (
+        "premerge looks up GitTransport as bound in premerge, where no active autouse"
+        in violations[0]
+    )
+    assert "(they patch GitTransport in ['engine'])" in violations[0]
+    assert "premerge looks up GitTransport as bound in git_transport" in violations[1]
+    assert "premerge looks up https_get as bound in premerge" in violations[2]
+
+
+def test_a_transport_reached_through_an_import_alias_is_refused(tmp_path: Path) -> None:
+    """An alias is a binding of its own, which no guard patches; a module alias
+    reaches the binding of the module it stands for, patched or not."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    src = _plant(tmp_path, _GUARDED_PACKAGE)
+    (src / "premerge.py").write_text(
+        "from .git_transport import GitTransport as Transport\n"  # 1
+        "from . import git_transport as gt, engine as eng\n"  # 2
+        "import autoforge.github as gh\n"  # 3
+        "import autoforge.git_transport\n"  # 4
+        "from .github import https_get as get\n"  # 5
+        "from .engine import GitRemote as Remote\n"  # 6
+        "def f(t: Transport) -> Transport:\n"  # 7: annotations only
+        "    Transport()\n"  # 8
+        "    gt.GitTransport()\n"  # 9
+        "    gh.C(h=get)\n"  # 10
+        "    autoforge.git_transport.GitRemote.https('x')\n"  # 11
+        "    Remote.https('x')\n"  # 12: engine's binding, copied at import
+        "    build = Transport\n"  # 13: an assignment is a lookup too
+        "    eng.GitTransport(remote=eng.GitRemote.https('x'))\n"  # 14: patched
+        "    return gh.C(h=gh.https_get), build\n"  # 15: patched
+    )
+    violations = offline_guard_violations(src, conftest)
+    assert _where(violations) == [
         "premerge.py:8",
+        "premerge.py:9",
+        "premerge.py:10",
+        "premerge.py:11",
+        "premerge.py:12",
+        "premerge.py:13",
     ], violations
-    assert "premerge calls GitTransport as bound in premerge, where no autouse" in violations[0]
-    assert "(they patch it in ['engine'])" in violations[0]
-    assert "premerge calls GitTransport as bound in git_transport" in violations[1]
-    assert "premerge calls https_get as bound in premerge" in violations[2]
+    assert "premerge looks up GitTransport (as Transport) as bound in premerge" in violations[0]
+    assert "premerge looks up GitTransport as bound in git_transport" in violations[1]
+    assert "premerge looks up https_get (as get) as bound in premerge" in violations[2]
+    assert "premerge looks up GitRemote as bound in git_transport" in violations[3]
+    assert "premerge looks up GitRemote (as Remote) as bound in premerge" in violations[4]
+    assert "premerge looks up GitTransport (as Transport) as bound in premerge" in violations[5]
+
+
+@pytest.mark.parametrize(
+    "conftest_text",
+    [
+        pytest.param(_GUARD.replace("@pytest.fixture(autouse=True)\n", ""), id="no decorator"),
+        pytest.param(
+            _GUARD.replace("@pytest.fixture(autouse=True)", "@pytest.fixture"), id="not autouse"
+        ),
+        pytest.param(_GUARD.replace("autouse=True", "autouse=False"), id="autouse off"),
+        pytest.param(_GUARD.replace("(monkeypatch)", "(request)"), id="no monkeypatch parameter"),
+        pytest.param(
+            _GUARD.replace("    monkeypatch.setattr", "    if False:\n        monkeypatch.setattr"),
+            id="in a nested block",
+        ),
+        pytest.param(
+            _GUARD.replace(
+                '    monkeypatch.setattr(engine_module, "GitTransport"',
+                '    def later():\n        monkeypatch.setattr(engine_module, "GitTransport"',
+            )
+            .replace(
+                '    monkeypatch.setattr(engine_module, "GitRemote"',
+                '        monkeypatch.setattr(engine_module, "GitRemote"',
+            )
+            .replace(
+                '    monkeypatch.setattr(github_module, "https_get"',
+                '        monkeypatch.setattr(github_module, "https_get"',
+            ),
+            id="in a nested function",
+        ),
+        pytest.param(
+            _GUARD.replace(
+                '    monkeypatch.setattr(engine_module, "GitTransport"',
+                '    yield\n    monkeypatch.setattr(engine_module, "GitTransport"',
+            ),
+            id="after the yield",
+        ),
+        pytest.param(_GUARD + "def _guard(monkeypatch):\n    pass\n", id="replaced by name"),
+    ],
+)
+def test_a_patch_outside_an_active_autouse_fixture_guards_nothing(
+    tmp_path: Path, conftest_text: str
+) -> None:
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(conftest_text)
+    assert _guarded_modules(conftest) == {}
+    src = _plant(tmp_path, _GUARDED_PACKAGE)
+    violations = offline_guard_violations(src, conftest)
+    assert _where(violations) == ["engine.py:3", "engine.py:3", "github.py:4"], violations
+    assert "(they patch GitTransport in nothing)" in violations[0]
+
+
+def test_an_autouse_fixture_patches_before_its_yield_under_either_spelling(
+    tmp_path: Path,
+) -> None:
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(
+        "from pytest import fixture\n"
+        "import autoforge.engine as engine_module\n"
+        "@fixture(autouse=True)\n"
+        "def _guard(monkeypatch):\n"
+        "    import autoforge.github as github_module\n"
+        '    monkeypatch.setattr(engine_module, "GitTransport", object)\n'
+        '    monkeypatch.setattr(engine_module, "GitRemote", object)\n'
+        '    monkeypatch.setattr(github_module, "https_get", object)\n'
+        "    yield\n"
+    )
+    assert _guarded_modules(conftest) == {
+        "GitTransport": {"engine"},
+        "GitRemote": {"engine"},
+        "https_get": {"github"},
+    }
+    assert offline_guard_violations(_plant(tmp_path, _GUARDED_PACKAGE), conftest) == []
