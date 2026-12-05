@@ -4,8 +4,8 @@
 which module may know what, and #574's audit found that several of them held
 only because nobody had broken them yet (``docs/architecture-audit.md``, F6,
 F8, F4). These tests pin them, by reading ``src/autoforge`` with :mod:`ast`
-and nothing else: no module is imported, so a test here never runs the code
-it reads.
+(and, for where a name is bound, :mod:`symtable`) and nothing else: no
+module is imported, so a test here never runs the code it reads.
 
 What they hold, each rule with the evidence it rests on in its own table
 below and the reason for each exception beside it:
@@ -32,11 +32,15 @@ below and the reason for each exception beside it:
   when they shrink without the pin following (F4);
 - **the offline guard stays effective**: every runtime lookup of the
   controller's git transport and remote, and of the exact read's HTTPS
-  transport, under whatever name or module alias an import gives it, reads
-  the very binding an active autouse fixture of ``tests/conftest.py``
-  patches (decorated ``@pytest.fixture(autouse=True)``, patching before its
-  test runs), so a code move or an alias cannot route a test to the network
-  unseen (ADR 0016 §8 A1, in coordination with #576's R2 seams).
+  transport, under whatever name or module alias an import in any scope
+  gives it, reads the very global binding an active autouse fixture of
+  ``tests/conftest.py`` patches (decorated ``@pytest.fixture(autouse=True)``,
+  patching before its test runs), from inside a function, so after the
+  patch; a name some local scope binds too is refused outright, so a code
+  move, an alias or an unrelated local import cannot route a test to the
+  network unseen (ADR 0016 §8 A1, in coordination with #576's R2 seams).
+  What the patches put in place is run, not read, by
+  ``tests/test_offline_guards.py``.
 
 Each checker takes the package directory, so the second half of this module
 plants each kind of violation in a package of its own under ``tmp_path`` and
@@ -57,6 +61,7 @@ from __future__ import annotations
 
 import ast
 import re
+import symtable
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -845,8 +850,11 @@ def ratchet_violations(src: Path, pins: Mapping[str, int] = ENGINE_RATCHET) -> l
 # that no test reaches the network: the controller's git transport and remote
 # (``_no_network_git_remote``) and the exact read's HTTPS transport
 # (``_no_network_exact_read``), each by the module that defines it. Each guard
-# patches one module's binding of the name; a lookup of any other binding
-# (another module's, or the same object under an alias) would not see the patch.
+# patches one module's global binding of the name, once the module is
+# imported; a lookup of any other binding (another module's, a function's own,
+# or the same object under an alias), or one made while the module is being
+# imported, would not see the patch. That the replacements keep a test off
+# the network is tests/test_offline_guards.py's to show, by running them.
 GUARDED_NAMES: Mapping[str, str] = {
     "GitTransport": "git_transport",
     "GitRemote": "git_transport",
@@ -869,6 +877,32 @@ class _Member:
     attr: str
 
 
+@dataclass(frozen=True)
+class _Defined:
+    """A name bound by something other than an import: a ``def``, a ``class``,
+    an assignment."""
+
+
+_Ref = _Module | _Member | _Defined
+
+
+@dataclass(frozen=True)
+class _Names:
+    """What the names of one package module may stand for.
+
+    ``refs`` holds, for each name, everything any binding site of it in the
+    module may give it, whatever scope the site is in: the scopes are not told
+    apart, so a binding in one function cannot hide another one's. ``scoped``
+    names, for each name some function, lambda, class or comprehension of the
+    module binds (a parameter, an assignment, an import, a ``global`` rebinding
+    included), the first such scope: a lookup of that name may read that
+    scope's binding instead of the module's global one.
+    """
+
+    refs: Mapping[str, frozenset[_Ref]]
+    scoped: Mapping[str, str]
+
+
 def _stem(node: ast.ImportFrom, importer: str, is_package: bool) -> str | None:
     """The package module an ``from ... import`` statement reads from, or None
     for a module outside the package."""
@@ -886,50 +920,86 @@ def _stem(node: ast.ImportFrom, importer: str, is_package: bool) -> str | None:
     return None
 
 
-def _bindings(src: Path) -> dict[str, dict[str, _Module | _Member]]:
-    """For each package module, what each name an import statement of it binds
-    stands for, whatever alias the statement gives it."""
+def _scoped_bindings(top: symtable.SymbolTable) -> dict[str, str]:
+    """Each name a scope below the module binds, with the first such scope.
+
+    Read from CPython's own symbol tables, not from a list of the statements
+    that bind a name, so no binding construct (a parameter, ``for``, ``with``,
+    ``except ... as``, ``del``, a ``match`` capture, ``:=``, a nested ``def``
+    or ``class``, an import, an assignment under ``global``) can be missed.
+    """
+    found: dict[str, str] = {}
+
+    def visit(table: symtable.SymbolTable, where: str) -> None:
+        for child in table.get_children():
+            scope = f"{where}{child.get_name()} (line {child.get_lineno()})"
+            for symbol in child.get_symbols():
+                if symbol.is_assigned() or symbol.is_imported() or symbol.is_parameter():
+                    found.setdefault(symbol.get_name(), scope)
+            visit(child, f"{where}{child.get_name()}.")
+
+    visit(top, "")
+    return found
+
+
+def _names(src: Path) -> dict[str, _Names]:
+    """For each package module, what each of its names may stand for (:class:`_Names`)."""
     known = modules(src)
-    out: dict[str, dict[str, _Module | _Member]] = {}
+    out: dict[str, _Names] = {}
     for name, path in known.items():
         is_package = path.name == "__init__.py"
-        bound: dict[str, _Module | _Member] = {}
+        refs: dict[str, set[_Ref]] = {}
         for node in ast.walk(_parse(path)):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name != PACKAGE and not alias.name.startswith(PACKAGE + "."):
                         continue
                     if alias.asname:
-                        bound[alias.asname] = _Module(alias.name[len(PACKAGE) + 1 :])
+                        refs.setdefault(alias.asname, set()).add(
+                            _Module(alias.name[len(PACKAGE) + 1 :])
+                        )
                     else:
-                        bound[PACKAGE] = _Module("")
+                        refs.setdefault(PACKAGE, set()).add(_Module(""))
             elif isinstance(node, ast.ImportFrom):
                 stem = _stem(node, name, is_package)
                 if stem is None:
                     continue
                 for alias in node.names:
                     sub = f"{stem}.{alias.name}" if stem else alias.name
-                    local = alias.asname or alias.name
-                    bound[local] = _Module(sub) if sub in known else _Member(stem, alias.name)
-        out[name] = bound
+                    ref = _Module(sub) if sub in known else _Member(stem, alias.name)
+                    refs.setdefault(alias.asname or alias.name, set()).add(ref)
+        top = symtable.symtable(path.read_text(encoding="utf-8"), str(path), "exec")
+        for symbol in top.get_symbols():
+            if symbol.is_assigned():
+                refs.setdefault(symbol.get_name(), set()).add(_Defined())
+        out[name] = _Names(
+            refs={key: frozenset(value) for key, value in refs.items()},
+            scoped=_scoped_bindings(top),
+        )
     return out
 
 
-def _origin(
-    bindings: Mapping[str, Mapping[str, _Module | _Member]], module: str, attr: str
-) -> str | None:
-    """The guarded name the binding ``attr`` of ``module`` holds, followed through
-    imports and re-exports, or None."""
+def _origins(names: Mapping[str, _Names], module: str, attr: str) -> list[str]:
+    """The guarded names the global binding ``attr`` of ``module`` may hold,
+    followed through every import and re-export that may have bound it."""
+    found = set()
     seen = set()
-    while (module, attr) not in seen:
+    todo = [(module, attr)]
+    while todo:
+        module, attr = todo.pop()
+        if (module, attr) in seen:
+            continue
         seen.add((module, attr))
         if GUARDED_NAMES.get(attr) == module:
-            return attr
-        ref = bindings.get(module, {}).get(attr)
-        if not isinstance(ref, _Member):
-            return None
-        module, attr = ref.module, ref.attr
-    return None
+            found.add(attr)
+            continue
+        refs = names[module].refs.get(attr, frozenset()) if module in names else frozenset()
+        if attr in GUARDED_NAMES and not any(isinstance(r, (_Module, _Member)) for r in refs):
+            # No import of the package binds it here: a lookup of a guarded
+            # name this cannot follow, asked about rather than assumed harmless.
+            found.add(attr)
+        todo.extend((ref.module, ref.attr) for ref in refs if isinstance(ref, _Member))
+    return sorted(found)
 
 
 def _annotation_nodes(tree: ast.AST) -> set[int]:
@@ -945,6 +1015,20 @@ def _annotation_nodes(tree: ast.AST) -> set[int]:
         elif isinstance(node, ast.AnnAssign):
             roots.append(node.annotation)
     return {id(inner) for root in roots if root is not None for inner in ast.walk(root)}
+
+
+def _call_time_nodes(tree: ast.AST) -> set[int]:
+    """The ids of every node in the body of a function or lambda: code that runs
+    when it is called, after a test's autouse fixtures have patched. Everything
+    else (the module's own statements, a class body at module level, a
+    decorator, a default value) runs when the module is imported, before."""
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.update(id(inner) for stmt in node.body for inner in ast.walk(stmt))
+        elif isinstance(node, ast.Lambda):
+            found.update(id(inner) for inner in ast.walk(node.body))
+    return found
 
 
 def _is_autouse_fixture(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -1018,76 +1102,111 @@ def _package_module_aliases(node: ast.Import) -> dict[str, str]:
     }
 
 
-def _lookups(
-    tree: ast.Module, name: str, bindings: Mapping[str, Mapping[str, _Module | _Member]]
-) -> Iterator[tuple[ast.AST, str, str, str]]:
-    """Every runtime lookup of a guarded name in the module ``name``: the node,
-    the guarded name, the module whose binding it reads and that binding's name.
+@dataclass(frozen=True)
+class _Lookup:
+    """One runtime lookup of a guarded name: the node, the guarded name, the
+    module whose global binding it reads and that binding's name. ``by_scope``
+    is a bare name, which Python resolves through the scopes around it, and
+    ``call_time`` says whether it runs when a function is called rather than
+    when the module is imported."""
 
-    ``X`` reads the module's own binding ``X``, whatever object an import gave
-    it; ``m.X`` reads the binding ``X`` of the package module ``m`` stands for,
-    whatever alias ``m`` is. A use inside an annotation runs nothing and is not
-    a lookup.
+    node: ast.expr
+    origin: str
+    module: str
+    binding: str
+    by_scope: bool
+    call_time: bool
+
+
+def _lookups(tree: ast.Module, name: str, names: Mapping[str, _Names]) -> Iterator[_Lookup]:
+    """Every runtime lookup of a guarded name in the module ``name``.
+
+    ``X`` reads the module's binding ``X``, whatever object any import of the
+    module, in any scope, may give it; ``m.X`` reads the global binding ``X``
+    of every package module any import may make ``m`` stand for. A use inside
+    an annotation runs nothing and is not a lookup.
     """
-    own = bindings.get(name, {})
+    own = names.get(name, _Names({}, {}))
     skip = _annotation_nodes(tree)
+    call_time = _call_time_nodes(tree)
     for node in ast.walk(tree):
         if id(node) in skip:
             continue
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            ref = own.get(node.id)
-            if isinstance(ref, _Member):
-                origin = _origin(bindings, ref.module, ref.attr)
-            elif ref is None and node.id in GUARDED_NAMES:
-                origin = node.id
-            else:
-                origin = None
-            if origin:
-                yield node, origin, name, node.id
+            for origin in _origins(names, name, node.id):
+                yield _Lookup(node, origin, name, node.id, True, id(node) in call_time)
         elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
             head, *rest = _dotted(node.value).split(".")
-            ref = own.get(head)
-            if not isinstance(ref, _Module):
-                continue
-            module = ".".join(filter(None, (ref.name, *rest)))
-            if module not in bindings:
-                continue
-            origin = _origin(bindings, module, node.attr)
-            if origin:
-                yield node, origin, module, node.attr
+            targets = sorted(
+                {
+                    ".".join(filter(None, (ref.name, *rest)))
+                    for ref in own.refs.get(head, frozenset())
+                    if isinstance(ref, _Module)
+                }
+            )
+            for module in targets:
+                if module not in names:
+                    continue
+                for origin in _origins(names, module, node.attr):
+                    yield _Lookup(node, origin, module, node.attr, False, id(node) in call_time)
 
 
 def offline_guard_violations(src: Path, conftest: Path = CONFTEST) -> list[str]:
-    """Every runtime lookup of a guarded name reads a binding a guard patches.
+    """Every runtime lookup of a guarded name reads a binding a guard patches,
+    when the guard has patched it.
 
     ``GitTransport(...)`` in module M reads M's binding ``GitTransport``,
     ``Transport(...)`` after ``from .git_transport import GitTransport as
     Transport`` reads M's binding ``Transport``, and ``gt.GitTransport(...)``
     reads the binding ``GitTransport`` of the module ``gt`` stands for. The
     lookup is guarded when an active autouse fixture of conftest patches that
-    very binding. A guarded name used only in an annotation starts nothing and
-    is not asked about.
+    very global binding, the lookup runs inside a function (a module's own
+    statements run at import, before any fixture), and, for a bare name, no
+    function, lambda, class or comprehension of M binds the name too: that
+    binding would be one no guard patches, and the check does not work out
+    which scope a lookup sits in, so it refuses the ambiguity outright. A
+    guarded name used only in an annotation starts nothing and is not asked
+    about.
     """
     patched = _guarded_modules(conftest)
-    bindings = _bindings(src)
+    names = _names(src)
     found = []
     for name, path in modules(src).items():
         lookups = sorted(
-            _lookups(_parse(path), name, bindings),
-            key=lambda found: (found[0].lineno, found[0].col_offset),
+            _lookups(_parse(path), name, names),
+            key=lambda found: (found.node.lineno, found.node.col_offset, found.origin),
         )
-        for node, origin, looked_up_in, binding in lookups:
-            if looked_up_in in patched.get(binding, set()):
+        for lookup in lookups:
+            origin, module, binding = lookup.origin, lookup.module, lookup.binding
+            scoped = names[module].scoped.get(binding) if lookup.by_scope else None
+            if lookup.call_time and scoped is None and module in patched.get(binding, set()):
                 continue
             spelled = origin if binding == origin else f"{origin} (as {binding})"
-            found.append(
-                f"{_display(path)}:{node.lineno}: {name} looks up {spelled} as bound in "
-                f"{looked_up_in}, where no active autouse offline guard of tests/conftest.py "
-                f"replaces it (they patch {origin} in "
-                f"{sorted(patched.get(origin, set())) or 'nothing'}), so a test reaching this "
-                "line could reach the network. Build it where the guard patches it, under its "
-                "own name, or extend the guard to this binding (ADR 0016 §8 A1, #576's R2 seams)."
-            )
+            where = f"{_display(path)}:{lookup.node.lineno}: {name} looks up {spelled}"
+            if not lookup.call_time:
+                found.append(
+                    f"{where} as bound in {module} while {name} is being imported, before any "
+                    "autouse offline guard of tests/conftest.py replaces it, so whatever keeps "
+                    "the object found then could reach the network in a test. Look it up "
+                    "inside the function that uses it (ADR 0016 §8 A1, #576's R2 seams)."
+                )
+            elif scoped is not None:
+                found.append(
+                    f"{where}, a name {module} also binds in {scoped}: that binding is one no "
+                    "autouse offline guard of tests/conftest.py replaces, and a lookup may read "
+                    "it instead of the global one, so a test could reach the network. Give the "
+                    "local binding another name, or bind the guarded one only at module level "
+                    "(ADR 0016 §8 A1, #576's R2 seams)."
+                )
+            else:
+                found.append(
+                    f"{where} as bound in {module}, where no active autouse offline guard of "
+                    f"tests/conftest.py replaces it (they patch {origin} in "
+                    f"{sorted(patched.get(origin, set())) or 'nothing'}), so a test reaching "
+                    "this line could reach the network. Build it where the guard patches it, "
+                    "under its own name, or extend the guard to this binding (ADR 0016 §8 A1, "
+                    "#576's R2 seams)."
+                )
     return found
 
 
@@ -1548,6 +1667,122 @@ def test_a_transport_reached_through_an_import_alias_is_refused(tmp_path: Path) 
     assert "premerge looks up GitRemote as bound in git_transport" in violations[3]
     assert "premerge looks up GitRemote (as Remote) as bound in premerge" in violations[4]
     assert "premerge looks up GitTransport (as Transport) as bound in premerge" in violations[5]
+
+
+@pytest.mark.parametrize("unrelated_first", [False, True], ids=["after", "before"])
+def test_an_unrelated_local_import_does_not_hide_an_aliased_lookup(
+    tmp_path: Path, unrelated_first: bool
+) -> None:
+    """R2-F1: a name bound in two scopes is two bindings. Whichever comes first
+    in the file, a function's own import of the alias does not make the
+    module-level alias, which no guard patches, disappear from the check."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    src = _plant(tmp_path, _GUARDED_PACKAGE | {"other.py": "class Transport: ...\n"})
+    unguarded = "def f():\n    return Transport()\n"
+    unrelated = "def g():\n    from .other import Transport\n    return Transport()\n"
+    first, second = (unrelated, unguarded) if unrelated_first else (unguarded, unrelated)
+    (src / "premerge.py").write_text(
+        "from .git_transport import GitTransport as Transport\n" + first + second
+    )
+    violations = offline_guard_violations(src, conftest)
+    lines = (
+        ["premerge.py:4", "premerge.py:6"]
+        if unrelated_first
+        else ["premerge.py:3", "premerge.py:6"]
+    )
+    assert _where(violations) == lines, violations  # f's lookup and g's
+    assert all(
+        "premerge looks up GitTransport (as Transport), a name premerge also binds in g (line" in v
+        for v in violations
+    ), violations
+
+
+_SHADOWING = {
+    "a local import": "    from .git_transport import GitTransport\n",
+    "a local import of another class": "    from .other import Transport as GitTransport\n",
+    "a parameter": "    def h(GitTransport=None):\n        return GitTransport\n",
+    "an assignment": "    GitTransport = None\n",
+    "a global rebinding": "    global GitTransport\n    GitTransport = None\n",
+    "a for target": "    for GitTransport in ():\n        pass\n",
+    "a with target": "    with open('x') as GitTransport:\n        pass\n",
+    "an except name": (
+        "    try:\n        pass\n    except Exception as GitTransport:\n        pass\n"
+    ),
+    "a walrus": "    if (GitTransport := None):\n        pass\n",
+    "a comprehension": "    return [GitTransport for GitTransport in ()]\n",
+    "a match capture": "    match 1:\n        case GitTransport:\n            pass\n",
+    "a nested class": "    class GitTransport:\n        pass\n",
+    "a class body": None,
+}
+
+
+@pytest.mark.parametrize("construct", sorted(_SHADOWING))
+def test_a_patched_name_bound_again_in_a_local_scope_is_refused(
+    tmp_path: Path, construct: str
+) -> None:
+    """A lookup in a function that binds the guarded name itself reads that
+    binding, which no guard patches. The check takes the bindings from
+    CPython's symbol tables, so every construct that binds a name counts, and
+    it refuses the name everywhere in the module rather than guess which scope
+    a lookup sits in: the patched lookup of ``f`` is refused with the rest."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    engine = _GUARDED_PACKAGE["engine.py"]
+    body = _SHADOWING[construct]
+    if body is None:
+        engine += "class K:\n    GitTransport = None\n"
+    else:
+        engine += "def g():\n" + body
+    src = _plant(tmp_path, _GUARDED_PACKAGE | {"engine.py": engine, "other.py": "class T: ...\n"})
+    violations = offline_guard_violations(src, conftest)
+    assert "engine.py:3" in _where(violations), violations
+    (first,) = [v for v in violations if "engine.py:3:" in v and "GitTransport," in v]
+    assert "engine looks up GitTransport, a name engine also binds in " in first
+    assert "Give the local binding another name" in first
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("TRANSPORT = GitTransport\n", id="a module-level assignment"),
+        pytest.param("def h(t=GitTransport):\n    return t\n", id="a default value"),
+        pytest.param("class K:\n    transport = GitTransport\n", id="a class body"),
+        pytest.param("@GitTransport\ndef h():\n    pass\n", id="a decorator"),
+        pytest.param("CALLS = [GitTransport]\n", id="a container"),
+    ],
+)
+def test_a_lookup_made_while_the_module_is_imported_is_refused(tmp_path: Path, text: str) -> None:
+    """A guard patches once the module is imported: what an import-time lookup
+    keeps is the real transport, however patched the binding is later."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    src = _plant(tmp_path, _GUARDED_PACKAGE | {"engine.py": _GUARDED_PACKAGE["engine.py"] + text})
+    violations = offline_guard_violations(src, conftest)
+    assert len(violations) == 1, violations
+    assert _where(violations)[0].startswith("engine.py:"), violations
+    assert (
+        "engine looks up GitTransport as bound in engine while engine is being imported"
+        in (violations[0])
+    )
+
+
+def test_patched_lookups_beside_unrelated_local_bindings_pass(tmp_path: Path) -> None:
+    """The refusals above are of the guarded names only: a function's own
+    names, a local import of something else and a lookup through the patched
+    module, inside a function, are all left alone."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    engine = _GUARDED_PACKAGE["engine.py"] + (
+        "from . import engine as eng\n"
+        "def g(transport=None):\n"
+        "    from .other import T as Transport\n"
+        "    remote = GitRemote.https('x')\n"
+        "    return transport or Transport() or eng.GitTransport(remote=remote)\n"
+        "build = lambda: GitTransport()\n"
+    )
+    src = _plant(tmp_path, _GUARDED_PACKAGE | {"engine.py": engine, "other.py": "class T: ...\n"})
+    assert offline_guard_violations(src, conftest) == []
 
 
 @pytest.mark.parametrize(

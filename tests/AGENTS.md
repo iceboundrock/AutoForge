@@ -521,7 +521,10 @@ directions, the engine ratchet        the dependency directions, the listed func
                                       the executor, flags only in their owners, the engine's
                                       size pins, the offline guards' reach; each rule shown to
                                       fail on a planted violation with its diagnostic;
-                                      docs/agent-guides/architecture.md, "What the tests hold")
+                                      docs/agent-guides/architecture.md, "What the tests hold");
+                                      test_offline_guards.py (the autouse offline guards run:
+                                      no network fetch, push or exact read, a local origin
+                                      still fetched from and pushed to)
 tmp_path retention (#396)             test_tmp_path_retention.py (a synthetic suite in a pytest
                                       process of its own, wired as conftest.py wires this one)
 packaging, built artifacts (#256)     test_packaging.py (metadata, license, version, declared package

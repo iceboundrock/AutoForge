@@ -56,10 +56,21 @@ and what to do instead, when a change breaks one of these:
   raising a pin is a decision for review. A change that shrinks them lowers
   the pins in the same change.
 - **The offline guards stay effective.** Every call of `GitTransport`,
-  `GitRemote` or `github.https_get` looks the name up in a module whose
-  binding the autouse guards of `tests/conftest.py` patch, today
-  `engine.py` for the first two and `github.py` for the third. Code that
-  moves such a call elsewhere (#576) moves the guard with it.
+  `GitRemote` or `github.https_get`, under any name or module alias an
+  import gives it, looks the name up in a module whose global binding the
+  autouse guards of `tests/conftest.py` patch, today `engine.py` for the
+  first two and `github.py` for the third, and does so inside a function,
+  when the guard has patched it, not while the module is imported. A name
+  that may stand for one of them and that a function, lambda, class or
+  comprehension of the module binds too (read from CPython's symbol
+  tables, so every binding construct counts) is refused wherever it is
+  looked up: such a binding is one no guard patches. Code that moves such a
+  call elsewhere (#576) moves the guard with it.
+  `tests/test_offline_guards.py` runs what the guards install: an engine
+  without an origin fetches nothing over the network and refuses to push,
+  a client built without `https=` fails the test rather than read
+  `api.github.com`, and an engine with a local origin still fetches from
+  and pushes to it.
 
 What they do not see: an edge made through an object passed in at run time,
 a flag spelled inside a longer message, and any test double other than the
