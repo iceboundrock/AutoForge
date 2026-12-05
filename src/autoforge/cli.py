@@ -61,6 +61,7 @@ import re
 import select
 import shlex
 import sys
+import termios
 import time
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -972,8 +973,6 @@ class _LineEditing:
     (:func:`_line_editing`)."""
 
     def __init__(self, fd: int, saved: list, writer: _TerminalWriter) -> None:
-        import termios
-
         cc = saved[6]
 
         def key(index: int) -> int | None:
@@ -1011,8 +1010,6 @@ class _LineEditing:
         terminal, another program's ``stty``): what was just read went
         through it and may have been cut. It is turned off again, and so is
         output flow control when that came back on."""
-        import termios
-
         attrs = termios.tcgetattr(self._fd)
         if attrs[3] & (termios.ICANON | termios.ECHO) or attrs[0] & termios.IXON:
             termios.tcsetattr(self._fd, termios.TCSANOW, self.raw)
@@ -1045,11 +1042,6 @@ def _line_editing(fd: int) -> Iterator[_LineEditing | None]:
     still raises ``KeyboardInterrupt`` (ISIG is untouched), and the settings
     are restored however the reading ends.
     """
-    try:
-        import termios
-    except ImportError:  # pragma: no cover - a platform without termios
-        yield None
-        return
     try:
         saved = termios.tcgetattr(fd)
     except (OSError, termios.error):
@@ -1337,10 +1329,6 @@ def _discard_typeahead(fd: int) -> None:
     """Drop what was typed before the request was shown, so a key pressed
     earlier never answers it. Nothing to drop on a descriptor that is not a
     terminal."""
-    try:
-        import termios
-    except ImportError:  # pragma: no cover - a platform without termios
-        return
     try:
         termios.tcflush(fd, termios.TCIFLUSH)
     except (OSError, termios.error):

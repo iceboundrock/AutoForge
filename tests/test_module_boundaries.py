@@ -25,9 +25,9 @@ below and the reason for each exception beside it:
   executor modules, but for the scheduler, whose every use of the module,
   under any name an ``import`` gives it, names its exception type (F6). A
   call is resolved through every static import of its name in any scope,
-  and a name two imports of one module bind to different things is refused
-  outright, as is ``from x import *``: no import in one scope can hide what
-  another scope's import makes a call start;
+  and a name more than one import of one module binds, to the same thing or
+  not, is refused outright, as is ``from x import *``: no import in one
+  scope can hide what another scope's import makes a call start;
 - **CLI flags stay with their owners**: a provider's flags only in
   ``providers.py``, a ``bwrap`` flag only in ``sandbox_bwrap.py``, and the
   engine names no provider (F6);
@@ -39,10 +39,13 @@ below and the reason for each exception beside it:
   transport, under whatever name or module alias an import in any scope
   gives it, reads the very global binding an active autouse fixture of
   ``tests/conftest.py`` patches (decorated ``@pytest.fixture(autouse=True)``,
-  patching before its test runs), from inside a function, so after the
-  patch; a name some local scope binds too is refused outright, so a code
-  move, an alias or an unrelated local import cannot route a test to the
-  network unseen (ADR 0016 §8 A1, in coordination with #576's R2 seams).
+  patching before its test runs), from a function or lambda nothing that
+  runs while the package is imported may reach (followed through calls,
+  names passed or stored, decorators, class statements and nested
+  definitions, across modules), so after the patch; a name some local scope
+  binds too is refused outright, so a code move, an alias or an unrelated
+  local import cannot route a test to the network unseen (ADR 0016 §8 A1, in
+  coordination with #576's R2 seams).
   An annotation is runtime code unless Python never evaluates it (the module
   has ``from __future__ import annotations``, or it annotates a variable in
   a function body). What the patches put in place is run, not read, by
@@ -60,7 +63,9 @@ has no ``importlib`` or ``__import__`` call, and a test here fails if one
 appears, since a dynamic import would be an edge the graph cannot see. No
 check here proves anything about other dynamic indirection: ``getattr`` on a
 module, ``eval`` or ``exec``, a computed name, an assignment copying a module
-or a function to a new name, an object passed across modules at run time. A
+or a function to a new name, an object passed across modules at run time, a
+method reached at import only through an object whose class no code run at
+import names. A
 flag check compares whole string literals outside docstrings, so a flag
 spelled inside a longer message is not seen. These tests read the source;
 they say nothing about what a test double patches at run time beyond the
@@ -70,6 +75,7 @@ offline guards named above (#576's R2 owns the rest).
 from __future__ import annotations
 
 import ast
+import builtins
 import re
 import symtable
 from collections.abc import Iterator, Mapping
@@ -567,66 +573,64 @@ def _dotted(node: ast.expr) -> str:
     return ""
 
 
-def _bind(bindings: dict[str, dict[str, int]], name: str, target: str, line: int) -> None:
-    targets = bindings.setdefault(name, {})
-    targets[target] = min(line, targets.get(target, line))
-
-
-def _import_bindings(tree: ast.Module) -> dict[str, dict[str, int]]:
+def _import_bindings(tree: ast.Module) -> dict[str, list[tuple[str, int]]]:
     """Every name any ``import`` statement of a module binds, in any scope, with
-    each thing a binding of it stands for and the first line that binds it so:
-    ``os`` for ``os`` after ``import os`` (or ``import os.path``), ``os`` for
-    ``o`` after ``import os as o``, ``os.system`` for ``system`` after ``from os
-    import system``, ``.git_transport.GitTransport`` for ``GitTransport`` after
-    ``from .git_transport import GitTransport``.
+    one entry per binding site, in source order: what the site makes the name
+    stand for and its line. ``os`` for ``os`` after ``import os`` (or ``import
+    os.path``), ``os`` for ``o`` after ``import os as o``, ``os.system`` for
+    ``system`` after ``from os import system``, ``.git_transport.GitTransport``
+    for ``GitTransport`` after ``from .git_transport import GitTransport``.
 
-    The scopes are not told apart: a name two imports bind to different things
-    keeps both, so no import in one function can replace what another scope's
-    import gives the name (:func:`_binding_conflicts` refuses such a name)."""
-    bindings: dict[str, dict[str, int]] = {}
+    Sites, not targets: ``import os`` at module level and again in a function
+    are two entries, though both give ``os`` the same module, so a name more
+    than one import binds is seen as such (:func:`_binding_conflicts`)."""
+    bindings: dict[str, list[tuple[str, int]]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 name = alias.asname or alias.name.split(".")[0]
                 target = alias.name if alias.asname else name
-                _bind(bindings, name, target, node.lineno)
+                bindings.setdefault(name, []).append((target, node.lineno))
         elif isinstance(node, ast.ImportFrom):
             stem = "." * node.level + (node.module or "")
             for alias in node.names:
                 name = alias.asname or alias.name
                 target = f"{stem}.{alias.name}" if node.module else f"{stem}{alias.name}"
-                _bind(bindings, name, target, node.lineno)
+                bindings.setdefault(name, []).append((target, node.lineno))
     return {
-        name: dict(sorted(targets.items(), key=lambda item: (item[1], item[0])))
-        for name, targets in bindings.items()
+        name: sorted(sites, key=lambda site: (site[1], site[0])) for name, sites in bindings.items()
     }
 
 
-def _resolutions(func: ast.expr, bindings: Mapping[str, Mapping[str, int]]) -> list[str]:
+def _resolutions(func: ast.expr, bindings: Mapping[str, list[tuple[str, int]]]) -> list[str]:
     """Every dotted name a call of ``func`` may reach, one per thing any import
     binds the head of its name to (the name as spelled when no import binds it)."""
     dotted = _dotted(func)
     if not dotted:
         return []
     head, _, rest = dotted.partition(".")
-    return [".".join(filter(None, (target, rest))) for target in bindings.get(head) or {head: 0}]
+    targets = dict.fromkeys(target for target, _ in bindings.get(head) or [(head, 0)])
+    return [".".join(filter(None, (target, rest))) for target in targets]
 
 
 def _binding_conflicts(
-    where: str, name: str, bindings: Mapping[str, Mapping[str, int]]
+    where: str, name: str, bindings: Mapping[str, list[tuple[str, int]]]
 ) -> Iterator[str]:
-    """A name two imports of one module bind to different things, in whatever
-    scopes: which one a use reads depends on the scopes and on the order the
-    code runs in, which a check reading the source does not follow, so the name
-    is refused rather than resolved to either (#575's bounded process criterion)."""
-    for bound, targets in sorted(bindings.items()):
-        if len(targets) > 1:
-            sites = ", ".join(f"{target} (line {line})" for target, line in targets.items())
+    """A name more than one import of one module binds, in whatever scopes and
+    to whatever things, the same one included (#575's bounded process
+    criterion): which binding a use reads depends on its scope and on the
+    order the code runs in, which a check reading the source does not follow,
+    so the name is refused rather than resolved through any one of them."""
+    for bound, sites in sorted(bindings.items()):
+        if len(sites) > 1:
+            listed = ", ".join(f"{target} (line {line})" for target, line in sites)
             yield (
-                f"{where}:{min(targets.values())}: {name} imports the name {bound!r} as more "
-                f"than one thing: {sites}. Which one a use of it reads depends on its scope "
-                "and on the order the code runs in, so whether a call through it starts a "
-                "process cannot be read from the source. Give each import its own name."
+                f"{where}:{sites[0][1]}: {name} binds the name {bound!r} by "
+                f"{len(sites)} imports: {listed}. Which one a use of it reads depends on "
+                "its scope and on the order the code runs in, so whether a call through it "
+                "starts a process is not read from one import. Import it once, in one "
+                "place every use reads (a module-level import, or one helper that does "
+                "the function-local import), or give each import its own name."
             )
 
 
@@ -642,8 +646,8 @@ def _subprocess_uses(tree: ast.Module) -> Iterator[tuple[ast.AST, str | None, st
     call, an argument, a rebinding, ``getattr``), and how the source spells it."""
     bound = {
         name
-        for name, targets in _import_bindings(tree).items()
-        if any(target.split(".")[0] == "subprocess" for target in targets)
+        for name, sites in _import_bindings(tree).items()
+        if any(target.split(".")[0] == "subprocess" for target, _ in sites)
     }
     parents = _parents(tree)
     for node in ast.walk(tree):
@@ -1089,7 +1093,7 @@ def _unevaluated_annotation_nodes(tree: ast.Module) -> set[int]:
     statement that holds it runs: a parameter's or a return annotation when its
     ``def`` does, a module's or a class body's variable annotation when that
     body does. Such a node is looked at like every other, and
-    :func:`_call_time_nodes` says when it runs. (Python 3.14 defers those too,
+    :func:`_import_time` says whether it may run before a test does. (Python 3.14 defers those too,
     PEP 649, but the package supports 3.11, which does not.)
     """
     postponed = _postpones_annotations(tree)
@@ -1114,19 +1118,457 @@ def _unevaluated_annotation_nodes(tree: ast.Module) -> set[int]:
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
+# ------------------------------------------- what runs while modules import
 
-def _call_time_nodes(tree: ast.AST) -> set[int]:
-    """The ids of every node in the body of a function or lambda: code that runs
-    when it is called, after a test's autouse fixtures have patched. Everything
-    else (the module's own statements, a class body at module level, a
-    decorator, a default value) runs when the module is imported, before."""
-    found: set[int] = set()
+# Decorators that return or register what they decorate without calling it
+# (for a class, without calling any of its methods), by the dotted name the
+# module's imports give them. Any other decorator, a package one included, is
+# taken to call what it decorates while the module is imported.
+INERT_DECORATORS = frozenset(
+    {
+        "abc.abstractmethod",
+        "classmethod",
+        "contextlib.asynccontextmanager",
+        "contextlib.contextmanager",
+        "dataclasses.dataclass",
+        "enum.unique",
+        "functools.cache",
+        "functools.cached_property",
+        "functools.lru_cache",
+        "functools.total_ordering",
+        "functools.wraps",
+        "property",
+        "staticmethod",
+        "typing.final",
+        "typing.overload",
+        "typing.override",
+        "typing.runtime_checkable",
+    }
+)
+# ``@<a property>.setter`` and its kin return a property, calling nothing.
+_PROPERTY_DECORATORS = frozenset({"setter", "getter", "deleter"})
+# Bases whose class statement runs none of the new class's own methods, by
+# dotted name; a builtin type (``object``, ``str``, ``Exception``) is one too.
+# Any other base, ``enum.Enum`` first (its class statement builds each member
+# with the class's own methods), and any ``metaclass=``, are taken to run them.
+INERT_BASES = frozenset(
+    {"abc.ABC", "typing.Generic", "typing.NamedTuple", "typing.Protocol", "typing.TypedDict"}
+)
+
+_Unit = ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+
+
+@dataclass(frozen=True)
+class _Code:
+    """One package module cut into units of code: the module itself, whose run
+    is its import, and each function or lambda, whose body runs when it is
+    called. A node belongs to the innermost unit whose run evaluates it: a
+    decorator, a default value, an evaluated annotation and a class body belong
+    to the unit around the ``def`` or the ``class``. A node of an ``if
+    TYPE_CHECKING:`` body, or of an ``if __name__ == "__main__":`` body at
+    module level, belongs to none: importing the module never runs it.
+
+    A lambda a module or class body assigns to names (``build = lambda: ...``)
+    is defined like a ``def`` of each name, and runs only when something calls
+    or hands on that name; any other lambda its code makes may be called there
+    and then."""
+
+    tree: ast.Module
+    owner: Mapping[int, _Unit]  # node id -> its unit
+    named: frozenset[int]  # lambdas a module or class body assigns to names, like a ``def``
+    owned: Mapping[int, list[ast.AST]]  # unit id -> its nodes
+    nested: Mapping[int, list[_Unit]]  # unit id -> the functions and lambdas it defines
+    functions: Mapping[str, list[_Unit]]  # the module's global ``def``s, by name
+    classes: Mapping[str, list[ast.ClassDef]]  # the module's global classes, by name
+    members: Mapping[int, list[_Unit]]  # class id -> the functions and lambdas of its body
+    # class id -> what each name its own body binds by ``def``, ``class`` or a
+    # named lambda stands for, which the body's code reads before the globals
+    body_names: Mapping[int, Mapping[str, list[_Unit | ast.ClassDef]]]
+    in_body: Mapping[int, ast.ClassDef]  # node id -> the class whose body runs it
+    bindings: Mapping[str, list[tuple[str, int]]]  # :func:`_import_bindings`
+    mentions: frozenset[int]  # :func:`_mentions`
+    parents: Mapping[int, ast.AST]
+
+
+def _never_runs_on_import(node: ast.If, tree: ast.Module, bindings) -> bool:
+    """The body of ``if TYPE_CHECKING:`` (the name imported from :mod:`typing`
+    and assigned nowhere), or of ``if __name__ == "__main__":`` at module level."""
+    test = node.test
+    if _is_type_checking(test):
+        assigned = any(
+            isinstance(n, ast.Name) and n.id == "TYPE_CHECKING" and not isinstance(n.ctx, ast.Load)
+            for n in ast.walk(tree)
+        )
+        return not assigned and all(
+            target == "typing.TYPE_CHECKING" for target in _resolutions(test, bindings)
+        )
+    return (
+        node in tree.body
+        and isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Name)
+        and test.left.id == "__name__"
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.Eq)
+        and isinstance(test.comparators[0], ast.Constant)
+        and test.comparators[0].value == "__main__"
+    )
+
+
+def _mentions(tree: ast.Module) -> frozenset[int]:
+    """The ids of the nodes of annotations that look a name up without calling
+    anything: ``Engine`` in ``def f(e: Engine)`` or ``x: Engine | None`` reads
+    the binding when the annotation is evaluated but runs no code of it. Every
+    node of an annotation Python never evaluates counts too
+    (:func:`_unevaluated_annotation_nodes`). A call inside an evaluated
+    annotation, and what it names, is code like any other, and so is what is
+    subscripted (``Holder[int]`` may run ``Holder.__class_getitem__``)."""
+    found = set(_unevaluated_annotation_nodes(tree))
+    roots: list[ast.expr] = []
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            found.update(id(inner) for stmt in node.body for inner in ast.walk(stmt))
+        if isinstance(node, ast.AnnAssign):
+            roots.append(node.annotation)
+        elif isinstance(node, ast.arg) and node.annotation is not None:
+            roots.append(node.annotation)
+        elif isinstance(node, _FUNCTIONS) and node.returns is not None:
+            roots.append(node.returns)
+    todo: list[ast.AST] = list(roots)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Call):
+            continue
+        found.add(id(node))
+        if isinstance(node, ast.Subscript):
+            todo.extend((node.slice, node.ctx))
+        else:
+            todo.extend(ast.iter_child_nodes(node))
+    return frozenset(found)
+
+
+def _code(tree: ast.Module) -> _Code:
+    bindings = _import_bindings(tree)
+    owner: dict[int, _Unit] = {}
+    owned: dict[int, list[ast.AST]] = {}
+    nested: dict[int, list[_Unit]] = {}
+    functions: dict[str, list[_Unit]] = {}
+    classes: dict[str, list[ast.ClassDef]] = {}
+    members: dict[int, list[_Unit]] = {}
+    named: set[int] = set()
+    body_names: dict[int, dict[str, list[_Unit | ast.ClassDef]]] = {}
+    in_body: dict[int, ast.ClassDef] = {}
+
+    def define(func: _Unit, unit: _Unit, around: tuple[ast.ClassDef, ...]) -> None:
+        nested.setdefault(id(unit), []).append(func)
+        for klass in around:
+            members[id(klass)].append(func)
+        if isinstance(func, _FUNCTIONS):
+            if around:
+                body_names[id(around[-1])].setdefault(func.name, []).append(func)
+            elif unit is tree:
+                functions.setdefault(func.name, []).append(func)
+
+    def name_lambda(node: ast.Assign | ast.AnnAssign, unit: _Unit, around: tuple) -> None:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if (
+            isinstance(node.value, ast.Lambda)
+            and unit is tree
+            and all(isinstance(target, ast.Name) for target in targets)
+        ):
+            named.add(id(node.value))
+            for target in targets:
+                assert isinstance(target, ast.Name)
+                if around:
+                    body_names[id(around[-1])].setdefault(target.id, []).append(node.value)
+                else:
+                    functions.setdefault(target.id, []).append(node.value)
+
+    def walk(node: ast.AST, unit: _Unit, around: tuple[ast.ClassDef, ...]) -> None:
+        owner[id(node)] = unit
+        owned.setdefault(id(unit), []).append(node)
+        if around:
+            in_body[id(node)] = around[-1]
+        if isinstance(node, _FUNCTIONS):
+            define(node, unit, around)
+            for part in (*node.decorator_list, node.args, node.returns):
+                if part is not None:
+                    walk(part, unit, around)
+            for stmt in node.body:
+                walk(stmt, node, ())
         elif isinstance(node, ast.Lambda):
-            found.update(id(inner) for inner in ast.walk(node.body))
+            define(node, unit, around)
+            walk(node.args, unit, around)
+            walk(node.body, node, ())
+        elif isinstance(node, ast.ClassDef):
+            members[id(node)] = []
+            body_names[id(node)] = {}
+            if around:
+                body_names[id(around[-1])].setdefault(node.name, []).append(node)
+            elif unit is tree:
+                classes.setdefault(node.name, []).append(node)
+            for part in (*node.decorator_list, *node.bases, *node.keywords):
+                walk(part, unit, around)
+            for stmt in node.body:
+                walk(stmt, unit, (*around, node))
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            name_lambda(node, unit, around)
+            for child in ast.iter_child_nodes(node):
+                walk(child, unit, around)
+        elif isinstance(node, ast.If) and _never_runs_on_import(node, tree, bindings):
+            walk(node.test, unit, around)
+            for stmt in node.orelse:
+                walk(stmt, unit, around)
+        else:
+            for child in ast.iter_child_nodes(node):
+                walk(child, unit, around)
+
+    owner[id(tree)] = tree
+    for stmt in tree.body:
+        walk(stmt, tree, ())
+    return _Code(
+        tree,
+        owner,
+        frozenset(named),
+        owned,
+        nested,
+        functions,
+        classes,
+        members,
+        body_names,
+        in_body,
+        bindings,
+        _mentions(tree),
+        _parents(tree),
+    )
+
+
+# What a dotted name a module's code spells may stand for, in the package: a
+# function or lambda unit, a class, or a package module.
+_Thing = tuple[str, str, ast.AST | None]  # (kind, module, node)
+
+
+def _global_things(
+    codes: Mapping[str, _Code], names: Mapping[str, _Names], module: str, name: str, seen: set
+) -> list[_Thing]:
+    """What the global name ``name`` of ``module`` may stand for: its ``def``s
+    and classes of that name, and what any import of it, in any scope, binds
+    it to, followed through re-exports."""
+    if (module, name) in seen or module not in codes:
+        return []
+    seen.add((module, name))
+    code = codes[module]
+    out: list[_Thing] = [("function", module, f) for f in code.functions.get(name, [])]
+    out += [("class", module, c) for c in code.classes.get(name, [])]
+    for ref in names[module].refs.get(name, frozenset()):
+        if isinstance(ref, _Module):
+            out.append(("module", ref.name, None))
+        elif isinstance(ref, _Member):
+            out += _global_things(codes, names, ref.module, ref.attr, seen)
+    return out
+
+
+def _things(
+    codes: Mapping[str, _Code], names: Mapping[str, _Names], module: str, dotted: str
+) -> list[_Thing]:
+    """The package functions and classes ``dotted``, spelled in ``module``, may
+    stand for. An attribute of a class stands for the class (any of its methods
+    may be what it reads); one of a function, for the function."""
+    head, *rest = dotted.split(".")
+    things = _global_things(codes, names, module, head, set())
+    for part in rest:
+        following: list[_Thing] = []
+        for kind, where, node in things:
+            if kind != "module":
+                following.append((kind, where, node))
+                continue
+            sub = f"{where}.{part}" if where else part
+            if sub in codes:
+                following.append(("module", sub, None))
+            else:
+                following += _global_things(codes, names, where, part, set())
+        things = following
+    return [thing for thing in things if thing[0] != "module"]
+
+
+def _class_members(
+    codes: Mapping[str, _Code], names: Mapping[str, _Names], module: str, cls: ast.ClassDef
+) -> list[tuple[str, _Unit]]:
+    """Every function and lambda of the class's body and of its package bases'."""
+    found: list[tuple[str, _Unit]] = []
+    seen: set[int] = set()
+    todo = [(module, cls)]
+    while todo:
+        where, klass = todo.pop()
+        if id(klass) in seen:
+            continue
+        seen.add(id(klass))
+        found += [(where, unit) for unit in codes[where].members[id(klass)]]
+        for base in klass.bases:
+            expr = base.value if isinstance(base, ast.Subscript) else base
+            dotted = _dotted(expr)
+            for kind, there, node in _things(codes, names, where, dotted) if dotted else []:
+                if kind == "class" and isinstance(node, ast.ClassDef):
+                    todo.append((there, node))
     return found
+
+
+def _runs_own_methods(
+    codes: Mapping[str, _Code], names: Mapping[str, _Names], module: str, cls: ast.ClassDef
+) -> bool:
+    """Whether the class statement may run methods of the class itself: it has a
+    ``metaclass=``, or a base that is not an :data:`INERT_BASES` one, a builtin
+    type or a package class that does not itself."""
+    seen: set[int] = set()
+    todo = [(module, cls)]
+    while todo:
+        where, klass = todo.pop()
+        if id(klass) in seen:
+            continue
+        seen.add(id(klass))
+        if any(keyword.arg == "metaclass" for keyword in klass.keywords):
+            return True
+        for base in klass.bases:
+            expr = base.value if isinstance(base, ast.Subscript) else base
+            dotted = _dotted(expr)
+            if not dotted:
+                return True
+            things = _things(codes, names, where, dotted)
+            for kind, there, node in things:
+                if kind != "class" or not isinstance(node, ast.ClassDef):
+                    return True
+                todo.append((there, node))
+            if not things and not all(
+                target in INERT_BASES or isinstance(getattr(builtins, target, None), type)
+                for target in _resolutions(expr, codes[where].bindings)
+            ):
+                return True
+    return False
+
+
+def _calls_what_it_decorates(
+    codes: Mapping[str, _Code], names: Mapping[str, _Names], module: str, decorator: ast.expr
+) -> bool:
+    """Whether the decorator may call what it decorates: anything but an
+    :data:`INERT_DECORATORS` one or a property's ``setter`` and kin."""
+    func = decorator.func if isinstance(decorator, ast.Call) else decorator
+    dotted = _dotted(func)
+    if not dotted or _things(codes, names, module, dotted):
+        return True
+    if isinstance(func, ast.Attribute) and func.attr in _PROPERTY_DECORATORS:
+        return False
+    return not all(
+        target in INERT_DECORATORS for target in _resolutions(func, codes[module].bindings)
+    )
+
+
+def _describe(unit: _Unit) -> str:
+    if isinstance(unit, ast.Lambda):
+        return f"the lambda of line {unit.lineno}"
+    if isinstance(unit, ast.Module):
+        return "the module"
+    return f"{unit.name}() (line {unit.lineno})"
+
+
+@dataclass(frozen=True)
+class _Reach:
+    """How a unit came to run while the package is imported: the unit whose
+    code reaches it, the line it does so on and how."""
+
+    module: str
+    unit: _Unit
+    line: int
+    how: str
+
+
+def _reaches(
+    codes: Mapping[str, _Code], names: Mapping[str, _Names], module: str, unit: _Unit
+) -> Iterator[tuple[str, _Unit, int, str]]:
+    """Every unit that running ``unit`` may run: (module, unit, line, how).
+
+    Conservative by construction, since the check does not follow values: a
+    function or class a unit names anywhere outside a bare annotation (calling
+    it, passing it, storing it) may be called; naming a class may run any of
+    its methods and its package bases'; a function runs the functions and
+    lambdas it defines; a lambda a module's own code makes may be called,
+    unless it is assigned to names, which then stand for it as for a ``def``; a
+    decorator outside :data:`INERT_DECORATORS` may call what it decorates; and
+    a class statement whose bases or metaclass may run the class's own methods
+    (:func:`_runs_own_methods`) is taken to run them all."""
+    code = codes[module]
+    if not isinstance(unit, ast.Module):
+        for inner in code.nested.get(id(unit), []):
+            yield module, inner, inner.lineno, f"defines {_describe(inner)}"
+    for node in code.owned.get(id(unit), []):
+        if id(node) in code.mentions:
+            continue
+        if isinstance(node, ast.Lambda) and isinstance(unit, ast.Module):
+            if id(node) not in code.named:
+                yield module, node, node.lineno, "makes a lambda it may call"
+        elif isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+            parent = code.parents.get(id(node))
+            if isinstance(parent, ast.Attribute) and parent.value is node:
+                continue  # the whole dotted name is looked at once
+            dotted = _dotted(node)
+            things = _things(codes, names, module, dotted) if dotted else []
+            klass = code.in_body.get(id(node))
+            if klass is not None and dotted:
+                # A class body reads its own names before the module's.
+                for bound in code.body_names[id(klass)].get(dotted.split(".")[0], []):
+                    kind = "class" if isinstance(bound, ast.ClassDef) else "function"
+                    things.append((kind, module, bound))
+            for kind, there, thing in things:
+                if kind == "class" and isinstance(thing, ast.ClassDef):
+                    for owner_module, member in _class_members(codes, names, there, thing):
+                        how = f"names {dotted}, a class whose methods include"
+                        yield owner_module, member, node.lineno, f"{how} {_describe(member)}"
+                elif isinstance(thing, (*_FUNCTIONS, ast.Lambda)):
+                    yield there, thing, node.lineno, f"names {dotted}"
+        elif isinstance(node, _FUNCTIONS) and any(
+            _calls_what_it_decorates(codes, names, module, d) for d in node.decorator_list
+        ):
+            yield module, node, node.lineno, f"decorates {_describe(node)}"
+        elif isinstance(node, ast.ClassDef):
+            decorated = any(
+                _calls_what_it_decorates(codes, names, module, d) for d in node.decorator_list
+            )
+            if decorated or _runs_own_methods(codes, names, module, node):
+                for member in code.members[id(node)]:
+                    how = f"defines the class {node.name}, whose statement may run"
+                    yield module, member, node.lineno, f"{how} {_describe(member)}"
+
+
+def _import_time(
+    src: Path, names: Mapping[str, _Names]
+) -> tuple[dict[str, _Code], dict[tuple[str, int], _Reach | None]]:
+    """Each module's units (:class:`_Code`) and every unit that may run while
+    the package's modules are imported, before a test's autouse fixtures patch
+    anything: each module itself, and, followed through :func:`_reaches`,
+    whatever it may run, with how it is reached (None for a module)."""
+    codes = {name: _code(_parse(path)) for name, path in modules(src).items()}
+    reached: dict[tuple[str, int], _Reach | None] = {}
+    todo: list[tuple[str, _Unit]] = []
+    for name, code in codes.items():
+        reached[(name, id(code.tree))] = None
+        todo.append((name, code.tree))
+    while todo:
+        module, unit = todo.pop()
+        for there, target, line, how in _reaches(codes, names, module, unit):
+            key = (there, id(target))
+            if key not in reached:
+                reached[key] = _Reach(module, unit, line, how)
+                todo.append((there, target))
+    return codes, reached
+
+
+def _path_to(
+    src: Path, reached: Mapping[tuple[str, int], _Reach | None], module: str, unit: _Unit
+) -> str:
+    """How importing the package reaches ``unit``, hop by hop from a module's import."""
+    paths = modules(src)
+    hops = []
+    key = (module, id(unit))
+    while (step := reached[key]) is not None:
+        hops.append(f"{_display(paths[step.module])}:{step.line} {step.how}")
+        key = (step.module, id(step.unit))
+    return "; ".join(reversed(hops))
 
 
 def _is_autouse_fixture(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -1204,16 +1646,13 @@ def _package_module_aliases(node: ast.Import) -> dict[str, str]:
 class _Lookup:
     """One runtime lookup of a guarded name: the node, the guarded name, the
     module whose global binding it reads and that binding's name. ``by_scope``
-    is a bare name, which Python resolves through the scopes around it, and
-    ``call_time`` says whether it runs when a function is called rather than
-    when the module is imported."""
+    is a bare name, which Python resolves through the scopes around it."""
 
     node: ast.expr
     origin: str
     module: str
     binding: str
     by_scope: bool
-    call_time: bool
 
 
 def _lookups(tree: ast.Module, name: str, names: Mapping[str, _Names]) -> Iterator[_Lookup]:
@@ -1227,13 +1666,12 @@ def _lookups(tree: ast.Module, name: str, names: Mapping[str, _Names]) -> Iterat
     """
     own = names.get(name, _Names({}, {}))
     skip = _unevaluated_annotation_nodes(tree)
-    call_time = _call_time_nodes(tree)
     for node in ast.walk(tree):
         if id(node) in skip:
             continue
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             for origin in _origins(names, name, node.id):
-                yield _Lookup(node, origin, name, node.id, True, id(node) in call_time)
+                yield _Lookup(node, origin, name, node.id, True)
         elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
             head, *rest = _dotted(node.value).split(".")
             targets = sorted(
@@ -1247,7 +1685,7 @@ def _lookups(tree: ast.Module, name: str, names: Mapping[str, _Names]) -> Iterat
                 if module not in names:
                     continue
                 for origin in _origins(names, module, node.attr):
-                    yield _Lookup(node, origin, module, node.attr, False, id(node) in call_time)
+                    yield _Lookup(node, origin, module, node.attr, False)
 
 
 def offline_guard_violations(src: Path, conftest: Path = CONFTEST) -> list[str]:
@@ -1259,37 +1697,61 @@ def offline_guard_violations(src: Path, conftest: Path = CONFTEST) -> list[str]:
     Transport`` reads M's binding ``Transport``, and ``gt.GitTransport(...)``
     reads the binding ``GitTransport`` of the module ``gt`` stands for. The
     lookup is guarded when an active autouse fixture of conftest patches that
-    very global binding, the lookup runs inside a function (a module's own
-    statements run at import, before any fixture), and, for a bare name, no
-    function, lambda, class or comprehension of M binds the name too: that
-    binding would be one no guard patches, and the check does not work out
-    which scope a lookup sits in, so it refuses the ambiguity outright. An
-    annotation is runtime code like any other unless Python never evaluates it
-    (the module has ``from __future__ import annotations``, or it annotates a
-    variable inside a function body): ``def f(x: Transport()): ...`` at module
-    level builds a transport while the module is imported and is refused.
+    very global binding, the lookup runs only once a test runs, and, for a bare
+    name, no function, lambda, class or comprehension of M binds the name too:
+    that binding would be one no guard patches, and the check does not work
+    out which scope a lookup sits in, so it refuses the ambiguity outright.
+
+    When a lookup runs is read from the code that may run while the package's
+    modules are imported, before any fixture (:func:`_import_time`): a module's
+    own statements, and every function or lambda they may reach, through calls,
+    names passed or stored, decorators, class statements and nested
+    definitions, in any package module. A lookup in any of them is refused; a
+    lookup in a function nothing reached so is taken to run in a test, after
+    the guards patch. An annotation is runtime code like any other unless
+    Python never evaluates it (the module has ``from __future__ import
+    annotations``, or it annotates a variable inside a function body): ``def
+    f(x: Transport()): ...`` at module level builds a transport while the
+    module is imported and is refused.
     """
     patched = _guarded_modules(conftest)
     names = _names(src)
+    codes, reached = _import_time(src, names)
     found = []
     for name, path in modules(src).items():
+        code = codes[name]
         lookups = sorted(
-            _lookups(_parse(path), name, names),
+            _lookups(code.tree, name, names),
             key=lambda found: (found.node.lineno, found.node.col_offset, found.origin),
         )
         for lookup in lookups:
+            unit = code.owner.get(id(lookup.node))
+            if unit is None:
+                continue  # under ``if TYPE_CHECKING:``: never run
+            at_import = (name, id(unit)) in reached
             origin, module, binding = lookup.origin, lookup.module, lookup.binding
             scoped = names[module].scoped.get(binding) if lookup.by_scope else None
-            if lookup.call_time and scoped is None and module in patched.get(binding, set()):
+            if not at_import and scoped is None and module in patched.get(binding, set()):
                 continue
             spelled = origin if binding == origin else f"{origin} (as {binding})"
             where = f"{_display(path)}:{lookup.node.lineno}: {name} looks up {spelled}"
-            if not lookup.call_time:
+            if isinstance(unit, ast.Module):
                 found.append(
                     f"{where} as bound in {module} while {name} is being imported, before any "
                     "autouse offline guard of tests/conftest.py replaces it, so whatever keeps "
                     "the object found then could reach the network in a test. Look it up "
                     "inside the function that uses it (ADR 0016 §8 A1, #576's R2 seams)."
+                )
+            elif at_import:
+                found.append(
+                    f"{where} as bound in {module} inside {_describe(unit)}, which may run "
+                    "while the package is being imported, before any autouse offline guard "
+                    "of tests/conftest.py replaces it: "
+                    f"{_path_to(src, reached, name, unit)}. Do not call it, pass it or "
+                    "decorate it with a decorator that may call it from code that runs at "
+                    "import (a module's statements, a class body, a default value, a "
+                    "decorator), nor from anything such code reaches; call it from the "
+                    "function that needs it (ADR 0016 §8 A1, #576's R2 seams)."
                 )
             elif scoped is not None:
                 found.append(
@@ -1641,31 +2103,80 @@ def test_an_import_in_another_scope_does_not_hide_a_process_call(
     """R3-F1: a name two imports bind to different things keeps both, whatever
     scope each is in and whichever comes first: the call is resolved through
     every binding, and the name itself is refused, since the source does not
-    say which binding a use reads."""
+    say which binding a use reads (R4-F2: as any name more than one import
+    binds is)."""
     first, second = (unrelated, call) if unrelated_first else (call, unrelated)
     src = _plant(tmp_path, {"engine.py": imports + first + second})
     violations = process_violations(src)
     call_line = 1 + (first.count("\n") if unrelated_first else 0) + 2
     assert any(f"engine.py:{call_line}: engine {spelled}" in v for v in violations), violations
     assert any(
-        f"engine imports the name {bound!r} as more than one thing" in v
-        and "Give each import its own name" in v
+        f"engine binds the name {bound!r} by 2 imports" in v and "Import it once" in v
         for v in violations
     ), violations
 
 
-def test_the_same_import_in_several_scopes_is_one_binding(tmp_path: Path) -> None:
-    """What several imports bind a name to is one thing when they agree: a
-    function importing again what the module imports, a package's submodules
-    imported one by one, an alias nothing else claims."""
+@pytest.mark.parametrize(
+    ("text", "bound", "sites"),
+    [
+        (
+            "import os\ndef f():\n    import os\n    return os.getcwd()\n",
+            "os",
+            "os (line 1), os (line 3)",
+        ),
+        (
+            "def f():\n    import os\n    return os.getcwd()\n"
+            "def g():\n    import os\n    return os.getpid()\n",
+            "os",
+            "os (line 2), os (line 5)",
+        ),
+        (
+            "from pathlib import Path as runner\n"
+            "def g():\n    from pathlib import Path as runner\n    return runner('x')\n",
+            "runner",
+            "pathlib.Path (line 1), pathlib.Path (line 3)",
+        ),
+        (
+            "import urllib.error\nimport urllib.request\n",
+            "urllib",
+            "urllib (line 1), urllib (line 2)",
+        ),
+        ("import os, os.path\n", "os", "os (line 1), os (line 1)"),
+        (
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from .doctor import Row\n"
+            "def f():\n    from .doctor import Row\n    return Row()\n",
+            "Row",
+            ".doctor.Row (line 3), .doctor.Row (line 5)",
+        ),
+    ],
+    ids=["module and function", "two functions", "alias", "submodules", "one statement", "typing"],
+)
+def test_a_name_bound_by_two_imports_of_the_same_thing_is_refused(
+    tmp_path: Path, text: str, bound: str, sites: str
+) -> None:
+    """R4-F2: #575's bounded criterion refuses a name more than one import of a
+    module binds, whatever scope each import is in, so the check counts the
+    import statements that bind it, not the distinct things they bind it to:
+    two imports that agree are refused like two that differ."""
+    src = _plant(tmp_path, {"engine.py": text})
+    (violation,) = process_violations(src)
+    assert f"engine binds the name {bound!r} by 2 imports: {sites}." in violation, violation
+
+
+def test_one_import_read_from_every_scope_is_one_binding(tmp_path: Path) -> None:
+    """The permitted neighbour of R4-F2: one import per name, read by the module
+    and by any function, nested or not, and one function-local import other
+    functions reach through the helper that makes it."""
     src = _plant(
         tmp_path,
         {
             "engine.py": (
-                "import os\nimport urllib.error\nimport urllib.request\n"
-                "from pathlib import Path as runner\n"
-                "def f():\n    import os\n    return os.getcwd(), runner('.')\n"
-                "def g():\n    from pathlib import Path as runner\n    return runner('x')\n"
+                "import os\nimport urllib.request\nfrom pathlib import Path as runner\n"
+                "def f():\n    return os.getcwd(), runner('.'), urllib.request.Request\n"
+                "def g():\n    def h():\n        return runner('x')\n    return h()\n"
+                "def _shlex():\n    import shlex\n    return shlex\n"
+                "def i():\n    return _shlex().split('a b')\n"
+                "def j():\n    return _shlex().quote('a')\n"
             ),
         },
     )
@@ -1684,7 +2195,7 @@ def test_the_scheduler_alias_claimed_by_another_import_is_refused(tmp_path: Path
         },
     )
     violations = process_violations(src)
-    assert any("scheduler imports the name 'sp' as more than one thing" in v for v in violations)
+    assert any("scheduler binds the name 'sp' by 2 imports" in v for v in violations)
     assert any(
         "scheduler.py:4: scheduler uses the module subprocess itself (as sp)" in v
         for v in violations
@@ -2041,6 +2552,172 @@ def test_a_lookup_made_while_the_module_is_imported_is_refused(tmp_path: Path, t
         "engine looks up GitTransport as bound in engine while engine is being imported"
         in (violations[0])
     )
+
+
+# R4-F1: a function body runs after the guards patch only when nothing that
+# runs while the package is imported may call it. Each text is appended to the
+# module it is keyed by; the location is the guarded lookup's.
+_RUN_AT_IMPORT = {
+    "a lambda called at once": ({"engine.py": "(lambda: GitTransport())()\n"}, "engine.py:4"),
+    "a module-level call": ({"engine.py": "f(None)\n"}, "engine.py:3"),
+    "an assignment of a call": ({"engine.py": "TRANSPORT = f(None)\n"}, "engine.py:3"),
+    "a class body": ({"engine.py": "class K:\n    t = f(None)\n"}, "engine.py:3"),
+    "a default value": ({"engine.py": "def h(t=f(None)):\n    return t\n"}, "engine.py:3"),
+    "a decorator that calls": (
+        {"engine.py": "def deco(g):\n    return g()\n@deco\ndef h():\n    return GitTransport()\n"},
+        "engine.py:8",
+    ),
+    "a named lambda called": (
+        {"engine.py": "build = lambda: GitTransport()\nbuild()\n"},
+        "engine.py:4",
+    ),
+    "a function stored": ({"engine.py": "HANDLERS = {'f': f}\n"}, "engine.py:3"),
+    "a function passed": ({"engine.py": "RESULTS = list(map(f, [None]))\n"}, "engine.py:3"),
+    "a call from another module": (
+        {"other.py": "from .engine import f\nf(None)\n"},
+        "engine.py:3",
+    ),
+    "a call through a module alias": (
+        {"other.py": "from . import engine as e\nTRANSPORT = e.f(None)\n"},
+        "engine.py:3",
+    ),
+    "an instance made": (
+        {
+            "engine.py": "class Holder:\n    def __init__(self):\n        self.t = GitTransport()\n"
+            "HOLDER = Holder()\n"
+        },
+        "engine.py:6",
+    ),
+    "an enum's members": (
+        {
+            "engine.py": "import enum\nclass Kind(enum.Enum):\n    A = 1\n"
+            "    def __init__(self, value):\n        self.t = GitTransport()\n"
+        },
+        "engine.py:8",
+    ),
+    "a nested function called": (
+        {
+            "engine.py": "def outer():\n    def inner():\n        return GitTransport()\n"
+            "    return inner()\nouter()\n"
+        },
+        "engine.py:6",
+    ),
+    "a base's subclass hook": (
+        {
+            "engine.py": "class Base:\n    def __init_subclass__(cls):\n"
+            "        cls.t = GitTransport()\nclass Sub(Base):\n    pass\n"
+        },
+        "engine.py:6",
+    ),
+    "a client built at import": ({"github.py": "CLIENT = C()\n"}, "github.py:4"),
+    "a class body calling its own function": (
+        {"engine.py": "class K:\n    def m():\n        return GitTransport()\n    x = m()\n"},
+        "engine.py:6",
+    ),
+    "a class body calling its own lambda": (
+        {"engine.py": "class K:\n    m = lambda: GitTransport()\n    x = m()\n"},
+        "engine.py:5",
+    ),
+    "a descriptor's __set_name__": (
+        {
+            "engine.py": "class D:\n    def __set_name__(self, owner, name):\n"
+            "        self.t = GitTransport()\nclass K:\n    d = D()\n"
+        },
+        "engine.py:6",
+    ),
+    "a class subscripted in an annotation": (
+        {
+            "engine.py": "class G:\n    def __class_getitem__(cls, item):\n"
+            "        return GitTransport()\ndef use(g: G[int]) -> None:\n    pass\n"
+        },
+        "engine.py:6",
+    ),
+    "a TYPE_CHECKING the module assigns": (
+        {"engine.py": "TYPE_CHECKING = True\nif TYPE_CHECKING:\n    f(None)\n"},
+        "engine.py:3",
+    ),
+}
+
+
+def _append(tmp_path: Path, texts: Mapping[str, str]) -> Path:
+    files = dict(_GUARDED_PACKAGE)
+    for name, text in texts.items():
+        files[name] = files.get(name, "") + text
+    return _plant(tmp_path, files)
+
+
+@pytest.mark.parametrize(("texts", "where"), _RUN_AT_IMPORT.values(), ids=list(_RUN_AT_IMPORT))
+def test_a_lookup_in_a_function_the_import_may_run_is_refused(
+    tmp_path: Path, texts: Mapping[str, str], where: str
+) -> None:
+    """R4-F1: what runs while the package is imported is the modules' own code
+    and every function or lambda it may reach, through a call, a name passed or
+    stored, a decorator, a class statement or a nested definition, in any
+    package module; a guarded lookup in any of them runs before the fixtures
+    patch, and is refused with the way the import reaches it."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    violations = offline_guard_violations(_append(tmp_path, texts), conftest)
+    refused = [
+        v
+        for v in violations
+        if v.split(": ")[0].endswith(f"/{where}")
+        and "which may run while the package is being imported" in v
+    ]
+    assert refused, violations
+
+
+def test_the_refusal_names_how_the_import_reaches_the_lookup(tmp_path: Path) -> None:
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    texts = {
+        "engine.py": "def make():\n    return f(None)\n",
+        "other.py": "from .engine import make\nTRANSPORT = make()\n",
+    }
+    violations = offline_guard_violations(_append(tmp_path, texts), conftest)
+    assert _where(violations) == ["engine.py:3", "engine.py:3"], violations
+    first = violations[0]
+    assert "engine looks up GitTransport as bound in engine inside f() (line 2)" in first
+    assert (
+        "autoforge/other.py:2 names make; " in first and "autoforge/engine.py:5 names f." in first
+    ), first
+    assert "call it from the function that needs it" in first
+
+
+_RUN_IN_A_TEST = {
+    "called from a function": "def g():\n    return f(None)\n",
+    "an inert decorator": (
+        "import functools\n@functools.cache\ndef h():\n    return GitTransport()\n"
+    ),
+    "a property of a class never made": (
+        "class K:\n    @property\n    def t(self):\n        return GitTransport()\n"
+    ),
+    "a dataclass never made": (
+        "from dataclasses import dataclass\n@dataclass\nclass D:\n    x: int = 0\n"
+        "    def t(self):\n        return GitTransport()\n"
+    ),
+    "an exception class": "class E(Exception):\n    def t(self):\n        return GitTransport()\n",
+    "a named lambda": "build = lambda: GitTransport()\n",
+    "a class in an annotation": (
+        "class Holder:\n    def __init__(self):\n        self.t = GitTransport()\n"
+        "def use(h: Holder) -> Holder | None:\n    return h\n"
+        "def make() -> Holder:\n    return Holder()\n"
+    ),
+    "under TYPE_CHECKING": (
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    TRANSPORT = f(None)\n"
+    ),
+    "under __main__": "if __name__ == '__main__':\n    f(None)\n",
+}
+
+
+@pytest.mark.parametrize("text", _RUN_IN_A_TEST.values(), ids=list(_RUN_IN_A_TEST))
+def test_a_lookup_only_a_test_may_run_passes(tmp_path: Path, text: str) -> None:
+    """The permitted neighbours of R4-F1: a function the import defines, names
+    only in an annotation, decorates inertly or reaches only from another
+    function runs when a test calls it, after the guards patch."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    assert offline_guard_violations(_append(tmp_path, {"engine.py": text}), conftest) == []
 
 
 def test_patched_lookups_beside_unrelated_local_bindings_pass(tmp_path: Path) -> None:

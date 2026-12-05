@@ -104,16 +104,21 @@ def sandbox_checks(doctor: Doctor) -> list[CheckResult]:
     ]
 
 
-def _row(name: str, ok: bool, detail: str, required: bool = True) -> CheckResult:
-    from .doctor import CheckResult
+def _row_type() -> type[CheckResult]:
+    """doctor's :class:`~autoforge.doctor.CheckResult`, imported when a row is
+    built: doctor imports this module. The module's one runtime import of it,
+    so the name is bound once (tests/test_module_boundaries.py, #575)."""
+    from .doctor import CheckResult as Row
 
-    return CheckResult(f"{ROW_PREFIX}: {name}", ok, redact(detail), required=required)
+    return Row
+
+
+def _row(name: str, ok: bool, detail: str, required: bool = True) -> CheckResult:
+    return _row_type()(f"{ROW_PREFIX}: {name}", ok, redact(detail), required=required)
 
 
 def _skip(name: str, detail: str) -> CheckResult:
-    from .doctor import CheckResult
-
-    return CheckResult.skip(f"{ROW_PREFIX}: {name}", redact(detail))
+    return _row_type().skip(f"{ROW_PREFIX}: {name}", redact(detail))
 
 
 # -- capability and mode (D12.2, D12.4, D14.1) ---------------------------------

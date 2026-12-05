@@ -43,6 +43,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import __prompt_version__
 from .child_env import credential_looking_entry, entry_covers, refuse_forbidden_env
@@ -50,6 +51,9 @@ from .errors import ConfigurationError, SandboxPolicyError, ValidationDefinition
 from .evidence import SCOPE, check_definitions, check_scope
 from .executor import MAX_DEADLINE_SECONDS, is_env_pattern
 from .sandbox import check_declared_path
+
+if TYPE_CHECKING:
+    from .providers import AgentProvider
 
 CONFIG_VERSION = 1
 
@@ -97,9 +101,7 @@ class ProfileConfig:
 
     def build_command(self, prompt: str) -> list[str]:
         """Render the real CLI argv via the provider adapter (see providers.py)."""
-        from .providers import provider_for  # local import: providers depends on config
-
-        return provider_for(self).build_command_for(self, prompt)
+        return _provider_for(self).build_command_for(self, prompt)
 
 
 # The keys a profile mapping under `profiles:` may contain. `options` is
@@ -890,10 +892,8 @@ class AutoForgeConfig:
     def environment_overlap(self) -> str:
         """:meth:`ExecutionConfig.environment_overlap` for the providers of every
         profile: any of them can launch, and which do is the run's routing."""
-        from .providers import configured_providers  # local import: providers depends on config
-
         return self.execution.environment_overlap(
-            {p.name: names for p, names in configured_providers(self.profiles.values())}
+            {p.name: names for p, names in _configured_providers(self.profiles.values())}
         )
 
     def environment_warnings(self, environ_names: Iterable[str]) -> list[str]:
@@ -904,11 +904,9 @@ class AutoForgeConfig:
         (:attr:`~autoforge.providers.AgentProvider.sign_in_names`), as a
         provider's ``*_API_KEY`` does. Names only.
         """
-        from .providers import configured_providers  # local import: providers depends on config
-
         names = list(environ_names)
         lines = self.execution.environment_warnings(names)
-        for provider, entries in configured_providers(self.profiles.values()):
+        for provider, entries in _configured_providers(self.profiles.values()):
             held = [name for name in names if name not in provider.sign_in_names]
             for entry in entries:
                 what = credential_looking_entry(entry, held)
@@ -933,8 +931,6 @@ class AutoForgeConfig:
         ``interaction_policy`` is ``prompt`` needs a ``max_wait_seconds``
         below both limits (ADR 0007 D7.3).
         """
-        from .providers import provider_for  # local import: providers depends on config
-
         for key in ("idle_timeout_seconds", "max_runtime_seconds"):
             value = getattr(profile, key)
             if value is not None:
@@ -949,7 +945,7 @@ class AutoForgeConfig:
             if profile.max_runtime_seconds is not None
             else self.execution.default_max_runtime_seconds
         )
-        provider = provider_for(profile)
+        provider = _provider_for(profile)
         settings = provider.interaction_settings(profile)
         if settings is not None and settings.live:
             # A live ask waits for a person: the wait must end before either
@@ -1020,6 +1016,26 @@ def default_config() -> AutoForgeConfig:
     return AutoForgeConfig(profiles=profiles)
 
 
+# -- the provider registry ---------------------------------------------------
+# providers.py imports this module, so config reaches the registry through a
+# function-local import, made in these two helpers only: each name is bound
+# by one import of the module (tests/test_module_boundaries.py, #575).
+def _provider_for(profile: ProfileConfig) -> AgentProvider:
+    """:func:`autoforge.providers.provider_for`, imported when it is called."""
+    from .providers import provider_for
+
+    return provider_for(profile)
+
+
+def _configured_providers(
+    profiles: Iterable[ProfileConfig],
+) -> list[tuple[AgentProvider, tuple[str, ...]]]:
+    """:func:`autoforge.providers.configured_providers`, imported when it is called."""
+    from .providers import configured_providers
+
+    return configured_providers(profiles)
+
+
 # -- validation ------------------------------------------------------------
 def validate_profile(profile: ProfileConfig) -> None:
     """Raise ConfigurationError when a profile cannot possibly be executed."""
@@ -1030,9 +1046,7 @@ def validate_profile(profile: ProfileConfig) -> None:
         )
     if profile.provider != "scripted" and not profile.model:
         raise ConfigurationError(f"profile {profile.name!r}: 'model' must be set")
-    from .providers import provider_for
-
-    provider_for(profile).validate_profile(profile)
+    _provider_for(profile).validate_profile(profile)
 
 
 def validate_required_profiles(cfg: AutoForgeConfig, names: list[str]) -> None:

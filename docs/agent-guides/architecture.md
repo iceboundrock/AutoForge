@@ -45,8 +45,11 @@ and what to do instead, when a change breaks one of these:
   `subprocess.SubprocessError`, and only through the binding it imports.
   A call is resolved through every static import (`import x`,
   `import x as y`, `from x import y`, `from x import y as z`) of its name,
-  in any scope; a name two imports of a module bind to different things,
-  whatever scope each is in, is refused, and so is `from x import *`. The
+  in any scope; a name more than one import of a module binds is refused,
+  whatever scope each import is in and whether or not they bind the same
+  thing, and so is `from x import *`. A function-local import several
+  functions need is made once, in a helper they call (`config.py`'s
+  `_provider_for`, `sandbox_bwrap.py`'s `_executor`). The
   one shell the controller starts, the
   login-shell probe of `child_env.py`, goes through the executor as an argv
   list (`[shell, "-l", "-c", script]`): the probe exists to see what a
@@ -64,8 +67,20 @@ and what to do instead, when a change breaks one of these:
   `GitRemote` or `github.https_get`, under any name or module alias an
   import gives it, looks the name up in a module whose global binding the
   autouse guards of `tests/conftest.py` patch, today `engine.py` for the
-  first two and `github.py` for the third, and does so inside a function,
-  when the guard has patched it, not while the module is imported. A name
+  first two and `github.py` for the third, and does so in a function or
+  lambda that nothing run while the package is imported may reach, so only
+  once a test runs, after the guard has patched it. What may run at import
+  is followed from each module's own statements (class bodies, default
+  values and decorators included) through every package function or lambda
+  they name, whether they call it, pass it or store it, in any module; a
+  named class may run any of its methods and its package bases'; a
+  decorator other than the known inert ones (`property`, `functools.cache`,
+  `dataclass` and the like) may call what it decorates; a class statement
+  with a base other than a builtin type or `typing`'s and `abc`'s
+  structural ones (an `Enum`, a `metaclass=`) may run the class's own
+  methods; and a function runs what it defines. Only an annotation that
+  names a class without calling anything, an `if TYPE_CHECKING:` body and a
+  module's `if __name__ == "__main__":` body are left out. A name
   that may stand for one of them and that a function, lambda, class or
   comprehension of the module binds too (read from CPython's symbol
   tables, so every binding construct counts) is refused wherever it is
@@ -87,7 +102,9 @@ and what to do instead, when a change breaks one of these:
 What they do not see: dynamic indirection, which the static checks do not
 prove anything about (`importlib`, `__import__`, `getattr` on a module,
 `eval` and `exec`, computed names, an assignment that copies a module or a
-function to a new name, an object passed across modules at run time); a
+function to a new name, an object passed across modules at run time, a
+method reached at import only through an object whose class no code run at
+import names); a
 flag spelled inside a longer message; and any test double other than the
 offline guards (#576's R2 owns those). A reviewer reads such code. No
 runtime tripwire refuses a process started around the executor.
