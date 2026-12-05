@@ -23,7 +23,11 @@ below and the reason for each exception beside it:
 - **processes start only through the executor**: no ``shell=True``, no
   ``os.system`` and kin anywhere, and ``subprocess`` imported only by the
   executor modules, but for the scheduler, whose every use of the module,
-  under any name an ``import`` gives it, names its exception type (F6);
+  under any name an ``import`` gives it, names its exception type (F6). A
+  call is resolved through every static import of its name in any scope,
+  and a name two imports of one module bind to different things is refused
+  outright, as is ``from x import *``: no import in one scope can hide what
+  another scope's import makes a call start;
 - **CLI flags stay with their owners**: a provider's flags only in
   ``providers.py``, a ``bwrap`` flag only in ``sandbox_bwrap.py``, and the
   engine names no provider (F6);
@@ -39,8 +43,11 @@ below and the reason for each exception beside it:
   patch; a name some local scope binds too is refused outright, so a code
   move, an alias or an unrelated local import cannot route a test to the
   network unseen (ADR 0016 §8 A1, in coordination with #576's R2 seams).
-  What the patches put in place is run, not read, by
-  ``tests/test_offline_guards.py``.
+  An annotation is runtime code unless Python never evaluates it (the module
+  has ``from __future__ import annotations``, or it annotates a variable in
+  a function body). What the patches put in place is run, not read, by
+  ``tests/test_offline_guards.py``, which is the proof that they keep a test
+  off the network; this check is a bounded complement.
 
 Each checker takes the package directory, so the second half of this module
 plants each kind of violation in a package of its own under ``tmp_path`` and
@@ -50,7 +57,10 @@ import, a docstring), it is planted beside the violation and passes.
 
 Limits, by design: the graph is built from ``import`` statements; the package
 has no ``importlib`` or ``__import__`` call, and a test here fails if one
-appears, since a dynamic import would be an edge the graph cannot see. A
+appears, since a dynamic import would be an edge the graph cannot see. No
+check here proves anything about other dynamic indirection: ``getattr`` on a
+module, ``eval`` or ``exec``, a computed name, an assignment copying a module
+or a function to a new name, an object passed across modules at run time. A
 flag check compares whole string literals outside docstrings, so a flag
 spelled inside a longer message is not seen. These tests read the source;
 they say nothing about what a test double patches at run time beyond the
@@ -557,20 +567,67 @@ def _dotted(node: ast.expr) -> str:
     return ""
 
 
-def _import_aliases(tree: ast.Module) -> dict[str, str]:
-    """What each name a module binds by importing it stands for: ``o`` for ``os``
-    after ``import os as o``, ``system`` for ``os.system`` after ``from os import
-    system``."""
-    aliases = {}
+def _bind(bindings: dict[str, dict[str, int]], name: str, target: str, line: int) -> None:
+    targets = bindings.setdefault(name, {})
+    targets[target] = min(line, targets.get(target, line))
+
+
+def _import_bindings(tree: ast.Module) -> dict[str, dict[str, int]]:
+    """Every name any ``import`` statement of a module binds, in any scope, with
+    each thing a binding of it stands for and the first line that binds it so:
+    ``os`` for ``os`` after ``import os`` (or ``import os.path``), ``os`` for
+    ``o`` after ``import os as o``, ``os.system`` for ``system`` after ``from os
+    import system``, ``.git_transport.GitTransport`` for ``GitTransport`` after
+    ``from .git_transport import GitTransport``.
+
+    The scopes are not told apart: a name two imports bind to different things
+    keeps both, so no import in one function can replace what another scope's
+    import gives the name (:func:`_binding_conflicts` refuses such a name)."""
+    bindings: dict[str, dict[str, int]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.asname:
-                    aliases[alias.asname] = alias.name
-        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                name = alias.asname or alias.name.split(".")[0]
+                target = alias.name if alias.asname else name
+                _bind(bindings, name, target, node.lineno)
+        elif isinstance(node, ast.ImportFrom):
+            stem = "." * node.level + (node.module or "")
             for alias in node.names:
-                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-    return aliases
+                name = alias.asname or alias.name
+                target = f"{stem}.{alias.name}" if node.module else f"{stem}{alias.name}"
+                _bind(bindings, name, target, node.lineno)
+    return {
+        name: dict(sorted(targets.items(), key=lambda item: (item[1], item[0])))
+        for name, targets in bindings.items()
+    }
+
+
+def _resolutions(func: ast.expr, bindings: Mapping[str, Mapping[str, int]]) -> list[str]:
+    """Every dotted name a call of ``func`` may reach, one per thing any import
+    binds the head of its name to (the name as spelled when no import binds it)."""
+    dotted = _dotted(func)
+    if not dotted:
+        return []
+    head, _, rest = dotted.partition(".")
+    return [".".join(filter(None, (target, rest))) for target in bindings.get(head) or {head: 0}]
+
+
+def _binding_conflicts(
+    where: str, name: str, bindings: Mapping[str, Mapping[str, int]]
+) -> Iterator[str]:
+    """A name two imports of one module bind to different things, in whatever
+    scopes: which one a use reads depends on the scopes and on the order the
+    code runs in, which a check reading the source does not follow, so the name
+    is refused rather than resolved to either (#575's bounded process criterion)."""
+    for bound, targets in sorted(bindings.items()):
+        if len(targets) > 1:
+            sites = ", ".join(f"{target} (line {line})" for target, line in targets.items())
+            yield (
+                f"{where}:{min(targets.values())}: {name} imports the name {bound!r} as more "
+                f"than one thing: {sites}. Which one a use of it reads depends on its scope "
+                "and on the order the code runs in, so whether a call through it starts a "
+                "process cannot be read from the source. Give each import its own name."
+            )
 
 
 def _parents(tree: ast.AST) -> dict[int, ast.AST]:
@@ -583,12 +640,11 @@ def _subprocess_uses(tree: ast.Module) -> Iterator[tuple[ast.AST, str | None, st
     ``import`` gave it: the node, the attribute it names (``SubprocessError`` for
     ``sp.SubprocessError``) or None for any other use of the module itself (a
     call, an argument, a rebinding, ``getattr``), and how the source spells it."""
-    bound = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.split(".")[0] == "subprocess":
-                    bound.add(alias.asname or "subprocess")
+    bound = {
+        name
+        for name, targets in _import_bindings(tree).items()
+        if any(target.split(".")[0] == "subprocess" for target in targets)
+    }
     parents = _parents(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id in bound:
@@ -609,7 +665,8 @@ def process_violations(src: Path) -> list[str]:
     for name, path in modules(src).items():
         where = _display(path)
         tree = _parse(path)
-        aliases = _import_aliases(tree)
+        bindings = _import_bindings(tree)
+        found.extend(_binding_conflicts(where, name, bindings))
         imported_process_modules = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -617,6 +674,12 @@ def process_violations(src: Path) -> list[str]:
                     root = alias.name.split(".")[0]
                     if root in PROCESS_MODULES:
                         imported_process_modules.add((root, node.lineno))
+            elif isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
+                found.append(
+                    f"{where}:{node.lineno}: {name} imports * from "
+                    f"{'.' * node.level}{node.module or ''}, which binds names no check of "
+                    "what a call starts can see. Import the names it uses."
+                )
             elif isinstance(node, ast.ImportFrom) and not node.level:
                 root = (node.module or "").split(".")[0]
                 if root in PROCESS_MODULES and name not in SUBPROCESS_OWNERS:
@@ -635,11 +698,13 @@ def process_violations(src: Path) -> list[str]:
                             "AutoForge never runs a command line through a shell: prompt text "
                             "and paths would be parsed by it (AGENTS.md). Pass an argv list."
                         )
-                dotted = _dotted(node.func)
-                head, _, rest = dotted.partition(".")
-                dotted = ".".join(filter(None, (aliases.get(head, head), rest)))
-                if PROCESS_CALLS.match(dotted):
-                    found.append(f"{where}:{node.lineno}: {name} calls {dotted}(). {executor}")
+                for dotted in _resolutions(node.func, bindings):
+                    if PROCESS_CALLS.match(dotted):
+                        spelled = _dotted(node.func)
+                        spelled = "" if spelled == dotted else f" (as {spelled}())"
+                        found.append(
+                            f"{where}:{node.lineno}: {name} calls {dotted}(){spelled}. {executor}"
+                        )
         for module, line in sorted(imported_process_modules):
             if module == "subprocess" and (
                 name in SUBPROCESS_OWNERS or name in SUBPROCESS_EXCEPTIONS
@@ -1002,19 +1067,52 @@ def _origins(names: Mapping[str, _Names], module: str, attr: str) -> list[str]:
     return sorted(found)
 
 
-def _annotation_nodes(tree: ast.AST) -> set[int]:
-    """The ids of every node inside an annotation, which runs nothing."""
-    roots: list[ast.expr | None] = []
+def _postpones_annotations(tree: ast.Module) -> bool:
+    """The module starts with ``from __future__ import annotations`` (PEP 563),
+    so every annotation in it is kept as a string and never evaluated."""
+    return any(
+        isinstance(stmt, ast.ImportFrom)
+        and stmt.module == "__future__"
+        and any(alias.name == "annotations" for alias in stmt.names)
+        for stmt in tree.body
+    )
+
+
+def _unevaluated_annotation_nodes(tree: ast.Module) -> set[int]:
+    """The ids of every node inside an annotation Python never evaluates, and of
+    nothing else.
+
+    Only two kinds qualify: every annotation of a module that postpones them
+    (:func:`_postpones_annotations`), and, in any module, the annotation of a
+    variable inside a function body (``x: T = v`` there evaluates ``v`` but not
+    ``T``, PEP 526). Any other annotation is runtime code, evaluated when the
+    statement that holds it runs: a parameter's or a return annotation when its
+    ``def`` does, a module's or a class body's variable annotation when that
+    body does. Such a node is looked at like every other, and
+    :func:`_call_time_nodes` says when it runs. (Python 3.14 defers those too,
+    PEP 649, but the package supports 3.11, which does not.)
+    """
+    postponed = _postpones_annotations(tree)
+    parents = _parents(tree)
+    roots: list[ast.expr] = []
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(node, ast.AnnAssign):
+            scope = parents[id(node)]
+            while not isinstance(scope, (ast.Module, ast.ClassDef, *_FUNCTIONS)):
+                scope = parents[id(scope)]
+            if postponed or isinstance(scope, _FUNCTIONS):
+                roots.append(node.annotation)
+        elif postponed and isinstance(node, _FUNCTIONS):
             args = node.args
             for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg):
-                if arg is not None:
+                if arg is not None and arg.annotation is not None:
                     roots.append(arg.annotation)
-            roots.append(node.returns)
-        elif isinstance(node, ast.AnnAssign):
-            roots.append(node.annotation)
-    return {id(inner) for root in roots if root is not None for inner in ast.walk(root)}
+            if node.returns is not None:
+                roots.append(node.returns)
+    return {id(inner) for root in roots for inner in ast.walk(root)}
+
+
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def _call_time_nodes(tree: ast.AST) -> set[int]:
@@ -1124,10 +1222,11 @@ def _lookups(tree: ast.Module, name: str, names: Mapping[str, _Names]) -> Iterat
     ``X`` reads the module's binding ``X``, whatever object any import of the
     module, in any scope, may give it; ``m.X`` reads the global binding ``X``
     of every package module any import may make ``m`` stand for. A use inside
-    an annotation runs nothing and is not a lookup.
+    an annotation Python never evaluates (:func:`_unevaluated_annotation_nodes`)
+    is not a lookup; one it evaluates is, run when the statement holding it runs.
     """
     own = names.get(name, _Names({}, {}))
-    skip = _annotation_nodes(tree)
+    skip = _unevaluated_annotation_nodes(tree)
     call_time = _call_time_nodes(tree)
     for node in ast.walk(tree):
         if id(node) in skip:
@@ -1164,9 +1263,11 @@ def offline_guard_violations(src: Path, conftest: Path = CONFTEST) -> list[str]:
     statements run at import, before any fixture), and, for a bare name, no
     function, lambda, class or comprehension of M binds the name too: that
     binding would be one no guard patches, and the check does not work out
-    which scope a lookup sits in, so it refuses the ambiguity outright. A
-    guarded name used only in an annotation starts nothing and is not asked
-    about.
+    which scope a lookup sits in, so it refuses the ambiguity outright. An
+    annotation is runtime code like any other unless Python never evaluates it
+    (the module has ``from __future__ import annotations``, or it annotates a
+    variable inside a function body): ``def f(x: Transport()): ...`` at module
+    level builds a transport while the module is imported and is refused.
     """
     patched = _guarded_modules(conftest)
     names = _names(src)
@@ -1500,6 +1601,102 @@ def test_the_scheduler_launching_a_process_through_any_binding_is_refused(
     assert "autoforge.executor" in violation
 
 
+@pytest.mark.parametrize(
+    ("imports", "call", "unrelated", "bound", "spelled"),
+    [
+        (
+            "import os as runner\n",
+            "def f():\n    runner.system('ls')\n",
+            "def g():\n    from pathlib import Path as runner\n    return runner('.')\n",
+            "runner",
+            "calls os.system() (as runner.system())",
+        ),
+        (
+            "from os import system as run\n",
+            "def f():\n    run('ls')\n",
+            "def g():\n    from shutil import which as run\n    return run('x')\n",
+            "run",
+            "calls os.system() (as run())",
+        ),
+        (
+            "import pathlib as runner\n",
+            "def f():\n    runner.system('ls')\n",
+            "def g():\n    import os as runner\n    return runner.getcwd()\n",
+            "runner",
+            "calls os.system() (as runner.system())",
+        ),
+    ],
+    ids=["module alias", "name alias", "process binding local"],
+)
+@pytest.mark.parametrize("unrelated_first", [False, True], ids=["after", "before"])
+def test_an_import_in_another_scope_does_not_hide_a_process_call(
+    tmp_path: Path,
+    imports: str,
+    call: str,
+    unrelated: str,
+    bound: str,
+    spelled: str,
+    unrelated_first: bool,
+) -> None:
+    """R3-F1: a name two imports bind to different things keeps both, whatever
+    scope each is in and whichever comes first: the call is resolved through
+    every binding, and the name itself is refused, since the source does not
+    say which binding a use reads."""
+    first, second = (unrelated, call) if unrelated_first else (call, unrelated)
+    src = _plant(tmp_path, {"engine.py": imports + first + second})
+    violations = process_violations(src)
+    call_line = 1 + (first.count("\n") if unrelated_first else 0) + 2
+    assert any(f"engine.py:{call_line}: engine {spelled}" in v for v in violations), violations
+    assert any(
+        f"engine imports the name {bound!r} as more than one thing" in v
+        and "Give each import its own name" in v
+        for v in violations
+    ), violations
+
+
+def test_the_same_import_in_several_scopes_is_one_binding(tmp_path: Path) -> None:
+    """What several imports bind a name to is one thing when they agree: a
+    function importing again what the module imports, a package's submodules
+    imported one by one, an alias nothing else claims."""
+    src = _plant(
+        tmp_path,
+        {
+            "engine.py": (
+                "import os\nimport urllib.error\nimport urllib.request\n"
+                "from pathlib import Path as runner\n"
+                "def f():\n    import os\n    return os.getcwd(), runner('.')\n"
+                "def g():\n    from pathlib import Path as runner\n    return runner('x')\n"
+            ),
+        },
+    )
+    assert process_violations(src) == []
+
+
+def test_the_scheduler_alias_claimed_by_another_import_is_refused(tmp_path: Path) -> None:
+    src = _plant(
+        tmp_path,
+        {
+            "scheduler.py": (
+                "import subprocess as sp\n"
+                "def f():\n    from shlex import split as sp\n    return sp('x')\n"
+                "try:\n    pass\nexcept sp.SubprocessError:\n    pass\n"
+            ),
+        },
+    )
+    violations = process_violations(src)
+    assert any("scheduler imports the name 'sp' as more than one thing" in v for v in violations)
+    assert any(
+        "scheduler.py:4: scheduler uses the module subprocess itself (as sp)" in v
+        for v in violations
+    ), violations
+
+
+def test_a_star_import_is_refused(tmp_path: Path) -> None:
+    src = _plant(tmp_path, {"engine.py": "from os import *\nsystem('ls')\n"})
+    (violation,) = process_violations(src)
+    assert "engine.py:1: engine imports * from os" in violation
+
+
 def test_a_provider_flag_outside_the_adapter_is_refused_and_a_shared_one_is_not(
     tmp_path: Path,
 ) -> None:
@@ -1593,6 +1790,7 @@ _GUARDED_PACKAGE = {
         "def f(r):\n    return GitTransport(remote=r or GitRemote.https('x'))\n"
     ),
     "effect_ops.py": (
+        "from __future__ import annotations\n"
         "from .git_transport import GitTransport\n"
         "def f(t: GitTransport) -> GitTransport:\n    return t\n"
     ),
@@ -1636,30 +1834,31 @@ def test_a_transport_reached_through_an_import_alias_is_refused(tmp_path: Path) 
     conftest.write_text(_GUARD)
     src = _plant(tmp_path, _GUARDED_PACKAGE)
     (src / "premerge.py").write_text(
-        "from .git_transport import GitTransport as Transport\n"  # 1
-        "from . import git_transport as gt, engine as eng\n"  # 2
-        "import autoforge.github as gh\n"  # 3
-        "import autoforge.git_transport\n"  # 4
-        "from .github import https_get as get\n"  # 5
-        "from .engine import GitRemote as Remote\n"  # 6
-        "def f(t: Transport) -> Transport:\n"  # 7: annotations only
-        "    Transport()\n"  # 8
-        "    gt.GitTransport()\n"  # 9
-        "    gh.C(h=get)\n"  # 10
-        "    autoforge.git_transport.GitRemote.https('x')\n"  # 11
-        "    Remote.https('x')\n"  # 12: engine's binding, copied at import
-        "    build = Transport\n"  # 13: an assignment is a lookup too
-        "    eng.GitTransport(remote=eng.GitRemote.https('x'))\n"  # 14: patched
-        "    return gh.C(h=gh.https_get), build\n"  # 15: patched
+        "from __future__ import annotations\n"  # 1
+        "from .git_transport import GitTransport as Transport\n"  # 2
+        "from . import git_transport as gt, engine as eng\n"  # 3
+        "import autoforge.github as gh\n"  # 4
+        "import autoforge.git_transport\n"  # 5
+        "from .github import https_get as get\n"  # 6
+        "from .engine import GitRemote as Remote\n"  # 7
+        "def f(t: Transport) -> Transport:\n"  # 8: annotations, postponed
+        "    Transport()\n"  # 9
+        "    gt.GitTransport()\n"  # 10
+        "    gh.C(h=get)\n"  # 11
+        "    autoforge.git_transport.GitRemote.https('x')\n"  # 12
+        "    Remote.https('x')\n"  # 13: engine's binding, copied at import
+        "    build = Transport\n"  # 14: an assignment is a lookup too
+        "    eng.GitTransport(remote=eng.GitRemote.https('x'))\n"  # 15: patched
+        "    return gh.C(h=gh.https_get), build\n"  # 16: patched
     )
     violations = offline_guard_violations(src, conftest)
     assert _where(violations) == [
-        "premerge.py:8",
         "premerge.py:9",
         "premerge.py:10",
         "premerge.py:11",
         "premerge.py:12",
         "premerge.py:13",
+        "premerge.py:14",
     ], violations
     assert "premerge looks up GitTransport (as Transport) as bound in premerge" in violations[0]
     assert "premerge looks up GitTransport as bound in git_transport" in violations[1]
@@ -1667,6 +1866,83 @@ def test_a_transport_reached_through_an_import_alias_is_refused(tmp_path: Path) 
     assert "premerge looks up GitRemote as bound in git_transport" in violations[3]
     assert "premerge looks up GitRemote (as Remote) as bound in premerge" in violations[4]
     assert "premerge looks up GitTransport (as Transport) as bound in premerge" in violations[5]
+
+
+_ALIASED = "from .git_transport import GitTransport as Transport\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "def f(x: Transport()): ...\n",
+        "def f() -> Transport(): ...\n",
+        "async def f(*args: Transport(), **kw: Transport()): ...\n",
+        "def f(*, x: Transport() = None): ...\n",
+        "x: Transport() = None\n",
+        "class C:\n    y: Transport()\n",
+        "class C:\n    def m(self, x: Transport()): ...\n",
+    ],
+)
+def test_an_annotation_evaluated_at_import_is_a_lookup(tmp_path: Path, text: str) -> None:
+    """R3-F2: without ``from __future__ import annotations`` a parameter's, a
+    return's, a module's or a class body's annotation runs when its statement
+    does, here while the module is imported, before any guard."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    src = _plant(tmp_path, _GUARDED_PACKAGE)
+    (src / "premerge.py").write_text(_ALIASED + text)
+    violations = offline_guard_violations(src, conftest)
+    assert violations, text
+    assert all(
+        "premerge looks up GitTransport (as Transport) as bound in premerge while premerge "
+        "is being imported" in v
+        for v in violations
+    ), violations
+
+
+def test_an_annotation_evaluated_when_a_function_runs_needs_the_patched_binding(
+    tmp_path: Path,
+) -> None:
+    """A ``def`` or ``class`` inside a function evaluates its annotations when
+    the function runs: after the guards, so the binding read must be a patched one."""
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    nested = (
+        "def outer():\n"
+        "    def inner(x: {0}()) -> {0}(): ...\n"
+        "    class C:\n        y: {0}()\n"
+        "    return inner, C\n"
+    )
+    src = _plant(
+        tmp_path,
+        _GUARDED_PACKAGE
+        | {"engine.py": _GUARDED_PACKAGE["engine.py"] + nested.format("GitTransport")},
+    )
+    assert offline_guard_violations(src, conftest) == []
+    (src / "premerge.py").write_text(_ALIASED + nested.format("Transport"))
+    violations = offline_guard_violations(src, conftest)
+    assert _where(violations) == ["premerge.py:3", "premerge.py:3", "premerge.py:5"], violations
+    assert all("where no active autouse offline guard" in v for v in violations), violations
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from __future__ import annotations\n"
+        + _ALIASED
+        + "def f(x: Transport()) -> Transport(): ...\n"
+        + "x: Transport() = None\n"
+        + "class C:\n    y: Transport()\n",
+        _ALIASED + "def f(self):\n    x: Transport() = 1\n    self.y: Transport() = 2\n",
+    ],
+    ids=["postponed by the module", "a function's variable"],
+)
+def test_an_annotation_python_never_evaluates_is_not_a_lookup(tmp_path: Path, text: str) -> None:
+    conftest = tmp_path / "conftest.py"
+    conftest.write_text(_GUARD)
+    src = _plant(tmp_path, _GUARDED_PACKAGE)
+    (src / "premerge.py").write_text(text)
+    assert offline_guard_violations(src, conftest) == []
 
 
 @pytest.mark.parametrize("unrelated_first", [False, True], ids=["after", "before"])

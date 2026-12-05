@@ -42,7 +42,12 @@ and what to do instead, when a change breaks one of these:
   `os.fork`, `pty` or `asyncio.create_subprocess_*`, and `subprocess`
   imported only by `executor.py`, `executor_duplex.py` and
   `executor_supervised.py`. `scheduler.py` imports it only to name
-  `subprocess.SubprocessError`. The one shell the controller starts, the
+  `subprocess.SubprocessError`, and only through the binding it imports.
+  A call is resolved through every static import (`import x`,
+  `import x as y`, `from x import y`, `from x import y as z`) of its name,
+  in any scope; a name two imports of a module bind to different things,
+  whatever scope each is in, is refused, and so is `from x import *`. The
+  one shell the controller starts, the
   login-shell probe of `child_env.py`, goes through the executor as an argv
   list (`[shell, "-l", "-c", script]`): the probe exists to see what a
   login shell's startup files do.
@@ -64,17 +69,28 @@ and what to do instead, when a change breaks one of these:
   that may stand for one of them and that a function, lambda, class or
   comprehension of the module binds too (read from CPython's symbol
   tables, so every binding construct counts) is refused wherever it is
-  looked up: such a binding is one no guard patches. Code that moves such a
-  call elsewhere (#576) moves the guard with it.
+  looked up: such a binding is one no guard patches. An annotation is
+  runtime code unless Python never evaluates it: the module has
+  `from __future__ import annotations` (every module of the package does
+  but `errors.py` and `__init__.py`), or it annotates a variable inside a
+  function body. So `def f(x: Transport()): ...` in a module without that
+  import is refused, as built while the module is imported. Code that
+  moves such a call elsewhere (#576) moves the guard with it. The static
+  check is a bounded complement; the proof that the guards keep a test off
+  the network is the behaviour below.
   `tests/test_offline_guards.py` runs what the guards install: an engine
   without an origin fetches nothing over the network and refuses to push,
   a client built without `https=` fails the test rather than read
   `api.github.com`, and an engine with a local origin still fetches from
   and pushes to it.
 
-What they do not see: an edge made through an object passed in at run time,
-a flag spelled inside a longer message, and any test double other than the
-offline guards (#576's R2 owns those).
+What they do not see: dynamic indirection, which the static checks do not
+prove anything about (`importlib`, `__import__`, `getattr` on a module,
+`eval` and `exec`, computed names, an assignment that copies a module or a
+function to a new name, an object passed across modules at run time); a
+flag spelled inside a longer message; and any test double other than the
+offline guards (#576's R2 owns those). A reviewer reads such code. No
+runtime tripwire refuses a process started around the executor.
 
 ## Architectural boundaries
 
