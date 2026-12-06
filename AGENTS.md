@@ -159,7 +159,11 @@ Each line is the short form; the reference named after it is authoritative.
 ## Architectural boundaries
 
 Keep these responsibilities separate; the full responsibility lists are in
-`docs/agent-guides/architecture.md`.
+`docs/agent-guides/architecture.md`. `tests/test_module_boundaries.py` fails on
+an import across them in the wrong direction, a process started outside the
+executor, a provider flag outside the adapters and a larger
+`ControllerEngine`; that guide's "What the tests hold" lists the rules,
+their exceptions and what they cannot see.
 
 - **Controller / engine** owns the state machine, orchestration, routing,
   retry and timeout policy, locking, persistence, recovery, idempotency,

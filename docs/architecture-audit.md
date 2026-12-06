@@ -51,6 +51,17 @@
   records. F17's "Where", and every figure that counts those modules or
   tests, are evidence at the pin and are to be read at `e9310f9`, the
   last commit that holds them.
+- **Enforced since (2026-12-06).** #575 implemented R3 and the checks the
+  maintainer's decision added to it: `tests/test_module_boundaries.py`
+  holds the dependency directions and the engine's importers, the process
+  boundary, provider flags and names, a ratchet on `ControllerEngine` and
+  the listed function-local imports, and `tests/test_offline_guards.py`
+  holds F2's offline guard by behaviour. F6's and F8's "Safeguard today",
+  §2.3's "nothing for the engine (F6)", the note above that no test scans
+  for `shell=True`, and §8's row of four unenforced rules are evidence at
+  the pin. F8's two code moves and the rest of R2 are not done: they stay
+  with #576. `docs/agent-guides/architecture.md` ("What the tests hold")
+  lists the rules and what they cannot see.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.

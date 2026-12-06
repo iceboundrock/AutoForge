@@ -104,16 +104,19 @@ def sandbox_checks(doctor: Doctor) -> list[CheckResult]:
     ]
 
 
-def _row(name: str, ok: bool, detail: str, required: bool = True) -> CheckResult:
-    from .doctor import CheckResult
+def _check_result() -> type[CheckResult]:
+    """``doctor``'s row type, imported when first needed: ``doctor`` imports this module."""
+    from . import doctor
 
-    return CheckResult(f"{ROW_PREFIX}: {name}", ok, redact(detail), required=required)
+    return doctor.CheckResult
+
+
+def _row(name: str, ok: bool, detail: str, required: bool = True) -> CheckResult:
+    return _check_result()(f"{ROW_PREFIX}: {name}", ok, redact(detail), required=required)
 
 
 def _skip(name: str, detail: str) -> CheckResult:
-    from .doctor import CheckResult
-
-    return CheckResult.skip(f"{ROW_PREFIX}: {name}", redact(detail))
+    return _check_result().skip(f"{ROW_PREFIX}: {name}", redact(detail))
 
 
 # -- capability and mode (D12.2, D12.4, D14.1) ---------------------------------

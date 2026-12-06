@@ -2966,8 +2966,6 @@ class FixContext:
         what: str,
     ) -> None:
         """D4.6: each deferred finding has exactly one source, fixed at the plan."""
-        from .claims import render_follow_up_marker
-
         observed = dict(observation.objects) if observation is not None else {}
         own: dict[str, bool] = {}
         for resolution in resolutions:

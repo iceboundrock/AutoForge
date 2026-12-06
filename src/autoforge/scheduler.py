@@ -67,7 +67,6 @@ from __future__ import annotations
 
 import os
 import signal
-import subprocess
 import sys
 import threading
 import time
@@ -75,6 +74,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from subprocess import SubprocessError
 from types import FrameType
 
 from .config import MAX_PARALLEL_BOUNDS, AutoForgeConfig, config_digest
@@ -1099,7 +1099,7 @@ class EpicScheduler:
                     cwd=self.repository_root,
                     env=dict(os.environ if self.inputs.env is None else self.inputs.env),
                 )
-            except (ExecutionError, OSError, subprocess.SubprocessError) as exc:
+            except (ExecutionError, OSError, SubprocessError) as exc:
                 self._spawn_failed(namespace, lock, claim, exc)
                 return
         finally:
