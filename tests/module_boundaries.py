@@ -35,7 +35,7 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -109,14 +109,48 @@ class Module:
         )
 
 
-def _is_type_checking(test: ast.expr) -> bool:
-    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
-        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
-    )
-
-
 def _bindings(tree: ast.Module, package: str) -> tuple[Binding, ...]:
-    """Every import binding of ``tree``, a module of the package ``package``."""
+    """Every import binding of ``tree``, a module of the package ``package``.
+
+    A binding is typing-only when it stands in the body of an ``if`` whose
+    whole test is ``typing.TYPE_CHECKING``, read through a name the module
+    binds to it (``from typing import TYPE_CHECKING``, under any alias) or
+    as an attribute of a name it binds to ``typing`` (``import typing as
+    t``; ``t.TYPE_CHECKING``). The name counts only when one import binds
+    it and nothing else in the module does (:func:`_rebinding_lines`).
+    Any other test, ``Flags.TYPE_CHECKING`` or a ``TYPE_CHECKING`` the
+    module assigns included, is a branch that may run, and its imports
+    stay in the runtime graph (PR #648 R4-F1).
+    """
+    every = _walk_bindings(tree, package, lambda test: False)
+
+    def only(target: str) -> frozenset[str]:
+        names = {b.name for b in every if b.target == target}
+        return frozenset(
+            name
+            for name in names
+            if [b.target for b in every if b.name == name] == [target]
+            and not _rebinding_lines(tree, name, top_level_defs=True)
+        )
+
+    constants, modules = only("typing.TYPE_CHECKING"), only("typing")
+
+    def is_type_checking(test: ast.expr) -> bool:
+        if isinstance(test, ast.Name):
+            return test.id in constants
+        return (
+            isinstance(test, ast.Attribute)
+            and test.attr == "TYPE_CHECKING"
+            and isinstance(test.value, ast.Name)
+            and test.value.id in modules
+        )
+
+    return _walk_bindings(tree, package, is_type_checking)
+
+
+def _walk_bindings(
+    tree: ast.Module, package: str, is_type_checking: Callable[[ast.expr], bool]
+) -> tuple[Binding, ...]:
     found: list[Binding] = []
     todo: list[tuple[ast.AST, bool, bool]] = [(tree, False, False)]
     while todo:
@@ -149,7 +183,7 @@ def _bindings(tree: ast.Module, package: str) -> tuple[Binding, ...]:
                         typing_only=typing_only,
                     )
                 )
-        elif isinstance(node, ast.If) and _is_type_checking(node.test):
+        elif isinstance(node, ast.If) and is_type_checking(node.test):
             todo += [(child, deferred, True) for child in node.body]
             todo += [(child, deferred, typing_only) for child in node.orelse]
         else:
@@ -959,9 +993,17 @@ def _lookups(module: Module, names: set[str], guard: Guard) -> list[_Lookup]:
 
 def _rebindings(module: Module, name: str) -> list[int]:
     """The lines where ``module`` binds ``name`` other than by an import or a module-level def."""
+    return _rebinding_lines(module.tree, name, top_level_defs=False)
+
+
+def _rebinding_lines(tree: ast.Module, name: str, *, top_level_defs: bool) -> list[int]:
+    """The lines where ``tree`` binds ``name`` other than by an import.
+
+    A module-level def or class of the name counts only with ``top_level_defs``.
+    """
     lines: list[int] = []
-    top_level = {id(node) for node in module.tree.body}
-    for node in ast.walk(module.tree):
+    top_level = set() if top_level_defs else {id(node) for node in tree.body}
+    for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load):
             lines.append(node.lineno)
         elif isinstance(node, ast.arg) and node.arg == name:

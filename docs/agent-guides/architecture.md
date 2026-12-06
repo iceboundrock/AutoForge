@@ -1325,7 +1325,11 @@ checks therefore need no model of scopes, call order or call shapes.
 Every import statement counts for a direction rule, under `TYPE_CHECKING`
 and inside a function too: a rule about what a module may know covers its
 types. Only the cycle check leaves those two out, because neither runs when
-the package is imported.
+the package is imported. A branch counts as `TYPE_CHECKING` only when its
+whole test is `typing.TYPE_CHECKING`, through a name one import binds to it
+and nothing else rebinds, or as an attribute of a name bound to `typing`;
+any other test (`Flags.TYPE_CHECKING`, an assigned `TYPE_CHECKING`, its
+`else`) may run, so its imports stay in the cycle graph.
 
 ### The offline guards
 

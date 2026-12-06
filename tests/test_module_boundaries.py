@@ -676,6 +676,45 @@ def test_a_module_level_cycle_is_found_and_a_typing_only_one_is_not(tmp_path):
     assert mb.import_cycles(planted) == [["a", "b", "c"]]
 
 
+def test_only_typing_type_checking_makes_a_branch_typing_only(tmp_path):
+    """A test named ``TYPE_CHECKING`` that is not ``typing.TYPE_CHECKING`` may
+    run, so the imports under it stay in the cycle graph (PR #648 R4-F1)."""
+    runtime = {
+        # An attribute of a class the module defines.
+        "flags": "class Flags:\n    TYPE_CHECKING = True\n\n\nif Flags.TYPE_CHECKING:\n"
+        "    from .flags_peer import x\n",
+        # A name the module assigns, and one imported from typing and then reassigned.
+        "assigned": "TYPE_CHECKING = True\n\nif TYPE_CHECKING:\n    from .assigned_peer import x\n",
+        "reassigned": "from typing import TYPE_CHECKING\n\nTYPE_CHECKING = True\n\n"
+        "if TYPE_CHECKING:\n    from .reassigned_peer import x\n",
+        # A name bound to something else of typing, and an attribute of another module.
+        "other": "from typing import Any as TYPE_CHECKING\n\nif TYPE_CHECKING:\n"
+        "    from .other_peer import x\n",
+        "elsewhere": "import os\n\nif os.TYPE_CHECKING:\n    from .elsewhere_peer import x\n",
+        # The else branch of a genuine one runs.
+        "orelse": "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    pass\nelse:\n"
+        "    from .orelse_peer import x\n",
+    }
+    typing_only = {
+        "plain": "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n"
+        "    from .plain_peer import x\n",
+        "aliased": "from typing import TYPE_CHECKING as CHECKING\n\nif CHECKING:\n"
+        "    from .aliased_peer import x\n",
+        "module": "import typing\n\nif typing.TYPE_CHECKING:\n    from .module_peer import x\n",
+        "module_alias": "import typing as t\n\nif t.TYPE_CHECKING:\n"
+        "    from .module_alias_peer import x\n",
+    }
+    files = {"__init__.py": ""}
+    for name, text in {**runtime, **typing_only}.items():
+        files[f"{name}.py"] = text
+        files[f"{name}_peer.py"] = f"from .{name} import y\n"
+    planted = plant(tmp_path, files)
+    assert mb.import_cycles(planted) == sorted([name, f"{name}_peer"] for name in runtime)
+    for name in typing_only:
+        (binding,) = [b for b in planted.modules[name].bindings if b.loaded.endswith("_peer")]
+        assert binding.typing_only, name
+
+
 # -- provider vocabulary -------------------------------------------------------------
 
 
