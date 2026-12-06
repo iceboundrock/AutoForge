@@ -1359,7 +1359,14 @@ test runs (audit F2), so the guarantee has three parts:
   signalled, a native call through `ctypes`, an environment change and a
   write to the file system, so a lookup that ran is reported and what it
   would have reached never starts. The real package's import must attempt
-  none of them.
+  none of them. Nothing runs before that hook: the interpreter starts
+  isolated and without `site` (`IMPORT_PROBE_FLAGS`: `-I -S -B`), so no
+  `PYTHON*` variable, `sitecustomize`, `usercustomize` or `.pth` file is
+  read, and the test process's resolved `sys.path` is handed over as data
+  and added only once the hook is in place. The probe also checks how it
+  started (isolated, no `site`, every module already imported a part of the
+  interpreter's standard library and none of the package) and fails on
+  whatever ran before it.
 
 A new place that builds a transport is a new entry of `GUARDS`, with its
 own tripwire.

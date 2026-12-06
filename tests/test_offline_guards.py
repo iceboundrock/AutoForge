@@ -15,7 +15,10 @@ patch it. The table of guards is shared (``tests/module_boundaries.py``).
 from __future__ import annotations
 
 import importlib
+import os
 import socket
+import sys
+import sysconfig
 from pathlib import Path
 
 import pytest
@@ -427,3 +430,87 @@ def test_the_import_probe_refuses_an_external_effect_of_any_module(tmp_path, eff
     assert list(probe.failed) == ["effect"]
     assert "ProbeRefusal: the import probe refuses " + probe.refused[0][0] in probe.failed["effect"]
     assert [path.name for path in outside.iterdir()] == ["kept"]
+
+
+# -- nothing runs before the import probe's hooks --------------------------------------
+
+# A harmless startup hook: it leaves a file of its own name in the test's
+# directory and imports the package before the probe could watch it.
+_STARTUP_HOOK = """
+import sys
+
+open({marker!r}, "w").close()
+sys.path.insert(0, {parent!r})
+import {package}
+"""
+
+
+def _plant_startup_hooks(tmp_path, monkeypatch):
+    """Every startup channel a Python interpreter reads, each holding the hook:
+    ``sitecustomize`` and ``usercustomize`` and a ``PYTHONWARNINGS`` category
+    module on ``PYTHONPATH``, a ``.pth`` file in the user site that
+    ``PYTHONUSERBASE`` names and in a directory on the test process's own
+    path, and ``PYTHONSTARTUP``. Returns the package's root and the directory
+    the hooks mark."""
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    root = tmp_path / mb.PACKAGE
+    root.mkdir()
+    (root / "__init__.py").write_text("")
+    (root / "cli.py").write_text("")
+
+    def hook(name):
+        return _STARTUP_HOOK.format(
+            marker=str(marks / name), parent=str(tmp_path), package=mb.PACKAGE
+        )
+
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    for name in ("sitecustomize", "usercustomize", "startup"):
+        (hooks / f"{name}.py").write_text(hook(name))
+    (hooks / "hookwarn.py").write_text(hook("hookwarn") + "\n\nclass HookWarning(Warning): ...\n")
+    userbase = tmp_path / "userbase"
+    scheme = sysconfig.get_preferred_scheme("user")
+    usersite = Path(sysconfig.get_path("purelib", scheme, vars={"userbase": str(userbase)}))
+    usersite.mkdir(parents=True)
+    (usersite / "userpth.py").write_text(hook("userpth"))
+    (usersite / "hook.pth").write_text("import userpth\n")
+    onpath = tmp_path / "onpath"
+    onpath.mkdir()
+    (onpath / "pathpth.py").write_text(hook("pathpth"))
+    (onpath / "hook.pth").write_text("import pathpth\n")
+    monkeypatch.setattr(sys, "path", [str(onpath), *sys.path])
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(hooks), str(onpath)]))
+    monkeypatch.setenv("PYTHONUSERBASE", str(userbase))
+    monkeypatch.setenv("PYTHONWARNINGS", "ignore::hookwarn.HookWarning")
+    monkeypatch.setenv("PYTHONSTARTUP", str(hooks / "startup.py"))
+    return root, marks
+
+
+def test_no_startup_code_runs_before_the_import_probe(tmp_path, monkeypatch):
+    """PR #648 R2-F1: the probe's hooks exist only once its first line runs,
+    so the interpreter starts isolated and without ``site``: a startup hook
+    in any channel neither leaves its file nor imports the package, and the
+    package is still imported, from the test process's resolved path."""
+    root, marks = _plant_startup_hooks(tmp_path, monkeypatch)
+    probe = mb.import_time_lookups(mb.Package(root))
+    assert sorted(marks.iterdir()) == []
+    assert probe.startup == []
+    assert probe.failed == {}
+    assert probe.refused == []
+
+
+def test_the_import_probe_reports_startup_code_that_ran_before_it(tmp_path, monkeypatch):
+    """The probe's own check of how it started, shown on an interpreter
+    started without ``IMPORT_PROBE_FLAGS``: the hooks do run there (their
+    files are left), and the probe names each one and the package they
+    imported, which ``import_time_lookups`` fails on. (A virtual environment
+    turns the user site off, so ``usercustomize`` and the user site's ``.pth``
+    run only on some hosts; ``-I`` keeps them off everywhere.)"""
+    root, marks = _plant_startup_hooks(tmp_path, monkeypatch)
+    argv = [sys.executable, "-c", mb._IMPORT_PROBE, mb.import_probe_arguments(mb.Package(root))]
+    probe = mb.run_import_probe(argv)
+    assert {"sitecustomize", "hookwarn"} <= {p.name for p in marks.iterdir()}
+    found = {line.split()[0] for line in probe.startup}
+    assert {"sys.flags.isolated", "sys.flags.no_site", "site", mb.PACKAGE} <= found
+    assert {"sitecustomize", "hookwarn"} <= found

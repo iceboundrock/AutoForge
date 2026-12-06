@@ -1123,15 +1123,52 @@ PROBE_REFUSED_EVENTS: tuple[str, ...] = (
     "winreg.",
 )
 
+# How the probe's interpreter starts (PR #648 R2-F1). The audit hook exists
+# only once the probe's first lines run, so nothing may run before them: ``-I``
+# (isolated: no ``PYTHON*`` variable, so no ``PYTHONPATH``, ``PYTHONWARNINGS``
+# or ``PYTHONSTARTUP``, no user site, no script or working directory on the
+# path) and ``-S`` (no ``site``, so no ``sitecustomize``, no ``usercustomize``
+# and no ``.pth`` file, whose ``import`` lines are code) leave the interpreter's
+# own standard library as the only code that runs and the only path there is.
+# The directories the package's dependencies come from are the test process's
+# resolved ``sys.path``, handed over as data and put on the child's path after
+# the hook is installed: a ``.pth`` file there is never read, and a module
+# imported from there runs under the hook. ``-B`` writes no bytecode.
+IMPORT_PROBE_FLAGS: tuple[str, ...] = ("-I", "-S", "-B")
+
+# The startup channels the probe names when it finds them in force: a module
+# of one of these names, or of the package, already imported when the probe's
+# first line runs was loaded by startup code, before the hook.
+PROBE_STARTUP_MODULES: tuple[str, ...] = ("site", "sitecustomize", "usercustomize")
+
 # What ``import_time_lookups`` runs in a child interpreter: every module of
 # the package is imported with a profile hook that records a call into one of
 # the named functions, under the audit hook that refuses every external
 # effect above. Nothing of a test is imported, so no fixture is in force,
 # which is the point: the lookup is still reported, and what it would have
-# reached cannot run.
+# reached cannot run. Before anything else the probe checks how it started:
+# the interpreter must be isolated with no ``site``, and every module already
+# imported must be built in, frozen or a file of the interpreter's own
+# installation (``sys.base_prefix``) outside a ``site-packages`` or
+# ``dist-packages`` directory, that is of its standard library, none named
+# in ``PROBE_STARTUP_MODULES`` and none of the package. Whatever breaks that is
+# reported as ``startup``, and ``import_time_lookups`` fails on it, so a
+# startup channel that ran code before the hook does not go unseen whichever
+# channel it was.
 _IMPORT_PROBE = """\
-import json, os, sys
-root, package, modules, watched, refused_events = json.loads(sys.argv[1])
+import os, sys
+loaded_at_start = dict(sys.modules)
+own_install = tuple(
+    os.path.join(os.path.abspath(prefix), "") for prefix in (sys.base_prefix, sys.base_exec_prefix)
+)
+def installed(where):
+    where = os.path.abspath(where)
+    parts = where.split(os.sep)
+    return where.startswith(own_install) and not {"site-packages", "dist-packages"} & set(parts)
+import json
+root, package, modules, watched, refused_events, startup_names, extra_path = json.loads(
+    sys.argv[1]
+)
 _WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 refused = []
 class ProbeRefusal(PermissionError):
@@ -1150,8 +1187,23 @@ def audit(event, args):
     raise ProbeRefusal("the import probe refuses " + event)
 sys.addaudithook(audit)
 sys.dont_write_bytecode = True
+startup = []
+for flag in ("isolated", "ignore_environment", "no_user_site", "no_site", "safe_path"):
+    if not getattr(sys.flags, flag):
+        startup.append("sys.flags." + flag + " is not set")
+for name, module in sorted(loaded_at_start.items()):
+    spec = getattr(module, "__spec__", None)
+    origin = getattr(spec, "origin", None)
+    where = getattr(module, "__file__", None) or (
+        origin if origin not in (None, "built-in", "frozen") else None
+    )
+    if name in startup_names or name == package or name.startswith(package + "."):
+        startup.append(name + " was imported before the probe")
+    elif where and not installed(where):
+        startup.append(name + " was imported before the probe from " + where)
 import importlib, threading
 sys.path.insert(0, root)
+sys.path.extend(entry for entry in extra_path if entry not in sys.path)
 watched = {tuple(pair) for pair in watched}
 hits, failed = [], {}
 def hook(frame, event, arg):
@@ -1168,7 +1220,8 @@ for name in modules:
         failed[name] = type(exc).__name__ + ": " + str(exc)
 sys.setprofile(None)
 threading.setprofile(None)
-sys.stdout.write(json.dumps({"hits": hits, "failed": failed, "refused": refused}) + "\\n")
+report = {"hits": hits, "failed": failed, "refused": refused, "startup": startup}
+sys.stdout.write(json.dumps(report) + "\\n")
 sys.stdout.flush()
 """
 
@@ -1180,6 +1233,43 @@ class ImportProbe:
     hits: list[str]  # the pinned lookup functions that ran, as ``module.function``
     failed: dict[str, str]  # by module, why it could not be imported there
     refused: list[tuple[str, str]]  # each external effect the probe refused: event, arguments
+    startup: list[str]  # what ran before the probe's hooks existed (empty when isolated)
+
+
+def import_probe_arguments(package: Package, guards: Sequence[Guard] = GUARDS) -> str:
+    """The probe's one argument: what it imports, watches, refuses and adds to its path.
+
+    The added path is the test process's ``sys.path`` as resolved (absolute
+    entries only, so never the working directory), where the package's
+    dependencies are found without running a ``.pth`` file or ``site``.
+    """
+    watched = sorted(
+        {(f"{PACKAGE}.{guard.patched}", function) for guard in guards for function in guard.lookups}
+    )
+    return json.dumps(
+        [
+            str(package.root.parent),
+            PACKAGE,
+            sorted(package.modules),
+            watched,
+            list(PROBE_REFUSED_EVENTS),
+            list(PROBE_STARTUP_MODULES),
+            [entry for entry in sys.path if entry and Path(entry).is_absolute()],
+        ]
+    )
+
+
+def run_import_probe(argv: Sequence[str]) -> ImportProbe:
+    """Run the probe as ``argv`` says and read its report, whatever it holds."""
+    result = subprocess.run(list(argv), capture_output=True, text=True, timeout=300, check=False)
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout.splitlines()[-1])
+    return ImportProbe(
+        hits=sorted({".".join(hit) for hit in report["hits"]}),
+        failed=report["failed"],
+        refused=[(event, args) for event, args in report["refused"]],
+        startup=report["startup"],
+    )
 
 
 def import_time_lookups(package: Package, guards: Sequence[Guard] = GUARDS) -> ImportProbe:
@@ -1188,30 +1278,13 @@ def import_time_lookups(package: Package, guards: Sequence[Guard] = GUARDS) -> I
     Returns them as ``module.function``, by module why a module could not be
     imported here, and each external effect the probe refused
     (``PROBE_REFUSED_EVENTS``): a pinned lookup is reported and what it would
-    have reached does not run. It observes one import on this interpreter and
-    platform: a branch the import did not take is not seen.
+    have reached does not run. The interpreter starts isolated
+    (``IMPORT_PROBE_FLAGS``), so no startup code runs before the hooks, and
+    the probe fails here if it finds any that did. It observes one import on
+    this interpreter and platform: a branch the import did not take is not
+    seen.
     """
-    watched = sorted(
-        {(f"{PACKAGE}.{guard.patched}", function) for guard in guards for function in guard.lookups}
-    )
-    arguments = [
-        str(package.root.parent),
-        PACKAGE,
-        sorted(package.modules),
-        watched,
-        list(PROBE_REFUSED_EVENTS),
-    ]
-    result = subprocess.run(
-        [sys.executable, "-P", "-B", "-c", _IMPORT_PROBE, json.dumps(arguments)],
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    report = json.loads(result.stdout.splitlines()[-1])
-    return ImportProbe(
-        hits=sorted({".".join(hit) for hit in report["hits"]}),
-        failed=report["failed"],
-        refused=[(event, args) for event, args in report["refused"]],
-    )
+    argv = [sys.executable, *IMPORT_PROBE_FLAGS, "-c", _IMPORT_PROBE]
+    probe = run_import_probe([*argv, import_probe_arguments(package, guards)])
+    assert probe.startup == [], f"code ran before the import probe's hooks: {probe.startup}"
+    return probe
