@@ -1344,13 +1344,22 @@ test runs (audit F2), so the guarantee has three parts:
   binds the name once, at module level, under its own name; a read is
   permitted only as a plain global load inside the pinned function
   (`ControllerEngine._git_transport`, `GitHubClient.__init__`). An alias, a
-  re-export, another module, module level, a class body, a default, a
-  decorator, a lambda or another function all fail, whenever they would
-  run. An annotation is a read unless the module has
+  re-export, another module, the defining module itself (`git_transport.py`,
+  whose global the fixture does not replace), module level, a class body, a
+  default, a decorator, a lambda or another function all fail, whenever they
+  would run. A class there that builds another instance of itself does so
+  through `cls` or `type(self)`, which keep a stand-in's subclass. An
+  annotation is a read unless the module has
   `from __future__ import annotations`.
 - **When the pinned functions run** is observed: every module is imported
   in a fresh interpreter, with no fixture in force, and none of the pinned
-  functions may run during it.
+  functions may run during it. That interpreter refuses every external
+  effect before the first module is imported (`PROBE_REFUSED_EVENTS`): an
+  audit hook raises on a socket or network client, a process started or
+  signalled, a native call through `ctypes`, an environment change and a
+  write to the file system, so a lookup that ran is reported and what it
+  would have reached never starts. The real package's import must attempt
+  none of them.
 
 A new place that builds a transport is a new entry of `GUARDS`, with its
 own tripwire.
@@ -1374,6 +1383,8 @@ own tripwire.
   executor: there is no process tripwire.
 - **Offline guards.** The import is observed once per run, on that
   interpreter and platform: a branch the import does not take is not seen.
+  The probe's refusals are CPython's audit events: an effect a C extension
+  makes without raising one is not refused.
   A function of `git_transport.py` or `github.py` that hands out a
   transport under another name is not a guarded name until it is listed.
   Test code that captures a transport before the fixtures run (a

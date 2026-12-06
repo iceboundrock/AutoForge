@@ -736,15 +736,25 @@ def test_the_guards_are_the_names_the_autouse_fixtures_replace():
 
 
 _GIT_TRANSPORT = """
+from __future__ import annotations
+
+
 class GitRemote:
     @classmethod
-    def https(cls, repository):
-        return GitRemote()
+    def https(cls, repository: str) -> GitRemote:
+        return cls()
 
 
 class GitTransport:
-    def with_remote(self):
-        return GitTransport()
+    def __init__(self, remote: GitRemote) -> None:
+        self._remote = remote
+
+    @property
+    def remote(self) -> GitRemote:
+        return self._remote
+
+    def with_remote(self, remote: GitRemote) -> GitTransport:
+        return type(self)(remote)
 """
 
 _ENGINE = """
@@ -801,9 +811,55 @@ def guarded(tmp_path: Path, **changed: str) -> mb.Package:
 
 
 def test_the_real_shape_of_the_guarded_lookups_passes(tmp_path):
-    """A pinned lookup, annotations in a module that postpones them, the owner's
-    own uses of its classes, a lambda inside the pinned body."""
+    """A pinned lookup, annotations in modules that postpone them (the owner's
+    included), the owner's classes building through ``cls`` and ``type(self)``,
+    a lambda inside the pinned body."""
     assert mb.offline_guard_violations(guarded(tmp_path)) == []
+
+
+@pytest.mark.parametrize(
+    ("addition", "name", "line"),
+    [
+        (
+            "\n\ndef unguarded(remote, **kw):\n    return GitTransport(remote=remote, **kw)\n",
+            "GitTransport",
+            24,
+        ),
+        ("\n\nDEFAULT = GitRemote.https\n", "GitRemote", 23),
+        ("\n\nclass Fresh(GitTransport): ...\n", "GitTransport", 23),
+    ],
+)
+def test_a_read_in_the_defining_module_fails_too(tmp_path, addition, name, line):
+    """PR #648 R1-F1: the fixture replaces ``engine.GitTransport``, not the
+    global of ``git_transport``. A function there that builds the class by
+    name hands a caller the real transport in a test, and so does a method
+    that names its own class where ``type(self)`` would keep the stand-in."""
+    planted = guarded(tmp_path, git_transport=_GIT_TRANSPORT + addition)
+    problem = one(mb.offline_guard_violations(planted))
+    assert problem.startswith(
+        f"git_transport.py:{line}: reads {name} (as {name!r}) outside engine.py's "
+        "ControllerEngine._git_transport"
+    )
+    assert "build through cls or type(self)" in problem
+
+
+def test_a_method_naming_its_own_class_fails_where_type_self_passes(tmp_path):
+    owner = _GIT_TRANSPORT.replace("return type(self)(remote)", "return GitTransport(remote)")
+    assert owner != _GIT_TRANSPORT
+    problem = one(mb.offline_guard_violations(guarded(tmp_path, git_transport=owner)))
+    assert problem.startswith("git_transport.py:20: reads GitTransport (as 'GitTransport')")
+
+
+def test_the_defining_modules_annotations_are_reads_unless_postponed(tmp_path):
+    owner = _GIT_TRANSPORT.replace("from __future__ import annotations\n", "")
+    problems = mb.offline_guard_violations(guarded(tmp_path, git_transport=owner))
+    assert [problem.split(" outside")[0] for problem in problems] == [
+        "git_transport.py:11: reads GitRemote (as 'GitRemote')",
+        "git_transport.py:15: reads GitRemote (as 'GitRemote')",
+        "git_transport.py:18: reads GitRemote (as 'GitRemote')",
+        "git_transport.py:18: reads GitTransport (as 'GitTransport')",
+        "git_transport.py:6: reads GitRemote (as 'GitRemote')",
+    ]
 
 
 def test_a_transport_built_under_an_alias_in_another_module_fails(tmp_path):

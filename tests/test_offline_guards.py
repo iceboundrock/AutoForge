@@ -264,9 +264,10 @@ def test_importing_the_package_runs_no_pinned_lookup():
     the pinned functions, so none captured a real transport before a test
     could replace it. Only an SDK helper may be unimportable here (its SDK is
     not a dependency of the suite)."""
-    hits, failed = mb.import_time_lookups(mb.Package())
-    assert hits == []
-    assert set(failed) <= mb.SDK_HELPERS, failed
+    probe = mb.import_time_lookups(mb.Package())
+    assert probe.hits == []
+    assert set(probe.failed) <= mb.SDK_HELPERS, probe.failed
+    assert probe.refused == []
 
 
 _ENGINE = """
@@ -326,6 +327,103 @@ def test_the_import_tripwire_sees_a_pinned_lookup_run_at_import_however_it_is_re
     }
     for name, text in sources.items():
         (root / name).write_text(text)
-    hits, failed = mb.import_time_lookups(mb.Package(root))
-    assert hits == ran
-    assert list(failed) == ["broken"] and "ModuleNotFoundError" in failed["broken"]
+    probe = mb.import_time_lookups(mb.Package(root))
+    assert probe.hits == ran
+    assert list(probe.failed) == ["broken"] and "ModuleNotFoundError" in probe.failed["broken"]
+    assert probe.refused == []
+
+
+# A transport whose construction attempts each kind of external effect, on
+# safe stand-ins a test owns: a connection to its loopback listener, a child
+# interpreter that would create a file, a write of a file of its own.
+_EFFECTFUL_TRANSPORT = """
+import socket
+import subprocess
+import sys
+
+
+class GitTransport:
+    def __init__(self):
+        for attempt in (self._connect, self._spawn, self._write):
+            try:
+                attempt()
+            except PermissionError:
+                pass
+
+    def _connect(self):
+        socket.create_connection(("127.0.0.1", {port}), timeout=5).close()
+
+    def _spawn(self):
+        subprocess.run([sys.executable, "-c", "open({spawned!r}, 'w').close()"], check=False)
+
+    def _write(self):
+        with open({written!r}, "w") as handle:
+            handle.write("written")
+"""
+
+
+def test_the_import_probe_reports_a_lookup_and_refuses_what_it_would_reach(tmp_path):
+    """PR #648 R1-F2: the probe imports the package with no fixture in force,
+    so a pinned lookup that runs during an import gets the real transport.
+    The lookup is reported, and the connection, the process and the write the
+    transport then attempts are refused before they start."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    spawned, written = outside / "spawned", outside / "written"
+    root = tmp_path / mb.PACKAGE
+    root.mkdir()
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        transport = _EFFECTFUL_TRANSPORT.format(
+            port=listener.getsockname()[1], spawned=str(spawned), written=str(written)
+        )
+        sources = {
+            "__init__.py": "",
+            "git_transport.py": transport,
+            "engine.py": _ENGINE,
+            "github.py": _GITHUB,
+            "cli.py": "from .engine import ControllerEngine\n\n"
+            "TRANSPORT = ControllerEngine()._git_transport()\n",
+        }
+        for name, text in sources.items():
+            (root / name).write_text(text)
+        probe = mb.import_time_lookups(mb.Package(root))
+        listener.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            listener.accept()
+    assert probe.hits == ["autoforge.engine.ControllerEngine._git_transport"]
+    assert probe.failed == {}
+    assert [event for event, _ in probe.refused] == [
+        "socket.getaddrinfo",
+        "subprocess.Popen",
+        "open",
+    ]
+    assert str(written) in probe.refused[2][1]
+    assert sorted(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "effect",
+    [
+        "import os\n\nos.system('true')\n",
+        "import os\n\nos.mkdir({outside!r} + '/made')\n",
+        "import socket\n\nsocket.socket()\n",
+        "import shutil\n\nshutil.rmtree({outside!r})\n",
+        "import os\n\nos.environ['AUTOFORGE_PROBE'] = '1'\n",
+    ],
+)
+def test_the_import_probe_refuses_an_external_effect_of_any_module(tmp_path, effect):
+    """What a module does at import, lookup or not, is refused and reported,
+    and the import that attempted it fails."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept").write_text("kept")
+    root = tmp_path / mb.PACKAGE
+    root.mkdir()
+    (root / "__init__.py").write_text("")
+    (root / "effect.py").write_text(effect.format(outside=str(outside)))
+    probe = mb.import_time_lookups(mb.Package(root))
+    assert probe.hits == []
+    assert len(probe.refused) == 1, probe.refused
+    assert list(probe.failed) == ["effect"]
+    assert "ProbeRefusal: the import probe refuses " + probe.refused[0][0] in probe.failed["effect"]
+    assert [path.name for path in outside.iterdir()] == ["kept"]

@@ -968,9 +968,12 @@ def offline_guard_violations(package: Package, guards: Sequence[Guard] = GUARDS)
       else, so the global the fixture sets is the one every read finds;
     - a read of the name is inside the body of a pinned function of the
       patched module, as a plain global load; a read anywhere else (another
-      module, under an alias or through a re-export, module level, a class
-      body, a default, a decorator, another function or a lambda, an
-      attribute of a module) fails;
+      module, the defining module included, under an alias or through a
+      re-export, module level, a class body, a default, a decorator, another
+      function or a lambda, an attribute of a module) fails. The defining
+      module's global is not the one the fixture replaces, so a class that
+      builds another instance of itself does so through ``cls`` or
+      ``type(self)``, which keep a stand-in's subclass (PR #648 R1-F1);
     - an annotation is such a read unless the module postpones annotations.
 
     *Where* a read stands is decided here. *When* a pinned function runs is
@@ -982,8 +985,6 @@ def offline_guard_violations(package: Package, guards: Sequence[Guard] = GUARDS)
         replaced = f"conftest's {guard.fixture} replaces {PACKAGE}.{guard.patched}.{guard.name}"
         used: set[str] = set()
         for module in package:
-            if module.name == guard.owner and guard.owner != guard.patched:
-                continue  # the definition's own module, which the fixture does not patch
             imported = [b for b in module.bindings if guard.path in package.resolve(b.target)]
             # Its own name counts in every module, whatever bound it there.
             names = {guard.name, *(b.name for b in imported)}
@@ -998,13 +999,20 @@ def offline_guard_violations(package: Package, guards: Sequence[Guard] = GUARDS)
                     used.add(lookup.function)
                     continue
                 pinned = _names(guard.lookups)
+                own = ""
+                if module.name == guard.owner and guard.owner != guard.patched:
+                    own = (
+                        f" {guard.owner}.py defines {guard.name} and the fixture does not patch "
+                        "it there: inside the class, build through cls or type(self), which "
+                        "keep the stand-in's subclass."
+                    )
                 found.append(
                     f"{module.at(node.lineno)}: reads {guard.name} (as {spelled!r}) outside "
                     f"{guard.patched}.py's {pinned}. {replaced}, and only a read of that "
                     "global inside those functions gets the stand-in: this one would reach the "
-                    "network from a test. Take the transport as an argument from the engine "
-                    f"(or the client), or pin a new lookup function in GUARDS ({HERE}) with a "
-                    "tripwire in tests/test_offline_guards.py."
+                    f"network from a test.{own} Take the transport as an argument from the "
+                    f"engine (or the client), or pin a new lookup function in GUARDS ({HERE}) "
+                    "with a tripwire in tests/test_offline_guards.py."
                 )
         for function in sorted(guard.lookups - used):
             found.append(
@@ -1048,13 +1056,101 @@ def _patched_binding_violations(
     return found
 
 
+# What the import probe refuses (PR #648 R1-F2). The child runs with no
+# fixture in force, so a pinned lookup that ran during an import would get the
+# real transport: the probe must report the lookup, and nothing the lookup or
+# any other import-time code goes on to do may leave the interpreter. An audit
+# hook (PEP 578) installed before the first module of the package is imported
+# raises on each of these events, so the operation never starts: every socket
+# operation and the standard library's network clients; a process started,
+# replaced, forked or signalled; a native call through ctypes; and a write to
+# the file system (an ``open`` for writing, a rename, a removal, a new
+# directory, link or lock, a change of mode, owner or times). The events are
+# CPython's audit table, which names the operation, not the path a caller took
+# to it, so an alias or a wrapper reaches the same event. Each refusal is
+# reported by event and arguments.
+PROBE_REFUSED_EVENTS: tuple[str, ...] = (
+    "socket.",
+    "http.client.",
+    "urllib.Request",
+    "ftplib.",
+    "smtplib.",
+    "poplib.",
+    "imaplib.",
+    "nntplib.",
+    "telnetlib.",
+    "webbrowser.open",
+    "subprocess.Popen",
+    "os.system",
+    "os.exec",
+    "os.posix_spawn",
+    "os.spawn",
+    "os.fork",
+    "os.forkpty",
+    "os.startfile",
+    "os.kill",
+    "os.killpg",
+    "signal.pthread_kill",
+    "pty.spawn",
+    "ctypes.call_function",
+    "ctypes.dlsym",
+    "os.remove",
+    "os.rename",
+    "os.mkdir",
+    "os.rmdir",
+    "os.mkfifo",
+    "os.mknod",
+    "os.symlink",
+    "os.link",
+    "os.truncate",
+    "os.chmod",
+    "os.chown",
+    "os.chflags",
+    "os.lchflags",
+    "os.lchmod",
+    "os.utime",
+    "os.setxattr",
+    "os.removexattr",
+    "os.putenv",
+    "os.unsetenv",
+    "shutil.",
+    "tempfile.",
+    "fcntl.flock",
+    "fcntl.lockf",
+    "fcntl.fcntl",
+    "sqlite3.connect",
+    "msvcrt.locking",
+    "winreg.",
+)
+
 # What ``import_time_lookups`` runs in a child interpreter: every module of
 # the package is imported with a profile hook that records a call into one of
-# the named functions. Nothing of a test is imported, so no fixture is in
-# force, which is the point.
+# the named functions, under the audit hook that refuses every external
+# effect above. Nothing of a test is imported, so no fixture is in force,
+# which is the point: the lookup is still reported, and what it would have
+# reached cannot run.
 _IMPORT_PROBE = """\
-import importlib, json, sys, threading
-root, package, modules, watched = json.loads(sys.argv[1])
+import json, os, sys
+root, package, modules, watched, refused_events = json.loads(sys.argv[1])
+_WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+refused = []
+class ProbeRefusal(PermissionError):
+    pass
+def audit(event, args):
+    if event == "open":
+        mode, flags = args[1], args[2]
+        writes = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
+            isinstance(flags, int) and flags & _WRITE
+        )
+        if not writes:
+            return
+    elif not any(event == e or (e[-1] == "." and event.startswith(e)) for e in refused_events):
+        return
+    refused.append([event, repr(args)[:200]])
+    raise ProbeRefusal("the import probe refuses " + event)
+sys.addaudithook(audit)
+sys.dont_write_bytecode = True
+import importlib, threading
 sys.path.insert(0, root)
 watched = {tuple(pair) for pair in watched}
 hits, failed = [], {}
@@ -1071,25 +1167,42 @@ for name in modules:
     except BaseException as exc:
         failed[name] = type(exc).__name__ + ": " + str(exc)
 sys.setprofile(None)
-print(json.dumps({"hits": hits, "failed": failed}))
+threading.setprofile(None)
+sys.stdout.write(json.dumps({"hits": hits, "failed": failed, "refused": refused}) + "\\n")
+sys.stdout.flush()
 """
 
 
-def import_time_lookups(
-    package: Package, guards: Sequence[Guard] = GUARDS
-) -> tuple[list[str], dict[str, str]]:
+@dataclass(frozen=True)
+class ImportProbe:
+    """What importing the package did in a child interpreter with no fixture."""
+
+    hits: list[str]  # the pinned lookup functions that ran, as ``module.function``
+    failed: dict[str, str]  # by module, why it could not be imported there
+    refused: list[tuple[str, str]]  # each external effect the probe refused: event, arguments
+
+
+def import_time_lookups(package: Package, guards: Sequence[Guard] = GUARDS) -> ImportProbe:
     """The pinned lookup functions that ran while the package was imported.
 
-    Returns them as ``module.function`` and, by module, why a module could
-    not be imported here. It observes one import on this interpreter and
+    Returns them as ``module.function``, by module why a module could not be
+    imported here, and each external effect the probe refused
+    (``PROBE_REFUSED_EVENTS``): a pinned lookup is reported and what it would
+    have reached does not run. It observes one import on this interpreter and
     platform: a branch the import did not take is not seen.
     """
     watched = sorted(
         {(f"{PACKAGE}.{guard.patched}", function) for guard in guards for function in guard.lookups}
     )
-    arguments = [str(package.root.parent), PACKAGE, sorted(package.modules), watched]
+    arguments = [
+        str(package.root.parent),
+        PACKAGE,
+        sorted(package.modules),
+        watched,
+        list(PROBE_REFUSED_EVENTS),
+    ]
     result = subprocess.run(
-        [sys.executable, "-P", "-c", _IMPORT_PROBE, json.dumps(arguments)],
+        [sys.executable, "-P", "-B", "-c", _IMPORT_PROBE, json.dumps(arguments)],
         capture_output=True,
         text=True,
         timeout=300,
@@ -1097,4 +1210,8 @@ def import_time_lookups(
     )
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout.splitlines()[-1])
-    return sorted({".".join(hit) for hit in report["hits"]}), report["failed"]
+    return ImportProbe(
+        hits=sorted({".".join(hit) for hit in report["hits"]}),
+        failed=report["failed"],
+        refused=[(event, args) for event, args in report["refused"]],
+    )
