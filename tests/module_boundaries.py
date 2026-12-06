@@ -229,13 +229,35 @@ class Package:
         return self._resolved[dotted]
 
     def edges(self, module: Module) -> list[tuple[str, Binding]]:
-        """The modules of the package ``module`` imports, one entry per binding."""
+        """The modules of the package ``module`` imports, one entry per binding and module.
+
+        A binding counts both the module its statement loads and the module
+        of what it binds, which differ in both directions: ``import
+        autoforge.engine`` binds ``autoforge`` but loads, and runs, the
+        engine; ``from autoforge import engine`` loads the package and binds
+        the engine. A package that is only the parent of the other one is
+        left out: importing any module runs its parent packages first, so
+        the edge is the module's, as it is for ``from .engine import x``.
+        """
         found = []
         for binding in module.bindings:
-            inside = self.module_of(binding.target) or self.module_of(binding.loaded)
-            if inside is not None and inside[0] != module.name:
-                found.append((inside[0], binding))
+            reached = {
+                inside[0]
+                for dotted in (binding.loaded, binding.target)
+                if (inside := self.module_of(dotted)) is not None
+            }
+            reached = {
+                name
+                for name in reached
+                if not any(other != name and _below(other, name) for other in reached)
+            }
+            found += [(name, binding) for name in sorted(reached - {module.name})]
         return found
+
+
+def _below(module: str, package: str) -> bool:
+    """Whether ``module`` is a module of ``package``, at any depth ("" is the root)."""
+    return not package or module.startswith(package + ".")
 
 
 def _chain(node: ast.Attribute) -> tuple[str, list[str]] | None:

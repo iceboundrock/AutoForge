@@ -1400,8 +1400,11 @@ own tripwire.
 - **Flags and names.** A flag is a string literal that is exactly one long
   option: one inside a longer message, built from pieces, or a short option
   (`-p`) is not seen. Provider names are checked in `engine.py` only.
-- **Dependencies.** An edge is an import statement. A module that receives
-  another module's object as an argument has no edge to it.
+- **Dependencies.** An edge is an import statement, to the module it loads
+  and to the module of the name it binds: `import autoforge.engine` binds
+  `autoforge` but is an edge to the engine. A parent package that every
+  import of its modules runs anyway is no edge of its own. A module that
+  receives another module's object as an argument has no edge to it.
 
 A table changes in the same pull request as the code that needs it, with
 the reason in the entry: the tables are the reviewed record, and an entry

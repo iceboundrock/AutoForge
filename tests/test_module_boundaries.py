@@ -546,6 +546,100 @@ def test_an_import_against_a_boundary_fails_and_its_neighbour_passes(
     assert mb.dependency_violations(passing) == []
 
 
+@pytest.mark.parametrize(
+    "place",
+    [
+        "{stmt}\n",
+        "def f():\n    {stmt}\n",
+        "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    {stmt}\n",
+    ],
+)
+def test_an_unaliased_dotted_import_is_an_edge_to_the_module_it_loads(tmp_path, place):
+    """R3-F1: ``import autoforge.engine`` binds ``autoforge`` but runs the
+    engine, so it is an edge to the engine, not to the package root (which
+    the planted ``__init__.py`` makes a module of its own, as it is in src)."""
+    planted = plant(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "state.py": place.format(stmt="import autoforge.engine"),
+            "effects.py": place.format(stmt="import autoforge.sdk_helpers.claude_helper"),
+            "cli.py": place.format(stmt="import autoforge.engine"),
+            "engine.py": "",
+            "sdk_helpers/__init__.py": "",
+            "sdk_helpers/claude_helper.py": "",
+        },
+    )
+    edges = {module.name: [t for t, _ in planted.edges(module)] for module in planted}
+    assert edges["state"] == edges["cli"] == ["engine"]
+    assert edges["effects"] == ["sdk_helpers.claude_helper"]
+    problems = mb.dependency_violations(planted)
+    assert len(problems) == 1, problems
+    assert problems[0].startswith("state.py:")
+    assert "imports autoforge.engine, which only cli, doctor" in problems[0]
+
+
+def test_an_unaliased_dotted_import_across_a_boundary_fails_and_a_permitted_one_passes(tmp_path):
+    boundary = next(b for b in mb.BOUNDARIES if "effects" in b.modules)
+    planted = plant(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "effects.py": "import autoforge.effect_ops\n",
+            "effect_ops.py": "",
+            "claims.py": "",
+        },
+    )
+    problem = one(mb.dependency_violations(planted))
+    assert f"imports autoforge.effect_ops, against the rule that {boundary.name}" in problem
+    passing = plant(
+        tmp_path / "ok",
+        {"__init__.py": "", "effects.py": "import autoforge.claims\n", "claims.py": ""},
+    )
+    assert mb.dependency_violations(passing) == []
+
+
+def test_an_unaliased_dotted_import_closes_a_cycle_and_is_a_deferred_edge(tmp_path):
+    planted = plant(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "a.py": "import autoforge.b\n",
+            "b.py": "import autoforge.a\n",
+            "c.py": "import autoforge.a\n",
+            "premerge.py": "def export():\n    import autoforge.materialize\n",
+            "materialize.py": "",
+        },
+    )
+    assert mb.import_cycles(planted) == [["a", "b"]]
+    problem = one(mb.deferred_import_violations(planted, {}))
+    assert problem.startswith("premerge.py:2: imports autoforge.materialize inside a function")
+    listed = {("premerge", "materialize"): "export is materialize's"}
+    assert mb.deferred_import_violations(planted, listed) == []
+
+
+def test_the_parent_package_a_from_import_loads_is_no_edge_of_its_own(tmp_path):
+    """``from . import executor`` runs the package's ``__init__`` as every
+    import of a module of it does; the edge is the executor's. A name the
+    package itself defines is an edge to the package."""
+    planted = plant(
+        tmp_path,
+        {
+            "__init__.py": "__version__ = '0'\n",
+            "a.py": "from . import executor\n",
+            "b.py": "from . import __version__\n",
+            "c.py": "from .sdk_helpers import claude_helper\n",
+            "executor.py": "",
+            "sdk_helpers/__init__.py": "",
+            "sdk_helpers/claude_helper.py": "",
+        },
+    )
+    edges = {module.name: [t for t, _ in planted.edges(module)] for module in planted}
+    assert edges["a"] == ["executor"]
+    assert edges["b"] == [""]
+    assert edges["c"] == ["sdk_helpers.claude_helper"]
+
+
 def test_a_function_local_import_is_listed_or_fails_and_a_stale_entry_fails_too(tmp_path):
     planted = plant(
         tmp_path,
