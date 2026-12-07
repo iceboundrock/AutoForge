@@ -1127,7 +1127,8 @@ but sets no timing. The requirement that the baseline be taken before
 came from #617's own original scope, and #617 natively blocked #627
 and #628 as their pre-change baseline. That baseline was never recorded.
 #617's two attempts, PR #619 and PR #620, were both built on `17c0d549`
-and both closed unmerged. While #617 stayed open, these landed:
+and both closed unmerged. While #617 stayed open, these changes, the
+ones the Q13 decision lists, landed:
 
 - #637 (PR #639, `e9310f94`);
 - #628 (PR #640, `721cc6b2`), which was natively blocked on #617 as its
@@ -1137,6 +1138,11 @@ and both closed unmerged. While #617 stayed open, these landed:
 - #505 (PR #645, `148ecf90`);
 - #579 (PR #646);
 - #575 (PR #648).
+
+The list is not every merge of that window. #621 (this record), #625
+(#574's audit), #630, #631 and #633 also landed, and they changed
+documents and tests, not the controller. #630 is the one that removed
+the #318 harness.
 
 The maintainer's
 [Q13 decision](https://github.com/iceboundrock/AutoForge/issues/617#issuecomment-7473260295)
