@@ -273,7 +273,11 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        decomposition by composition, Memory
                                        removed, protocol 23, the container
                                        backend retired, an agent's `failure`
-                                       routed to BLOCKED (#627, pending))
+                                       routed to BLOCKED (#627, pending);
+                                       amended with #617's baseline reset
+                                       (Q13): the operational baseline at
+                                       `69bafe05`, not a pre-remediation
+                                       baseline, and #617 as a first slice)
 docs/README.md                         human-oriented documentation index, by intent
 docs/non-code-rules.md                 writing and publishing rules for every non-code artifact
 docs/getting-started.md                operator guide: a first run from nothing, step by step, and the

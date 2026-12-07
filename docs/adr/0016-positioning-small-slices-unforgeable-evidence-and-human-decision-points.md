@@ -1134,7 +1134,7 @@ and both closed unmerged. While #617 stayed open, these landed:
   pre-change baseline;
 - #632 (PR #642);
 - #626 (PR #644, the amendment in §8);
-- #505;
+- #505 (PR #645, `148ecf90`);
 - #579 (PR #646);
 - #575 (PR #648).
 
@@ -1157,8 +1157,8 @@ state field, protocol number, prompt, gate or default.
   #617 on 2026-11-30. It reports the controller's outcome and an
   independently verified task outcome separately.
 - #628's stale dependency on #617 is removed. #617 still gates #627 and
-  #582. Q11 and Q12 stay open, and the order of #575 to #579 is
-  unchanged.
+  #582. Q11 (how #576 is split) and Q12 (whether #627 gates #582), both
+  on #184, stay open, and the order of #575 to #579 is unchanged.
 
 **The facts behind it.**
 
