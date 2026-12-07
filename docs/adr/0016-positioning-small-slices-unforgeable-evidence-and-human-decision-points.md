@@ -19,6 +19,13 @@
   written and marked. The amendment changes no code, protocol number or
   gate; each decision says what `main` does and which issue owns the
   rest.
+- **Amended (2026-12-07, Q13 / #617).** §9 records the maintainer's
+  decision on how #617 restarts: the operational baseline pinned at
+  `main` `69bafe05` (protocol 23), which is not a pre-remediation
+  baseline; #617 as a small first slice; #628's stale dependency on
+  #617 removed; and the limits of the pin's evidence. §5 step 1 is kept
+  as written and marked. The amendment changes no code, protocol number
+  or gate.
 - **Written at:** `main` `17c0d54` (2026-11-29). Every figure in §1.2 not
   attributed to the local audit was measured there.
 - **Changes no code, configuration key, state field, protocol number,
@@ -41,6 +48,8 @@
   stop matrix #627 amends), ADR 0013 (the retired container backend), ADR
   0015 (Memory's removal), `docs/architecture-audit.md` (#574's audit,
   decided on #625), #579 and #627, #628 and #637 (the decisions' owners).
+  The 2026-12-07 amendment (§9) adds #573 (the remediation EPIC #617
+  belongs to), #505, #575 and #632 (changes that landed before the pin).
 
 ## 1. Context
 
@@ -779,6 +788,10 @@ show; until then no Alpha gate holds any item below.
    baseline (run outcomes, review and fix churn, `BLOCKED` events, the
    duration and cost available, explicit missingness), with the rest of
    D8 following incrementally; the changed-lines budget in shadow.
+   *Superseded in part on 2026-12-07 (§9):* no baseline was recorded
+   before #573's remediation began to land. #617 restarts as a small
+   first slice measured from the operational baseline `69bafe05`, which
+   is not a pre-remediation baseline.
 2. Then: #574's audit, which also decides D10 (done; decided in §8,
    A2 and A3); #576 part A; D4's path
    contracts; D6's checks in shadow, starting with `checker-altered` and
@@ -1104,3 +1117,89 @@ isolation, exact-candidate binding and FULL evidence, the review
 certificate, typed effects with their journal and recovery, the
 required CI and the merge gate with its default. Each decision is
 carried out by its owning issue, through the ADR amendments it needs.
+
+## 9. Amendment of 2026-12-07: #617's baseline reset (Q13)
+
+§5 step 1 sequenced #617's minimal baseline ahead of step 2's work,
+#574's audit and #576 part A among it; D8 names the scorecard's fields
+but sets no timing. The requirement that the baseline be taken before
+#573's remediation changed the controller, before #575 to #579 landed,
+came from #617's own original scope, and #617 natively blocked #627
+and #628 as their pre-change baseline. That baseline was never recorded.
+#617's two attempts, PR #619 and PR #620, were both built on `17c0d549`
+and both closed unmerged. While #617 stayed open, these changes, the
+ones the Q13 decision lists, landed:
+
+- #637 (PR #639, `e9310f94`);
+- #628 (PR #640, `721cc6b2`), which was natively blocked on #617 as its
+  pre-change baseline;
+- #632 (PR #642);
+- #626 (PR #644, the amendment in §8);
+- #505 (PR #645, `148ecf90`);
+- #579 (PR #646);
+- #575 (PR #648).
+
+The list is not every merge of that window. #621 (this record), #625
+(#574's audit), #630, #631 and #633 also landed, and they changed
+documents and tests, not the controller. #630 is the one that removed
+the #318 harness.
+
+The maintainer's
+[Q13 decision](https://github.com/iceboundrock/AutoForge/issues/617#issuecomment-7473260295)
+of 2026-12-07, recorded on #617 and #184, decides how to go on. Like the
+rest of this record, this section changes no code, configuration key,
+state field, protocol number, prompt, gate or default.
+
+**The decision.**
+
+- The operational baseline is `main` at
+  `69bafe059201e718e251d3971888f105d626ce52`, state protocol 23. The
+  measurements of #576, #577, #578, #627 and #582 compare against it.
+- #617 restarts as a small first slice, built fresh from that commit.
+  It takes explicit run inputs, parses existing protocol-23 artifacts
+  read-only, computes deterministic figures and writes text or JSON. It
+  has no run discovery, no dashboard, no older-protocol support and no
+  launch-to-round attribution. Its round churn is the one defined on
+  #617 on 2026-11-30. It reports the controller's outcome and an
+  independently verified task outcome separately.
+- #628's stale dependency on #617 is removed. #617 still gates #627 and
+  #582. Q11 (how #576 is split) and Q12 (whether #627 gates #582), both
+  on #184, stay open, and the order of #575 to #579 is unchanged.
+
+**The facts behind it.**
+
+- A measurement before #637 and #628 can no longer be made on `main`.
+  The commits before them still exist; `4bcda839` is the last one
+  before both. But they write protocol-22 state, which protocol 23
+  refuses.
+- #620's recorded baseline ran on the #318 harness, which #630 removed.
+- Taking either path back would need the older-protocol compatibility
+  or the harness that the first slice rules out.
+
+**Where it applies.** The baseline applies to comparisons from the pin
+onward. That covers the remaining #573 work, #627, and #582's readiness
+assessment.
+
+**The limits of its evidence.**
+
+- **It is not a pre-remediation baseline.** #637, #628, #632, #626,
+  #505, #579 and #575 landed before it. A comparison with this pin
+  shows no effect of those changes on run outcomes, churn, stops,
+  duration or cost. No measurement taken at or after the pin may be
+  described as the pre-remediation baseline, or dated before it was
+  made.
+- **#579 and #575 are claimed, not measured, to be behaviour-neutral.**
+  Their PRs describe #579 as a test and documentation change, and
+  #575's production changes as import placement with no change of
+  behaviour.
+- **The structural baseline is unchanged.** It is still the audit of
+  `fdee87e` (§8 A1), and #582's structural comparisons still use it
+  under the same rules.
+- **#620's figures are evidence, not a baseline.** 4 of 6 verified
+  successes on the #318 fixture at `17c0d549` stay as PR evidence. They
+  are not a baseline of `main` and cannot be reproduced there.
+- **Unknown is never zero.** A figure the artifacts cannot establish is
+  reported as unknown.
+
+Like §8, this amendment preserves every invariant and gate that §8's
+"What this amendment preserves" lists.
