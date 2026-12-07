@@ -1,0 +1,325 @@
+"""The run scorecard's first slice (#617, Q13): ``tests/run_scorecard.py``.
+
+Synthetic runs, each a state directory as the controller leaves one. The
+scorecard reads only the directories named, a protocol-23 state only, and
+reports what the artifacts cannot show as ``unknown``, ``incomplete``,
+``inconsistent``, ``invalid`` or ``unsupported``, with its reasons and the
+known part, never as zero or as a pass. It writes nothing, and the same
+inputs give the same output.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+from autoforge.loop_guard import review_record, with_fix_resolutions
+from autoforge.runlog import ExecutionRecord
+from autoforge.state import AutoForgeState, save_state
+from autoforge.transitions import Phase
+from tests import run_scorecard
+from tests.conftest import EPIC, ISSUE, state_tree
+
+RUN = "af-20261207T000000Z-abc123"
+PR = "https://github.com/owner/repo/pull/7"
+OTHER_PR = "https://github.com/owner/repo/pull/5"
+
+
+def _state(phase: Phase = Phase.REVIEW, **kw) -> AutoForgeState:
+    fields: dict = {
+        "run_id": RUN,
+        "repository": "owner/repo",
+        "epic_url": EPIC,
+        "current_issue_url": ISSUE,
+        "phase": phase,
+        "created_at": "2026-12-07T00:00:00Z",
+        "updated_at": "2026-12-07T00:00:00Z",
+    }
+    fields.update(kw)
+    return AutoForgeState(**fields)
+
+
+def _history(*results: str, fixed: tuple[int, ...] = ()) -> list[dict]:
+    history = [
+        review_record(n, "a" * 40, result, [] if result != "needs_fix" else [_finding(n)])
+        for n, result in enumerate(results, start=1)
+    ]
+    for n in fixed:
+        history = with_fix_resolutions(
+            history, n, [{"finding_id": f"R{n}-F1", "resolution": "fixed", "summary": "done"}]
+        )
+    return history
+
+
+def _finding(n: int) -> dict:
+    return {
+        "id": f"R{n}-F1",
+        "classification": "must_fix",
+        "required_resolution": f"fix the thing of round {n}",
+    }
+
+
+def _agent(seq: int, phase: str = "REVIEW", **kw) -> dict:
+    record = ExecutionRecord(
+        run_id=RUN,
+        seq=seq,
+        phase=phase,
+        profile="review",
+        provider="claude",
+        started_at="2026-12-07T00:00:00+00:00",
+        finished_at="2026-12-07T00:01:40+00:00",
+        **kw,
+    )
+    return asdict(record)
+
+
+def _command() -> dict:
+    return asdict(
+        ExecutionRecord(
+            run_id=RUN,
+            seq=0,
+            phase="REVIEW-candidate-validation",
+            profile="(controller candidate validation command)",
+            timeout_seconds=60,
+        )
+    )
+
+
+def _bookkeeping(phase: str, profile: str, **kw) -> dict:
+    return asdict(ExecutionRecord(run_id=RUN, seq=0, phase=phase, profile=profile, **kw))
+
+
+def _run(tmp_path: Path, state: AutoForgeState, records: list | None, tail: bytes = b"") -> Path:
+    state_dir = tmp_path / "run" / ".autoforge"
+    state_dir.mkdir(parents=True)
+    save_state(state, state_dir / "state.json")
+    if records is not None:
+        logs = state_dir / "logs" / state.run_id
+        logs.mkdir(parents=True)
+        lines = b"".join(json.dumps(r, sort_keys=True).encode() + b"\n" for r in records)
+        (logs / "events.jsonl").write_bytes(lines + tail)
+    return state_dir
+
+
+def _card(state_dir: Path) -> dict:
+    document = run_scorecard.scorecard([state_dir])
+    assert document["schema"] == run_scorecard.SCHEMA
+    (card,) = document["runs"]
+    return card
+
+
+def test_a_complete_run_is_scored_from_its_state_and_run_log(tmp_path):
+    state = _state(
+        current_pr_url=PR,
+        review_round=3,
+        review_history=_history("needs_fix", "needs_fix", "clean", fixed=(1, 2)),
+        launch_seq=6,
+        unblock_history=[
+            {
+                "at": "2026-12-07T00:00:00Z",
+                "reason": "r",
+                "block_reason": "b",
+                "phase": "REVIEW",
+                "detail": "d",
+            }
+        ],
+    )
+    records = [
+        _agent(1, "ANALYZE_EXECUTE", provider_summary={"cost_micro_usd": 1_000}),
+        _agent(2, "REVIEW", provider_summary={"cost_micro_usd": 2_000}),
+        _agent(3, "FIX", timed_out=True, timeout_limit="idle", exit_code=-9, ended_by="idle"),
+        _agent(4, "FIX", attempt=2),
+        _agent(5, "REVIEW", attempt=2, correction=True, error="no CONTROL_RESULT"),
+        _agent(6, "REVIEW", attempt=1),
+        _command(),
+        _bookkeeping("FIX-auto-recovery", "(automatic recovery; no agent)"),
+        _bookkeeping("REVIEW-delivered-result", "(the reply a failed launch delivered; no agent)"),
+        _bookkeeping("REVIEW-unblock", "(operator unblock; no agent)", metadata={"applied": True}),
+    ]
+    card = _card(_run(tmp_path, state, records))
+
+    assert card["state"] == {"status": "read", "protocol": "23"}
+    assert card["run_id"] == RUN
+    assert card["controller_outcome"] == {
+        "phase": "REVIEW",
+        "outcome": "in_progress",
+        "stop_code": "",
+    }
+    assert card["verified_outcome"] == {"value": "unverified", "evidence": []}
+    assert card["rounds"] == {
+        "current_pr": PR,
+        "review_rounds": 3,
+        "needs_fix_rounds": 2,
+        "fix_rounds": 2,
+        "run_review_rounds": 3,
+        "reasons": [],
+    }
+    assert card["stops"] == {"blocked_now": False, "stop_code": "", "operator_unblocks": 1}
+    launches = card["launches"]
+    assert launches["status"] == "complete", launches["reasons"]
+    assert launches["agent"] == 6
+    assert launches["agent_by_phase"] == {"ANALYZE_EXECUTE": 1, "FIX": 2, "REVIEW": 3}
+    assert (launches["relaunches"], launches["corrections"]) == (1, 1)
+    assert (launches["failed"], launches["timeouts"]) == (2, 1)
+    assert launches["auto_recovery_decisions"] == 1
+    assert launches["commands"] == 1
+    assert launches["operator_lines"] == {"unblock-applied": 1}
+    assert card["duration"] == {
+        "status": "complete",
+        "agent_seconds": 600,
+        "reported_by": 6,
+        "of": 6,
+    }
+    # Two of six launches reported a cost: the sum is theirs, never a whole.
+    assert card["cost"] == {"status": "partial", "micro_usd": 3_000, "reported_by": 2, "of": 6}
+
+
+def test_the_verified_outcome_is_never_the_phase():
+    # DONE with nothing recorded as verified is unverified.
+    assert run_scorecard.verified_outcome(_state(Phase.DONE))["value"] == "unverified"
+    merged = run_scorecard.verified_outcome(_state(Phase.UPDATE_EPIC, counted_merged_prs=[PR]))
+    assert merged["value"] == "merged"
+    assert merged["evidence"] == [f"merge read back from GitHub: {PR}"]
+    certificate = {"reviewed_pr_url": PR, "reviewed_head_sha": "b" * 40, "review_round": 2}
+    held = _state(Phase.READY_FOR_MERGE, current_pr_url=PR, review_certificate=certificate)
+    assert run_scorecard.verified_outcome(held)["value"] == "certified"
+    stale = _state(Phase.READY_FOR_MERGE, current_pr_url=OTHER_PR, review_certificate=certificate)
+    outcome = run_scorecard.verified_outcome(stale)
+    assert outcome["value"] == "unverified"
+    assert outcome["reasons"] == ["the review certificate held is not of the current PR"]
+
+
+def test_rounds_a_history_does_not_cover_are_unknown_with_the_known_part():
+    state = _state(current_pr_url=PR, review_round=3, review_history=_history("needs_fix"))
+    rounds = run_scorecard.rounds(state)
+    assert rounds["needs_fix_rounds"] == "unknown"
+    assert rounds["fix_rounds"] == "unknown"
+    assert (rounds["known_needs_fix_rounds"], rounds["known_fix_rounds"]) == (1, 0)
+    assert rounds["reasons"] == ["review_history records rounds [1], not rounds 1 to 3"]
+
+
+def test_the_run_total_is_unknown_when_the_run_held_another_pr():
+    superseded = {"pr_url": OTHER_PR, "branch": "b", "head_sha": "c" * 40}
+    state = _state(
+        current_pr_url=PR,
+        review_round=1,
+        review_history=_history("clean"),
+        superseded_prs=[superseded],
+    )
+    rounds = run_scorecard.rounds(state)
+    assert (rounds["review_rounds"], rounds["run_review_rounds"]) == (1, "unknown")
+    assert rounds["reasons"] == [
+        f"the run held 1 other PR(s) whose rounds were cleared: {OTHER_PR}"
+    ]
+
+
+def test_a_missing_run_log_is_unknown_never_zero(tmp_path):
+    card = _card(_run(tmp_path, _state(launch_seq=2), None))
+    assert card["launches"]["status"] == "unknown"
+    assert card["launches"]["log"] == "absent"
+    assert "agent" not in card["launches"]
+    assert card["duration"]["status"] == card["cost"]["status"] == "unknown"
+    # The state still says what it records.
+    assert card["controller_outcome"]["phase"] == "REVIEW"
+
+
+def test_a_run_log_with_no_cost_reports_unknown_not_zero(tmp_path):
+    card = _card(_run(tmp_path, _state(launch_seq=1), [_agent(1)]))
+    assert card["cost"] == {"status": "unknown", "micro_usd": "unknown", "reported_by": 0, "of": 1}
+
+
+def test_a_truncated_run_log_is_incomplete_with_the_known_part(tmp_path):
+    torn = json.dumps(_agent(3), sort_keys=True).encode()[:40]
+    state_dir = _run(tmp_path, _state(launch_seq=3), [_agent(1), _agent(2)], tail=torn)
+    launches = _card(state_dir)["launches"]
+    assert launches["status"] == "incomplete"
+    assert launches["agent"] == 2
+    assert launches["reasons"] == [
+        "the run log's last line is not terminated: it was cut",
+        "1 line(s) that do not parse, not counted",
+        "the state saved 3 agent launch intent(s) and the run log has 2 agent line(s): "
+        "1 launch(es) left no line",
+    ]
+    assert _card(state_dir)["duration"]["status"] == "partial"
+
+
+def test_more_logged_launches_than_intents_is_inconsistent(tmp_path):
+    launches = _card(_run(tmp_path, _state(launch_seq=1), [_agent(1), _agent(2)]))["launches"]
+    assert launches["status"] == "inconsistent"
+
+
+def test_another_runs_line_is_reported_and_not_counted(tmp_path):
+    foreign = {**_agent(9), "run_id": "af-20261207T000000Z-other0"}
+    launches = _card(_run(tmp_path, _state(launch_seq=1), [_agent(1), foreign]))["launches"]
+    assert (launches["status"], launches["agent"]) == ("complete", 1)
+    assert launches["reasons"] == ["1 line(s) of another run, not counted"]
+
+
+def test_a_corrupt_state_is_invalid_and_nothing_is_scored(tmp_path):
+    state_dir = _run(tmp_path, _state(launch_seq=1), [_agent(1)])
+    path = state_dir / "state.json"
+    path.write_bytes(path.read_bytes().rstrip()[:-1])
+    card = _card(state_dir)
+    assert card["state"]["status"] == "invalid"
+    assert "invalid JSON" in card["state"]["reasons"][0]
+    assert card["run_id"] == "unknown"
+    for key in ("controller_outcome", "verified_outcome", "rounds", "stops"):
+        assert card[key]["value"] == "unknown"
+    for key in ("launches", "duration", "cost"):
+        assert card[key]["status"] == "unknown"
+
+
+def test_an_older_protocol_is_unsupported_and_not_read(tmp_path):
+    state_dir = _run(tmp_path, _state(launch_seq=1), [_agent(1)])
+    path = state_dir / "state.json"
+    data = json.loads(path.read_bytes())
+    data["protocol_version"] = "22"
+    path.write_text(json.dumps(data))
+    card = _card(state_dir)
+    assert card["state"]["status"] == "unsupported"
+    assert card["state"]["support"] == "unsupported-older"
+    assert card["state"]["protocol"] == "'22'"
+    assert card["run_id"] == RUN
+    assert card["launches"]["status"] == "unknown"
+    assert "agent" not in card["launches"]
+
+
+def test_a_directory_with_no_state_is_absent(tmp_path):
+    (tmp_path / "empty").mkdir()
+    card = _card(tmp_path / "empty")
+    assert card["state"]["status"] == "absent"
+    assert _card(tmp_path / "missing")["state"]["status"] == "absent"
+
+
+def test_it_writes_nothing_and_the_same_inputs_give_the_same_output(tmp_path, capsys):
+    state_dir = _run(
+        tmp_path, _state(launch_seq=1), [_agent(1, provider_summary={"cost_micro_usd": 5})]
+    )
+    before = state_tree(tmp_path)
+    assert run_scorecard.main(["--json", str(state_dir), str(state_dir)]) == 0
+    first = capsys.readouterr().out
+    assert run_scorecard.main(["--json", str(state_dir), str(state_dir)]) == 0
+    assert capsys.readouterr().out == first
+    assert state_tree(tmp_path) == before
+    document = json.loads(first)
+    assert document["protocol"] == "23"
+    assert document["baseline"]["commit"] == "69bafe059201e718e251d3971888f105d626ce52"
+    assert document["baseline"]["kind"] == "operational"
+    assert len(document["runs"]) == 2
+    assert run_scorecard.main([str(state_dir)]) == 0
+    text = capsys.readouterr().out
+    assert "not a pre-remediation baseline" in text
+    assert f"run {RUN}" in text
+    assert state_tree(tmp_path) == before
+
+
+def test_a_run_log_that_is_a_link_is_not_followed(tmp_path):
+    state_dir = _run(tmp_path, _state(launch_seq=1), None)
+    elsewhere = tmp_path / "elsewhere.jsonl"
+    elsewhere.write_text(json.dumps(_agent(1)) + "\n")
+    logs = state_dir / "logs" / RUN
+    logs.mkdir(parents=True)
+    (logs / "events.jsonl").symlink_to(elsewhere)
+    launches = _card(state_dir)["launches"]
+    assert (launches["status"], launches["log"]) == ("unknown", "not-regular")

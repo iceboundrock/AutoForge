@@ -283,6 +283,17 @@ read it before adding tests for a listed area.
   the limitations printed
   with every summary. `tests/test_stop_corpus.py` runs it on synthetic runs
   and proves it writes nothing and opens no FIFO or link.
+- `tests/run_scorecard.py` is no test either: the first slice of the run
+  scorecard (#617, Q13 on #184), which a maintainer runs by hand
+  (`uv run python -m tests.run_scorecard [--json] STATE_DIR...`) over the
+  state directories named, nothing searched for: a protocol-23 state only,
+  read by the controller's loader, and its run log by the stop corpus's
+  readers. It reports the controller outcome apart from the verified one,
+  round churn by #617's 2026-11-30 definition, launches never attributed to
+  a round, stops, duration and cost; what the artifacts cannot show is
+  `unknown`, `incomplete`, `inconsistent`, `invalid` or `unsupported` with
+  its reasons, never zero. `tests/test_run_scorecard.py` runs it on
+  synthetic runs and proves it writes nothing.
 - `watched_fifo(path)` makes a FIFO and yields the list of times
   something opened it to read (a watchdog releases the reader, so a read
   that follows a planted link records itself instead of hanging the
@@ -563,6 +574,11 @@ ADR 0011)                             class mapped, routes from the outcome alon
                                       importer and nothing persisted; the fixtures: real stops with
                                       their outcome, code, source and routes), test_cli.py (the
                                       stop lines), test_stop_corpus.py (the corpus tool)
+the run scorecard's first slice       test_run_scorecard.py (protocol 23 only, an older one
+(#617)                                unsupported; outcomes apart; round churn and the run's
+                                      total; launches, stops, duration and cost; a missing,
+                                      torn, linked or foreign run log; a corrupt state; no
+                                      write, the same output twice)
 recovery and escalation (#370,        test_stop_classification.py (ADR 0012's stop matrix takes
 ADR 0012)                             every outcome that needs recovery, its gate A table every
                                       reason family and code, and every test it names exists)
