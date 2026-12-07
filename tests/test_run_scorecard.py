@@ -19,7 +19,19 @@ from autoforge.runlog import ExecutionRecord
 from autoforge.state import AutoForgeState, save_state
 from autoforge.transitions import Phase
 from tests import run_scorecard
-from tests.conftest import EPIC, ISSUE, state_tree
+from tests.conftest import (
+    EPIC,
+    ISSUE,
+    MERGE_BASE,
+    SHA_A,
+    SHA_B,
+    certify_review,
+    comment_url,
+    make_engine,
+    review_comment_body,
+    state_tree,
+)
+from tests.conftest import PR as CERT_PR
 
 RUN = "af-20261207T000000Z-abc123"
 PR = "https://github.com/owner/repo/pull/7"
@@ -146,7 +158,12 @@ def test_a_complete_run_is_scored_from_its_state_and_run_log(tmp_path):
         "outcome": "in_progress",
         "stop_code": "",
     }
-    assert card["verified_outcome"] == {"value": "unverified", "evidence": []}
+    assert card["verified_outcome"] == {
+        "value": "unverified",
+        "evidence": [],
+        "earlier_merged": [],
+        "reasons": ["no review certificate is held"],
+    }
     assert card["rounds"] == {
         "current_pr": PR,
         "review_rounds": 3,
@@ -177,17 +194,106 @@ def test_a_complete_run_is_scored_from_its_state_and_run_log(tmp_path):
 
 def test_the_verified_outcome_is_never_the_phase():
     # DONE with nothing recorded as verified is unverified.
-    assert run_scorecard.verified_outcome(_state(Phase.DONE))["value"] == "unverified"
-    merged = run_scorecard.verified_outcome(_state(Phase.UPDATE_EPIC, counted_merged_prs=[PR]))
-    assert merged["value"] == "merged"
-    assert merged["evidence"] == [f"merge read back from GitHub: {PR}"]
-    certificate = {"reviewed_pr_url": PR, "reviewed_head_sha": "b" * 40, "review_round": 2}
-    held = _state(Phase.READY_FOR_MERGE, current_pr_url=PR, review_certificate=certificate)
-    assert run_scorecard.verified_outcome(held)["value"] == "certified"
-    stale = _state(Phase.READY_FOR_MERGE, current_pr_url=OTHER_PR, review_certificate=certificate)
-    outcome = run_scorecard.verified_outcome(stale)
+    outcome = run_scorecard.verified_outcome(_state(Phase.DONE))
+    assert (outcome["value"], outcome["reasons"]) == (
+        "unverified",
+        ["no review certificate is held"],
+    )
+    merged = run_scorecard.verified_outcome(
+        _state(Phase.UPDATE_EPIC, current_pr_url=PR, counted_merged_prs=[OTHER_PR, PR])
+    )
+    assert merged == {
+        "value": "merged",
+        "evidence": [f"merge read back from GitHub: {PR}"],
+        "earlier_merged": [OTHER_PR],
+    }
+
+
+def test_an_earlier_issues_merge_is_not_the_current_prs():
+    """PR #650 review: counted_merged_prs is the run's, kept across issues."""
+    outcome = run_scorecard.verified_outcome(
+        _state(Phase.BLOCKED, current_pr_url=PR, counted_merged_prs=[OTHER_PR])
+    )
     assert outcome["value"] == "unverified"
-    assert outcome["reasons"] == ["the review certificate held is not of the current PR"]
+    assert outcome["earlier_merged"] == [OTHER_PR]
+    # Between issues no PR is held: an earlier merge still verifies nothing of it.
+    between = run_scorecard.verified_outcome(_state(counted_merged_prs=[OTHER_PR]))
+    assert between["value"] == "unverified"
+
+
+def _certified(tmp_state_dir, fake_github):
+    """A state saved with the certificate a clean round 2 at SHA_A issues, as the engine does."""
+    eng = make_engine(tmp_state_dir, [], github=fake_github)
+    s = eng.state
+    s.phase = Phase.READY_FOR_MERGE
+    s.current_pr_url = s.reviewed_pr_url = CERT_PR
+    s.current_head_sha = s.reviewed_head_sha = SHA_A
+    s.current_base_ref = s.reviewed_base_ref = "main"
+    s.current_merge_base_sha = s.reviewed_merge_base_sha = MERGE_BASE
+    s.last_review_result = "clean"
+    s.review_round = 2
+    s.review_history = _history("needs_fix", "clean", fixed=(1,))
+    fake_github.add_comment(CERT_PR, 100, review_comment_body(2, SHA_A, False))
+    s.last_review_comment_url = comment_url(CERT_PR, 100)
+    certify_review(eng)
+    return eng
+
+
+def test_a_certificate_of_the_current_round_and_revision_certifies(tmp_state_dir, fake_github):
+    _certified(tmp_state_dir, fake_github)
+    outcome = _card(tmp_state_dir)["verified_outcome"]
+    assert outcome["value"] == "certified", outcome
+    assert outcome["evidence"] == [
+        f"review certificate of {CERT_PR} at {SHA_A[:12]}, review round 2"
+    ]
+
+
+def test_a_certificate_the_run_moved_past_is_not_certified(tmp_state_dir, fake_github):
+    """PR #650 review: the certificate stays in state.json until the next issue.
+
+    Each case is a state the engine saves after a certified round, loaded
+    from disk: the round went stale, a later round asked for a fix, a FIX
+    ran, or the controller observed the PR at another HEAD or base.
+    """
+    eng = _certified(tmp_state_dir, fake_github)
+    cases = {
+        "stale": (
+            {"last_review_result": "stale"},
+            "the last review result is 'stale', not the clean round the certificate is of",
+        ),
+        "later round": (
+            {"review_round": 3, "last_review_result": "needs_fix", "phase": Phase.FIX},
+            "the certificate is of review round 2, not of the completed round 3",
+        ),
+        "fix ran": (
+            {"last_review_result": "fixed", "phase": Phase.REVIEW},
+            "the last review result is 'fixed', not the clean round the certificate is of",
+        ),
+        "new head": (
+            {"current_head_sha": SHA_B},
+            f"the controller observed the PR at head_sha {SHA_B!r} after the certified round, "
+            f"not the certified {SHA_A!r}",
+        ),
+        "retargeted": (
+            {"current_base_ref": "release"},
+            "the controller observed the PR at base_ref 'release' after the certified round, "
+            "not the certified 'main'",
+        ),
+        "rebound": (
+            {"reviewed_head_sha": SHA_B},
+            "the certificate's binding is not the state's: its reviewed_head_sha",
+        ),
+    }
+    saved = {name: getattr(eng.state, name) for change, _ in cases.values() for name in change}
+    for label, (change, reason) in cases.items():
+        for name, value in saved.items():
+            setattr(eng.state, name, value)
+        for name, value in change.items():
+            setattr(eng.state, name, value)
+        eng._save()
+        outcome = _card(tmp_state_dir)["verified_outcome"]
+        assert outcome["value"] == "unverified", label
+        assert outcome["reasons"][0].startswith(reason), (label, outcome["reasons"])
 
 
 def test_rounds_a_history_does_not_cover_are_unknown_with_the_known_part():

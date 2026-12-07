@@ -79,6 +79,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
+from autoforge.certificate import _binding_problem
 from autoforge.errors import StateError, StateProtocolError
 from autoforge.loop_guard import RESULT_NEEDS_FIX
 from autoforge.redaction import redact
@@ -191,32 +192,87 @@ def _canonical(url: str) -> str:
         return url
 
 
+def certificate_problem(state: AutoForgeState) -> str:
+    """Why the state's review certificate does not certify its current PR, or ``""``.
+
+    The state-only part of :func:`autoforge.certificate.certificate_problem`
+    (ADR 0006 D12.3): the certificate is of the PR the state holds, of the
+    completed round, whose result is still ``clean``, and its review binding
+    is the state's (:func:`autoforge.certificate._binding_problem`: PR,
+    HEAD, base, merge base, candidate commit, review comment). The
+    configuration and policy checks need the configuration in force, which
+    a read of the artifacts has not, so they are not made. A PR revision
+    the controller observed after the round (``current_*``) must still be
+    the certified one: a certificate is never carried to a revision it did
+    not review. The loader has already checked its digest and its records.
+    """
+    certificate = state.review_certificate
+    if not certificate:
+        return "no review certificate is held"
+    current = _canonical(state.current_pr_url) if state.current_pr_url else ""
+    if not current or certificate.get("reviewed_pr_url") != current:
+        return "the review certificate held is not of the current PR"
+    if certificate.get("review_round") != state.review_round:
+        return (
+            f"the certificate is of review round {certificate.get('review_round')}, not of the "
+            f"completed round {state.review_round}"
+        )
+    if state.last_review_result != "clean":
+        return (
+            f"the last review result is {state.last_review_result or 'unrecorded'!r}, not the "
+            "clean round the certificate is of"
+        )
+    problem = _binding_problem(certificate, state)
+    if problem:
+        return f"the certificate's binding is not the state's: {problem}"
+    for name, observed in (
+        ("reviewed_head_sha", state.current_head_sha.lower()),
+        ("reviewed_base_ref", state.current_base_ref),
+        ("reviewed_merge_base_sha", state.current_merge_base_sha.lower()),
+    ):
+        if observed and certificate.get(name) != observed:
+            return (
+                f"the controller observed the PR at {name.removeprefix('reviewed_')} "
+                f"{observed[:40]!r} after the certified round, not the certified "
+                f"{str(certificate.get(name))[:40]!r}"
+            )
+    return ""
+
+
 def verified_outcome(state: AutoForgeState) -> dict:
-    """What an existing artifact records as independently verified; never the phase."""
-    merged = sorted(_canonical(url) for url in state.counted_merged_prs)
-    if merged:
+    """What an existing artifact records as independently verified of the current PR.
+
+    Never the phase. ``counted_merged_prs`` is the run's, kept across issues,
+    so only the current PR's own merge makes the outcome ``merged``; the
+    earlier issues' merged PRs are listed apart.
+    """
+    current = _canonical(state.current_pr_url) if state.current_pr_url else ""
+    merged = sorted({_canonical(url) for url in state.counted_merged_prs})
+    earlier = [url for url in merged if url != current]
+    if current and current in merged:
         return {
             "value": "merged",
-            "evidence": [f"merge read back from GitHub: {url}" for url in merged],
+            "evidence": [f"merge read back from GitHub: {current}"],
+            "earlier_merged": earlier,
         }
-    certificate = state.review_certificate
-    current = _canonical(state.current_pr_url) if state.current_pr_url else ""
-    if certificate:
-        if current and certificate.get("reviewed_pr_url") == current:
-            return {
-                "value": "certified",
-                "evidence": [
-                    f"review certificate of {current} at "
-                    f"{str(certificate.get('reviewed_head_sha', ''))[:12]}, "
-                    f"review round {certificate.get('review_round')}"
-                ],
-            }
+    problem = certificate_problem(state)
+    if not problem:
+        certificate = state.review_certificate
         return {
-            "value": "unverified",
-            "evidence": [],
-            "reasons": ["the review certificate held is not of the current PR"],
+            "value": "certified",
+            "evidence": [
+                f"review certificate of {current} at "
+                f"{str(certificate.get('reviewed_head_sha', ''))[:12]}, "
+                f"review round {certificate.get('review_round')}"
+            ],
+            "earlier_merged": earlier,
         }
-    return {"value": "unverified", "evidence": []}
+    return {
+        "value": "unverified",
+        "evidence": [],
+        "earlier_merged": earlier,
+        "reasons": [problem],
+    }
 
 
 def rounds(state: AutoForgeState) -> dict:
