@@ -1293,3 +1293,123 @@ task does to the CLI, and what to stop before the final reply
 provider names none: its helper reads the session to the query's first
 result and then ends it, so nothing left pending keeps a launch alive (a
 background task is ended with the session).
+
+---
+
+## What the tests hold
+
+`tests/test_module_boundaries.py` fails on a change that crosses a boundary
+of this guide, and its failure names the file and line, the rule with where
+it is written, and what to do instead. The rules and their tables are in
+`tests/module_boundaries.py` (#575; audit findings F4, F6 and F8).
+`tests/test_offline_guards.py` holds the offline guards at run time.
+
+The checks read the source with `ast` and decide on **import statements**,
+not on how a name is used afterwards. An import binds a name to a target
+that is known without running anything (`import x`, `import x as y`,
+`from x import y`, `from x import y as z`), in whatever scope it stands,
+and a name another module of the package bound by import is followed to
+what it names, so a re-export hides nothing. What may be imported is a
+closed table: a module nobody listed is refused until someone reads it. The
+checks therefore need no model of scopes, call order or call shapes.
+
+| Rule | What fails | Listed exceptions |
+|---|---|---|
+| One import binding per name | A name bound by more than one import in a module, in any scopes, an identical import included; a star import | None |
+| Processes start in the executor | Importing `subprocess` outside `executor.py`, `executor_duplex.py` and `executor_supervised.py`; a launch interface of a reviewed module (`os.system`, `os.fork`, `os.exec*`, `os.spawn*`, `os.posix_spawn*`, `os.popen`, `asyncio`'s subprocess functions, `ctypes.util`, `http.server`), under any alias, called or not; a restricted module reached through another module's namespace (`shutil.os`); `multiprocessing`, `concurrent.futures` and `pty` anywhere; an import from outside the package that `REVIEWED_IMPORTS` does not list; `shell=` with anything but `False`, the executor included | `scheduler.py` may bind `subprocess.SubprocessError` and nothing else of `subprocess` (`PERMITTED_BINDINGS`); `ctypes`, `asyncio` and `claude_agent_sdk` are pinned to their present users |
+| Dependency directions | An import against a `BOUNDARIES` rule (the executor, the provider layer, the GitHub client, the effect layer, the git transport, the foundation of `errors`, `redaction` and `validation`); a new importer of `engine` or `cli`; a cycle among module-level imports | Each function-local import that the module-level graph does not show is in `DEFERRED_IMPORTS` with its reason; an unlisted one fails, and so does an entry nothing uses |
+| Provider vocabulary | A long option `providers.py` spells, as a string literal in a module outside the provider layer; a long option in `engine.py` that is neither one of AutoForge's own (`cli.py` spells it) nor a pinned git option; a provider's name in an identifier or a string of `engine.py` | `SHARED_FLAGS` (`--json`, `--version`); docstrings |
+| The engine's size | More lines or methods in `ControllerEngine` than the pin, and a class that shrank without the pin following it | None: raising a pin is a review decision |
+| Offline guards | A read of `GitRemote`, `GitTransport` or `https_get` anywhere but the pinned function of the module conftest patches (`GUARDS`) | None |
+
+Every import statement counts for a direction rule, under `TYPE_CHECKING`
+and inside a function too: a rule about what a module may know covers its
+types. Only the cycle check leaves those two out, because neither runs when
+the package is imported. A branch counts as `TYPE_CHECKING` only when its
+whole test is `typing.TYPE_CHECKING`, through a name one import binds to it
+and nothing else rebinds, or as an attribute of a name bound to `typing`;
+any other test (`Flags.TYPE_CHECKING`, an assigned `TYPE_CHECKING`, its
+`else`) may run, so its imports stay in the cycle graph.
+
+### The offline guards
+
+conftest's autouse fixtures replace `autoforge.engine.GitRemote`,
+`autoforge.engine.GitTransport` and `autoforge.github.https_get`. A
+replaced module global protects only code that reads that global while a
+test runs (audit F2), so the guarantee has three parts:
+
+- **What the guards do** is proven by behaviour, in
+  `tests/test_offline_guards.py`: an engine without an origin records its
+  fetch and cannot push, a run that would push to GitHub is stopped by the
+  guard, a client without `https=` cannot make the exact read, and a local
+  origin and an injected transport work as before. Each tripwire is also
+  run with the real name put back, where it must report no guard.
+- **Where a guarded name is read** is the static check. The patched module
+  binds the name once, at module level, under its own name; a read is
+  permitted only as a plain global load inside the pinned function
+  (`ControllerEngine._git_transport`, `GitHubClient.__init__`). An alias, a
+  re-export, another module, the defining module itself (`git_transport.py`,
+  whose global the fixture does not replace), module level, a class body, a
+  default, a decorator, a lambda or another function all fail, whenever they
+  would run. A class there that builds another instance of itself does so
+  through `cls` or `type(self)`, which keep a stand-in's subclass. An
+  annotation is a read unless the module has
+  `from __future__ import annotations`.
+- **When the pinned functions run** is observed: every module is imported
+  in a fresh interpreter, with no fixture in force, and none of the pinned
+  functions may run during it. That interpreter refuses every external
+  effect before the first module is imported (`PROBE_REFUSED_EVENTS`): an
+  audit hook raises on a socket or network client, a process started or
+  signalled, a native call through `ctypes`, an environment change and a
+  write to the file system, so a lookup that ran is reported and what it
+  would have reached never starts. The real package's import must attempt
+  none of them. Nothing runs before that hook: the interpreter starts
+  isolated and without `site` (`IMPORT_PROBE_FLAGS`: `-I -S -B`), so no
+  `PYTHON*` variable, `sitecustomize`, `usercustomize` or `.pth` file is
+  read, and the test process's resolved `sys.path` is handed over as data
+  and added only once the hook is in place. The probe also checks how it
+  started (isolated, no `site`, every module already imported a part of the
+  interpreter's standard library and none of the package) and fails on
+  whatever ran before it.
+
+A new place that builds a transport is a new entry of `GUARDS`, with its
+own tripwire.
+
+### What the tests do not see
+
+- **Dynamic indirection.** `importlib`, `__import__`, `getattr` on a
+  module, `eval` and `exec`, a computed name, a module given a second name
+  by assignment (`o = os`, then `o.system`), and an object one module
+  assigned or received and another uses (`start = subprocess.Popen` in the
+  executor, imported elsewhere as `start`). None is an import binding. A
+  restricted module taken from another module's namespace under its own
+  name (`shutil.os`, `tempfile._os`) does fail; under any other name it is
+  the same indirection. A reviewer still reads such code.
+- **Processes.** The bound is the reviewed modules' documented launch
+  interfaces. A standard-library function that starts a process as an
+  implementation detail, what a third-party callable does inside (the
+  Claude SDK starts Claude Code), and a C function called through `ctypes`
+  are outside it; `ctypes`'s three users are pinned so that a fourth is
+  read first. Nothing fails at run time when a process starts outside the
+  executor: there is no process tripwire.
+- **Offline guards.** The import is observed once per run, on that
+  interpreter and platform: a branch the import does not take is not seen.
+  The probe's refusals are CPython's audit events: an effect a C extension
+  makes without raising one is not refused.
+  A function of `git_transport.py` or `github.py` that hands out a
+  transport under another name is not a guarded name until it is listed.
+  Test code that captures a transport before the fixtures run (a
+  session-scoped fixture) is not production code and is not checked.
+  `tests/scheduler_worker.py` installs its own guards in its own process.
+- **Flags and names.** A flag is a string literal that is exactly one long
+  option: one inside a longer message, built from pieces, or a short option
+  (`-p`) is not seen. Provider names are checked in `engine.py` only.
+- **Dependencies.** An edge is an import statement, to the module it loads
+  and to the module of the name it binds: `import autoforge.engine` binds
+  `autoforge` but is an edge to the engine. A parent package that every
+  import of its modules runs anyway is no edge of its own. A module that
+  receives another module's object as an argument has no edge to it.
+
+A table changes in the same pull request as the code that needs it, with
+the reason in the entry: the tables are the reviewed record, and an entry
+added only to quiet a failure defeats them.

@@ -260,6 +260,18 @@ read it before adding tests for a listed area.
   `live` needs a `LIVE_ONLY` entry naming its offline tests, so a change
   to it alone still runs something. `tests/test_fast_targets.py` fails
   without either. A FAST run is never evidence and never a gate.
+- `tests/module_boundaries.py` is no test either: the rules and tables of
+  the module boundaries (#575), which `tests/test_module_boundaries.py`
+  runs on `src/autoforge` and on small packages planted under `tmp_path`
+  (parsed, never imported), and whose `GUARDS` `tests/test_offline_guards.py`
+  shares. `GUARDS` names what the two autouse offline fixtures replace
+  (`_no_network_git_remote`, `_no_network_exact_read`) and the one function
+  of each patched module that may read it. A new production path that
+  builds a transport, or a third guarded name, needs its entry there and a
+  tripwire in `tests/test_offline_guards.py`; a test that needs the real
+  transport takes it from the owning module, against a local origin or a
+  loopback server. `docs/agent-guides/architecture.md` ("What the tests
+  hold") lists the rules and their limits.
 - `tests/stop_corpus.py` is no test either: ADR 0011's read-only corpus
   protocol (#369), which a maintainer runs by hand
   (`uv run python -m tests.stop_corpus [--json] PATH...`) over the state
@@ -508,6 +520,20 @@ audited (EPIC #338)                   docs/test-suite-performance-audit.md, take
                                       fixtures/suite_performance_audit/; workers stay opt-in and
                                       every gate serial, whatever PYTEST_WORKERS make inherits;
                                       the published regression policy is the report's)
+module boundaries and dependency      test_module_boundaries.py (one import binding per name;
+directions (#575), the offline        no process module, launch interface or unreviewed
+guards                                import outside the executor, the scheduler's one
+                                      permitted binding; the dependency directions, the
+                                      engine's and the CLI's importers, no module-level
+                                      cycle, the listed function-local imports; provider
+                                      flags and names; the ControllerEngine ratchet; guarded
+                                      transports read only in the pinned functions; each on
+                                      the package and on planted violations with a permitted
+                                      neighbour), test_offline_guards.py (the installed
+                                      guards at run time: git and the exact read refused, a
+                                      local origin and an injected transport kept, each
+                                      tripwire shown to trip without the guard, no pinned
+                                      lookup run at import)
 the architecture audit (#574)         test_architecture_audit.py (every test
                                       docs/architecture-audit.md names exists, so its map of
                                       invariants and crash windows to tests cannot cite a test

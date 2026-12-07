@@ -51,13 +51,13 @@ import shutil
 import ssl
 import tempfile
 import time
-import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import NoReturn
+from urllib.error import URLError
 from urllib.parse import quote, urlencode, urlsplit
 
 from .errors import (
@@ -1074,7 +1074,7 @@ def _exact_transport_failure(exc: Exception, what: str) -> GitHubError:
     not known to be GitHub); a connection that failed or broke is
     inconclusive, as `gh`'s own are; anything else is conclusive.
     """
-    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    reason = exc.reason if isinstance(exc, URLError) else exc
     if isinstance(reason, _InvalidProxyConfiguration):
         return GitHubError(f"{what}: invalid proxy configuration; check the HTTPS_PROXY setting")
     if isinstance(reason, ssl.SSLCertVerificationError):

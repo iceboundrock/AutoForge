@@ -70,7 +70,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from .errors import SandboxLaunchRefusedError, SandboxPolicyError
 from .redaction import redact
@@ -93,6 +93,9 @@ from .sandbox import (
     SysPolicy,
     compile_launch,
 )
+
+if TYPE_CHECKING:
+    from .executor import ExecutionResult
 
 BACKEND = "bubblewrap"
 EXECUTABLE = "bwrap"
@@ -178,6 +181,13 @@ class _BackendInfo:
     has_overlay: bool
 
 
+def _execute(**request: Any) -> ExecutionResult:
+    """One command through the executor, which imports this module and so is imported here."""
+    from . import executor
+
+    return executor.execute(executor.ExecutionRequest(**request))
+
+
 _INFO_LOCK = threading.Lock()
 _INFO: dict[tuple[str, int, int], _BackendInfo] = {}
 
@@ -199,13 +209,10 @@ def _backend_info(path: str) -> _BackendInfo:
         cached = _INFO.get(key)
     if cached is not None:
         return cached
-    from . import executor  # the executor imports this module
 
     def run(flag: str) -> str:
-        res = executor.execute(
-            executor.ExecutionRequest(
-                command=[path, flag], timeout_seconds=10, env_allowlist=(), max_output_bytes=65536
-            )
+        res = _execute(
+            command=[path, flag], timeout_seconds=10, env_allowlist=(), max_output_bytes=65536
         )
         if not res.ok:
             raise _refused(f"{path} {flag} failed (exit {res.exit_code})")
@@ -789,8 +796,6 @@ def _narrow_namespaces(executable: str) -> Capability:
     first that ``bwrap`` refuses is named. Uncontained and outside any
     sandbox, like ``--version``; nothing is written.
     """
-    from . import executor  # the executor imports this module
-
     steps = (
         (Capability.USER_NAMESPACE, ["--unshare-user"]),
         (Capability.PID_NAMESPACE, ["--unshare-user", "--unshare-pid"]),
@@ -798,13 +803,11 @@ def _narrow_namespaces(executable: str) -> Capability:
     )
     for capability, flags in steps:
         try:
-            result = executor.execute(
-                executor.ExecutionRequest(
-                    command=[executable, *flags, "--ro-bind", "/", "/", _true()],
-                    env_allowlist=(),
-                    timeout_seconds=_PROBE_TIMEOUT_SECONDS,
-                    max_output_bytes=65536,
-                )
+            result = _execute(
+                command=[executable, *flags, "--ro-bind", "/", "/", _true()],
+                env_allowlist=(),
+                timeout_seconds=_PROBE_TIMEOUT_SECONDS,
+                max_output_bytes=65536,
             )
         except Exception:
             return Capability.UNKNOWN
@@ -833,8 +836,6 @@ def probe(home: str | None = None, environ: Mapping[str, str] | None = None) -> 
     lacks, read from the refusal's text, and a namespace refusal ``bwrap``
     words generically is narrowed by trying each namespace alone.
     """
-    from . import executor  # the executor imports this module
-
     environ = os.environ if environ is None else environ
     home = home or environ.get("HOME", "")
     true = _true()
@@ -866,13 +867,11 @@ def probe(home: str | None = None, environ: Mapping[str, str] | None = None) -> 
         )
         try:
             description = compile_launch(request)
-            result = executor.execute(
-                executor.ExecutionRequest(
-                    command=[true],
-                    env_allowlist=(),
-                    timeout_seconds=_PROBE_TIMEOUT_SECONDS,
-                    sandbox=description,
-                )
+            result = _execute(
+                command=[true],
+                env_allowlist=(),
+                timeout_seconds=_PROBE_TIMEOUT_SECONDS,
+                sandbox=description,
             )
         except (SandboxPolicyError, SandboxLaunchRefusedError) as exc:
             return _unsupported(str(exc))
