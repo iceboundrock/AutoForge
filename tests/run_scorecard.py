@@ -34,14 +34,19 @@ historical structural baseline stays #574's audit at ``fdee87e``.
 
 - the **controller outcome**: the phase the final state records, its stop
   classification (:func:`autoforge.stop_classification.classify_state`) and
-  the stop code its sink saved;
-- the **verified outcome**, apart from it and never derived from it or from
-  an agent's text: ``merged`` when ``counted_merged_prs`` holds a PR (the
-  controller counts a merge only once it read the PR back as merged from
-  GitHub), else ``certified`` when the state holds a review certificate of
-  its current PR (ADR 0006 D12: the controller saw a clean review and every
-  validation record it presented PASS on that exact commit; no proof the
-  code is correct and no permission to merge), else ``unverified``;
+  the stop code its sink saved; a hand-off phase in a directory whose view
+  is not known is ``unknown``;
+- the **verified outcome** of the current PR, apart from it and never
+  derived from it or from an agent's text: ``merged`` when
+  ``counted_merged_prs`` holds the current PR (the controller counts a
+  merge only once it read the PR back as merged from GitHub; the run's
+  earlier issues' merged PRs are listed apart), else ``certified`` when the
+  state's review certificate still applies to it: of the completed, still
+  clean round, bound to the state's review and to the revision the
+  controller last observed (ADR 0006 D12: the controller saw a clean review
+  and every validation record it presented PASS on that exact commit; no
+  proof the code is correct and no permission to merge), else
+  ``unverified`` with the reason;
 - **round churn** as the 2026-11-30 decision on #617 defines it: REVIEW
   rounds are ``review_round`` of the PR the state holds; rounds that asked
   for a fix are ``review_history``'s ``needs_fix`` entries; FIX rounds are
