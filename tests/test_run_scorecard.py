@@ -157,6 +157,7 @@ def test_a_complete_run_is_scored_from_its_state_and_run_log(tmp_path):
         "phase": "REVIEW",
         "outcome": "in_progress",
         "stop_code": "",
+        "reasons": [],
     }
     assert card["verified_outcome"] == {
         "value": "unverified",
@@ -302,7 +303,16 @@ def test_rounds_a_history_does_not_cover_are_unknown_with_the_known_part():
     assert rounds["needs_fix_rounds"] == "unknown"
     assert rounds["fix_rounds"] == "unknown"
     assert (rounds["known_needs_fix_rounds"], rounds["known_fix_rounds"]) == (1, 0)
-    assert rounds["reasons"] == ["review_history records rounds [1], not rounds 1 to 3"]
+    assert rounds["reasons"] == [
+        "review_history holds 1 entr(ies) for rounds [1], not one for each of rounds 1 to 3"
+    ]
+
+
+def test_two_entries_of_one_round_do_not_cover_the_rounds():
+    """PR #650 review: the loader keeps a second entry of a round, which a set would hide."""
+    history = _history("needs_fix") + _history("needs_fix")
+    rounds = run_scorecard.rounds(_state(current_pr_url=PR, review_round=1, review_history=history))
+    assert (rounds["needs_fix_rounds"], rounds["known_needs_fix_rounds"]) == ("unknown", 2)
 
 
 def test_the_run_total_is_unknown_when_the_run_held_another_pr():
@@ -429,3 +439,58 @@ def test_a_run_log_that_is_a_link_is_not_followed(tmp_path):
     (logs / "events.jsonl").symlink_to(elsewhere)
     launches = _card(state_dir)["launches"]
     assert (launches["status"], launches["log"]) == ("unknown", "not-regular")
+
+
+def test_a_line_of_no_established_producer_leaves_the_log_incomplete(tmp_path):
+    """PR #650 review: it may be a launch that is in no count, duration or cost."""
+    unknown = {"run_id": RUN, "phase": "REVIEW"}
+    card = _card(_run(tmp_path, _state(launch_seq=1), [_agent(1), unknown]))
+    launches = card["launches"]
+    assert (launches["status"], launches["unknown_producer"]) == ("incomplete", 1)
+    assert launches["reasons"] == [
+        "1 line(s) of this run whose producer is not established, not counted"
+    ]
+    assert card["duration"]["status"] == "partial"
+
+
+def test_a_relative_state_dir_is_read_and_named_as_given(tmp_path, monkeypatch):
+    """PR #650 review: '.' has no name to open unless it is made absolute first."""
+    state_dir = _run(tmp_path, _state(launch_seq=1), [_agent(1)])
+    monkeypatch.chdir(state_dir)
+    card = _card(Path("."))
+    assert (card["state_dir"], card["state"]["status"]) == (".", "read")
+    monkeypatch.chdir(state_dir.parent)
+    assert _card(Path(".autoforge"))["state"]["status"] == "read"
+
+
+def _namespace_state(tmp_path: Path, phase: Phase) -> Path:
+    """A namespace's state directory: <common dir>/autoforge/scheduler/issues/7/state."""
+    common = tmp_path / "repo" / ".git"
+    state_dir = common / "autoforge" / "scheduler" / "issues" / "7" / "state"
+    state_dir.mkdir(parents=True)
+    save_state(_state(phase), state_dir / "state.json")
+    return state_dir
+
+
+def test_a_relative_path_to_a_namespace_is_seen_in_the_schedulers_view(tmp_path, monkeypatch):
+    """PR #650 review: a short relative path has too few parents for the view."""
+    state_dir = _namespace_state(tmp_path, Phase.UPDATE_EPIC)
+    monkeypatch.chdir(state_dir.parents[2])
+    outcome = _card(Path("issues/7/state"))["controller_outcome"]
+    assert (outcome["outcome"], outcome["reasons"]) == ("handoff", [])
+
+
+def test_a_hand_off_phase_in_an_unknown_view_is_unknown(tmp_path):
+    """PR #650 review: a namespace copied elsewhere is either view; neither is guessed."""
+    copied = tmp_path / "copy" / "state"
+    copied.mkdir(parents=True)
+    save_state(_state(Phase.UPDATE_EPIC), copied / "state.json")
+    outcome = _card(copied)["controller_outcome"]
+    assert outcome["outcome"] == "unknown"
+    assert outcome["reasons"] == [
+        "the directory may be a scheduler namespace's or a standalone run's, and the two views "
+        "classify this phase apart: standalone in_progress, scheduler handoff"
+    ]
+    # A phase both views agree on keeps its outcome.
+    save_state(_state(Phase.REVIEW), copied / "state.json")
+    assert _card(copied)["controller_outcome"]["outcome"] == "in_progress"

@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from collections.abc import Sequence
@@ -177,11 +178,33 @@ def read_state(root: SafeRoot, state_dir: Path) -> tuple[dict, AutoForgeState | 
 
 
 def controller_outcome(state: AutoForgeState, view: bool | None) -> dict:
-    stop = classify_state(state, scheduler=view)
+    """The final phase, its stop outcome and saved code.
+
+    With the directory's view not known (``view is None``, a scheduler
+    namespace copied elsewhere, say), a phase the two views classify apart
+    (MERGE and UPDATE_EPIC: a standalone run's ``in_progress``, a
+    scheduler's ``handoff``) is ``unknown``, as the stop corpus makes it
+    undecidable; it is never given the standalone view's outcome.
+    """
+    outcome = classify_state(state, scheduler=view).outcome.value
+    reasons: list[str] = []
+    if view is None:
+        views = {
+            name: classify_state(state, scheduler=scheduler).outcome.value
+            for name, scheduler in (("standalone", False), ("scheduler", True))
+        }
+        if len(set(views.values())) > 1:
+            outcome = UNKNOWN
+            reasons.append(
+                "the directory may be a scheduler namespace's or a standalone run's, and the "
+                "two views classify this phase apart: "
+                + ", ".join(f"{name} {value}" for name, value in views.items())
+            )
     return {
         "phase": state.phase.value,
-        "outcome": stop.outcome.value,
+        "outcome": outcome,
         "stop_code": state.stop_code,
+        "reasons": reasons,
     }
 
 
@@ -284,10 +307,13 @@ def rounds(state: AutoForgeState) -> dict:
     needs_fix = sum(1 for entry in history if entry["result"] == RESULT_NEEDS_FIX)
     fix = sum(1 for entry in history if "fix_resolutions" in entry)
     reasons: list[str] = []
-    covered = recorded == set(range(1, review_rounds + 1))
+    # One entry per round: the loader does not refuse two entries of one
+    # round, so the count is checked beside the set.
+    covered = recorded == set(range(1, review_rounds + 1)) and len(history) == review_rounds
     if not covered:
         reasons.append(
-            f"review_history records rounds {sorted(recorded)}, not rounds 1 to {review_rounds}"
+            f"review_history holds {len(history)} entr(ies) for rounds {sorted(recorded)}, "
+            f"not one for each of rounds 1 to {review_rounds}"
         )
     held = {_canonical(str(item.get("pr_url", ""))) for item in state.superseded_prs}
     held |= {_canonical(url) for url in state.counted_merged_prs}
@@ -431,6 +457,9 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
         (counted.torn, "line(s) that do not parse"),
         (counted.malformed, "line(s) with a field of an unexpected type"),
         (counted.foreign, "line(s) of another run"),
+        # A line of this run whose producer cannot be established may be an
+        # agent launch that is then in no count, no duration and no cost.
+        (counted.unknown_producer, "line(s) of this run whose producer is not established"),
     ):
         if n:
             reasons.append(f"{n} {what}, not counted")
@@ -490,8 +519,15 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
 
 
 def score(state_dir: Path) -> dict:
-    """One state directory's scorecard; never raises for what the directory holds."""
+    """One state directory's scorecard; never raises for what the directory holds.
+
+    The path is made absolute lexically (never resolved, so a link at its
+    last component is still refused by the opening), so ``.`` has a name to
+    open and a short relative path to a scheduler namespace's ``state`` is
+    seen in its view; the card names it as it was given.
+    """
     card: dict[str, object] = {"state_dir": str(state_dir)}
+    state_dir = Path(os.path.abspath(state_dir))
     try:
         with _open_dir(state_dir) as root:
             state_status, state = read_state(root, state_dir)
