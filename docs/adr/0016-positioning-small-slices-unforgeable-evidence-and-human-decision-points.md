@@ -1120,8 +1120,12 @@ carried out by its owning issue, through the ADR amendments it needs.
 
 ## 9. Amendment of 2026-12-07: #617's baseline reset (Q13)
 
-D8 and §5 step 1 asked #617 for a baseline taken before #573's
-remediation changed the controller. That baseline was never recorded.
+§5 step 1 sequenced #617's minimal baseline ahead of step 2's work,
+#574's audit and #576 part A among it; D8 names the scorecard's fields
+but sets no timing. The requirement that the baseline be taken before
+#573's remediation changed the controller, before #575 to #579 landed,
+came from #617's own original scope, and #617 natively blocked #627
+and #628 as their pre-change baseline. That baseline was never recorded.
 #617's two attempts, PR #619 and PR #620, were both built on `17c0d549`
 and both closed unmerged. While #617 stayed open, these landed:
 
