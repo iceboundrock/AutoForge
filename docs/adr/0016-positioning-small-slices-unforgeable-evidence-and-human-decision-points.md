@@ -19,6 +19,13 @@
   written and marked. The amendment changes no code, protocol number or
   gate; each decision says what `main` does and which issue owns the
   rest.
+- **Amended (2026-12-07, Q13 / #617).** §9 records the maintainer's
+  decision on how #617 restarts: the operational baseline pinned at
+  `main` `69bafe05` (protocol 23), which is not a pre-remediation
+  baseline; #617 as a small first slice; #628's stale dependency on
+  #617 removed; and the limits of the pin's evidence. §5 step 1 is kept
+  as written and marked. The amendment changes no code, protocol number
+  or gate.
 - **Written at:** `main` `17c0d54` (2026-11-29). Every figure in §1.2 not
   attributed to the local audit was measured there.
 - **Changes no code, configuration key, state field, protocol number,
@@ -41,6 +48,8 @@
   stop matrix #627 amends), ADR 0013 (the retired container backend), ADR
   0015 (Memory's removal), `docs/architecture-audit.md` (#574's audit,
   decided on #625), #579 and #627, #628 and #637 (the decisions' owners).
+  The 2026-12-07 amendment (§9) adds #573 (the remediation EPIC #617
+  belongs to), #505, #575 and #632 (changes that landed before the pin).
 
 ## 1. Context
 
@@ -779,6 +788,10 @@ show; until then no Alpha gate holds any item below.
    baseline (run outcomes, review and fix churn, `BLOCKED` events, the
    duration and cost available, explicit missingness), with the rest of
    D8 following incrementally; the changed-lines budget in shadow.
+   *Superseded in part on 2026-12-07 (§9):* no baseline was recorded
+   before #573's remediation began to land. #617 restarts as a small
+   first slice measured from the operational baseline `69bafe05`, which
+   is not a pre-remediation baseline.
 2. Then: #574's audit, which also decides D10 (done; decided in §8,
    A2 and A3); #576 part A; D4's path
    contracts; D6's checks in shadow, starting with `checker-altered` and
