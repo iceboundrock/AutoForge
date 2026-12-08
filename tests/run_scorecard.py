@@ -564,11 +564,20 @@ def opened_path(state_dir: Path) -> Path:
     run. The last component is kept as given, so a link there is still
     refused by the opening; one that is ``..`` names no entry that could be
     a link, and the whole path is resolved.
+
+    The resolution is strict, and the kernel must also reach the same
+    directory through the path as given: a missing component, a dangling
+    link or a file before ``..`` raises ``OSError`` (``FileNotFoundError``
+    for a missing one) rather than naming whatever the rest of the path
+    collapses to.
     """
     absolute = Path.cwd() / state_dir
-    if absolute.name in ("", ".."):
-        return Path(os.path.realpath(absolute))
-    return Path(os.path.realpath(absolute.parent)) / absolute.name
+    whole = absolute.name in ("", "..")
+    walked = absolute if whole else absolute.parent
+    resolved = os.path.realpath(walked, strict=True)
+    if not os.path.samestat(os.stat(walked), os.stat(resolved)):
+        raise NotADirectoryError(f"{walked} does not name the directory {resolved}")
+    return Path(resolved) if whole else Path(resolved) / absolute.name
 
 
 def score(state_dir: Path) -> dict:
@@ -577,8 +586,8 @@ def score(state_dir: Path) -> dict:
     The path is opened at :func:`opened_path`; the card names it as it was given.
     """
     card: dict[str, object] = {"state_dir": str(state_dir)}
-    state_dir = opened_path(state_dir)
     try:
+        state_dir = opened_path(state_dir)
         with _open_dir(state_dir) as root:
             state_status, state = read_state(root, state_dir)
             if state is not None:

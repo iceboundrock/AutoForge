@@ -507,6 +507,27 @@ def test_a_link_then_dotdot_names_the_directory_the_kernel_does(tmp_path, monkey
     assert _card(Path("link/../lastlink"))["state"]["status"] == "invalid"
 
 
+def test_a_missing_component_before_dotdot_names_no_directory(tmp_path, monkeypatch):
+    """PR #650 review 6234107206: ``dangling/../state`` is no path to ``state``.
+
+    The kernel cannot walk through a missing component or a file, so the
+    scorecard does not collapse the ``..`` to the existing sibling either.
+    """
+    (tmp_path / "state").mkdir()
+    save_state(_state(launch_seq=0), tmp_path / "state" / "state.json")
+    (tmp_path / "dangling").symlink_to(tmp_path / "missing")
+    (tmp_path / "file").write_text("")
+    monkeypatch.chdir(tmp_path)
+    assert _card(Path("state"))["run_id"] == RUN
+    for given, status in (
+        ("dangling/../state", "absent"),
+        ("missing/../state", "absent"),
+        ("file/../state", "invalid"),
+    ):
+        card = _card(Path(given))
+        assert (card["state"]["status"], card["run_id"]) == (status, "unknown"), given
+
+
 def test_a_relative_state_dir_is_read_and_named_as_given(tmp_path, monkeypatch):
     """PR #650 review: '.' has no name to open unless it is made absolute first."""
     state_dir = _run(tmp_path, _state(launch_seq=1), [_agent(1)])
