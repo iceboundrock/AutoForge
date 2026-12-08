@@ -399,12 +399,17 @@ class _Launches:
             # second launch: it could stand in for a lost line and keep the
             # count equal to ``launch_seq``. It is counted apart, never in a
             # launch, a duration or a cost.
+            # ``RunLogger.log_execution`` numbers every line it writes, so a
+            # line without a step number is not established as one of them:
+            # two copies of one launch without it would be counted twice.
             seq = record.get("seq")
-            if isinstance(seq, int):
-                if seq in self._seqs:
-                    self.repeated += 1
-                    continue
-                self._seqs.add(seq)
+            if not isinstance(seq, int) or seq < 1:
+                self.malformed += 1
+                continue
+            if seq in self._seqs:
+                self.repeated += 1
+                continue
+            self._seqs.add(seq)
             operator = operator_kind(record)
             if operator is None:
                 self.malformed += 1
@@ -483,7 +488,7 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
         status = "incomplete"
     for n, what in (
         (counted.torn, "line(s) that do not parse"),
-        (counted.malformed, "line(s) with a field of an unexpected type"),
+        (counted.malformed, "line(s) with a field of an unexpected type or no step number"),
         (counted.foreign, "line(s) of another run"),
         # A line of this run whose producer cannot be established may be an
         # agent launch that is then in no count, no duration and no cost.

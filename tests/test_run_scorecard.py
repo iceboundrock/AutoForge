@@ -447,7 +447,7 @@ def test_a_run_log_that_is_a_link_is_not_followed(tmp_path):
 
 def test_a_line_of_no_established_producer_leaves_the_log_incomplete(tmp_path):
     """PR #650 review: it may be a launch that is in no count, duration or cost."""
-    unknown = {"run_id": RUN, "phase": "REVIEW"}
+    unknown = {"run_id": RUN, "phase": "REVIEW", "seq": 2}
     card = _card(_run(tmp_path, _state(launch_seq=1), [_agent(1), unknown]))
     launches = card["launches"]
     assert (launches["status"], launches["unknown_producer"]) == ("incomplete", 1)
@@ -485,6 +485,25 @@ def test_a_repeated_line_cannot_stand_in_for_a_lost_one(tmp_path):
         _run(tmp_path / "clean", _state(launch_seq=2), [_agent(1), _command(2), _agent(3)])
     )
     assert (clean["launches"]["status"], clean["launches"]["repeated_seq"]) == ("complete", 0)
+
+
+def test_a_line_without_a_step_number_cannot_stand_in_for_a_lost_one(tmp_path):
+    """PR #650 review 6234107206: two unnumbered copies of launch 1 hid lost launch 2.
+
+    Every line the controller writes carries ``seq``, so one without it is
+    malformed: counted apart, never as a launch, a duration or a cost.
+    """
+    copy = _agent(1, provider_summary={"cost_micro_usd": 100})
+    del copy["seq"]
+    card = _card(_run(tmp_path, _state(launch_seq=2), [copy, dict(copy)]))
+    launches = card["launches"]
+    assert (launches["status"], launches["agent"]) == ("incomplete", 0)
+    assert launches["reasons"] == [
+        "2 line(s) with a field of an unexpected type or no step number, not counted",
+        "the state saved 2 agent launch intent(s) and the run log has 0 agent line(s): "
+        "2 launch(es) left no line",
+    ]
+    assert card["cost"]["status"] == "unknown"
 
 
 def test_a_link_then_dotdot_names_the_directory_the_kernel_does(tmp_path, monkeypatch):
