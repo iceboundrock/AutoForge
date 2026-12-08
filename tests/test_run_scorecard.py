@@ -453,6 +453,26 @@ def test_a_line_of_no_established_producer_leaves_the_log_incomplete(tmp_path):
     assert card["duration"]["status"] == "partial"
 
 
+def test_a_link_then_dotdot_names_the_directory_the_kernel_does(tmp_path, monkeypatch):
+    """PR #650 review: ``link/../state`` is the link target's sibling, not ``link``'s.
+
+    Collapsing ``..`` before following ``link`` read the other run.
+    """
+    other = _state(launch_seq=0, run_id="af-20261207T000000Z-000001")
+    named = _state(launch_seq=0, run_id="af-20261207T000000Z-000002")
+    for where, state in ((tmp_path / "state", other), (tmp_path / "actual" / "state", named)):
+        where.mkdir(parents=True)
+        save_state(state, where / "state.json")
+    (tmp_path / "actual" / "child").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "actual" / "child")
+    assert _card(tmp_path / "link" / ".." / "state")["run_id"] == named.run_id
+    monkeypatch.chdir(tmp_path)
+    assert _card(Path("link/../state"))["run_id"] == named.run_id
+    # A link at the last component is still refused, through a resolved parent too.
+    (tmp_path / "actual" / "lastlink").symlink_to(tmp_path / "actual" / "state")
+    assert _card(Path("link/../lastlink"))["state"]["status"] == "invalid"
+
+
 def test_a_relative_state_dir_is_read_and_named_as_given(tmp_path, monkeypatch):
     """PR #650 review: '.' has no name to open unless it is made absolute first."""
     state_dir = _run(tmp_path, _state(launch_seq=1), [_agent(1)])

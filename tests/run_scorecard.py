@@ -523,16 +523,31 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
 # -- one run, every run --------------------------------------------------------------------
 
 
+def opened_path(state_dir: Path) -> Path:
+    """The absolute path the scorecard opens for ``state_dir``: the directory it names.
+
+    Absolute, so ``.`` has a name to open and a short relative path to a
+    scheduler namespace's ``state`` is seen in its view. Its parent is
+    resolved on the filesystem, never lexically: in ``link/../state`` the
+    ``..`` is the parent of the directory ``link`` names, as the kernel
+    reads it, so collapsing it first would name a sibling and score another
+    run. The last component is kept as given, so a link there is still
+    refused by the opening; one that is ``..`` names no entry that could be
+    a link, and the whole path is resolved.
+    """
+    absolute = Path.cwd() / state_dir
+    if absolute.name in ("", ".."):
+        return Path(os.path.realpath(absolute))
+    return Path(os.path.realpath(absolute.parent)) / absolute.name
+
+
 def score(state_dir: Path) -> dict:
     """One state directory's scorecard; never raises for what the directory holds.
 
-    The path is made absolute lexically (never resolved, so a link at its
-    last component is still refused by the opening), so ``.`` has a name to
-    open and a short relative path to a scheduler namespace's ``state`` is
-    seen in its view; the card names it as it was given.
+    The path is opened at :func:`opened_path`; the card names it as it was given.
     """
     card: dict[str, object] = {"state_dir": str(state_dir)}
-    state_dir = Path(os.path.abspath(state_dir))
+    state_dir = opened_path(state_dir)
     try:
         with _open_dir(state_dir) as root:
             state_status, state = read_state(root, state_dir)
