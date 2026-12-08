@@ -136,7 +136,7 @@ _ENTRY_REQUIRED_KEYS = (
 _ENTRY_KEYS = frozenset(
     _ENTRY_REQUIRED_KEYS
     + _FIX_FIELDS
-    + ("findings", "evidence_truncated", "review_comment_url", "timestamp")
+    + ("findings", "evidence_truncated", "review_comment_url", "timestamp", "inline_review_id")
 )
 _COMMIT_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
 
@@ -315,6 +315,7 @@ def review_record(
     findings: list[dict],
     review_comment_url: str = "",
     timestamp: str = "",
+    inline_review_id: int = 0,
 ) -> dict:
     """One ``review_history`` entry (plain dict: it is persisted as JSON).
 
@@ -348,6 +349,10 @@ def review_record(
         record["review_comment_url"] = review_comment_url
     if timestamp:
         record["timestamp"] = timestamp
+    # #651: the PR review the round's K14 observed, so the next round binds the
+    # threads it may resolve to that review and never to a marker alone.
+    if inline_review_id:
+        record["inline_review_id"] = int(inline_review_id)
     return record
 
 
@@ -685,6 +690,12 @@ def validate_review_history(history: object) -> None:
         for key in ("review_comment_url", "timestamp"):
             if key in entry and not isinstance(entry[key], str):
                 raise StateError(f"{where}.{key} must be a string, got {entry[key]!r}")
+        if "inline_review_id" in entry:
+            review_id = entry["inline_review_id"]
+            if not isinstance(review_id, int) or isinstance(review_id, bool) or review_id < 1:
+                raise StateError(
+                    f"{where}.inline_review_id must be a positive integer, got {review_id!r}"
+                )
         problem = _fix_resolutions_problem(entry)
         if problem:
             raise StateError(f"{where}: {problem}")

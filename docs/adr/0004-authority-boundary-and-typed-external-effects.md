@@ -40,6 +40,19 @@
   recovery rule (ADR 0012 as amended by #434), on the run's PR or, while it
   has none, its issue. The first kind no phase plan holds: it lives in the
   recovery journal (`auto_recovery`), with its own protocol bump (D13.13).
+- **Amended by #651 (2026-12-08):** effect kinds K14 (`review_inline`,
+  a REVIEW round's inline comments as one PR review submitted with
+  `event: COMMENT`) and K15 (`review_thread_resolve`, the resolution of a
+  thread K14 started a round earlier), and the first **advisory** kinds:
+  D2.3's "only `observed` lets the consuming phase advance" holds for every
+  other kind. A K14 or K15 record still reaches a terminal stage before
+  REVIEW completes, and a write whose outcome is unreadable still
+  propagates for `resume` (D4.3). A conflict, or a conclusive refusal,
+  ends that record only, and the round completes and reports it. This is
+  allowed only because no decision reads either object: the merge gate,
+  FIX and the certificate read K4 and `review_history`. A kind whose
+  object a decision reads can never be advisory. D1.2's table gains the
+  row. Protocol 24 carries both kinds.
 - **Amended by #267 (accepted with required changes, 2026-11-08):** D1.1's sentence naming the
   candidate, for the container backend only ([ADR 0013](0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md) D5). It
   takes effect when #273 makes that backend selectable. ADR 0013 §5.2

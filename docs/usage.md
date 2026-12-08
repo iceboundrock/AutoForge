@@ -2264,6 +2264,18 @@ branch in the checkout the controller runs from or reinstall over the
 environment that refused: AutoForge changes none of these itself, and the
 run is fine where it is.
 
+### Upgrading to protocol 24
+
+Protocol 24 (#651) adds the round's inline review and thread resolutions
+to a REVIEW plan, a finding's anchor and the round's inline review id. It
+reads a `state.json` labelled 24 and no other, and refuses a protocol-23
+file as an older AutoForge's: `unsupported protocol_version '23'
+(controller speaks '24'): an older AutoForge wrote it`, with exit 2 and the
+file left unchanged. Nothing is converted. Finish or retire every
+protocol-23 run with the version that wrote it, the last commit of `main`
+before #651, by the procedure below for protocol 23, reading 23 for 22 and
+24 for 23 in it.
+
 ### Upgrading to protocol 23
 
 Protocol 23 is a baseline (#637): this controller reads a `state.json`

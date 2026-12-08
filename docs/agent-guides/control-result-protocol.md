@@ -431,6 +431,37 @@ rules are unchanged, and a real defect stays a finding.
   the same unbounded demand. A FIX that finds no bounded design meets the
   demand as worded answers with the `blocked` route below.
 
+### A finding's anchor (#651)
+
+A finding may carry an optional `anchor`, absent or `null` when it makes no
+such claim:
+
+```text
+anchor   {"path": <repository-relative path, at most MAX_ANCHOR_PATH_CHARS>,
+          "line": <1..MAX_ANCHOR_LINE>,
+          "side": "RIGHT" (default) | "LEFT",
+          "start_line": <optional, below line>}
+```
+
+The parser checks the shape only: an object with no other key, a path that
+is one line of printable text with no leading `/` and no empty, `.` or `..`
+component, integer lines (a boolean is no integer), and a start line below
+the line. A malformed anchor is a correction like every other field,
+never clipped. Whether the lines are in the diff is not the parser's to
+know. The controller reads it from GitHub before planning
+(`src/autoforge/inline_review.py`), and an anchor outside the diff only
+leaves the finding without an inline comment. It never makes the result
+invalid, so it never costs a correction launch.
+
+**Trust.** The anchor is the reviewer's claim, like `same_root_cause_as`.
+It decides only where the controller also shows the finding (K14, see
+[github-safety.md](github-safety.md), "A round's inline review and its
+threads"), never the verdict, a finding's resolution or a gate.
+`Finding.to_dict` writes it only when present, so a finding without one is
+stored as before. It is kept in the REVIEW completion context and in
+`open_findings` / `prior_findings`, where nothing reads it, and is not part
+of a `review_history` entry.
+
 ### Control characters in finding text
 
 A finding's one-line fields (`title`, `location`, `criterion`) may carry

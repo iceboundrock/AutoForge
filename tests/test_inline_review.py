@@ -1,0 +1,347 @@
+"""A REVIEW round's inline review (K14) and thread resolutions (K15), #651.
+
+The round's comment (K4) stays the record. These tests hold what is added
+around it: the reviewer's anchor is only a claim, checked against the diff
+GitHub serves for the bound revision; the inline review is the controller's
+rendering of the round, journaled and read back like every effect; a thread
+is resolved only under the conjunction ``threads_to_resolve`` states; and
+neither kind can stop a round.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from autoforge.claims import REVIEW_FINDING, render_review_finding_marker, scan
+from autoforge.errors import (
+    ControlResultValidationError,
+    GitHubError,
+    GitHubUnavailableError,
+    StateError,
+)
+from autoforge.github import DiffPatch
+from autoforge.inline_review import (
+    ReviewDiff,
+    ThreadInfo,
+    anchor_problem,
+    comment_body,
+    parse_patch,
+    plan_inline_comments,
+    threads_to_resolve,
+)
+from autoforge.loop_guard import review_record, with_fix_resolutions
+from autoforge.result_parser import Finding, FindingAnchor
+from autoforge.state import load_state
+from autoforge.transitions import Phase
+from tests.conftest import (
+    MERGE_BASE,
+    PR,
+    SHA_A,
+    SHA_B,
+    FakeGitHub,
+    block,
+    controller_review_comment,
+    make_engine,
+    review_result,
+)
+
+PATCH = "\n".join(
+    [
+        "@@ -1,3 +1,4 @@",
+        " a",
+        "-b",
+        "+B",
+        "+C",
+        " d",
+        "@@ -10,2 +11,2 @@",
+        " x",
+        "-y",
+        "+Y",
+    ]
+)
+
+
+def _finding(n: int = 1, rnd: int = 1, anchor: dict | None = None, **extra) -> dict:
+    raw = {
+        "id": f"R{rnd}-F{n}",
+        "classification": "nit",
+        "title": "typo",
+        "location": "src/x.py:2",
+        "required_resolution": "fix the typo",
+        **extra,
+    }
+    if anchor is not None:
+        raw["anchor"] = anchor
+    return raw
+
+
+def _parsed(raw: dict, rnd: int = 1) -> Finding:
+    return Finding.from_payload(raw, rnd, 0)
+
+
+# -- the anchor is a bounded claim ----------------------------------------------------
+
+
+def test_an_anchor_is_stored_only_when_given_and_round_trips():
+    plain = _parsed(_finding())
+    assert "anchor" not in plain.to_dict()
+    anchored = _parsed(_finding(anchor={"path": "src/x.py", "line": 3, "start_line": 2}))
+    stored = anchored.to_dict()
+    assert stored["anchor"] == {"path": "src/x.py", "line": 3, "side": "RIGHT", "start_line": 2}
+    assert _parsed(stored) == anchored
+
+
+@pytest.mark.parametrize(
+    "anchor",
+    [
+        "src/x.py:3",
+        {"path": "/abs.py", "line": 1},
+        {"path": "a/../b.py", "line": 1},
+        {"path": "a//b.py", "line": 1},
+        {"path": "a.py", "line": 0},
+        {"path": "a.py", "line": True},
+        {"path": "a.py", "line": 3, "start_line": 3},
+        {"path": "a.py", "line": 3, "side": "BOTH"},
+        {"path": "a.py", "line": 3, "column": 1},
+        {"path": "a\nb.py", "line": 3},
+    ],
+)
+def test_a_malformed_anchor_is_a_correction_never_a_clip(anchor):
+    with pytest.raises(ControlResultValidationError, match="anchor"):
+        _parsed(_finding(anchor=anchor))
+
+
+# -- the diff decides where a comment may sit -----------------------------------------
+
+
+def test_the_patch_gives_each_side_its_lines_and_hunks():
+    lines = parse_patch(PATCH)
+    assert lines["RIGHT"] == {1: 0, 2: 0, 3: 0, 4: 0, 11: 1, 12: 1}
+    assert lines["LEFT"] == {1: 0, 2: 0, 3: 0, 10: 1, 11: 1}
+
+
+def test_an_anchor_outside_a_hunk_or_across_two_is_refused():
+    diff = ReviewDiff.from_patches([("src/x.py", PATCH), ("big.bin", None)])
+    assert anchor_problem(FindingAnchor("src/x.py", 3), diff) is None
+    assert anchor_problem(FindingAnchor("src/x.py", 2, "LEFT"), diff) is None
+    assert anchor_problem(FindingAnchor("src/x.py", 4, "RIGHT", 2), diff) is None
+    assert "not in a hunk" in (anchor_problem(FindingAnchor("src/x.py", 7), diff) or "")
+    assert "span two hunks" in (
+        anchor_problem(FindingAnchor("src/x.py", 11, "RIGHT", 3), diff) or ""
+    )
+    assert "not a file" in (anchor_problem(FindingAnchor("other.py", 1), diff) or "")
+    assert "not in a hunk" in (anchor_problem(FindingAnchor("big.bin", 1), diff) or "")
+
+
+def test_only_findings_anchored_in_the_diff_get_a_comment_ending_with_their_marker():
+    diff = ReviewDiff.from_patches([("src/x.py", PATCH)])
+    findings = [
+        _parsed(_finding(1, anchor={"path": "src/x.py", "line": 3})),
+        _parsed(_finding(2)),
+        _parsed(_finding(3, anchor={"path": "src/x.py", "line": 40})),
+    ]
+    plan = plan_inline_comments(findings, 1, SHA_A, diff)
+    assert plan.finding_ids == ("R1-F1",)
+    assert [fid for fid, _ in plan.skipped] == ["R1-F2", "R1-F3"]
+    body = plan.comments[0].body
+    assert body.endswith(render_review_finding_marker(1, "R1-F1", SHA_A))
+    assert [c.finding_id for c in scan(REVIEW_FINDING, body).claims] == ["R1-F1"]
+
+
+# -- which threads may be resolved ----------------------------------------------------
+
+
+def _thread(fid: str, *, resolved=False, count=1, review=70, rnd=1, head=SHA_A, tid=None):
+    return ThreadInfo(
+        tid or f"T_{fid}",
+        resolved,
+        count,
+        comment_body(_parsed(_finding(int(fid[-1]), rnd), rnd), rnd, head),
+        review,
+    )
+
+
+FIXED = [
+    {"finding_id": f"R1-F{n}", "resolution": "fixed", "commit_sha": SHA_B} for n in range(1, 8)
+]
+
+
+def test_a_thread_is_resolved_only_under_every_condition():
+    threads = [
+        _thread("R1-F1"),  # qualifies
+        _thread("R1-F2", count=2),  # a reply waits on someone
+        _thread("R1-F3", resolved=True),  # already resolved
+        _thread("R1-F4", review=71),  # not in the observed review
+        _thread("R1-F5", head=SHA_B),  # another HEAD's comment
+        _thread("R1-F6"),  # linked by this round
+        _thread("R1-F7"),  # two threads claim it
+        _thread("R1-F7", tid="T_dup"),
+    ]
+    resolutions = [*FIXED[:6], dict(FIXED[6])]
+    findings = [_parsed(_finding(1, 2, same_root_cause_as=["R1-F6"]), 2)]
+    chosen = threads_to_resolve(
+        previous_round=1,
+        previous_head=SHA_A,
+        inline_review_id=70,
+        fix_resolutions=resolutions,
+        findings=findings,
+        threads=threads,
+    )
+    assert [t.finding_id for t in chosen] == ["R1-F1"]
+
+
+def test_a_thread_whose_finding_was_not_claimed_fixed_stays_open():
+    for resolution in (
+        {"finding_id": "R1-F1", "resolution": "no_change_with_rationale"},
+        {"finding_id": "R1-F1", "resolution": "follow_up_created"},
+        {"finding_id": "R1-F1", "resolution": "fixed"},  # no commit
+    ):
+        assert not threads_to_resolve(
+            previous_round=1,
+            previous_head=SHA_A,
+            inline_review_id=70,
+            fix_resolutions=[resolution],
+            findings=[],
+            threads=[_thread("R1-F1")],
+        )
+
+
+# -- the engine: K14 after K4, advisory ----------------------------------------------
+
+
+def _review_engine(tmp_state_dir, gh: FakeGitHub, findings: list[dict], round_done=0):
+    def reviewer(req):
+        return block(review_result(round_done + 1, gh.prs[PR].head_sha, findings))
+
+    eng = make_engine(tmp_state_dir, reviewer, github=gh)
+    gh.add_pr(head_sha=SHA_A)
+    eng.state.phase = Phase.REVIEW
+    eng.state.current_pr_url = PR
+    eng.state.current_branch = "autoforge/1-x"
+    eng.state.current_head_sha = SHA_A
+    eng.state.current_base_ref = "main"
+    eng.state.current_merge_base_sha = MERGE_BASE
+    eng.state.review_round = round_done
+    gh.compare_patches[(MERGE_BASE, SHA_A)] = [DiffPatch("src/x.py", PATCH)]
+    return eng
+
+
+def test_an_anchored_finding_is_posted_inline_after_the_round_comment(tmp_state_dir):
+    gh = FakeGitHub()
+    findings = [_finding(1, anchor={"path": "src/x.py", "line": 3}), _finding(2)]
+    eng = _review_engine(tmp_state_dir, gh, findings)
+    out = eng.step()
+    assert out.next_phase == "FIX"
+    names = [c[0] for c in gh.calls if c[0] in ("create_pr_comment", "create_pr_review")]
+    assert names == ["create_pr_comment", "create_pr_review"]
+    (review,) = gh.pr_reviews[PR]
+    assert review.commit_id == SHA_A and review.state == "COMMENTED"
+    (comment,) = gh.pr_review_comments[PR]
+    assert (comment.path, comment.side, comment.original_line) == ("src/x.py", "RIGHT", 3)
+    assert "R1-F2 has no inline comment" in out.message
+    s = load_state(eng.paths.state_file)
+    assert s.review_history[-1]["inline_review_id"] == review.id
+    assert s.effect_records == [] and controller_review_comment(eng, 1)
+
+
+def test_no_anchor_in_the_diff_means_no_review_and_no_extra_read(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1)])
+    assert eng.step().next_phase == "FIX"
+    assert not any(c[0] in ("get_compare_patches", "create_pr_review") for c in gh.calls)
+    assert "inline_review_id" not in load_state(eng.paths.state_file).review_history[-1]
+
+
+@pytest.mark.parametrize("failing", ["get_compare_patches", "create_pr_review"])
+def test_a_refused_inline_review_never_stops_the_round(tmp_state_dir, failing):
+    gh = FakeGitHub()
+    gh.review_errors[failing] = GitHubError("HTTP 422: line must be part of the diff")
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "src/x.py", "line": 3})])
+    out = eng.step()
+    assert out.next_phase == "FIX"
+    assert "422" in out.message
+    assert "inline_review_id" not in load_state(eng.paths.state_file).review_history[-1]
+    assert not gh.pr_reviews.get(PR)
+
+
+def test_an_unreadable_outcome_is_reconciled_and_never_sent_twice(tmp_state_dir):
+    """The review landed but the reply was lost: the record stays attempted,
+    the step stops for 'resume', and the next entry adopts the review it
+    reads back instead of submitting a second one."""
+    gh = FakeGitHub()
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "src/x.py", "line": 3})])
+    real = gh.create_pr_review
+
+    def lost_reply(*args, **kwargs):
+        real(*args, **kwargs)
+        gh.review_errors["list_pr_reviews"] = GitHubUnavailableError("down")
+        raise GitHubUnavailableError("timed out; the outcome is unknown")
+
+    gh.create_pr_review = lost_reply  # type: ignore[method-assign]
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    saved = load_state(eng.paths.state_file)
+    assert [(r["kind"], r["stage"]) for r in saved.effect_records] == [
+        ("review_comment", "observed"),
+        ("review_inline", "attempted"),
+    ]
+    gh.create_pr_review = real  # type: ignore[method-assign]
+    del gh.review_errors["list_pr_reviews"]
+    eng.close()
+    eng2 = make_engine(tmp_state_dir, lambda req: pytest.fail("no relaunch"), github=gh)
+    eng2.load()
+    assert eng2.step().next_phase == "FIX"
+    assert len(gh.pr_reviews[PR]) == 1
+    assert sum(1 for c in gh.calls if c[0] == "create_pr_review") == 1
+
+
+def test_a_saved_inline_review_that_is_not_the_controllers_rendering_is_corruption(
+    tmp_state_dir,
+):
+    gh = FakeGitHub()
+    gh.review_errors["create_pr_review"] = GitHubUnavailableError("down")
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "src/x.py", "line": 3})])
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    path = eng.paths.state_file
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["effect_records"][1]["payload"]["comments"][0]["line"] = 4
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(StateError, match="inline"):
+        load_state(path).phase_effects()
+
+
+# -- the engine: K15 on the next round ------------------------------------------------
+
+
+def test_the_next_round_resolves_only_the_threads_of_verified_fixes(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _review_engine(
+        tmp_state_dir,
+        gh,
+        [_finding(1, 2, same_root_cause_as=["R1-F2"])],
+        round_done=1,
+    )
+    old = [_parsed(_finding(n)) for n in (1, 2, 3)]
+    history = [
+        review_record(1, SHA_B, "needs_fix", [f.to_dict() for f in old], inline_review_id=70)
+    ]
+    eng.state.review_history = with_fix_resolutions(
+        history,
+        1,
+        [
+            {"finding_id": "R1-F1", "resolution": "fixed", "commit_sha": SHA_A},
+            {"finding_id": "R1-F2", "resolution": "fixed", "commit_sha": SHA_A},
+            {"finding_id": "R1-F3", "resolution": "no_change_with_rationale"},
+        ],
+    )
+    gh.review_threads[PR] = [
+        {"id": f"T{f.id}", "resolved": False, "comments": [comment_body(f, 1, SHA_B)],
+         "review_id": 70}
+        for f in old
+    ]  # fmt: skip
+    assert eng.step().next_phase == "FIX"
+    resolved = {t["id"] for t in gh.review_threads[PR] if t["resolved"]}
+    assert resolved == {"TR1-F1"}

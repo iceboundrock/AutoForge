@@ -65,6 +65,8 @@ from .claims import (
     PROGRESS,
     RECOVERY_AUDIT,
     REVIEW,
+    REVIEW_FINDING,
+    REVIEW_INLINE,
     MarkerKind,
     render_acceptance_marker,
     render_follow_up_marker,
@@ -75,6 +77,8 @@ from .claims import (
     scan,
 )
 from .errors import ConfigurationError, ControlResultValidationError, StateError
+from .inline_review import expected_comments
+from .inline_review import review_body as inline_review_body
 from .read_context import MAX_LISTED_ISSUES
 from .redaction import MAX_GROWTH_FACTOR, redact
 from .replan_txn import MARKER_RE as REPLAN_MARKER_RE
@@ -84,6 +88,7 @@ from .result_parser import (
     FINDING_ID_RE,
     FIX_RESOLUTIONS,
     MAX_ACCEPTANCE_ACTIONS_PER_FIX,
+    MAX_ANCHOR_PATH_CHARS,
     MAX_FINDING_CRITERION_CHARS,
     MAX_FINDING_ID_CHARS,
     MAX_FINDINGS_PER_REVIEW,
@@ -115,7 +120,13 @@ from .result_parser import (
 )
 from .runlog import RUN_ID_RE
 from .transitions import Phase
-from .validation import GitHubRef, parse_comment_url, parse_issue_url, parse_pr_url
+from .validation import (
+    GitHubRef,
+    parse_comment_url,
+    parse_issue_url,
+    parse_pr_url,
+    parse_review_url,
+)
 
 # -- bounds ------------------------------------------------------------------------
 
@@ -537,6 +548,10 @@ class EffectKind(StrEnum):
     # K13 (#434): the audit comment of one automatic-recovery decision, kept in
     # the recovery journal and never in a phase plan.
     RECOVERY_AUDIT_COMMENT = "recovery_audit_comment"
+    # K14 (#651): a REVIEW round's inline comments, one PR review.
+    REVIEW_INLINE = "review_inline"
+    # K15 (#651): the resolution of one thread K14 started a round earlier.
+    REVIEW_THREAD_RESOLVE = "review_thread_resolve"
 
 
 class Stage(StrEnum):
@@ -576,7 +591,15 @@ KIND_PHASES: Mapping[EffectKind, frozenset[Phase]] = {
     # #434: a decision is taken about a failed step of any phase that launches
     # an agent, which is every publishing phase.
     EffectKind.RECOVERY_AUDIT_COMMENT: PUBLISHING_PHASES,
+    EffectKind.REVIEW_INLINE: frozenset({Phase.REVIEW}),
+    EffectKind.REVIEW_THREAD_RESOLVE: frozenset({Phase.REVIEW}),
 }
+# #651 (ADR 0004 amendment): the kinds whose object no decision reads. Their
+# record still reaches a terminal stage before the phase completes, as every
+# record does, but a conflict ends only that record: the phase completes,
+# and the conflict is reported, never a reason to block. K4 stays the
+# round's record; these are a view of it on the PR's diff.
+ADVISORY_KINDS = frozenset({EffectKind.REVIEW_INLINE, EffectKind.REVIEW_THREAD_RESOLVE})
 # The kinds a phase plan (``effect_records``) never holds: K13 lives in the
 # recovery journal (:mod:`autoforge.auto_recovery`).
 JOURNAL_ONLY_KINDS = frozenset({EffectKind.RECOVERY_AUDIT_COMMENT})
@@ -710,6 +733,48 @@ def _pr_url(value: object, what: str) -> None:
 
 def _comment_url(value: object, what: str) -> None:
     _canonical(value, what, parse_comment_url)
+
+
+def _review_url(value: object, what: str) -> None:
+    _canonical(value, what, parse_review_url)
+
+
+_THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_=-]{1,200}$")
+
+
+def _thread_id(value: object, what: str) -> None:
+    text = _str(value, what, 200)
+    if not _THREAD_ID_RE.match(text):
+        _fail(what, "must be a GitHub review thread node id")
+
+
+_INLINE_COMMENT_KEYS = ("finding_id", "path", "line", "side", "start_line", "body")
+
+
+def _inline_comments(value: object, what: str) -> None:
+    """K14's comments (#651): one per anchored finding, each in its stored form."""
+    if not isinstance(value, list) or not value:
+        _fail(what, "must be a non-empty list of inline comments")
+    if len(value) > MAX_FINDINGS_PER_REVIEW:
+        _fail(what, f"holds {len(value)} comments, over {MAX_FINDINGS_PER_REVIEW}")
+    for i, item in enumerate(value):
+        at = f"{what}[{i}]"
+        data = _exact(item, _INLINE_COMMENT_KEYS, at)
+        _str(data["finding_id"], f"{at}.finding_id", MAX_FINDING_ID_CHARS)
+        if not isinstance(data["finding_id"], str) or not FINDING_ID_RE.match(data["finding_id"]):
+            _fail(f"{at}.finding_id", "must be a finding id")
+        _str(data["path"], f"{at}.path", MAX_ANCHOR_PATH_CHARS)
+        line = _int(data["line"], f"{at}.line", minimum=1)
+        start = _int(data["start_line"], f"{at}.start_line", minimum=0)
+        if start and start >= line:
+            _fail(f"{at}.start_line", "must be 0 or below its line")
+        if data["side"] not in ("RIGHT", "LEFT"):
+            _fail(f"{at}.side", "must be RIGHT or LEFT")
+        _BODY(data["body"], f"{at}.body")
+
+
+def _empty(value: object, what: str) -> None:
+    _exact(value, (), what)
 
 
 def _issue_or_pr_url(value: object, what: str) -> None:
@@ -969,6 +1034,29 @@ KIND_SPECS: Mapping[EffectKind, _KindSpec] = {
         payload={"body": _BODY},
         observed={"url": _comment_url},
         completion="round_comment_exactly_one_body_equals_payload",
+    ),
+    # K14 (#651): one PR review, event COMMENT, pinned to the reviewed HEAD,
+    # carrying the round's inline comments. Advisory (ADVISORY_KINDS).
+    EffectKind.REVIEW_INLINE: _KindSpec(
+        identity={"pr_url": _pr_url, "marker": _marker_of(REVIEW_INLINE)},
+        target={"pr_url": _pr_url, "commit_id": _sha},
+        precondition={"absent": _absent},
+        payload={"body": _BODY, "comments": _inline_comments},
+        observed={"url": _review_url, "review_id": _number},
+        completion="inline_review_exactly_one_matching_payload",
+    ),
+    # K15 (#651): one thread of the previous round's K14 resolved. Advisory.
+    EffectKind.REVIEW_THREAD_RESOLVE: _KindSpec(
+        identity={
+            "pr_url": _pr_url,
+            "thread_id": _thread_id,
+            "marker": _marker_of(REVIEW_FINDING),
+        },
+        target={"pr_url": _pr_url, "thread_id": _thread_id},
+        precondition={"review_id": _number},
+        payload={},
+        observed={"thread_id": _thread_id},
+        completion="thread_resolved",
     ),
     EffectKind.FOLLOW_UP_ISSUE: _KindSpec(
         identity={"repository": _repository, "marker": _marker_of(FOLLOW_UP)},
@@ -1709,6 +1797,40 @@ def _cross_review_comment(record: EffectRecord, what: str) -> None:
         _fail(what, "is observed on another PR than its target")
 
 
+def _cross_review_inline(record: EffectRecord, what: str) -> None:
+    _same(record, what, (record.identity["pr_url"], record.target["pr_url"], "PR"))
+    if not _same_url(record.target["pr_url"], record.owner.pr_url, parse_pr_url):
+        _fail(what, "targets another PR than its owner's")
+    claim = _marker_claim(REVIEW_INLINE, record.identity["marker"])
+    if record.target["commit_id"] != claim.reviewed_head_sha:
+        _fail(what, "pins its comments to another commit than its marker's reviewed HEAD")
+    _check_body_ends_with_marker(record, record.identity["marker"], what)
+    ids = tuple(c["finding_id"] for c in record.payload["comments"])
+    if ids != claim.finding_ids:
+        _fail(what, "carries comments for other findings than its marker names")
+    # The bodies are checked where their source is: the REVIEW context saved
+    # with the record must render exactly these comments (ReviewContext).
+    if record.observed is not None:
+        review = parse_review_url(record.observed["url"])
+        if not review.on(parse_pr_url(record.target["pr_url"])):
+            _fail(what, "is observed on another PR than its target")
+        if review.review_id != record.observed["review_id"]:
+            _fail(what, "is observed with a review id its URL does not carry")
+
+
+def _cross_review_thread_resolve(record: EffectRecord, what: str) -> None:
+    _same(
+        record,
+        what,
+        (record.identity["pr_url"], record.target["pr_url"], "PR"),
+        (record.identity["thread_id"], record.target["thread_id"], "thread"),
+    )
+    if not _same_url(record.target["pr_url"], record.owner.pr_url, parse_pr_url):
+        _fail(what, "targets another PR than its owner's")
+    if record.observed is not None and record.observed["thread_id"] != record.target["thread_id"]:
+        _fail(what, "is observed on another thread than its target")
+
+
 def _cross_follow_up_issue(record: EffectRecord, what: str) -> None:
     _same(record, what, (record.identity["repository"], record.target["repository"], "repo"))
     _check_owner_issue_marker(record, FOLLOW_UP, what)
@@ -2031,6 +2153,8 @@ _CROSS_CHECKS: Mapping[EffectKind, Callable[[EffectRecord, str], None]] = {
     EffectKind.OPERATOR_COMMENT: _cross_operator_comment,
     EffectKind.PR_BODY_UPDATE: _cross_pr_body_update,
     EffectKind.RECOVERY_AUDIT_COMMENT: _cross_recovery_audit_comment,
+    EffectKind.REVIEW_INLINE: _cross_review_inline,
+    EffectKind.REVIEW_THREAD_RESOLVE: _cross_review_thread_resolve,
 }
 
 
@@ -2443,8 +2567,9 @@ class AnalyzeContext:
 class ReviewContext:
     """``REVIEW``: the round, ``needs_fix_round``, the findings and the prose sections.
 
-    It is saved with the round's review comment (K4) alone, and the
-    comment's marker is the context's verdict: the same round, the same
+    It is saved with the round's review comment (K4) first, then at most
+    one inline review (K14) and the thread resolutions (K15) of the round
+    (#651), and the comment's marker is the context's verdict: the same round, the same
     ``needs_fix_round`` and the findings' ids in the same order (#162).
     The comment's body is exactly what :func:`review_comment_body` renders
     from the context at the revision the marker binds, and passes
@@ -2472,7 +2597,8 @@ class ReviewContext:
         + 16
         + MAX_ROOT_CAUSE_LINKS * (MAX_FINDING_ID_CHARS + 4)
         + MAX_FINDING_CRITERION_CHARS
-        + 7 * _KEY_OVERHEAD
+        + MAX_ANCHOR_PATH_CHARS
+        + 12 * _KEY_OVERHEAD
     )
     _SECTIONS_BOUND = (
         sum(limit + _KEY_OVERHEAD for _, limit in REVIEW_PROSE_SECTIONS) + _KEY_OVERHEAD
@@ -2533,8 +2659,17 @@ class ReviewContext:
         if needs_fix != bool(findings):
             _fail(f"{what}.needs_fix_round", "must be true exactly when findings are present")
         sections = cls._sections(data["sections"], f"{what}.sections")
-        if [r.kind for r in records] != [EffectKind.REVIEW_COMMENT]:
-            _fail(what, "must be saved with exactly one review comment")
+        kinds = [r.kind for r in records]
+        if not kinds or kinds[0] is not EffectKind.REVIEW_COMMENT:
+            _fail(what, "must be saved with its review comment first")
+        extras = kinds[1:]
+        inline = extras[:1] == [EffectKind.REVIEW_INLINE]
+        if any(k is not EffectKind.REVIEW_THREAD_RESOLVE for k in extras[1 if inline else 0 :]):
+            _fail(
+                what,
+                "must be saved with its review comment, at most one inline review and "
+                "thread resolutions, in that order",
+            )
         record = records[0]
         claim = _marker_claim(REVIEW, record.identity["marker"])
         if (
@@ -2572,7 +2707,39 @@ class ReviewContext:
         problem = review_comment_problem(result, *binding_args)
         if problem:
             _fail(what, f"is saved with a review comment the controller may not publish: {problem}")
+        if inline:
+            cls._check_inline(records[1], parsed_findings, round_, binding_args, what)
+        for extra in records[2 if inline else 1 :]:
+            if _marker_claim(REVIEW_FINDING, extra.identity["marker"]).round != round_ - 1:
+                _fail(what, "is saved with a thread resolution of another round than the last")
         return cls(data["issue_url"], data["pr_url"], round_, needs_fix, tuple(findings), sections)
+
+    @staticmethod
+    def _check_inline(
+        record: EffectRecord,
+        findings: Sequence[Finding],
+        round_: int,
+        binding_args: tuple[str, str, str],
+        what: str,
+    ) -> None:
+        """K14 (#651) is the controller's rendering of the round's anchored findings."""
+        claim = _marker_claim(REVIEW_INLINE, record.identity["marker"])
+        head, base, merge_base = binding_args
+        if (
+            claim.round != round_
+            or claim.reviewed_head_sha != head
+            or claim.reviewed_base_ref != base
+            or claim.reviewed_merge_base_sha != merge_base
+        ):
+            _fail(what, "is saved with an inline review of another round or revision")
+        try:
+            comments = expected_comments(findings, round_, head, claim.finding_ids)
+        except ValueError as exc:
+            _fail(what, f"is saved with an inline review that is not its rendering: {exc}")
+        if record.payload["comments"] != [c.to_dict() for c in comments]:
+            _fail(what, "is saved with inline comments that are not its findings' rendering")
+        if record.body != inline_review_body(round_, head, base, merge_base, claim.finding_ids):
+            _fail(what, "is saved with an inline review body that is not the controller's")
 
     @staticmethod
     def _sections(raw: object, what: str) -> dict[str, str]:

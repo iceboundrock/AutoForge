@@ -212,6 +212,29 @@ def validate_transition(frm: Phase, to: Phase) -> None:
         raise StateTransitionError(f"illegal transition: {frm.value} -> {to.value}")
 
 
+def expected_next_text(phase: Phase) -> str:
+    """What a step's plan says comes after ``phase``, for the operator."""
+    return {
+        Phase.ANALYZE_EXECUTE: (
+            "REVIEW (after the controller pushes the verified HEAD, opens or adopts the "
+            "PR, and reads it back via gh)"
+        ),
+        Phase.REVIEW: "FIX if any finding, READY_FOR_MERGE if clean, REVIEW if HEAD moved",
+        Phase.FIX: (
+            "REVIEW (after the controller creates the follow-up issues, appends the "
+            "markers, pushes the verified HEAD and reads all of it back via gh)"
+        ),
+        Phase.REPLAN_REEXECUTE: "REVIEW (replacement PR; fresh review round 1)",
+        Phase.MERGE: "UPDATE_EPIC (controller merge verified as MERGED via gh) | REVIEW",
+        Phase.UPDATE_EPIC: "ANALYZE_EXECUTE | DONE",
+    }.get(phase, "")
+
+
+def legal_next_for(phase: Phase) -> list[str]:
+    """The phases ``phase`` may move to, sorted by name."""
+    return sorted(p.value for p in edges_for().get(phase, frozenset()))
+
+
 def decide_next_phase(current: Phase, result: dict) -> Phase:
     """Pure function: current phase + the controller's decision inputs -> next phase.
 

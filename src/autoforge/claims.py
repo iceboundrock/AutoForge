@@ -1,18 +1,19 @@
 """Durable GitHub claims: the one identity contract for controller-adoptable writes.
 
-An agent's GitHub write (an implementation PR, a review comment, an EPIC
-progress comment, a follow-up issue, an acceptance comment, an operator
-comment, and the controller's own audit comment of a recovery decision) is
-something a later controller entry
-must be able to *find again* and something the post-agent read-back must be
-able to *hold the agent to*. Both need the same answer to the same question:
+An agent's GitHub write (an implementation PR, a review comment, a round's
+inline review and its comments, an EPIC progress comment, a follow-up issue,
+an acceptance comment, an operator comment, and the controller's own audit
+comment of a recovery decision) is something a later controller entry must
+be able to *find again* and something the post-agent read-back must be able
+to *hold the agent to*. Both need the same answer to the same question:
 "which object is this phase's write?". This module owns that answer.
 
 The identity of such a write is a **marker**: an HTML comment
 ``<!-- <name>: <json object> -->`` that the controller renders into the
 agent's prompt and the agent copies verbatim into the object. Each marker
 kind has exactly one typed payload (:class:`ImplementationClaim`,
-:class:`ReviewClaim`, :class:`ProgressClaim`, :class:`FollowUpClaim`,
+:class:`ReviewClaim`, :class:`ReviewInlineClaim`, :class:`ReviewFindingClaim`,
+:class:`ProgressClaim`, :class:`FollowUpClaim`,
 :class:`AcceptanceClaim`, :class:`OperatorCommentClaim`,
 :class:`RecoveryAuditClaim`), one
 exact-schema decoder, one renderer, and one ``key``: the value two claims
@@ -156,6 +157,50 @@ class ReviewClaim:
             self.reviewed_base_ref,
             self.reviewed_merge_base_sha,
         )
+
+
+@dataclass(frozen=True)
+class ReviewInlineClaim:
+    """``ai-review-inline``: a PR review carries one round's inline comments (#651, K14).
+
+    The key is the round and the revision it reviewed, exactly as
+    :class:`ReviewClaim`'s, so a review submitted for another round, HEAD,
+    base or merge base is never this round's. ``finding_ids`` names the
+    findings that have an inline comment in it, in order.
+    """
+
+    round: int
+    reviewed_head_sha: str  # lowercased
+    reviewed_base_ref: str
+    reviewed_merge_base_sha: str  # lowercased
+    finding_ids: tuple[str, ...]
+
+    @property
+    def key(self) -> Hashable:
+        return (
+            self.round,
+            self.reviewed_head_sha,
+            self.reviewed_base_ref,
+            self.reviewed_merge_base_sha,
+        )
+
+
+@dataclass(frozen=True)
+class ReviewFindingClaim:
+    """``ai-review-finding``: an inline review comment names the finding it shows (#651).
+
+    It opens the first comment of the thread the controller started for one
+    finding of one round at one HEAD; K15 resolves only a thread whose first
+    comment carries it and belongs to the review the round's K14 observed.
+    """
+
+    round: int
+    finding_id: str
+    reviewed_head_sha: str  # lowercased
+
+    @property
+    def key(self) -> Hashable:
+        return (self.round, self.finding_id, self.reviewed_head_sha)
 
 
 @dataclass(frozen=True)
@@ -413,6 +458,57 @@ def _decode_review(payload: dict) -> ReviewClaim:
     )
 
 
+def _round(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError(f"round must be a JSON integer >= 1, got {value!r}")
+    return value
+
+
+def _head(value: object, what: str) -> str:
+    if not isinstance(value, str) or not _FULL_SHA_RE.match(value):
+        raise ValueError(f"{what} must be a 40-character git SHA, got {value!r}")
+    return value.lower()
+
+
+def _decode_review_inline(payload: dict) -> ReviewInlineClaim:
+    _exact_keys(
+        payload,
+        (
+            "round",
+            "reviewed_head_sha",
+            "reviewed_base_ref",
+            "reviewed_merge_base_sha",
+            "finding_ids",
+        ),
+    )
+    round_ = _round(payload["round"])
+    raw = payload["finding_ids"]
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("finding_ids must be a non-empty JSON array")
+    ids = [_finding_id(v, "finding_ids entry", round_) for v in raw]
+    if len(set(ids)) != len(ids):
+        raise ValueError("finding_ids repeats an id")
+    return ReviewInlineClaim(
+        round=round_,
+        reviewed_head_sha=_head(payload["reviewed_head_sha"], "reviewed_head_sha"),
+        reviewed_base_ref=_base_ref(payload["reviewed_base_ref"]),
+        reviewed_merge_base_sha=_head(
+            payload["reviewed_merge_base_sha"], "reviewed_merge_base_sha"
+        ),
+        finding_ids=tuple(ids),
+    )
+
+
+def _decode_review_finding(payload: dict) -> ReviewFindingClaim:
+    _exact_keys(payload, ("round", "finding_id", "reviewed_head_sha"))
+    round_ = _round(payload["round"])
+    return ReviewFindingClaim(
+        round=round_,
+        finding_id=_finding_id(payload["finding_id"], "finding_id", round_),
+        reviewed_head_sha=_head(payload["reviewed_head_sha"], "reviewed_head_sha"),
+    )
+
+
 def _decode_progress(payload: dict) -> ProgressClaim:
     _exact_keys(payload, ("issue", "pr"))
     return ProgressClaim(issue=_issue_ref(payload, "issue"), pr=_pr_ref(payload, "pr"))
@@ -546,6 +642,12 @@ IMPLEMENTATION: MarkerKind[ImplementationClaim] = MarkerKind(
 )
 REVIEW: MarkerKind[ReviewClaim] = MarkerKind("ai-review-result", _decode_review, False)
 PROGRESS: MarkerKind[ProgressClaim] = MarkerKind("ai-epic-progress", _decode_progress, False)
+REVIEW_INLINE: MarkerKind[ReviewInlineClaim] = MarkerKind(
+    "ai-review-inline", _decode_review_inline, False
+)
+REVIEW_FINDING: MarkerKind[ReviewFindingClaim] = MarkerKind(
+    "ai-review-finding", _decode_review_finding, False
+)
 FOLLOW_UP: MarkerKind[FollowUpClaim] = MarkerKind("ai-follow-up", _decode_follow_up, True)
 ACCEPTANCE: MarkerKind[AcceptanceClaim] = MarkerKind("ai-acceptance", _decode_acceptance, False)
 OPERATOR_COMMENT: MarkerKind[OperatorCommentClaim] = MarkerKind(
@@ -645,6 +747,32 @@ class Scan(Generic[C]):
 
     claims: tuple[C, ...]
     defects: tuple[str, ...]  # human-readable reasons; non-empty means "defective object"
+
+
+def render_review_inline_marker(
+    round_: int,
+    reviewed_head_sha: str,
+    reviewed_base_ref: str,
+    reviewed_merge_base_sha: str,
+    finding_ids: Sequence[str],
+) -> str:
+    """The exact ``ai-review-inline`` marker of one round's inline review (#651)."""
+    return REVIEW_INLINE.render(
+        {
+            "finding_ids": list(finding_ids),
+            "reviewed_base_ref": reviewed_base_ref,
+            "reviewed_head_sha": reviewed_head_sha.lower(),
+            "reviewed_merge_base_sha": reviewed_merge_base_sha.lower(),
+            "round": round_,
+        }
+    )
+
+
+def render_review_finding_marker(round_: int, finding_id: str, reviewed_head_sha: str) -> str:
+    """The exact ``ai-review-finding`` marker of one inline comment (#651)."""
+    return REVIEW_FINDING.render(
+        {"finding_id": finding_id, "reviewed_head_sha": reviewed_head_sha.lower(), "round": round_}
+    )
 
 
 def scan(kind: MarkerKind[C], body: str) -> Scan[C]:
@@ -793,6 +921,8 @@ __all__ = [
     "PROGRESS",
     "RECOVERY_AUDIT",
     "REVIEW",
+    "REVIEW_FINDING",
+    "REVIEW_INLINE",
     "AcceptanceClaim",
     "Claimants",
     "Collection",
@@ -804,6 +934,8 @@ __all__ = [
     "ProgressClaim",
     "RecoveryAuditClaim",
     "ReviewClaim",
+    "ReviewFindingClaim",
+    "ReviewInlineClaim",
     "Scan",
     "collect",
     "render_acceptance_marker",
@@ -812,6 +944,8 @@ __all__ = [
     "render_operator_comment_marker",
     "render_progress_marker",
     "render_recovery_audit_marker",
+    "render_review_finding_marker",
+    "render_review_inline_marker",
     "render_review_marker",
     "scan",
 ]

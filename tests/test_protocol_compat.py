@@ -83,18 +83,18 @@ def _saved(tmp_path: Path, **changes: object) -> Path:
 # -- the classification ------------------------------------------------------------------
 
 
-# Every label an earlier AutoForge wrote: 1 to 22 without 6, which #23 skipped.
-OLDER_LABELS = [str(n) for n in range(1, 23) if n != 6]
+# Every label an earlier AutoForge wrote: 1 to 23 without 6, which #23 skipped.
+OLDER_LABELS = [str(n) for n in range(1, 24) if n != 6]
 
 
-def test_the_loader_reads_protocol_23_alone_and_knows_every_older_label():
+def test_the_loader_reads_protocol_24_alone_and_knows_every_older_label():
     """Protocol 23 is a baseline (#637): the one label the loader has a rule
     for is its own, and the labels it refuses as an older AutoForge's are
     exactly those earlier versions wrote. A later protocol moves the first
     pin with its own bump; the older set is fixed by the baseline."""
-    assert __protocol_version__ == "23"
-    assert SUPPORTED_PROTOCOLS == frozenset({"23"})
-    assert protocol_ranges(SUPPORTED_PROTOCOLS) == "23"
+    assert __protocol_version__ == "24"
+    assert SUPPORTED_PROTOCOLS == frozenset({"24"})
+    assert protocol_ranges(SUPPORTED_PROTOCOLS) == "24"
     assert sorted(OLDER_PROTOCOLS, key=int) == OLDER_LABELS
     assert "6" not in OLDER_PROTOCOLS and not (OLDER_PROTOCOLS & SUPPORTED_PROTOCOLS)
 
@@ -102,9 +102,9 @@ def test_the_loader_reads_protocol_23_alone_and_knows_every_older_label():
 @pytest.mark.parametrize(
     ("label", "support"),
     [
-        ("23", ProtocolSupport.CURRENT),
+        ("24", ProtocolSupport.CURRENT),
         *((label, ProtocolSupport.OLDER) for label in OLDER_LABELS),
-        ("24", ProtocolSupport.NEWER),
+        ("25", ProtocolSupport.NEWER),
         ("99", ProtocolSupport.NEWER),
         ("999999999", ProtocolSupport.NEWER),
         ("6", ProtocolSupport.UNKNOWN),
@@ -149,9 +149,9 @@ def test_a_newer_label_is_refused_before_its_phase_and_fields_are_read(tmp_path)
     byte, and nothing is created beside it."""
     path = _saved(
         tmp_path,
-        protocol_version="24",
-        phase="A_PHASE_OF_PROTOCOL_24",
-        a_field_of_protocol_24={"x": 1},
+        protocol_version="25",
+        phase="A_PHASE_OF_PROTOCOL_25",
+        a_field_of_protocol_25={"x": 1},
         controller_version="0.2.0",
     )
     before = (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns)
@@ -160,17 +160,17 @@ def test_a_newer_label_is_refused_before_its_phase_and_fields_are_read(tmp_path)
     exc = refused.value
     assert isinstance(exc, StateError)
     assert str(exc).startswith(
-        f"state file {path}: unsupported protocol_version '24' (controller speaks '23'): "
+        f"state file {path}: unsupported protocol_version '25' (controller speaks '24'): "
         "a newer AutoForge wrote it, and this controller, autoforge "
     )
     assert "unknown phase" not in str(exc) and "unknown field" not in str(exc)
     assert exc.headline == (
-        "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote it"
+        "unsupported protocol_version '25' (controller speaks '24'): a newer AutoForge wrote it"
     )
     assert (exc.label, exc.support, exc.newer, exc.older) == (
-        "'24'",
+        "'25'",
         "unsupported-newer",
-        "24",
+        "25",
         "",
     )
     assert OLDER_RUNBOOK not in str(exc)
@@ -190,7 +190,7 @@ def test_an_unknown_label_is_refused_as_no_protocol_and_left_unchanged(tmp_path,
     with pytest.raises(StateProtocolError) as refused:
         load_state(path)
     exc = refused.value
-    assert f"unsupported protocol_version {label!r} (controller speaks '23')" in str(exc)
+    assert f"unsupported protocol_version {label!r} (controller speaks '24')" in str(exc)
     assert "no AutoForge protocol has that label" in str(exc)
     assert "an older AutoForge wrote it" not in str(exc) and OLDER_RUNBOOK not in str(exc)
     assert (exc.support, exc.newer, exc.older) == ("unsupported-unknown", "", "")
@@ -223,11 +223,11 @@ def test_an_older_label_is_refused_as_an_older_autoforges_and_left_unchanged(tmp
     exc = refused.value
     assert isinstance(exc, StateError)
     assert exc.headline == (
-        f"unsupported protocol_version {label!r} (controller speaks '23'): "
+        f"unsupported protocol_version {label!r} (controller speaks '24'): "
         "an older AutoForge wrote it"
     )
     assert str(exc).startswith(f"state file {path}: {exc.headline}, and this controller, ")
-    assert "reads protocol 23 and migrates nothing; " in str(exc)
+    assert "reads protocol 24 and migrates nothing; " in str(exc)
     assert older_run_advice() in str(exc)
     assert str(exc).endswith("; it is refused and left unchanged")
     for other in ("unknown phase", "unknown field", "missing required", "a newer AutoForge"):
@@ -308,7 +308,7 @@ def test_the_advice_for_an_older_run_never_offers_archiving_without_its_conditio
     texts["loader"] = str(exc)
     texts["loader reason"] = exc.reason
     texts["diagnostic"] = "\n".join(
-        mismatch_lines(exc, identity=ControllerIdentity.current(), reads="23", cwd="/w", flags=())
+        mismatch_lines(exc, identity=ControllerIdentity.current(), reads="24", cwd="/w", flags=())
     )
     standalone = tmp_path / "standalone"
     standalone.mkdir()
@@ -353,7 +353,7 @@ def test_the_current_label_still_meets_the_loaders_own_checks(tmp_path):
     with pytest.raises(StateError, match="state file has unknown phase 'NOT_A_PHASE'") as refused:
         load_state(path)
     assert not isinstance(refused.value, StateProtocolError)
-    path = _saved(tmp_path, a_field_of_protocol_24=1)
+    path = _saved(tmp_path, a_field_of_protocol_25=1)
     with pytest.raises(StateError, match="unknown field") as refused:
         load_state(path)
     assert not isinstance(refused.value, StateProtocolError)
@@ -386,7 +386,7 @@ def test_an_unread_label_is_refused_before_the_mode(tmp_path):
         "22": ("unsupported-older", "22"),
         "12": ("unsupported-older", "12"),
         "1": ("unsupported-older", "1"),
-        "24": ("unsupported-newer", ""),
+        "25": ("unsupported-newer", ""),
         "6": ("unsupported-unknown", ""),
     }
     for label, (support, older) in expected.items():
@@ -397,7 +397,7 @@ def test_an_unread_label_is_refused_before_the_mode(tmp_path):
         assert (refused.value.support, refused.value.older) == (support, older), label
         assert "unknown mode" not in str(refused.value)
         assert path.read_bytes() == before
-    for label in ("23", None):
+    for label in ("24", None):
         path = _saved(tmp_path, protocol_version=label, mode="LOCAL")
         if label is None:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -444,7 +444,7 @@ def test_the_identity_is_the_imported_package_and_the_running_interpreter():
         autoforge.__prompt_version__,
     )
     assert identity.summary() == (
-        f"autoforge {autoforge.__version__} (protocol 23) imported from "
+        f"autoforge {autoforge.__version__} (protocol 24) imported from "
         f"{os.path.abspath(autoforge.__file__)}, python {sys.executable}"
     )
 
@@ -455,7 +455,7 @@ def test_a_refusal_names_whatever_package_was_imported(tmp_path, monkeypatch):
     elsewhere = "/opt/another-install/site-packages/autoforge/__init__.py"
     monkeypatch.setattr(sys.modules["autoforge"], "__file__", elsewhere)
     monkeypatch.setattr(sys, "executable", "/opt/another-install/bin/python3")
-    for label in ("24", "22"):
+    for label in ("25", "22"):
         path = _saved(tmp_path, protocol_version=label)
         with pytest.raises(StateProtocolError) as refused:
             load_state(path)
@@ -514,7 +514,7 @@ def test_the_headline_names_the_state_file_on_one_bounded_line(tmp_path):
     file's path in it, newline, escape or length and all, is shown like every
     other path (``shown_path``): it cannot start a forged line, emit a
     terminal control sequence or run on."""
-    exc = _refusal(tmp_path, protocol_version="24")
+    exc = _refusal(tmp_path, protocol_version="25")
     for path in (
         "/srv/state\nautoforge: error: forged/state.json",
         "/srv/\x1b]0;title\x07\x1b[2J/state.json",
@@ -530,7 +530,7 @@ def test_the_headline_names_the_state_file_on_one_bounded_line(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "label", ["24", "24" + "9" * 10_000, "22"], ids=["newer", "longest", "older"]
+    "label", ["25", "25" + "9" * 10_000, "22"], ids=["newer", "longest", "older"]
 )
 def test_a_scheduler_report_keeps_the_controller_however_long_every_path(
     tmp_path, monkeypatch, label
@@ -551,7 +551,7 @@ def test_a_scheduler_report_keeps_the_controller_however_long_every_path(
     provenance = f"imported from {shown_path(module)}, python {shown_path(python)}"
     assert report == f"{exc.reason}; state file {shown_path(state)}"
     assert report.startswith(f"{exc.headline}, and this controller, autoforge ")
-    assert "(protocol 23)" in report and provenance in report
+    assert "(protocol 24)" in report and provenance in report
     assert f"reads protocol {protocol_ranges(SUPPORTED_PROTOCOLS)}" in report
     assert (older_run_advice() in report) is (label == "22")
     assert report.index(provenance) < report.index("; state file ")
@@ -596,7 +596,7 @@ def test_a_flag_value_not_safe_to_repeat_is_a_labelled_placeholder():
     ids=["newline", "escape", "long", "credential"],
 )
 def test_the_recovery_guidance_is_bounded_and_escaped_line_by_line(tmp_path, value):
-    exc = _refusal(tmp_path, protocol_version="24")
+    exc = _refusal(tmp_path, protocol_version="25")
     identity = ControllerIdentity("0.1.0", "19", "v18", "/src/autoforge/__init__.py", "/py")
     lines = mismatch_lines(
         exc.at(value),
@@ -610,9 +610,9 @@ def test_the_recovery_guidance_is_bounded_and_escaped_line_by_line(tmp_path, val
         assert len(line) <= 2 * MAX_PATH_CHARS + 300, len(line)
         assert not line.startswith("autoforge: error: forged")
         assert "AIza" not in line and GOOGLE_KEY_BODY not in line
-    command = next(line for line in lines if "<an autoforge that speaks protocol 24>" in line)
+    command = next(line for line in lines if "<an autoforge that speaks protocol 25>" in line)
     assert command.strip() == (
-        "<an autoforge that speaks protocol 24> --config <the --config value this command was "
+        "<an autoforge that speaks protocol 25> --config <the --config value this command was "
         "given> --state-dir <the --state-dir value this command was given> status"
     )
     assert any("put back the value you typed" in line for line in lines)
@@ -625,7 +625,7 @@ def _refusal(tmp_path: Path, **changes: object) -> StateProtocolError:
 
 
 def test_the_diagnostic_of_a_newer_label_names_a_controller_to_use_by_placeholder(tmp_path):
-    exc = _refusal(tmp_path, protocol_version="24", controller_version="0.2.0")
+    exc = _refusal(tmp_path, protocol_version="25", controller_version="0.2.0")
     identity = ControllerIdentity("0.1.0", "19", "v18", "/src/autoforge/__init__.py", "/py")
     lines = mismatch_lines(
         exc,
@@ -636,7 +636,7 @@ def test_the_diagnostic_of_a_newer_label_names_a_controller_to_use_by_placeholde
     )
     text = "\n".join(lines)
     assert lines[0] == "AutoForge controller/state protocol mismatch"
-    assert f"  state:      {exc.path} (protocol_version '24')" in lines
+    assert f"  state:      {exc.path} (protocol_version '25')" in lines
     assert (
         "  recorded:   run af-20261021T164241Z-60c7a5, written by autoforge 0.2.0 "
         "(as the file says; it was not loaded)"
@@ -646,7 +646,7 @@ def test_the_diagnostic_of_a_newer_label_names_a_controller_to_use_by_placeholde
     assert "  python:     /py" in lines
     assert "  cwd:        /work/repo" in lines
     assert (
-        "                <an autoforge that speaks protocol 24> --config 'my config.yaml' "
+        "                <an autoforge that speaks protocol 25> --config 'my config.yaml' "
         "--state-dir .autoforge/x status"
     ) in lines
     for advice in ("--force", "edit the", "downgrade", "install", "checkout", "PYTHONPATH"):
@@ -666,14 +666,14 @@ def test_the_diagnostic_of_an_older_label_points_at_the_version_that_wrote_it(tm
     lines = mismatch_lines(
         exc,
         identity=ControllerIdentity.current(),
-        reads="23",
+        reads="24",
         cwd="/work/repo",
         flags=("--config", "my config.yaml", "--state-dir", ".autoforge/x"),
     )
     text = "\n".join(lines)
     assert f"  state:      {exc.path} (protocol_version {label!r})" in lines
     assert "written by autoforge 0.1.0a1.dev0 (as the file says; it was not loaded)" in text
-    assert "(reads 23)" in text
+    assert "(reads 24)" in text
     assert (
         "  next:       an older AutoForge wrote this run, and this controller migrates "
         f"nothing: {older_run_advice()}. With that version, from the cwd above and with this "
@@ -709,7 +709,7 @@ def test_the_diagnostic_of_an_unknown_label_names_no_controller_to_use(tmp_path)
     assert "Leave the state file as it is" in text
 
 
-@pytest.mark.parametrize("label", ["24", "6", "22"])
+@pytest.mark.parametrize("label", ["25", "6", "22"])
 def test_the_result_line_claims_only_what_holds_before_and_under_the_lock(tmp_path, label):
     """#265 R1-F5: the same diagnostic is printed for a refusal before the
     lock and for one under it, where taking the lock may already have
@@ -726,7 +726,7 @@ def test_the_result_line_claims_only_what_holds_before_and_under_the_lock(tmp_pa
 
 
 def test_a_secret_shaped_run_id_or_flag_never_reaches_the_diagnostic(tmp_path):
-    exc = _refusal(tmp_path, protocol_version="24", run_id=GOOGLE_API_KEY)
+    exc = _refusal(tmp_path, protocol_version="25", run_id=GOOGLE_API_KEY)
     lines = mismatch_lines(
         exc,
         identity=ControllerIdentity.current(),
@@ -744,21 +744,21 @@ def _older_copy(tmp_path: Path) -> Path:
     """This package copied outside the checkout and labelled one protocol older.
 
     The #243/#254 incident in miniature: a controller that speaks protocol
-    22 meets a state this one (23) wrote. The copy's own loader classifies 23
+    23 meets a state this one (24) wrote. The copy's own loader classifies 24
     as newer, exactly as a protocol-10 controller classified 11.
     """
     root = tmp_path / "older-install"
     shutil.copytree(SRC, root / "autoforge", ignore=shutil.ignore_patterns("__pycache__"))
     init = root / "autoforge" / "__init__.py"
     text = init.read_text(encoding="utf-8")
-    assert '__protocol_version__ = "23"' in text
-    init.write_text(text.replace('"23"', '"22"'), encoding="utf-8")
+    assert '__protocol_version__ = "24"' in text
+    init.write_text(text.replace('"24"', '"23"'), encoding="utf-8")
     return root
 
 
 def test_an_older_controller_imported_from_elsewhere_names_itself_and_writes_nothing(tmp_path):
     """End to end in a process of its own: ``status`` and ``resume`` under the
-    older copy refuse the protocol-23 state with exit 2, name the copy's
+    older copy refuse the protocol-24 state with exit 2, name the copy's
     ``__init__.py`` and the interpreter, not this checkout, and leave the
     state directory and the git directory as they were."""
     copy = _older_copy(tmp_path)
@@ -799,14 +799,14 @@ def test_an_older_controller_imported_from_elsewhere_names_itself_and_writes_not
         assert proc.stdout == ""
         err = proc.stderr
         assert (
-            "unsupported protocol_version '23' (controller speaks '22'): a newer AutoForge wrote it"
+            "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote it"
         ) in err
         assert f"  import:     {copy / 'autoforge' / '__init__.py'}" in err
         assert str(SRC) not in err
         assert f"  python:     {sys.executable}" in err
         assert f"  cwd:        {repo}" in err
-        assert "  controller: autoforge" in err and "protocol 22 (reads 22)" in err
-        assert "<an autoforge that speaks protocol 23> --state-dir .autoforge status" in err
+        assert "  controller: autoforge" in err and "protocol 23 (reads 23)" in err
+        assert "<an autoforge that speaks protocol 24> --state-dir .autoforge status" in err
         assert tree() == before, words
 
 
@@ -870,7 +870,7 @@ def test_every_command_refuses_an_older_run_and_writes_nothing(tmp_path, label):
         assert proc.stdout == "", words
         err = proc.stderr
         assert (
-            f"unsupported protocol_version {label!r} (controller speaks '23'): "
+            f"unsupported protocol_version {label!r} (controller speaks '24'): "
             "an older AutoForge wrote it"
         ) in err, words
         assert older_run_advice() in err, words

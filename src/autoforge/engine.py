@@ -455,6 +455,7 @@ from .github import (
     build_merge_argv,
     checks_access_remedy,
 )
+from .inline_publication import drive_advisory, plan_inline_records
 from .interaction import InteractionBroker, Lifecycle, Resolver, Unattended
 from .locking import (
     ControllerLock,
@@ -525,7 +526,11 @@ from .read_context import (
     unreadable,
 )
 from .redaction import credential_classes, redact, redact_argv, redact_dict, redact_obj
-from .replan import HistoricalReviewCollector, ReplanDecision, evaluate_replan_policy
+from .replan import (
+    HistoricalReviewCollector,
+    evaluate_replan_policy,
+    replan_refusal,
+)
 from .replan_txn import (
     CLOSE_BEGUN_STAGES,
     MAX_CLOSE_ATTEMPTS,
@@ -673,7 +678,8 @@ from .transitions import (
     Phase,
     WorkflowMode,
     decide_next_phase,
-    edges_for,
+    expected_next_text,
+    legal_next_for,
     validate_transition,
 )
 from .validation import (
@@ -5555,7 +5561,7 @@ class ControllerEngine:
                 command=self._merge_plan_command(),
             )
         notes: list[str] = []
-        expected_next = self._expected_next(s.phase)
+        expected_next = expected_next_text(s.phase)
         budget = step_budget_reason(s.step_count, self.config.workflow.max_total_steps)
         if budget and not self._budget_may_stop(s.phase):
             notes.append(self._replan_finishes_under_budget_note(budget))
@@ -5627,7 +5633,7 @@ class ControllerEngine:
             review_round=s.review_round + 1 if s.phase == Phase.REVIEW else s.review_round,
             variables={k: str(v) for k, v in variables.items()},
             expected_next=expected_next,
-            legal_next=self._legal_next_for(s.phase),
+            legal_next=legal_next_for(s.phase),
             notes=notes,
         )
 
@@ -5709,30 +5715,9 @@ class ControllerEngine:
             template="",
             review_round=state.review_round,
             expected_next=expected,
-            legal_next=ControllerEngine._legal_next_for(state.phase),
+            legal_next=legal_next_for(state.phase),
             notes=notes,
         )
-
-    @staticmethod
-    def _expected_next(phase: Phase) -> str:
-        return {
-            Phase.ANALYZE_EXECUTE: (
-                "REVIEW (after the controller pushes the verified HEAD, opens or adopts the "
-                "PR, and reads it back via gh)"
-            ),
-            Phase.REVIEW: "FIX if any finding, READY_FOR_MERGE if clean, REVIEW if HEAD moved",
-            Phase.FIX: (
-                "REVIEW (after the controller creates the follow-up issues, appends the "
-                "markers, pushes the verified HEAD and reads all of it back via gh)"
-            ),
-            Phase.REPLAN_REEXECUTE: "REVIEW (replacement PR; fresh review round 1)",
-            Phase.MERGE: "UPDATE_EPIC (controller merge verified as MERGED via gh) | REVIEW",
-            Phase.UPDATE_EPIC: "ANALYZE_EXECUTE | DONE",
-        }.get(phase, "")
-
-    @staticmethod
-    def _legal_next_for(phase: Phase) -> list[str]:
-        return sorted(p.value for p in edges_for().get(phase, frozenset()))
 
     def _next_phase(self, current: Phase, decision: dict) -> Phase:
         """The lifecycle edge out of ``current`` for the controller's ``decision``.
@@ -12603,7 +12588,7 @@ class ControllerEngine:
         """
         source = txn.source_pr_url or txn.decision_pr_url or "(unknown)"
         replacement = txn.replacement_pr_url or "(none)"
-        to_review = ControllerEngine._expected_next(Phase.REPLAN_REEXECUTE)
+        to_review = expected_next_text(Phase.REPLAN_REEXECUTE)
         if txn.journal_defects:
             return [
                 "the persisted replan transaction could not be read whole; would refuse "
@@ -19168,13 +19153,21 @@ class ControllerEngine:
             tuple(f.to_dict() for f in res.findings),
             dict(res.sections),
         )
-        state.effect_records = [record.to_dict()]
+        # #651: the advisory inline review (K14) and thread resolutions (K15) follow K4.
+        extras, notes = plan_inline_records(
+            self.github, record.owner, res.findings, round_=res.round, head=head, base=base,
+            merge_base=merge_base, repository=state.repository, history=state.review_history,
+            first_position=1,
+        )  # fmt: skip
+        state.effect_records = [record.to_dict(), *(r.to_dict() for r in extras)]
         state.completion_context = context.to_dict()
         # Strictly validated exactly as a later load will validate it: a plan
         # that fails is never written (D4.6).
         state.phase_effects()
         self._save_plan()
-        return self._complete_review()
+        nxt, message = self._complete_review()
+        text = message + "".join(f"; {note}" for note in notes)
+        return nxt, CodedReason(message.code, text) if isinstance(message, CodedReason) else text
 
     def _finish_review_entry(self, plan: StepPlan) -> StepOutcome:
         """Complete REVIEW from its persisted plan, launching nothing (#162)."""
@@ -19228,7 +19221,7 @@ class ControllerEngine:
         state = self._require_state()
         effects = state.phase_effects()
         context = effects.context
-        if not isinstance(context, ReviewContext) or len(effects.records) != 1:
+        if not isinstance(context, ReviewContext) or not effects.records:
             raise StateError("REVIEW has no persisted review comment plan to complete")
         record = effects.records[0]
         if record.stage == Stage.CONFLICT:
@@ -19273,6 +19266,13 @@ class ControllerEngine:
                 return _blocked(StopReasonCode.EFFECT_CONFLICT, self._review_conflict_text(record))
         if record.observed is None:  # pragma: no cover - terminal and not a conflict
             raise StateError(f"{record.describe()} is settled without an observed comment")
+        # #651: K4 is observed; the advisory records never block the round.
+        adv = drive_advisory(
+            effects.records[1:], self.github, self._persist_effect,
+            lambda: self._require_pr_owner(
+                self.github.get_pr(state.current_pr_url), "the round's inline review was not sent"
+            ),
+        )  # fmt: skip
         comment_url = parse_comment_url(record.observed["url"]).canonical
         claim = scan(REVIEW, record.marker).claims[0]
         expected_head = claim.reviewed_head_sha
@@ -19343,7 +19343,7 @@ class ControllerEngine:
             # that reviewer was shown the earlier findings and re-raised
             # the ones that still applied.
             state.prior_findings = findings
-            self._record_review(round_, expected_head, RESULT_STALE, findings)
+            self._record_review(round_, expected_head, RESULT_STALE, findings, adv.review_id)
             carried = (
                 f"; its {len(findings)} finding(s) are carried to that review to re-check"
                 if findings
@@ -19356,6 +19356,7 @@ class ControllerEngine:
             return nxt, (
                 f"review round {round_} completed for {expected_head[:12]} but {moved} "
                 f"during the review; REVIEW -> {nxt.value} of the latest revision{carried}"
+                f"{adv.suffix}"
             )
         # The revision is the bound one. It is written back because an
         # unblock into this plan rebinds the HEAD and base and leaves the
@@ -19370,7 +19371,7 @@ class ControllerEngine:
         if needs_fix_round:
             state.last_review_result = "needs_fix"
             state.open_findings = findings
-            self._record_review(round_, expected_head, RESULT_NEEDS_FIX, findings)
+            self._record_review(round_, expected_head, RESULT_NEEDS_FIX, findings, adv.review_id)
             # Every workflow stagnation verdict, the class-recurrence rule's
             # included (#454), reaches the replan policy the same way: from
             # `soft_threshold` it is a replan trigger, below it the loop
@@ -19388,7 +19389,7 @@ class ControllerEngine:
                 return _blocked(
                     StopReasonCode.REPLAN_REFUSED,
                     self._loop_block_reason(
-                        self._replan_refusal(decision) + ". Human intervention is required"
+                        replan_refusal(decision) + ". Human intervention is required"
                     ),
                 )
             replan = decision.action == "replan"
@@ -19438,7 +19439,7 @@ class ControllerEngine:
                 ).to_dict()
                 return nxt, (
                     f"review round {round_}: {len(findings)} finding(s); controller policy "
-                    f"triggered {nxt.value} ({decision.reason})"
+                    f"triggered {nxt.value} ({decision.reason}){adv.suffix}"
                 )
             stop = self._review_loop_stop_reason(round_)
             if stop:
@@ -19451,10 +19452,11 @@ class ControllerEngine:
                 )
             return nxt, (
                 f"review round {round_}: {len(findings)} finding(s); REVIEW -> {nxt.value}"
+                f"{adv.suffix}"
             )
         state.last_review_result = "clean"
         state.open_findings = []
-        self._record_review(round_, expected_head, RESULT_CLEAN, findings)
+        self._record_review(round_, expected_head, RESULT_CLEAN, findings, adv.review_id)
         nxt = self._next_phase(Phase.REVIEW, {"needs_fix_round": False})
         # ADR 0006 D12.2: the certificate, issued in this transition's write
         # from the round's binding and the comment the K4 read-back (or its
@@ -19497,25 +19499,12 @@ class ControllerEngine:
             )
         return nxt, (
             f"review round {round_} clean for HEAD {expected_head[:12]}; review certificate "
-            f"issued; REVIEW -> {nxt.value}"
+            f"issued; REVIEW -> {nxt.value}{adv.suffix}"
         )
 
-    @staticmethod
-    def _replan_refusal(decision: ReplanDecision) -> str:
-        """Human-readable text for a ``block_for_human`` replan decision."""
-        if decision.reason == "replan_evidence_truncated":
-            listed = (decision.metadata or {}).get("truncated_evidence_rounds")
-            rounds = ", ".join(str(r) for r in listed) if isinstance(listed, list) else ""
-            return (
-                "Automatic reimplementation is refused (replan_evidence_truncated): the "
-                f"persisted findings of review round(s) {rounds or '(unknown)'} are an "
-                "incomplete copy of the review, so a replacement could never be required "
-                "to consider every actionable finding. The PR is kept so its findings are "
-                "not lost"
-            )
-        return f"Automatic reimplementation limit reached ({decision.reason})"
-
-    def _record_review(self, round: int, head: str, result: str, findings: list[dict]) -> None:
+    def _record_review(
+        self, round: int, head: str, result: str, findings: list[dict], inline_review_id: int
+    ) -> None:
         """Append the completed round to ``review_history``.
 
         Bounded twice over: one entry per round (rounds are capped by
@@ -19534,6 +19523,7 @@ class ControllerEngine:
                 findings,
                 state.last_review_comment_url,
                 utcnow_iso(),
+                inline_review_id,
             )
         )
 

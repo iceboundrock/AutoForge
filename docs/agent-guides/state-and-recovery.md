@@ -613,6 +613,18 @@ The `protocol_version` is the state file's schema, the nested replan journal inc
 - **Kept on purpose:** an empty `config_fingerprint` or `sandbox_pin` still loads, is not checked, and is recorded as `upgraded` by the next `step`, `resume` or `unblock`. `run` and a scheduler's worker record both before a run's first save, but `ControllerEngine.new_run` does not require it, so the cut could not prove the empty records unreachable. `launch_seq`, the run-wide launch ordinal (ADR 0015 D19; #622's `AttemptID` is `(run_id, launch_seq)`), stays with its bound `state.MAX_LAUNCH_SEQ` (2^63 − 1): the loader refuses a value outside it, and a run at it is refused its next launch before anything is saved.
 - **The independent records keep their own schema and refusal:** `binding.json`, `claim.json`, `scheduler.json`, the stop request, the configuration fingerprint, the sandbox pin, the evidence records and the rebind journal are each schema 1, were not touched by the cut and have no migration code.
 
+**Protocol 24 (#651)** adds two advisory effect kinds to a REVIEW plan, the
+inline review (K14) and the thread resolution (K15), saved after the round's
+review comment. It also adds an optional `anchor` to a persisted finding
+(the REVIEW completion context, `open_findings`, `prior_findings`) and an
+optional `inline_review_id` (a positive integer: the PR review the round's
+K14 observed) to a `review_history` entry, which the next round's thread
+resolutions are bound to. A protocol-23 file is refused as older (`"23"`
+is in `OLDER_PROTOCOLS`), the default since the baseline: its REVIEW plan
+holds the round's comment alone and its history names no inline review,
+and nothing of it is migrated. Finish or retire a protocol-23 run with the
+controller that wrote it, as the upgrade runbook says for any older label.
+
 What each earlier protocol added is in the history of this file and in `CHANGELOG.md`; it is no rule of the loader any more. Label 6 was never written by any controller (#23 skipped it for good) and is refused as unknown, like a future label.
 
 **Numbering a new protocol.** A change that adds or changes persisted state takes N + 1, where N is `__protocol_version__` on `main` when its PR is ready to merge, and it makes that bump alone: two independent persisted changes never share one. Before the PR merges, its issue announces N → N + 1, the new fields and what becomes of a protocol-N file on #23, the home of protocol numbering. If `main` moves past N first, the PR rebases, takes the new N + 1 and says so there; after the merge, #23 records the squash commit. No number is reserved ahead of time, and no label is ever reset or reused. Label 6 stays skipped: never written, and refused as unknown like a future label (`tests/test_state.py`, `test_protocol_6_and_other_unknown_labels_are_refused_and_left_unchanged`). Each bump states in this section what becomes of a file of the previous protocol: refused as older, which is the default since the baseline and needs only the label added to `OLDER_PROTOCOLS`, or loaded by an explicit, tested rule, which a bump must then justify and which never fills a binding or a decision the old file did not record.

@@ -488,7 +488,7 @@ def test_a_remote_state_carrying_a_local_record_or_certificate_is_refused_unchan
     eng.close()
     path = eng.paths.state_file
     data = json.loads(path.read_text())
-    assert data["protocol_version"] == __protocol_version__ == "23"
+    assert data["protocol_version"] == __protocol_version__ == "24"
     assert load_state(path).review_certificate == data["review_certificate"]
     path.write_text(json.dumps(plant(data)))
     before = path.read_bytes()
