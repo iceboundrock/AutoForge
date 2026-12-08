@@ -70,8 +70,9 @@ historical structural baseline stays #574's audit at ``fdee87e``.
 ``unknown``, what they contradict ``inconsistent`` or ``invalid``, each
 with its reasons and whatever part is known: a state that is absent, does
 not load or is of another protocol; a run log that is absent, too large,
-not a regular file, torn or holds a line of another run or of an
-unexpected type; a ``review_history`` that does not cover the rounds.
+not a regular file, torn, repeats a step of its sequence or holds a
+line of another run or of an unexpected type; a ``review_history`` that
+does not cover the rounds.
 """
 
 from __future__ import annotations
@@ -120,6 +121,7 @@ _EXTRA_TYPES: dict[str, tuple[type, ...]] = {
     "started_at": (str,),
     "finished_at": (str,),
     "provider_summary": (dict,),
+    "seq": (int,),
 }
 
 
@@ -371,6 +373,8 @@ class _Launches:
         self.timed = 0
         self.cost = 0
         self.costed = 0
+        self.repeated = 0
+        self._seqs: set[int] = set()
 
     def count(self, data: bytes, run_id: str) -> None:
         for line in data.splitlines():
@@ -390,6 +394,17 @@ class _Launches:
             if record.get("run_id") != run_id:
                 self.foreign += 1
                 continue
+            # Each line the run log holds is one step of the controller's
+            # sequence, agent or not, so a second line of one ``seq`` is no
+            # second launch: it could stand in for a lost line and keep the
+            # count equal to ``launch_seq``. It is counted apart, never in a
+            # launch, a duration or a cost.
+            seq = record.get("seq")
+            if isinstance(seq, int):
+                if seq in self._seqs:
+                    self.repeated += 1
+                    continue
+                self._seqs.add(seq)
             operator = operator_kind(record)
             if operator is None:
                 self.malformed += 1
@@ -434,6 +449,14 @@ class _Launches:
         return sum(self.agent_by_phase.values())
 
 
+_STATUS_RANK = {"complete": 0, "incomplete": 1, "inconsistent": 2}
+
+
+def _worse(status: str, other: str) -> str:
+    """The worse of two run log statuses: a contradiction outranks a gap."""
+    return max(status, other, key=_STATUS_RANK.__getitem__)
+
+
 def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
     """The run log's launches, duration and cost, each with what it cannot show."""
     relpath = f"{LOGS_DIRNAME}/{state.run_id}/{JOURNAL_NAME}"
@@ -469,20 +492,26 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
         if n:
             reasons.append(f"{n} {what}, not counted")
             if what != "line(s) of another run":
-                status = "incomplete"
+                status = _worse(status, "incomplete")
+    if counted.repeated:
+        reasons.append(
+            f"{counted.repeated} line(s) repeat the step sequence number of an earlier line, "
+            "not counted: the run log contradicts itself"
+        )
+        status = _worse(status, "inconsistent")
     gap = state.launch_seq - counted.agents
     if gap > 0:
         reasons.append(
             f"the state saved {state.launch_seq} agent launch intent(s) and the run log has "
             f"{counted.agents} agent line(s): {gap} launch(es) left no line"
         )
-        status = "incomplete"
+        status = _worse(status, "incomplete")
     elif gap < 0:
         reasons.append(
             f"the run log has {counted.agents} agent line(s), more than the "
             f"{state.launch_seq} launch intent(s) the state saved"
         )
-        status = "inconsistent"
+        status = _worse(status, "inconsistent")
     launches = {
         "status": status,
         "log": "read",
@@ -496,6 +525,7 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
         "auto_recovery_decisions": counted.auto_recovery,
         "commands": counted.commands,
         "unknown_producer": counted.unknown_producer,
+        "repeated_seq": counted.repeated,
         "operator_lines": dict(sorted(counted.operator_lines.items())),
         "reasons": reasons,
     }

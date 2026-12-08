@@ -86,11 +86,11 @@ def _agent(seq: int, phase: str = "REVIEW", **kw) -> dict:
     return asdict(record)
 
 
-def _command() -> dict:
+def _command(seq: int) -> dict:
     return asdict(
         ExecutionRecord(
             run_id=RUN,
-            seq=0,
+            seq=seq,
             phase="REVIEW-candidate-validation",
             profile="(controller candidate validation command)",
             timeout_seconds=60,
@@ -98,8 +98,8 @@ def _command() -> dict:
     )
 
 
-def _bookkeeping(phase: str, profile: str, **kw) -> dict:
-    return asdict(ExecutionRecord(run_id=RUN, seq=0, phase=phase, profile=profile, **kw))
+def _bookkeeping(seq: int, phase: str, profile: str, **kw) -> dict:
+    return asdict(ExecutionRecord(run_id=RUN, seq=seq, phase=phase, profile=profile, **kw))
 
 
 def _run(tmp_path: Path, state: AutoForgeState, records: list | None, tail: bytes = b"") -> Path:
@@ -144,10 +144,14 @@ def test_a_complete_run_is_scored_from_its_state_and_run_log(tmp_path):
         _agent(4, "FIX", attempt=2),
         _agent(5, "REVIEW", attempt=2, correction=True, error="no CONTROL_RESULT"),
         _agent(6, "REVIEW", attempt=1),
-        _command(),
-        _bookkeeping("FIX-auto-recovery", "(automatic recovery; no agent)"),
-        _bookkeeping("REVIEW-delivered-result", "(the reply a failed launch delivered; no agent)"),
-        _bookkeeping("REVIEW-unblock", "(operator unblock; no agent)", metadata={"applied": True}),
+        _command(7),
+        _bookkeeping(8, "FIX-auto-recovery", "(automatic recovery; no agent)"),
+        _bookkeeping(
+            9, "REVIEW-delivered-result", "(the reply a failed launch delivered; no agent)"
+        ),
+        _bookkeeping(
+            10, "REVIEW-unblock", "(operator unblock; no agent)", metadata={"applied": True}
+        ),
     ]
     card = _card(_run(tmp_path, state, records))
 
@@ -451,6 +455,36 @@ def test_a_line_of_no_established_producer_leaves_the_log_incomplete(tmp_path):
         "1 line(s) of this run whose producer is not established, not counted"
     ]
     assert card["duration"]["status"] == "partial"
+
+
+def test_a_repeated_line_cannot_stand_in_for_a_lost_one(tmp_path):
+    """PR #650 review: a copy of launch 1 in place of lost launch 2 kept the count equal.
+
+    Each run log line is one step of the controller's sequence, so the copy
+    is counted apart and the gap it hid shows; a command's line shares that
+    sequence, so the agent lines' numbers need not be contiguous.
+    """
+    copy = _agent(1, provider_summary={"cost_micro_usd": 100})
+    records = [copy, _command(2), dict(copy)]
+    card = _card(_run(tmp_path, _state(launch_seq=2), records))
+    launches = card["launches"]
+    assert (launches["status"], launches["agent"], launches["repeated_seq"]) == (
+        "inconsistent",
+        1,
+        1,
+    )
+    assert launches["reasons"] == [
+        "1 line(s) repeat the step sequence number of an earlier line, not counted: "
+        "the run log contradicts itself",
+        "the state saved 2 agent launch intent(s) and the run log has 1 agent line(s): "
+        "1 launch(es) left no line",
+    ]
+    assert card["cost"] == {"status": "partial", "micro_usd": 100, "reported_by": 1, "of": 1}
+    # Agent lines 1 and 3, a command's line between them: complete, nothing repeated.
+    clean = _card(
+        _run(tmp_path / "clean", _state(launch_seq=2), [_agent(1), _command(2), _agent(3)])
+    )
+    assert (clean["launches"]["status"], clean["launches"]["repeated_seq"]) == ("complete", 0)
 
 
 def test_a_link_then_dotdot_names_the_directory_the_kernel_does(tmp_path, monkeypatch):
