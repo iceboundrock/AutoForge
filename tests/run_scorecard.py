@@ -71,7 +71,7 @@ historical structural baseline stays #574's audit at ``fdee87e``.
 with its reasons and whatever part is known: a state that is absent, does
 not load or is of another protocol; a run log that is absent, too large,
 not a regular file, torn, repeats a step of its sequence or holds a
-line of another run or of an unexpected type; a ``review_history`` that
+line of another run, of no run or of an unexpected type; a ``review_history`` that
 does not cover the rounds.
 """
 
@@ -90,6 +90,7 @@ from autoforge.certificate import _binding_problem
 from autoforge.errors import StateError, StateProtocolError
 from autoforge.loop_guard import RESULT_NEEDS_FIX
 from autoforge.redaction import redact
+from autoforge.runlog import RUN_ID_RE
 from autoforge.safefs import SafeRoot, UnsafePathError, entry_kind
 from autoforge.state import LOGS_DIRNAME, STATE_FILENAME, AutoForgeState, load_state
 from autoforge.stop_classification import classify_state
@@ -123,6 +124,11 @@ _EXTRA_TYPES: dict[str, tuple[type, ...]] = {
     "provider_summary": (dict,),
     "seq": (int,),
 }
+
+
+def _run_id(value: object) -> bool:
+    """Whether ``value`` is a run id ``RunLogger`` would accept (``validate_run_id``)."""
+    return isinstance(value, str) and bool(RUN_ID_RE.match(value)) and value not in (".", "..")
 
 
 def _typed(record: dict) -> bool:
@@ -368,6 +374,7 @@ class _Launches:
         self.operator_lines: Counter[str] = Counter()
         self.torn = 0
         self.foreign = 0
+        self.unidentified = 0
         self.malformed = 0
         self.seconds = 0
         self.timed = 0
@@ -391,8 +398,15 @@ class _Launches:
             if not _typed(record):
                 self.malformed += 1
                 continue
-            if record.get("run_id") != run_id:
-                self.foreign += 1
+            line_run = record.get("run_id")
+            if line_run != run_id:
+                # Only a line that names another run is another run's: one
+                # whose run id is missing, empty or no name ``RunLogger``
+                # accepts may be this run's, so it leaves the log incomplete.
+                if _run_id(line_run):
+                    self.foreign += 1
+                else:
+                    self.unidentified += 1
                 continue
             # Each line the run log holds is one step of the controller's
             # sequence, agent or not, so a second line of one ``seq`` is no
@@ -490,6 +504,7 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
         (counted.torn, "line(s) that do not parse"),
         (counted.malformed, "line(s) with a field of an unexpected type or no step number"),
         (counted.foreign, "line(s) of another run"),
+        (counted.unidentified, "line(s) that name no run"),
         # A line of this run whose producer cannot be established may be an
         # agent launch that is then in no count, no duration and no cost.
         (counted.unknown_producer, "line(s) of this run whose producer is not established"),

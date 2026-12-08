@@ -376,6 +376,23 @@ def test_another_runs_line_is_reported_and_not_counted(tmp_path):
     assert launches["reasons"] == ["1 line(s) of another run, not counted"]
 
 
+def test_a_line_that_names_no_run_leaves_the_log_incomplete(tmp_path):
+    """PR #650 review 6234758203: a line without a run id may be this run's.
+
+    ``RunLogger`` writes its run id on every line, so only a line naming
+    another valid run id is foreign; a missing, empty or invalid one is
+    counted apart and leaves the log, its duration and its cost incomplete.
+    """
+    unnamed = _agent(2)
+    del unnamed["run_id"]
+    lines = [unnamed, {**_agent(3), "run_id": ""}, {**_agent(4), "run_id": "../x"}]
+    card = _card(_run(tmp_path, _state(launch_seq=1), [_agent(1), *lines]))
+    launches = card["launches"]
+    assert (launches["status"], launches["agent"]) == ("incomplete", 1)
+    assert launches["reasons"] == ["3 line(s) that name no run, not counted"]
+    assert card["duration"]["status"] == "partial"
+
+
 def test_a_corrupt_state_is_invalid_and_nothing_is_scored(tmp_path):
     state_dir = _run(tmp_path, _state(launch_seq=1), [_agent(1)])
     path = state_dir / "state.json"
