@@ -205,7 +205,8 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/review_eval.py": (),
     "tests/review_corpus.py": (),
     "tests/fast_targets.py": (),
-    "tests/stop_corpus.py": (),
+    "tests/stop_corpus.py": ("test_run_scorecard",),  # its run log readers
+    "tests/run_scorecard.py": (),
     "tests/live_pi.py": (),
     "tests/module_boundaries.py": (),
     "tests/operator_comment_fidelity.py": (),
