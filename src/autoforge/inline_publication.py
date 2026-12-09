@@ -32,6 +32,7 @@ from .claims import render_review_inline_marker
 from .effect_ops import ReviewInlineOp, ReviewThreadResolveOp, drive
 from .effects import (
     ADVISORY_KINDS,
+    Action,
     EffectKind,
     EffectOwner,
     EffectRecord,
@@ -55,10 +56,18 @@ Persist = Callable[[EffectRecord], None]
 
 @dataclass(frozen=True)
 class AdvisoryOutcome:
-    """What the round's advisory records came to: the K14 review id, and notes."""
+    """What the round's advisory records came to: the K14 review id, notes, and a stop.
+
+    ``unreadable`` is set, and the records after the one it names are left
+    as they were, when a record whose write may have left the process
+    (``attempted``) could not be read back conclusively: whether it landed
+    is unknown, so it is neither settled nor sent again, and the round
+    stops for the operator with the record kept for the next entry.
+    """
 
     review_id: int = 0
     notes: tuple[str, ...] = ()
+    unreadable: str = ""
 
     @property
     def suffix(self) -> str:
@@ -153,39 +162,101 @@ def drive_advisory(
     records: Sequence[EffectRecord],
     github: GitHubClient,
     persist: Persist,
-    before_send: Callable[[], None],
+    *,
+    stale: str = "",
 ) -> AdvisoryOutcome:
     """Reconcile and issue each advisory record once; a failure ends that record only.
 
-    ``before_send`` runs once, before the first record that is still
-    pending: the engine's check that the PR is still the run's own. It may
-    raise to stop the phase (a takeover is never an advisory matter); a
-    GitHub refusal it meets is the records' failure, not the round's.
+    The engine calls it after its post-review re-read of the PR, whose
+    check that the PR is still the run's own (#414) is the one before any
+    of these records is sent: a takeover raises there and is never an
+    advisory matter.
+
+    ``stale`` is why the round no longer describes the PR's revision (its
+    HEAD, base or merge base moved during the review), "" when it still
+    does. A stale round sends no thread resolution: the threads it would
+    resolve were judged on a revision the PR no longer has, and a later
+    push may have undone the fix. Its K15 records are read, never sent
+    (:func:`_settle_unsent`); its K14 is driven as usual, since it is
+    pinned to the HEAD the round reviewed.
+
+    A conclusive read failure (:class:`GitHubError`) ends a record that
+    was never sent with a conflict. Once its write may have left the
+    process (the record is ``attempted``, in this entry or an earlier one),
+    the same failure means its outcome is unknown: the record is left as
+    persisted and :attr:`AdvisoryOutcome.unreadable` says why, so the round
+    stops rather than settle or resend it.
     """
     notes: list[str] = []
     review_id = 0
-    checked = False
     for record in records:
         if record.kind not in ADVISORY_KINDS:
             raise StateError(f"{record.describe()} is no advisory record of a REVIEW plan")
         if record.pending:
-            op = (
-                ReviewInlineOp(github)
-                if record.kind is EffectKind.REVIEW_INLINE
-                else ReviewThreadResolveOp(github)
-            )
+            latest = [record]
+
+            def keep(saved: EffectRecord, latest: list[EffectRecord] = latest) -> None:
+                persist(saved)
+                latest[0] = saved
+
             try:
-                if not checked:
-                    before_send()
-                    checked = True
-                record = drive(record, op, persist).record
+                if stale and record.kind is EffectKind.REVIEW_THREAD_RESOLVE:
+                    record = _settle_unsent(record, ReviewThreadResolveOp(github), keep, stale)
+                else:
+                    record = drive(record, _op(record, github), keep).record
             except GitHubUnavailableError:
                 raise
             except GitHubError as exc:
-                record = record.conflicting(f"{record.describe()}: GitHub refused it ({exc})")
+                if latest[0].stage is Stage.ATTEMPTED:
+                    return AdvisoryOutcome(
+                        review_id,
+                        tuple(notes),
+                        unreadable=(
+                            f"{record.describe()} was sent but could not be read back: {exc}. "
+                            "This is not a transient failure (authentication, permissions, or "
+                            "malformed data); whether it landed is unknown, so it is kept and "
+                            "nothing is sent again. Fix the cause, then 'unblock'"
+                        ),
+                    )
+                record = latest[0].conflicting(f"{record.describe()}: GitHub refused it ({exc})")
                 persist(record)
         if record.stage is Stage.CONFLICT:
             notes.append(f"{record.describe()} was not completed: {record.reason}")
         elif record.kind is EffectKind.REVIEW_INLINE and record.observed is not None:
             review_id = int(str(record.observed["review_id"]))
     return AdvisoryOutcome(review_id, tuple(notes))
+
+
+def _op(record: EffectRecord, github: GitHubClient) -> ReviewInlineOp | ReviewThreadResolveOp:
+    if record.kind is EffectKind.REVIEW_INLINE:
+        return ReviewInlineOp(github)
+    return ReviewThreadResolveOp(github)
+
+
+def _settle_unsent(
+    record: EffectRecord, op: ReviewThreadResolveOp, persist: Persist, why: str
+) -> EffectRecord:
+    """End a K15 record of a stale round without sending it (PR #652 review).
+
+    One never sent ends with a conflict that says why, with no read. One
+    already ``attempted`` (an earlier entry sent it, then stopped) is read
+    back first: a thread GitHub shows resolved is observed, as its own
+    read-back would have; any other answer ends it with the same conflict,
+    and nothing is sent again.
+    """
+    reason = f"{record.describe()}: not sent, the round is stale ({why})"
+    if record.stage is Stage.ATTEMPTED:
+        reason = (
+            f"{record.describe()}: the round is stale ({why}); the thread an earlier entry "
+            "sent its resolution for does not show as resolved, and it is not sent again"
+        )
+        decision = op.reconcile(record)
+        if decision.action is Action.OBSERVE:
+            observed = record.observing(decision.observed or {})
+            persist(observed)
+            return observed
+        if decision.action is Action.CONFLICT:
+            reason = decision.reason
+    ended = record.conflicting(reason)
+    persist(ended)
+    return ended

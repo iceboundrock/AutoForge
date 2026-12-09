@@ -517,7 +517,12 @@ the PR's diff, with two kinds of advisory effect (ADR 0004's amendment of
   - it is unresolved and has no reply;
   - the last FIX claimed the finding `fixed` with a commit the controller
     verified;
-  - no finding of this round links it in `same_root_cause_as`.
+  - no finding of this round links it in `same_root_cause_as`;
+  - this round is not stale: the PR's HEAD, base and merge base, read
+    after the reviewer returned, are still the ones it reviewed. A push
+    during the review may have undone the fix, so a stale round's K15
+    records are never sent; one an earlier entry already sent is read
+    back, and observed only if GitHub shows the thread resolved.
 
   A `no_change_with_rationale` or `follow_up_created` resolution, a reply
   in the thread or any doubt leaves the thread for a human. The read-back
@@ -530,14 +535,21 @@ Advisory means only this: a K14 or K15 record that ends in conflict, or
 that GitHub refuses with a conclusive error, ends that record. The round
 completes as it would without it, and the outcome is appended to the
 step's message. A write whose outcome is not readable yet still propagates
-for `resume`, and is reconciled before anything is sent again. A read
+for `resume`, and is reconciled before anything is sent again. A
+conclusive read failure is a refusal only while the record was never
+sent: once it is `attempted`, in this entry or an earlier one, whether
+the write landed is unknown, so the record is kept as it is and the round
+stops (`BLOCKED`, `github-read-failed`) for the operator to fix the read
+and `unblock`, never settled and never sent again. A read
 before the plan that fails (the compare, the thread listing) leaves the
 records out instead. No decision reads either kind's object: the merge
 gate, FIX, carried findings and the certificate read the round's comment
 and `review_history` alone, so a deleted review or a thread a human
-resolves or reopens changes nothing the controller decides. The PR-owner
-check of #414 runs before the first advisory record is sent, as it does
-before the round's comment.
+resolves or reopens changes nothing the controller decides. The advisory
+records are driven after the post-review re-read of the PR, which carries
+the PR-owner check of #414, as the read before the round's comment does:
+a round refused because the PR closed or changed owner sends neither
+kind.
 
 The reviewer is a full coding agent launched in the issue's worktree, and
 the REVIEW prompt makes the phase read-only: it posts, commits, pushes and

@@ -19266,13 +19266,6 @@ class ControllerEngine:
                 return _blocked(StopReasonCode.EFFECT_CONFLICT, self._review_conflict_text(record))
         if record.observed is None:  # pragma: no cover - terminal and not a conflict
             raise StateError(f"{record.describe()} is settled without an observed comment")
-        # #651: K4 is observed; the advisory records never block the round.
-        adv = drive_advisory(
-            effects.records[1:], self.github, self._persist_effect,
-            lambda: self._require_pr_owner(
-                self.github.get_pr(state.current_pr_url), "the round's inline review was not sent"
-            ),
-        )  # fmt: skip
         comment_url = parse_comment_url(record.observed["url"]).canonical
         claim = scan(REVIEW, record.marker).claims[0]
         expected_head = claim.reviewed_head_sha
@@ -19305,6 +19298,12 @@ class ControllerEngine:
                     f"{latest_merge_base[:12]} (base {expected_base!r} was rewritten under "
                     "its name)"
                 )
+
+        # #651: after the re-read and its owner check (#414); a stale round
+        # resolves no thread, and an outcome that cannot be read stops it.
+        adv = drive_advisory(effects.records[1:], self.github, self._persist_effect, stale=moved)
+        if adv.unreadable:
+            return _blocked(StopReasonCode.GITHUB_READ_FAILED, adv.unreadable)
 
         # Valid review lifecycle: round is consumed regardless of the outcome.
         # The round is bound to the revision it decided on -- the PR the

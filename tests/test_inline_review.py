@@ -11,6 +11,7 @@ neither kind can stop a round.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -211,9 +212,12 @@ def test_a_thread_whose_finding_was_not_claimed_fixed_stays_open():
 # -- the engine: K14 after K4, advisory ----------------------------------------------
 
 
-def _review_engine(tmp_state_dir, gh: FakeGitHub, findings: list[dict], round_done=0):
+def _review_engine(tmp_state_dir, gh: FakeGitHub, findings: list[dict], round_done=0, during=None):
     def reviewer(req):
-        return block(review_result(round_done + 1, gh.prs[PR].head_sha, findings))
+        result = block(review_result(round_done + 1, gh.prs[PR].head_sha, findings))
+        if during is not None:
+            during()
+        return result
 
     eng = make_engine(tmp_state_dir, reviewer, github=gh)
     gh.add_pr(head_sha=SHA_A)
@@ -345,3 +349,129 @@ def test_the_next_round_resolves_only_the_threads_of_verified_fixes(tmp_state_di
     assert eng.step().next_phase == "FIX"
     resolved = {t["id"] for t in gh.review_threads[PR] if t["resolved"]}
     assert resolved == {"TR1-F1"}
+
+
+# -- PR #652's review: what an advisory record may and may not drop ---------------------
+
+
+def _next_round(tmp_state_dir, gh: FakeGitHub, during=None):
+    """Round 2 of a run whose round 1 left threads for R1-F1 (fixed) and R1-F2."""
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, 2)], round_done=1, during=during)
+    old = [_parsed(_finding(n)) for n in (1, 2)]
+    eng.state.review_history = with_fix_resolutions(
+        [review_record(1, SHA_B, "needs_fix", [f.to_dict() for f in old], inline_review_id=70)],
+        1,
+        [{"finding_id": "R1-F1", "resolution": "fixed", "commit_sha": SHA_A}],
+    )
+    gh.review_threads[PR] = [
+        {"id": f"T{f.id}", "resolved": False, "comments": [comment_body(f, 1, SHA_B)],
+         "review_id": 70}
+        for f in old
+    ]  # fmt: skip
+    return eng
+
+
+def test_a_conclusive_read_failure_before_any_write_only_ends_the_record(tmp_state_dir):
+    """Nothing was sent, so a refused read ends the record and the round goes on."""
+    gh = FakeGitHub()
+    gh.review_errors["list_pr_reviews"] = GitHubError("HTTP 403: Resource not accessible")
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "src/x.py", "line": 3})])
+    out = eng.step()
+    assert out.next_phase == "FIX" and "403" in out.message
+    assert not any(c[0] == "create_pr_review" for c in gh.calls)
+
+
+def test_a_conclusive_read_failure_after_the_review_was_sent_keeps_it_attempted(tmp_state_dir):
+    """The review landed and its read-back is refused: the outcome is unknown, so the
+    round stops with the record attempted, and the next entry adopts the review
+    instead of dropping it or submitting a second one (PR #652 review, R1)."""
+    gh = FakeGitHub()
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "src/x.py", "line": 3})])
+    real = gh.create_pr_review
+
+    def refused_read_back(*args, **kwargs):
+        created = real(*args, **kwargs)
+        gh.review_errors["list_pr_review_comments"] = GitHubError("HTTP 403: forbidden")
+        return created
+
+    gh.create_pr_review = refused_read_back  # type: ignore[method-assign]
+    out = eng.step()
+    assert out.next_phase == "BLOCKED" and "could not be read back" in out.message
+    saved = load_state(eng.paths.state_file)
+    assert saved.stop_code == "github-read-failed"
+    assert [(r["kind"], r["stage"]) for r in saved.effect_records] == [
+        ("review_comment", "observed"),
+        ("review_inline", "attempted"),
+    ]
+    assert saved.review_round == 0 and not saved.review_history
+    gh.create_pr_review = real  # type: ignore[method-assign]
+    del gh.review_errors["list_pr_review_comments"]
+    eng.close()
+    eng2 = make_engine(tmp_state_dir, lambda req: pytest.fail("no relaunch"), github=gh)
+    eng2.load()
+    eng2.unblock("the token can read review comments again")
+    assert eng2.step().next_phase == "FIX"
+    (review,) = gh.pr_reviews[PR]
+    assert sum(1 for c in gh.calls if c[0] == "create_pr_review") == 1
+    assert load_state(eng2.paths.state_file).review_history[-1]["inline_review_id"] == review.id
+
+
+def test_a_conclusive_read_failure_after_a_resolution_was_sent_keeps_it_attempted(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _next_round(tmp_state_dir, gh)
+    real = gh.resolve_review_thread
+
+    def refused_read_back(thread_id):
+        real(thread_id)
+        gh.review_errors["get_review_thread"] = GitHubError("HTTP 403: forbidden")
+
+    gh.resolve_review_thread = refused_read_back  # type: ignore[method-assign]
+    out = eng.step()
+    assert out.next_phase == "BLOCKED"
+    saved = load_state(eng.paths.state_file)
+    assert [(r["kind"], r["stage"]) for r in saved.effect_records][1:] == [
+        ("review_thread_resolve", "attempted")
+    ]
+
+
+def test_a_stale_round_resolves_no_thread(tmp_state_dir):
+    """A push during the review may undo the fix the reviewer saw at the bound
+    HEAD: the round is stale, and its threads are left open (PR #652 review, R2)."""
+    gh = FakeGitHub()
+
+    def push():
+        gh.prs[PR] = replace(gh.prs[PR], head_sha=SHA_B)
+
+    eng = _next_round(tmp_state_dir, gh, during=push)
+    out = eng.step()
+    assert out.next_phase == "REVIEW"
+    assert "not sent, the round is stale" in out.message
+    assert not any(c[0] == "resolve_review_thread" for c in gh.calls)
+    assert not any(t["resolved"] for t in gh.review_threads[PR])
+
+
+def test_a_resolution_sent_before_the_round_went_stale_is_read_back_never_resent(tmp_state_dir):
+    """The crash window: a resolution sent, its reply lost, then a push. The resumed
+    round is stale, so nothing is sent; the earlier send is read back and observed."""
+    gh = FakeGitHub()
+    eng = _next_round(tmp_state_dir, gh)
+    real = gh.resolve_review_thread
+
+    def lost_reply(thread_id):
+        real(thread_id)
+        gh.review_errors["get_review_thread"] = GitHubUnavailableError("down")
+        raise GitHubUnavailableError("timed out; the outcome is unknown")
+
+    gh.resolve_review_thread = lost_reply  # type: ignore[method-assign]
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    gh.resolve_review_thread = real  # type: ignore[method-assign]
+    del gh.review_errors["get_review_thread"]
+    gh.prs[PR] = replace(gh.prs[PR], head_sha=SHA_B)
+    eng.close()
+    eng2 = make_engine(tmp_state_dir, lambda req: pytest.fail("no relaunch"), github=gh)
+    eng2.load()
+    out = eng2.step()
+    assert out.next_phase == "REVIEW" and "was not completed" not in out.message
+    assert sum(1 for c in gh.calls if c[0] == "resolve_review_thread") == 1
+    assert {t["id"] for t in gh.review_threads[PR] if t["resolved"]} == {"TR1-F1"}

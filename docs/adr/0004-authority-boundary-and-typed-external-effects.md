@@ -48,7 +48,11 @@
   other kind. A K14 or K15 record still reaches a terminal stage before
   REVIEW completes, and a write whose outcome is unreadable still
   propagates for `resume` (D4.3). A conflict, or a conclusive refusal,
-  ends that record only, and the round completes and reports it. This is
+  ends that record only, and the round completes and reports it. A
+  conclusive read failure is such a refusal only before the write could
+  have been sent: an `attempted` record whose read-back fails keeps its
+  stage and stops the round, since its outcome is unknown. A stale round
+  sends no K15. This is
   allowed only because no decision reads either object: the merge gate,
   FIX and the certificate read K4 and `review_history`. A kind whose
   object a decision reads can never be advisory. D1.2's table gains the
