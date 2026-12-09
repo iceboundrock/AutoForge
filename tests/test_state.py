@@ -1699,7 +1699,7 @@ def test_effect_state_round_trips_in_every_record_stage_under_the_current_protoc
     save_state(s, p)
 
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "23"
+    assert raw["protocol_version"] == "24"
     assert raw["effect_records"][0]["stage"] == stage.value
     loaded = load_state(p)
     assert loaded == s
@@ -2289,12 +2289,13 @@ def _follow_up_owned_by_review():
     [
         pytest.param(
             [],
-            "REVIEW completion context must be saved with exactly one review comment",
+            "REVIEW completion context must be saved with its review comment first",
             id="no-record",
         ),
         pytest.param(
             [_review_record().to_dict(), _review_record(position=1).to_dict()],
-            "REVIEW completion context must be saved with exactly one review comment",
+            "REVIEW completion context must be saved with its review comment, at most "
+            "one inline review and thread resolutions, in that order",
             id="two-records",
         ),
         pytest.param(
@@ -2307,8 +2308,9 @@ def _follow_up_owned_by_review():
 def test_review_context_without_its_one_review_comment_is_refused(tmp_path, phase, records, needle):
     """#162, D4.6: the context is saved in the same save as the round's one K4
     record and completes by posting it, so it loads only beside exactly that
-    record. No record, two of them, or a record of another kind is corruption:
-    refused on load, and the file left unchanged."""
+    record, followed since #651 by at most one K14 and the K15s. No record,
+    two K4s, or a record of another kind is corruption: refused on load, and
+    the file left unchanged."""
     s = _review_state(phase=phase, effect_records=records)
     p = _write(tmp_path / "state.json", s.to_dict())
     before = p.read_bytes()
@@ -2846,7 +2848,7 @@ _STATE_FIELDS = [f.name for f in dataclasses.fields(AutoForgeState)]
 
 
 @pytest.mark.parametrize("phase", list(Phase), ids=lambda phase: phase.value)
-def test_a_protocol_23_state_round_trips_in_every_phase(tmp_path, phase):
+def test_a_protocol_24_state_round_trips_in_every_phase(tmp_path, phase):
     """A save writes the label and every field of the dataclass, nothing
     else; the file loads as the state that was saved, and saving what was
     loaded writes the same bytes: nothing is added, dropped or relabelled on
@@ -2855,7 +2857,7 @@ def test_a_protocol_23_state_round_trips_in_every_phase(tmp_path, phase):
     s = make_state(phase=phase, review_round=2, step_count=5, launch_seq=5, attempt=1)
     save_state(s, p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "23" and raw["phase"] == phase.value
+    assert raw["protocol_version"] == "24" and raw["phase"] == phase.value
     assert sorted(raw) == sorted(_STATE_FIELDS)
     loaded = load_state(p)
     assert loaded == s
@@ -2866,7 +2868,7 @@ def test_a_protocol_23_state_round_trips_in_every_phase(tmp_path, phase):
 
 
 @pytest.mark.parametrize("field", _STATE_FIELDS)
-def test_a_protocol_23_file_missing_a_field_is_refused_and_left_unchanged(tmp_path, field):
+def test_a_protocol_24_file_missing_a_field_is_refused_and_left_unchanged(tmp_path, field):
     """Every save writes every field, each at its empty value when it holds
     nothing, so an absent one is a truncation or a hand edit and is refused,
     never read as its default: a missing ``effect_records`` would let a phase
@@ -2874,7 +2876,7 @@ def test_a_protocol_23_file_missing_a_field_is_refused_and_left_unchanged(tmp_pa
     ``auto_recovery`` would refill a spent allowance, a missing
     ``config_fingerprint`` or ``sandbox_pin`` would switch its check off, and
     a missing ``review_round`` would hand the run its round budget again.
-    The label is one of them: a file without it is not read as protocol 23."""
+    The label is one of them: a file without it is not read as protocol 24."""
     d = make_state(phase=Phase.REVIEW, review_round=3).to_dict()
     del d[field]
     p = _write(tmp_path / "state.json", d)
@@ -2889,7 +2891,7 @@ def test_a_file_missing_several_fields_names_each_of_them(tmp_path):
     p = _write(tmp_path / "state.json", d)
     _refused_unchanged(
         p,
-        "labelled protocol_version '23' but is missing required field(s) "
+        "labelled protocol_version '24' but is missing required field(s) "
         "'auto_recovery', 'launch_seq', 'stop_code'",
         "an absent one is corruption, never its default",
     )
@@ -2911,13 +2913,13 @@ def test_protocol_6_and_other_unknown_labels_are_refused_and_left_unchanged(
     p = _write(tmp_path / "state.json", d)
     message = _refused_unchanged(
         p,
-        f"unsupported protocol_version {protocol!r} (controller speaks '23')",
+        f"unsupported protocol_version {protocol!r} (controller speaks '24')",
         "no AutoForge protocol has that label",
     )
     assert "an older AutoForge wrote it" not in message
 
 
-@pytest.mark.parametrize("label", [str(n) for n in range(1, 23) if n != 6])
+@pytest.mark.parametrize("label", [str(n) for n in range(1, 24) if n != 6])
 def test_every_older_label_is_refused_and_left_unchanged(tmp_path, label, local_fields):
     """#637: each label an earlier AutoForge wrote is refused as that, with
     and without the fields older protocols wrote, and never migrated: the
@@ -2928,7 +2930,7 @@ def test_every_older_label_is_refused_and_left_unchanged(tmp_path, label, local_
     p = _write(tmp_path / "state.json", d)
     message = _refused_unchanged(
         p,
-        f"unsupported protocol_version {label!r} (controller speaks '23'): "
+        f"unsupported protocol_version {label!r} (controller speaks '24'): "
         "an older AutoForge wrote it",
         "finish the run with the AutoForge version that wrote it",
         "it is refused and left unchanged",
@@ -2939,7 +2941,7 @@ def test_every_older_label_is_refused_and_left_unchanged(tmp_path, label, local_
     assert (exc.value.support, exc.value.older) == ("unsupported-older", label)
 
 
-_EVERY_LABEL = [*(str(n) for n in range(1, 25)), None]
+_EVERY_LABEL = [*(str(n) for n in range(1, 26)), None]
 
 
 def _assert_refused_by_label_or_mode(exc: pytest.ExceptionInfo, label, mode) -> None:
@@ -2967,7 +2969,7 @@ def test_a_mode_other_than_remote_is_refused_under_every_label_and_left_unchange
     """ADR 0009 D4 and D8 step 1 (#385): any ``mode`` but ``"REMOTE"``, a
     non-string one included, is refused, and the file left unchanged, under
     every label: the current one, every older one, 6, one no controller
-    wrote yet (``24``) and none. A label this controller does not read is
+    wrote yet (``25``) and none. A label this controller does not read is
     refused by its class first (PR #639 R1-F1); under the current label or
     none, the mode is refused with the loader's own error."""
     d = local_fields(make_state(phase=Phase.REVIEW).to_dict())
@@ -3054,18 +3056,18 @@ _REMOVED_FIELD_VALUES = {
 
 @pytest.mark.parametrize("held", ["empty", "value"])
 @pytest.mark.parametrize("field", list(_REMOVED_FIELD_VALUES))
-def test_a_field_an_older_protocol_wrote_is_an_unknown_field_under_protocol_23(
+def test_a_field_an_older_protocol_wrote_is_an_unknown_field_under_protocol_24(
     tmp_path, field, held
 ):
     """LOCAL mode's twelve fields left the state with protocol 13 (ADR 0009
     D8) and ``issue_memory`` with protocol 23 (#637). No save of this
-    protocol writes one, so a protocol-23 file carrying one, even at its
+    protocol writes one, so a protocol-24 file carrying one, even at its
     empty value, is refused as an unknown field; nothing is dropped from it."""
     empty, value = _REMOVED_FIELD_VALUES[field]
     d = make_state(phase=Phase.REVIEW).to_dict()
     d[field] = empty if held == "empty" else value
     p = _write(tmp_path / "state.json", d)
-    _refused_unchanged(p, f"unknown field(s) {field!r}", "for protocol_version '23'")
+    _refused_unchanged(p, f"unknown field(s) {field!r}", "for protocol_version '24'")
 
 
 def test_no_save_writes_a_field_an_older_protocol_removed():
@@ -3466,7 +3468,7 @@ def test_a_recorded_configuration_round_trips_under_the_current_protocol(tmp_pat
     s = make_state(phase=Phase.REVIEW, config_fingerprint=_recorded_config())
     save_state(s, p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "23" and raw["config_fingerprint"] == _recorded_config()
+    assert raw["protocol_version"] == "24" and raw["config_fingerprint"] == _recorded_config()
     assert load_state(p) == s
 
 
@@ -3551,7 +3553,7 @@ def test_validation_evidence_round_trips_under_the_current_protocol(tmp_path):
     )
     save_state(s, p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "23"
+    assert raw["protocol_version"] == "24"
     assert [r["outcome"] for r in raw["validation_records"]] == ["PASS", "FAIL"]
     loaded = load_state(p)
     assert loaded == s
@@ -3728,7 +3730,7 @@ def test_every_operator_outcome_round_trips_under_the_current_protocol(tmp_path)
     p = tmp_path / "state.json"
     save_state(_after_operator_fix(operator_comment_outcomes=outcomes), p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "23" and raw["operator_comment_outcomes"] == outcomes
+    assert raw["protocol_version"] == "24" and raw["operator_comment_outcomes"] == outcomes
     loaded = load_state(p)
     assert loaded.operator_comment_outcomes == outcomes
     assert loaded.last_fix_resolutions[0]["operator_evidence"] == [_operator_evidence()]
@@ -4066,7 +4068,7 @@ def test_a_sandbox_pin_round_trips_under_the_current_protocol(tmp_path):
     p = tmp_path / "state.json"
     save_state(state, p)
     raw = json.loads(p.read_text(encoding="utf-8"))
-    assert raw["protocol_version"] == "23" and raw["sandbox_pin"] == PIN
+    assert raw["protocol_version"] == "24" and raw["sandbox_pin"] == PIN
     assert load_state(p).sandbox_pin == PIN
 
 

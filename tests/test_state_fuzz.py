@@ -405,7 +405,7 @@ WELL_FORMED_CHECKPOINTS = (
 # 4); protocol 23 reads no other label (#637), so this is the one refusal.
 _CHECKPOINT_REFUSAL = (
     "state file has unknown field(s) 'local_pending_attempts', "
-    "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '23'"
+    "'local_pending_fingerprint', 'local_pending_phase' for protocol_version '24'"
 )
 
 

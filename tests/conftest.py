@@ -596,6 +596,14 @@ class FakeGitHub:
         self.engines: list = []
         self.comments: dict[str, list[CommentInfo]] = {}
         self.calls: list[tuple] = []
+        # #651: PR reviews, their inline comments and threads, and the compare
+        # patches GitHub serves for (merge base, HEAD); `review_errors` maps a
+        # method name to the error it raises instead.
+        self.pr_reviews: dict[str, list] = {}
+        self.pr_review_comments: dict[str, list] = {}
+        self.review_threads: dict[str, list[dict]] = {}
+        self.compare_patches: dict[tuple[str, str], list] = {}
+        self.review_errors: dict[str, Exception] = {}
         # Controller-owned merge simulation (see merge_pr).
         self.merges: list[tuple[str, str, str]] = []
         self.merge_error: str = ""  # non-empty -> merge_pr raises GitHubError
@@ -706,8 +714,9 @@ class FakeGitHub:
         self.get_comment_error: GitHubError | None = None  # every get_comment call raises this
         # Every read through `gh` returns titles and bodies as `gh` prints them,
         # through its JSON sanitizer (:func:`gh_sanitized`); the exact reads
-        # (get_pr_exact, get_issue_exact, get_comment_exact) return what the
-        # fake's GitHub holds. Off, every read returns what it holds.
+        # (get_pr_exact, get_issue_exact, get_comment_exact, get_pr_review_exact,
+        # get_review_comment_exact) return what the fake's GitHub holds. Off,
+        # every read returns what it holds.
         self.gh_sanitizes: bool = False
         self.exact_read_error: GitHubError | None = None  # every exact read raises this
         # GitHub Actions read model behind `safety.verify_check_definition`:
@@ -1526,6 +1535,134 @@ class FakeGitHub:
             return self._new_comment(canonical, body)
 
         return self._effect_write("create_pr_comment", canonical, body, perform)
+
+    # -- #651: reviews, review comments, threads -------------------------------
+
+    def _review_error(self, name: str) -> None:
+        if name in self.review_errors:
+            raise self.review_errors[name]
+
+    def get_compare_patches(self, repository: str, base_sha: str, head_sha: str) -> list:
+        self.calls.append(("get_compare_patches", repository, base_sha, head_sha))
+        self._review_error("get_compare_patches")
+        return list(self.compare_patches.get((base_sha, head_sha), []))
+
+    def list_pr_reviews(self, pr_url: str) -> list:
+        from autoforge.validation import parse_pr_url
+
+        self._review_error("list_pr_reviews")
+        return [self._gh_prints(r) for r in self.pr_reviews.get(parse_pr_url(pr_url).canonical, [])]
+
+    def list_pr_review_comments(self, pr_url: str) -> list:
+        from autoforge.validation import parse_pr_url
+
+        self._review_error("list_pr_review_comments")
+        canonical = parse_pr_url(pr_url).canonical
+        return [self._gh_prints(c) for c in self.pr_review_comments.get(canonical, [])]
+
+    def get_pr_review_exact(self, pr_url: str, review_id: int):
+        from autoforge.validation import parse_pr_url
+
+        self._exact_read("get_pr_review_exact", f"{pr_url}#{review_id}")
+        for review in self.pr_reviews.get(parse_pr_url(pr_url).canonical, []):
+            if review.id == review_id:
+                return replace(review)
+        raise GitHubNotFoundError(f"exact read of review {review_id}: GitHub answered HTTP 404")
+
+    def get_review_comment_exact(self, pr_url: str, comment_id: int):
+        from autoforge.validation import parse_pr_url
+
+        self._exact_read("get_review_comment_exact", f"{pr_url}#{comment_id}")
+        for comment in self.pr_review_comments.get(parse_pr_url(pr_url).canonical, []):
+            if comment.id == comment_id:
+                return replace(comment)
+        raise GitHubNotFoundError(f"exact read of comment {comment_id}: GitHub answered HTTP 404")
+
+    def _thread_row(self, thread: dict):
+        from autoforge.github import ReviewThreadRow
+
+        first = thread["comments"][0]
+        return ReviewThreadRow(
+            thread["id"],
+            thread["resolved"],
+            len(thread["comments"]),
+            first,
+            thread["review_id"],
+            thread.get("edited", False),
+        )
+
+    def list_review_threads(self, pr_url: str) -> list:
+        from autoforge.validation import parse_pr_url
+
+        self._review_error("list_review_threads")
+        canonical = parse_pr_url(pr_url).canonical
+        return [self._thread_row(t) for t in self.review_threads.get(canonical, [])]
+
+    def get_review_thread(self, thread_id: str):
+        self._review_error("get_review_thread")
+        for threads in self.review_threads.values():
+            for thread in threads:
+                if thread["id"] == thread_id:
+                    return self._thread_row(thread)
+        raise GitHubNotFoundError(f"review thread {thread_id} does not exist")
+
+    def create_pr_review(
+        self, pr_url: str, commit_id: str, body: str, comments: list[dict]
+    ) -> CreatedObject:
+        from autoforge.github import PullReviewInfo, ReviewCommentInfo
+        from autoforge.validation import parse_pr_url
+
+        canonical = parse_pr_url(pr_url).canonical
+        self.calls.append(("create_pr_review", canonical, commit_id, body, comments))
+
+        def perform() -> CreatedObject:
+            self._stored(canonical)
+            self._review_error("create_pr_review")
+            review_id = 7000 + sum(len(v) for v in self.pr_reviews.values())
+            url = f"{canonical}#pullrequestreview-{review_id}"
+            self.pr_reviews.setdefault(canonical, []).append(
+                PullReviewInfo(review_id, url, body, "COMMENTED", commit_id.lower())
+            )
+            for comment in comments:
+                cid = 9000 + sum(len(v) for v in self.pr_review_comments.values())
+                self.pr_review_comments.setdefault(canonical, []).append(
+                    ReviewCommentInfo(
+                        cid,
+                        review_id,
+                        comment["path"],
+                        comment["body"],
+                        comment["side"],
+                        comment["line"],
+                        comment.get("start_line"),
+                        comment.get("start_side"),
+                        commit_id.lower(),
+                    )
+                )
+                self.review_threads.setdefault(canonical, []).append(
+                    {
+                        "id": f"PRRT_{cid}",
+                        "resolved": False,
+                        "comments": [comment["body"]],
+                        "review_id": review_id,
+                    }
+                )
+            return CreatedObject(url=url, number=None)
+
+        return self._effect_write("create_pr_review", canonical, body, perform)
+
+    def resolve_review_thread(self, thread_id: str) -> None:
+        self.calls.append(("resolve_review_thread", thread_id))
+
+        def perform() -> None:
+            self._review_error("resolve_review_thread")
+            for threads in self.review_threads.values():
+                for thread in threads:
+                    if thread["id"] == thread_id:
+                        thread["resolved"] = True
+                        return
+            raise GitHubNotFoundError(f"review thread {thread_id} does not exist")
+
+        self._effect_write("resolve_review_thread", thread_id, "", perform)
 
     def create_pull_request(
         self, repository: str, *, base: str, head: str, title: str, body: str

@@ -442,12 +442,14 @@ Then, in order, all from one persisted plan:
    judges that comment as a whole again, so a body edited on disk after
    the save, or a context whose fields compose a comment the result path
    would have refused, is refused before recovery can post it.
-2. The record is driven: reconciled before anything is posted, then
+2. The `review_comment` record is driven: reconciled before anything is posted, then
    posted at most within its attempt bound. The read-back is one complete
    comment listing in which exactly one top-level comment carries the
    round's marker, with exactly the planned body. A matching comment with
    another body, or two, is a conflict that blocks naming them; the
    controller never edits, duplicates or chooses between them.
+   Then the round's advisory records are driven ("A round's inline
+   review and its threads" below); none of them can stop the round.
 3. The post-review re-read: a closed or merged PR refuses the round
    (`VerificationError`, nothing consumed); a HEAD, base or merge base that
    moved during the review makes it stale; otherwise its verdict decides.
@@ -479,6 +481,89 @@ A clean round's comment is also what its review certificate is keyed by
 (#174): the certificate names the comment's URL, id and marker key (round,
 HEAD, base, merge base) as #162 read it back, or as its journal observed
 it, and no comment, prompt or read context ever carries the certificate.
+
+#### A round's inline review and its threads (#651)
+
+The round's comment is the record. The controller also shows the round on
+the PR's diff, with two kinds of advisory effect (ADR 0004's amendment of
+2026-12-08) saved in the same plan after the `review_comment` record:
+
+- **K14 `review_inline`.** A finding may carry an `anchor` (path, line,
+  side, optional start line), which is the reviewer's claim. Before the
+  plan is saved, the controller reads the diff GitHub computes for the
+  bound revision (`compare/<merge base>...<HEAD>`), the diff GitHub accepts
+  inline comments on, and keeps an anchor only when every line it names is
+  in one hunk of that diff on the side it names. The composed comment must
+  also pass the published-content policy. Each finding that qualifies gets
+  one comment, ending with its `ai-review-finding` marker, in one PR review
+  submitted with `event: COMMENT` (never `APPROVE` or `REQUEST_CHANGES`) and
+  `commit_id` set to the reviewed HEAD. The review body is a pointer to the
+  round's comment ending with the `ai-review-inline` marker. Every other
+  finding stays in the round's comment only, and the reason is appended to
+  the step's message. An anchor never makes a result invalid. On load, the
+  saved review must be exactly the controller's rendering of the context's
+  anchored findings, like the round's comment. The read-back is the PR's
+  complete review listing and review-comment listing: exactly one review
+  carries the marker, it is `COMMENTED` at the reviewed HEAD with the
+  planned body, and its comments are exactly the planned ones (path, side,
+  original lines, body). `gh` prints bodies through its sanitizer, so a
+  review whose other conditions hold is judged again on exact reads of
+  the review and each of its comments when a printed body differs, or
+  when a planned body holds a `^` another text could print as (#328).
+  The review's id is recorded in the round's `review_history` entry
+  (`inline_review_id`).
+- **K15 `review_thread_resolve`.** At the next round's plan, the
+  controller reads the PR's review threads and resolves one only when all
+  of the following hold:
+  - its first comment is in the review the previous round observed and
+    carries that round's `ai-review-finding` marker at that round's HEAD;
+  - that first comment was never edited (GitHub's `lastEditedAt` is
+    unset), since an edit may be a human's objection;
+  - no other thread claims the same finding;
+  - it is unresolved and has no reply;
+  - the last FIX claimed the finding `fixed` with a commit the controller
+    verified;
+  - no finding of this round links it in `same_root_cause_as`;
+  - this round is not stale: the PR's HEAD, base and merge base, read
+    after the reviewer returned, are still the ones it reviewed. A push
+    during the review may have undone the fix, so a stale round's K15
+    records are never sent; one an earlier entry already sent is read
+    back, and observed only if GitHub shows the thread resolved. The
+    revision is read again right before each K15 record is driven, since
+    K14 and earlier resolutions take time: from the first read that finds
+    it moved (or that fails, or finds the PR closed), no later resolution
+    is sent. Once K14 and K15 are done the revision is read once more, and
+    that read decides whether the round is stale. What no read can close
+    is the time between the last one and GitHub applying a resolution: a
+    push that lands then leaves a thread resolved for a fix the next round
+    re-checks.
+
+  A `no_change_with_rationale` or `follow_up_created` resolution, a reply
+  in the thread or any doubt leaves the thread for a human. The read-back
+  is the thread by its node id: resolved by anyone completes the record.
+  A thread whose first comment changed or was edited, or that gained a
+  reply since the plan, is a conflict. The controller never unresolves, replies to, or
+  touches a thread it did not start.
+
+Advisory means only this: a K14 or K15 record that ends in conflict, or
+that GitHub refuses with a conclusive error, ends that record. The round
+completes as it would without it, and the outcome is appended to the
+step's message. A write whose outcome is not readable yet still propagates
+for `resume`, and is reconciled before anything is sent again. A
+conclusive read failure is a refusal only while the record was never
+sent: once it is `attempted`, in this entry or an earlier one, whether
+the write landed is unknown, so the record is kept as it is and the round
+stops (`BLOCKED`, `github-read-failed`) for the operator to fix the read
+and `unblock`, never settled and never sent again. A read
+before the plan that fails (the compare, the thread listing) leaves the
+records out instead. No decision reads either kind's object: the merge
+gate, FIX, carried findings and the certificate read the round's comment
+and `review_history` alone, so a deleted review or a thread a human
+resolves or reopens changes nothing the controller decides. The advisory
+records are driven after the post-review re-read of the PR, which carries
+the PR-owner check of #414, as the read before the round's comment does:
+a round refused because the PR closed or changed owner sends neither
+kind.
 
 The reviewer is a full coding agent launched in the issue's worktree, and
 the REVIEW prompt makes the phase read-only: it posts, commits, pushes and
@@ -1801,6 +1886,7 @@ operation the prompts used to name is in one class.
 | push a branch: the implementation, a fix, a replacement | controller-only | the controller, effect K1 |
 | open or adopt the implementation PR, the replacement PR | controller-only | the controller, effects K2, K3, K7 |
 | post a round's review comment | controller-only | the controller, effect K4 |
+| submit a round's inline review (`event: COMMENT`); resolve a thread it started a round earlier | controller-only | the controller, advisory effects K14 and K15 (#651); never approve, request changes, reply, or unresolve |
 | create a follow-up issue, append a follow-up marker | controller-only | the controller, effects K5, K6 |
 | post the EPIC progress comment; splice the EPIC roadmap | controller-only | the controller, effect K8 and the roadmap write |
 | post the acceptance comment on the run's issue | controller-only | the controller, effect K9, once authorized (#211) |

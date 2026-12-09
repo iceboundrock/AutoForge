@@ -316,7 +316,7 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
     ``blocks_admission``), and its problem names this controller. An older
     one's refusal gives the one advice every report of such a run uses,
     with the runbook it names."""
-    labels = {"newer": "24", "unknown": "6", "older": "22", "older-local": "12"}
+    labels = {"newer": "25", "unknown": "6", "older": "22", "older-local": "12"}
     sd = tmp_path / ".autoforge"
     sd.mkdir()
     if damage in labels and damage != "older-local":
@@ -334,7 +334,7 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
         local = _state(None, Phase.REVIEW, run_id="af-local", epic_url="").to_dict()
         local.update(
             mode="LOCAL",
-            protocol_version="12" if damage == "older-local" else "23",
+            protocol_version="12" if damage == "older-local" else "24",
             repository="",
             feature_spec_path="features/x.md",
             feature_spec_sha256="a" * 64,
@@ -361,11 +361,11 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
         import autoforge
 
         label = labels[damage]
-        assert f"unsupported protocol_version '{label}' (controller speaks '23')" in hold.problem
+        assert f"unsupported protocol_version '{label}' (controller speaks '24')" in hold.problem
         assert f"imported from {os.path.abspath(autoforge.__file__)}" in hold.problem
         assert hold.blocks_admission and hold.issue_number is None and hold.issue_url == ""
         assert (hold.refused_protocol, hold.newer_protocol, hold.older_protocol) == {
-            "newer": ("unsupported-newer", "24", ""),
+            "newer": ("unsupported-newer", "25", ""),
             "unknown": ("unsupported-unknown", "", ""),
             "older": ("unsupported-older", "", "22"),
             "older-local": ("unsupported-older", "", "12"),
@@ -377,7 +377,7 @@ def test_an_unreadable_standalone_state_is_reported_and_holds_nothing(tmp_path, 
         )
         assert "#7" not in refusal and "issues/7" not in refusal  # no field of the file
         if damage == "newer":
-            assert "a controller that speaks protocol 24 reads it" in refusal
+            assert "a controller that speaks protocol 25 reads it" in refusal
         elif damage in ("older", "older-local"):
             assert (
                 f"an older AutoForge wrote it (protocol {label}) and this controller migrates "
@@ -410,24 +410,24 @@ def test_a_refused_standalone_state_keeps_the_controller_however_long_its_path(t
     sd = deep_dir(tmp_path, length - len("/state.json"))
     sd.mkdir(parents=True)
     newer = _state(7, Phase.REVIEW).to_dict()
-    newer.update(protocol_version="24")
+    newer.update(protocol_version="25")
     (sd / "state.json").write_text(json.dumps(newer), encoding="utf-8")
     assert len(str(sd / "state.json")) == length
     before = _tree(sd)
     hold = standalone_hold(sd)
     headline = (
-        "unsupported protocol_version '24' (controller speaks '23'): a newer AutoForge wrote it"
+        "unsupported protocol_version '25' (controller speaks '24'): a newer AutoForge wrote it"
     )
     provenance = f"imported from {os.path.abspath(autoforge.__file__)}, python {sys.executable}"
     assert hold.problem.startswith(f"{headline}, and this controller, autoforge ")
-    assert provenance in hold.problem and "reads protocol 23" in hold.problem
+    assert provenance in hold.problem and "reads protocol 24" in hold.problem
     assert "state file" not in hold.problem and str(sd) not in hold.problem
     shown = shown_path(str(sd / "state.json"))
     assert (shown == str(sd / "state.json")) == (length <= MAX_PATH_CHARS)
     report = unreadable_report(hold)
     assert report == f"the standalone state {shown} cannot be read: {hold.problem}"
     assert headline in report and provenance in report
-    assert hold.blocks_admission and hold.newer_protocol == "24"
+    assert hold.blocks_admission and hold.newer_protocol == "25"
     assert _tree(sd) == before
 
 

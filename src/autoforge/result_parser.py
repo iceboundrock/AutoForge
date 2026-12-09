@@ -155,6 +155,12 @@ MAX_FINDING_ID_CHARS = 32
 # clipped or dropped, like every other finding field.
 MAX_ROOT_CAUSE_LINKS = 8
 MAX_FINDING_CRITERION_CHARS = 64
+# #651: a finding's optional diff anchor. The path is a repository path as
+# GitHub's diff names it; the bound keeps an oversized value out of a
+# rejection, and a line beyond the bound is no line of a reviewable file.
+MAX_ANCHOR_PATH_CHARS = 1024
+MAX_ANCHOR_LINE = 10_000_000
+ANCHOR_SIDES = ("RIGHT", "LEFT")
 # Bounds on the FIX payload (#77). Every accepted resolution is persisted
 # whole in ``state.last_fix_resolutions`` (after redaction, which can lengthen
 # it). A FIX can never
@@ -1275,6 +1281,93 @@ def _criterion(raw: dict, fid: str) -> str:
     )
 
 
+@dataclass(frozen=True)
+class FindingAnchor:
+    """Where a finding sits in the reviewed diff (#651): the reviewer's claim.
+
+    ``path`` is the file as the diff names it, ``line`` the last line of the
+    range on ``side`` (``RIGHT``: the reviewed HEAD's file; ``LEFT``: the
+    merge base's), and ``start_line`` its first line, ``0`` for a one-line
+    anchor. The parser checks only the shape; whether the lines are in the
+    diff is the controller's to read (:mod:`autoforge.inline_review`), and
+    an anchor outside it only leaves the finding without an inline comment.
+    :meth:`from_payload` raises for a malformed one; :class:`Finding` then
+    keeps the finding without it, since an anchor never rejects a result.
+    """
+
+    path: str
+    line: int
+    side: str = "RIGHT"
+    start_line: int = 0
+
+    @classmethod
+    def from_payload(cls, raw: object, fid: str) -> FindingAnchor | None:
+        ph = "REVIEW"
+        subject = f"finding {fid}"
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise ControlResultValidationError(
+                f"{ph}: {subject} field 'anchor' must be an object with path, line and side, "
+                "or be omitted"
+            )
+        unknown = sorted(set(raw) - {"path", "line", "side", "start_line"})
+        if unknown:
+            raise ControlResultValidationError(
+                f"{ph}: {subject} field 'anchor' has {len(unknown)} unknown key(s); it holds "
+                "path, line, side and optionally start_line"
+            )
+        path = raw.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ControlResultValidationError(
+                f"{ph}: {subject} field 'anchor.path' must be a non-empty string"
+            )
+        path = _one_line(
+            _bounded(path, ph, subject, "anchor.path", MAX_ANCHOR_PATH_CHARS),
+            ph,
+            subject,
+            "anchor.path",
+        )
+        parts = path.split("/")
+        if path != path.strip() or path.startswith("/") or any(p in ("", ".", "..") for p in parts):
+            raise ControlResultValidationError(
+                f"{ph}: {subject} field 'anchor.path' must be a repository-relative path as the "
+                "diff names it (no leading '/', no empty, '.' or '..' component)"
+            )
+        line = cls._line(raw.get("line"), subject, "anchor.line")
+        start = raw.get("start_line")
+        start_line = 0 if start is None else cls._line(start, subject, "anchor.start_line")
+        if start_line and start_line >= line:
+            raise ControlResultValidationError(
+                f"{ph}: {subject} field 'anchor.start_line' must be below 'anchor.line'; omit "
+                "it for a one-line anchor"
+            )
+        side = raw.get("side", "RIGHT")
+        if side not in ANCHOR_SIDES:
+            raise ControlResultValidationError(
+                f"{ph}: {subject} field 'anchor.side' must be one of {ANCHOR_SIDES}"
+            )
+        return cls(path=path, line=line, side=str(side), start_line=start_line)
+
+    @staticmethod
+    def _line(value: object, subject: str, key: str) -> int:
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or not 1 <= value <= MAX_ANCHOR_LINE
+        ):
+            raise ControlResultValidationError(
+                f"REVIEW: {subject} field {key!r} must be an integer from 1 to {MAX_ANCHOR_LINE}"
+            )
+        return value
+
+    def to_dict(self) -> dict:
+        stored: dict = {"path": self.path, "line": self.line, "side": self.side}
+        if self.start_line:
+            stored["start_line"] = self.start_line
+        return stored
+
+
 @dataclass
 class Finding:
     id: str
@@ -1287,6 +1380,15 @@ class Finding:
     # standard it is about. Untrusted; stored only when present.
     same_root_cause_as: tuple[str, ...] = ()
     criterion: str = ""
+    # #651: the reviewer's claim of where the finding sits in the diff.
+    # Untrusted; it decides only whether the finding also gets an inline
+    # comment, never the verdict. Stored only when present.
+    anchor: FindingAnchor | None = None
+    # Why the anchor the reviewer gave was not kept, "" when none was
+    # refused. A malformed anchor never rejects the result (#651): the
+    # finding keeps no anchor, and this reason reaches the step's message.
+    # Never stored, and no part of a finding's identity.
+    anchor_refused: str = field(default="", compare=False)
 
     @classmethod
     def from_payload(cls, raw: object, round: int, index: int) -> Finding:
@@ -1304,6 +1406,11 @@ class Finding:
                 f"{ph}: finding {fid} classification must be one of "
                 f"{FINDING_CLASSIFICATIONS}, got {cls_!r}"
             )
+        try:
+            anchor = FindingAnchor.from_payload(raw.get("anchor"), fid)
+            refused = ""
+        except ControlResultValidationError as exc:
+            anchor, refused = None, str(exc)
         return cls(
             id=fid,
             classification=cls_,
@@ -1339,11 +1446,14 @@ class Finding:
             ),
             same_root_cause_as=_root_cause_links(raw, fid, round),
             criterion=_criterion(raw, fid),
+            anchor=anchor,
+            anchor_refused=refused,
         )
 
     def to_dict(self) -> dict:
-        """The stored form. The two #452 fields appear only when present, so a
-        finding without them is stored exactly as before they existed."""
+        """The stored form. The two #452 fields and the #651 anchor appear only
+        when present, so a finding without them is stored exactly as before
+        they existed."""
         stored: dict = {
             "id": self.id,
             "classification": self.classification,
@@ -1355,6 +1465,8 @@ class Finding:
             stored["same_root_cause_as"] = list(self.same_root_cause_as)
         if self.criterion:
             stored["criterion"] = self.criterion
+        if self.anchor is not None:
+            stored["anchor"] = self.anchor.to_dict()
         return stored
 
 

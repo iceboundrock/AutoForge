@@ -5,6 +5,31 @@ so.
 
 ## Unreleased
 
+### REVIEW findings are shown as inline review comments, and their threads resolved once fixed; protocol 24 (#651)
+
+A reviewer may now anchor a finding to a line of the diff. After posting
+the round's review comment, the controller submits one pull-request review
+(as a comment, never an approval or a change request) with an inline
+comment for each finding anchored on a line of the diff GitHub computes
+for the reviewed revision. A finding without an anchor, or with one
+outside that diff, stays in the round's comment only, and the step's
+message says why. At the next round the controller resolves the thread of
+a finding the last FIX claimed fixed with a commit it verified, unless
+the new round links that finding as the same root cause or someone
+replied in the thread.
+
+The round's comment is still the record: the merge gate, FIX and the
+review certificate read nothing of the inline review, and a failure to
+submit it or to resolve a thread never stops a round. It is reported in
+the step's message instead. The token needs no new permission beyond
+Pull requests read and write ([security](docs/security.md#github-token-permissions)).
+
+**Breaking change for a run in progress:** the state protocol is 24, and a
+protocol-23 state is refused as written by an older AutoForge. Finish or
+retire such a run with the version that wrote it
+([upgrading](docs/usage.md#upgrading-to-protocol-24)). The REVIEW prompt
+version is `v23`.
+
 ### The candidate export no longer fetches a partial clone's missing objects (#505)
 
 When the checkout AutoForge runs in is a partial clone (`git clone

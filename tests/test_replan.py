@@ -6163,7 +6163,7 @@ def test_r7f1_the_version_label_decides_not_the_journal_shape(tmp_state_dir):
     eng, txn = _seeded_engine(tmp_state_dir, gh, ReplanStage.SUPERSEDE_INTENT)
     eng.save()
     data = json.loads(eng.paths.state_file.read_text())
-    assert data["protocol_version"] == "23"
+    assert data["protocol_version"] == "24"
     assert data["phase"] == Phase.REPLAN_REEXECUTE.value and data["block_reason"] == ""
     for missing in (
         "decision_pr_url",
