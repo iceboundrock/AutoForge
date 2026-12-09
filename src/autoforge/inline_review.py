@@ -261,16 +261,20 @@ def plan_inline_comments(
 ) -> InlinePlan:
     """One comment per finding whose anchor is in ``diff`` and whose comment is publishable.
 
-    A finding without an anchor, with one outside the diff, or whose
-    composed comment the published-content policy refuses, is skipped with
-    its reason: it stays in the round's comment, and nothing is rejected.
+    A finding without an anchor (the parser drops a malformed one), with one
+    outside the diff, or whose composed comment the published-content policy
+    refuses, is skipped with its reason: it stays in the round's comment,
+    and nothing is rejected.
     """
     comments: list[InlineComment] = []
     skipped: list[tuple[str, str]] = []
     for finding in findings:
         anchor = finding.anchor
         if anchor is None:
-            skipped.append((finding.id, "it has no anchor"))
+            why = finding.anchor_refused
+            skipped.append(
+                (finding.id, f"its anchor was not used: {why}" if why else "it has no anchor")
+            )
             continue
         problem = anchor_problem(anchor, diff) or comment_problem(finding, round_, head)
         if problem:

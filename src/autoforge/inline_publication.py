@@ -120,6 +120,13 @@ def plan_inline_records(
                         },
                     )
                 )
+    else:
+        # No anchor to place, so no diff is read; a malformed one is still reported.
+        notes.extend(
+            f"{f.id} has no inline comment: its anchor was not used: {f.anchor_refused}"
+            for f in findings
+            if f.anchor_refused
+        )
     previous = next((e for e in history if e.get("round") == round_ - 1), None)
     review_id = int(previous.get("inline_review_id") or 0) if previous else 0
     resolutions = round_fix_resolutions(previous) if previous else []

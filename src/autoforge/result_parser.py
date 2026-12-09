@@ -1291,6 +1291,8 @@ class FindingAnchor:
     anchor. The parser checks only the shape; whether the lines are in the
     diff is the controller's to read (:mod:`autoforge.inline_review`), and
     an anchor outside it only leaves the finding without an inline comment.
+    :meth:`from_payload` raises for a malformed one; :class:`Finding` then
+    keeps the finding without it, since an anchor never rejects a result.
     """
 
     path: str
@@ -1312,7 +1314,7 @@ class FindingAnchor:
         unknown = sorted(set(raw) - {"path", "line", "side", "start_line"})
         if unknown:
             raise ControlResultValidationError(
-                f"{ph}: {subject} field 'anchor' has unknown key(s) {unknown[:4]}; it holds "
+                f"{ph}: {subject} field 'anchor' has {len(unknown)} unknown key(s); it holds "
                 "path, line, side and optionally start_line"
             )
         path = raw.get("path")
@@ -1382,6 +1384,11 @@ class Finding:
     # Untrusted; it decides only whether the finding also gets an inline
     # comment, never the verdict. Stored only when present.
     anchor: FindingAnchor | None = None
+    # Why the anchor the reviewer gave was not kept, "" when none was
+    # refused. A malformed anchor never rejects the result (#651): the
+    # finding keeps no anchor, and this reason reaches the step's message.
+    # Never stored, and no part of a finding's identity.
+    anchor_refused: str = field(default="", compare=False)
 
     @classmethod
     def from_payload(cls, raw: object, round: int, index: int) -> Finding:
@@ -1399,6 +1406,11 @@ class Finding:
                 f"{ph}: finding {fid} classification must be one of "
                 f"{FINDING_CLASSIFICATIONS}, got {cls_!r}"
             )
+        try:
+            anchor = FindingAnchor.from_payload(raw.get("anchor"), fid)
+            refused = ""
+        except ControlResultValidationError as exc:
+            anchor, refused = None, str(exc)
         return cls(
             id=fid,
             classification=cls_,
@@ -1434,7 +1446,8 @@ class Finding:
             ),
             same_root_cause_as=_root_cause_links(raw, fid, round),
             criterion=_criterion(raw, fid),
-            anchor=FindingAnchor.from_payload(raw.get("anchor"), fid),
+            anchor=anchor,
+            anchor_refused=refused,
         )
 
     def to_dict(self) -> dict:

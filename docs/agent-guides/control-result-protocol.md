@@ -446,12 +446,17 @@ anchor   {"path": <repository-relative path, at most MAX_ANCHOR_PATH_CHARS>,
 The parser checks the shape only: an object with no other key, a path that
 is one line of printable text with no leading `/` and no empty, `.` or `..`
 component, integer lines (a boolean is no integer), and a start line below
-the line. A malformed anchor is a correction like every other field,
-never clipped. Whether the lines are in the diff is not the parser's to
-know. The controller reads it from GitHub before planning
+the line. Unlike every other finding field, a malformed anchor is neither a
+correction nor clipped: the parser drops it, the finding is kept without
+one, and the reason reaches the step's message (#651: the result is never
+rejected for an anchor, so no correction launch is spent on it). The stored
+form holds only a well-formed anchor, so on load an anchor that does not
+parse is a finding not in the parser's stored form, which is corruption.
+Whether the lines are in the diff is not the parser's to know. The
+controller reads it from GitHub before planning
 (`src/autoforge/inline_review.py`), and an anchor outside the diff only
-leaves the finding without an inline comment. It never makes the result
-invalid, so it never costs a correction launch.
+leaves the finding without an inline comment. Neither makes the result
+invalid.
 
 **Trust.** The anchor is the reviewer's claim, like `same_root_cause_as`.
 It decides only where the controller also shows the finding (K14, see

@@ -109,9 +109,15 @@ def test_an_anchor_is_stored_only_when_given_and_round_trips():
         {"path": "a\nb.py", "line": 3},
     ],
 )
-def test_a_malformed_anchor_is_a_correction_never_a_clip(anchor):
+def test_a_malformed_anchor_is_dropped_never_a_correction(anchor):
+    """#651: the result is never rejected for an anchor (PR #652 review, R5). The
+    finding is kept whole without it, and the reason is kept for the step's message."""
+    finding = _parsed(_finding(anchor=anchor))
+    assert finding == _parsed(_finding())
+    assert finding.anchor is None and "anchor" in finding.anchor_refused
+    assert "anchor" not in finding.to_dict()
     with pytest.raises(ControlResultValidationError, match="anchor"):
-        _parsed(_finding(anchor=anchor))
+        FindingAnchor.from_payload(anchor, "R1-F1")
 
 
 # -- the diff decides where a comment may sit -----------------------------------------
@@ -315,6 +321,52 @@ def test_a_saved_inline_review_that_is_not_the_controllers_rendering_is_corrupti
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(StateError, match="inline"):
         load_state(path).phase_effects()
+
+
+def test_a_saved_finding_whose_anchor_does_not_parse_is_corruption(tmp_state_dir):
+    """The parser drops a reviewer's malformed anchor; a saved plan holding one is
+    not in the parser's stored form, and the load refuses it rather than drop it."""
+    gh = FakeGitHub()
+    gh.review_errors["create_pr_review"] = GitHubUnavailableError("down")
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "src/x.py", "line": 3})])
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    path = eng.paths.state_file
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["completion_context"]["findings"][0]["anchor"]["line"] = 0
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(StateError, match="stored form"):
+        load_state(path).phase_effects()
+
+
+def test_a_malformed_anchor_leaves_the_finding_in_the_round_comment_only(tmp_state_dir):
+    """No correction launch, no rejected result: the round completes with both
+    findings in K4, and the malformed anchor's reason is in the step's message."""
+    gh = FakeGitHub()
+    findings = [
+        _finding(1, anchor={"path": "src/x.py", "line": 3}),
+        _finding(2, anchor="src/x.py:3"),
+    ]
+    eng = _review_engine(tmp_state_dir, gh, findings)
+    out = eng.step()
+    assert out.next_phase == "FIX"
+    assert len(eng.provider.calls) == 1
+    assert "R1-F2 has no inline comment: its anchor was not used" in out.message
+    body = controller_review_comment(eng, 1).body
+    assert "R1-F1" in body and "R1-F2" in body
+    (comment,) = gh.pr_review_comments[PR]
+    assert comment.original_line == 3
+    stored = load_state(eng.paths.state_file).open_findings
+    assert [f["id"] for f in stored] == ["R1-F1", "R1-F2"] and "anchor" not in stored[1]
+
+
+def test_a_malformed_anchor_alone_is_reported_without_reading_the_diff(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "a.py", "line": 0})])
+    out = eng.step()
+    assert out.next_phase == "FIX"
+    assert "R1-F1 has no inline comment: its anchor was not used" in out.message
+    assert not any(c[0] in ("get_compare_patches", "create_pr_review") for c in gh.calls)
 
 
 # -- the engine: K15 on the next round ------------------------------------------------
