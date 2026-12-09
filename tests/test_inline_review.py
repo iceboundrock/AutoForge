@@ -450,6 +450,38 @@ def test_a_stale_round_resolves_no_thread(tmp_state_dir):
     assert not any(t["resolved"] for t in gh.review_threads[PR])
 
 
+def test_a_first_comment_edited_after_the_plan_is_not_resolved(tmp_state_dir):
+    """The listing shows the comment as posted; by the send it was edited, perhaps
+    into an objection: K15 conflicts and leaves it for a human (PR #652 review, R3)."""
+    gh = FakeGitHub()
+    eng = _next_round(tmp_state_dir, gh)
+    real = gh.list_review_threads
+
+    def then_edited(pr_url):
+        rows = real(pr_url)
+        for thread in gh.review_threads[PR]:
+            thread["edited"] = True
+        return rows
+
+    gh.list_review_threads = then_edited  # type: ignore[method-assign]
+    out = eng.step()
+    assert out.next_phase == "FIX"
+    assert "as posted" in out.message
+    assert not any(c[0] == "resolve_review_thread" for c in gh.calls)
+
+
+def test_a_first_comment_edited_before_the_plan_is_never_chosen():
+    edited = ThreadInfo("T_e", False, 1, _thread("R1-F1").first_body, 70, first_edited=True)
+    assert not threads_to_resolve(
+        previous_round=1,
+        previous_head=SHA_A,
+        inline_review_id=70,
+        fix_resolutions=FIXED,
+        findings=[],
+        threads=[edited],
+    )
+
+
 def test_a_resolution_sent_before_the_round_went_stale_is_read_back_never_resent(tmp_state_dir):
     """The crash window: a resolution sent, its reply lost, then a push. The resumed
     round is stale, so nothing is sent; the earlier send is read back and observed."""

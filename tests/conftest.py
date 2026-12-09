@@ -1563,7 +1563,12 @@ class FakeGitHub:
 
         first = thread["comments"][0]
         return ReviewThreadRow(
-            thread["id"], thread["resolved"], len(thread["comments"]), first, thread["review_id"]
+            thread["id"],
+            thread["resolved"],
+            len(thread["comments"]),
+            first,
+            thread["review_id"],
+            thread.get("edited", False),
         )
 
     def list_review_threads(self, pr_url: str) -> list:

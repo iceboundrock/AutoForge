@@ -333,6 +333,7 @@ class ThreadInfo:
     comment_count: int
     first_body: str
     first_review_id: int | None
+    first_edited: bool = False
 
 
 @dataclass(frozen=True)
@@ -367,7 +368,8 @@ def threads_to_resolve(
     A thread qualifies only when all of these hold: its first comment is in
     the review ``inline_review_id`` (the K14 the previous round observed)
     and carries exactly one ``ai-review-finding`` marker of the previous
-    round at ``previous_head``; it is unresolved and has no reply; its
+    round at ``previous_head`` and was never edited (an edit may be a
+    human's objection written into it); it is unresolved and has no reply; its
     finding's FIX resolution is ``fixed`` with a commit; no finding of this
     round names it in ``same_root_cause_as``; and no other thread claims
     the same finding. Everything else stays open for a human.
@@ -394,7 +396,7 @@ def threads_to_resolve(
         if len(holders) != 1 or not fixed.get(fid) or fid in linked:
             continue
         thread = holders[0]
-        if thread.is_resolved or thread.comment_count != 1:
+        if thread.is_resolved or thread.comment_count != 1 or thread.first_edited:
             continue
         out.append(
             ThreadToResolve(

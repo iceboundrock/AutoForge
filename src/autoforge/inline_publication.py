@@ -133,7 +133,14 @@ def plan_inline_records(
         )
         return records, notes
     threads = [
-        ThreadInfo(r.thread_id, r.is_resolved, r.comment_count, r.first_body, r.first_review_id)
+        ThreadInfo(
+            r.thread_id,
+            r.is_resolved,
+            r.comment_count,
+            r.first_body,
+            r.first_review_id,
+            r.first_edited,
+        )
         for r in rows
     ]
     for thread in threads_to_resolve(

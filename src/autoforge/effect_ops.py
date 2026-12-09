@@ -1011,8 +1011,9 @@ class ReviewThreadResolveOp:
     marker its first comment carries. Precondition: that first comment is
     in the review the previous round observed (``review_id``). Completion:
     the thread is resolved, whoever resolved it. A thread whose first
-    comment is no longer the controller's, or that gained a reply since the
-    plan, is a conflict: a reply may be a human's objection, and the
+    comment is no longer the controller's, was edited (GitHub's
+    ``lastEditedAt``), or that gained a reply since the plan, is a
+    conflict: an edit or a reply may be a human's objection, and the
     controller does not answer it by resolving the thread. Advisory.
     """
 
@@ -1035,12 +1036,13 @@ class ReviewThreadResolveOp:
             found.defects
             or [c.key for c in found.claims] != [scan(REVIEW_FINDING, record.marker).claims[0].key]
             or thread.first_review_id != record.precondition["review_id"]
+            or thread.first_edited
         ):
             return Decision(
                 Action.CONFLICT,
                 reason=(
                     f"{record.describe()}: thread {thread_id}'s first comment is not the "
-                    "controller's comment of the finding it was planned for"
+                    "controller's comment of the finding it was planned for, as posted"
                 ),
             )
         if thread.is_resolved:

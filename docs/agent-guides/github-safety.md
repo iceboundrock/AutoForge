@@ -513,6 +513,8 @@ the PR's diff, with two kinds of advisory effect (ADR 0004's amendment of
   of the following hold:
   - its first comment is in the review the previous round observed and
     carries that round's `ai-review-finding` marker at that round's HEAD;
+  - that first comment was never edited (GitHub's `lastEditedAt` is
+    unset), since an edit may be a human's objection;
   - no other thread claims the same finding;
   - it is unresolved and has no reply;
   - the last FIX claimed the finding `fixed` with a commit the controller
@@ -527,8 +529,8 @@ the PR's diff, with two kinds of advisory effect (ADR 0004's amendment of
   A `no_change_with_rationale` or `follow_up_created` resolution, a reply
   in the thread or any doubt leaves the thread for a human. The read-back
   is the thread by its node id: resolved by anyone completes the record.
-  A thread whose first comment changed, or that gained a reply since the
-  plan, is a conflict. The controller never unresolves, replies to, or
+  A thread whose first comment changed or was edited, or that gained a
+  reply since the plan, is a conflict. The controller never unresolves, replies to, or
   touches a thread it did not start.
 
 Advisory means only this: a K14 or K15 record that ends in conflict, or

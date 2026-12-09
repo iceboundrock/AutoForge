@@ -530,6 +530,9 @@ class ReviewThreadRow:
     comment_count: int
     first_body: str
     first_review_id: int | None
+    # GitHub's `lastEditedAt` of the first comment is set: someone edited it
+    # after it was posted, so it may no longer say what the controller wrote.
+    first_edited: bool = False
 
 
 @dataclass(frozen=True)
@@ -1251,7 +1254,7 @@ _PR_COMMENT_PAGE_QUERY = _comment_page_query("pullRequest")
 # decides "this thread is the controller's and has no reply" on it.
 _THREAD_PAGE_SIZE = 50
 _THREAD_FIELDS = (
-    "id isResolved comments(first: 1) { totalCount nodes { body"
+    "id isResolved comments(first: 1) { totalCount nodes { body lastEditedAt"
     " pullRequestReview { databaseId } } }"
 )
 _PR_THREAD_PAGE_QUERY = (
@@ -1635,16 +1638,21 @@ def _decode_thread(row: object, what: str) -> ReviewThreadRow:
         raise GitHubError(f"{what}: thread {thread_id} has no readable comment count")
     first_body = ""
     first_review: int | None = None
+    first_edited = False
     if nodes:
         first = _row_object(nodes[0], what)
         body = first.get("body")
         if not isinstance(body, str):
             raise GitHubError(f"{what}: thread {thread_id}'s first comment has no readable body")
         first_body = body
+        edited = first.get("lastEditedAt")
+        if edited is not None and not isinstance(edited, str):
+            raise GitHubError(f"{what}: thread {thread_id}'s first comment has no readable edit")
+        first_edited = edited is not None
         review = first.get("pullRequestReview")
         if isinstance(review, dict):
             first_review = _opt_int(review.get("databaseId"), "its review id", what)
-    return ReviewThreadRow(thread_id, resolved, count, first_body, first_review)
+    return ReviewThreadRow(thread_id, resolved, count, first_body, first_review, first_edited)
 
 
 def _check_write_bounds(what: str, *, body: str, title: str | None = None) -> None:
