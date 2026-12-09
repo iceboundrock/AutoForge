@@ -972,27 +972,79 @@ class ReviewInlineOp:
         found = [
             Found(
                 url=review.url,
-                in_end_state=(
-                    review.body == record.body
-                    and review.state == "COMMENTED"
-                    and review.commit_id == record.target["commit_id"]
-                    and self._posted(review, comments) == wanted
-                ),
+                in_end_state=self._completes(record, review, self._of(review, comments), wanted),
                 observed={"url": review.url, "review_id": review.id},
             )
             for review in holders
         ]
+
+        def exactly(review: PullReviewInfo) -> bool:
+            return self._completes(
+                record,
+                self.github.get_pr_review_exact(pr_url, review.id),
+                [
+                    self.github.get_review_comment_exact(pr_url, c.id)
+                    for c in self._of(review, comments)
+                ],
+                wanted,
+            )
+
+        # `gh` prints the bodies through its sanitizer (#328): one review
+        # whose other conditions hold is judged again on the exact reads
+        # when a printed body differed, or when a planned body holds a
+        # ``^`` another text could print as (PR #652 review).
+        if (
+            len(found) == 1
+            and self._placed(record, holders[0], self._of(holders[0], comments), wanted)
+            and (not found[0].in_end_state or self._alike(record))
+        ):
+            found = [replace(found[0], in_end_state=exactly(holders[0]))]
         return decide_create(record, found)
 
     @staticmethod
-    def _posted(
+    def _of(
         review: PullReviewInfo, comments: Sequence[ReviewCommentInfo]
-    ) -> list[tuple[str, str, int, int, str]]:
-        return sorted(
+    ) -> list[ReviewCommentInfo]:
+        return [c for c in comments if c.review_id == review.id]
+
+    @staticmethod
+    def _alike(record: EffectRecord) -> bool:
+        """Whether a planned body holds a ``^``, which another text may print as."""
+        return "^" in record.body or any("^" in c["body"] for c in record.payload["comments"])
+
+    @staticmethod
+    def _placed(
+        record: EffectRecord,
+        review: PullReviewInfo,
+        posted: Sequence[ReviewCommentInfo],
+        wanted: Sequence[tuple[str, str, int, int, str]],
+    ) -> bool:
+        """The review's conditions but its bodies: no sanitizer explains another failing."""
+        return (
+            review.state == "COMMENTED"
+            and review.commit_id == record.target["commit_id"]
+            and sorted(k[:4] for k in ReviewInlineOp._keys(posted)) == [k[:4] for k in wanted]
+        )
+
+    @staticmethod
+    def _completes(
+        record: EffectRecord,
+        review: PullReviewInfo,
+        posted: Sequence[ReviewCommentInfo],
+        wanted: Sequence[tuple[str, str, int, int, str]],
+    ) -> bool:
+        return (
+            review.body == record.body
+            and ReviewInlineOp._placed(record, review, posted, wanted)
+            and sorted(ReviewInlineOp._keys(posted)) == list(wanted)
+        )
+
+    @staticmethod
+    def _keys(comments: Sequence[ReviewCommentInfo]) -> list[tuple[str, str, int, int, str]]:
+        return [
             _comment_key(c.path, c.side, c.original_line, c.original_start_line, c.body)
             for c in comments
-            if c.review_id == review.id
-        )
+        ]
 
     def issue(self, record: EffectRecord) -> None:
         comments = [InlineComment(**c).api_payload() for c in record.payload["comments"]]

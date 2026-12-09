@@ -482,6 +482,47 @@ def test_a_first_comment_edited_before_the_plan_is_never_chosen():
     )
 
 
+def test_a_body_gh_prints_otherwise_is_judged_on_the_exact_read(tmp_state_dir):
+    """A finding holding the text of a JSON escape prints differently through `gh`;
+    the exact reads show the review landed as sent (PR #652 review, R4)."""
+    gh = FakeGitHub()
+    gh.gh_sanitizes = True
+    eng = _review_engine(
+        tmp_state_dir,
+        gh,
+        [_finding(1, anchor={"path": "src/x.py", "line": 3}, title="escape \\u001b text")],
+    )
+    out = eng.step()
+    assert out.next_phase == "FIX" and "not completed" not in out.message
+    (review,) = gh.pr_reviews[PR]
+    assert load_state(eng.paths.state_file).review_history[-1]["inline_review_id"] == review.id
+    assert any(c[0] == "get_review_comment_exact" for c in gh.calls)
+
+
+def test_a_body_that_only_prints_like_the_payload_is_not_accepted(tmp_state_dir):
+    """GitHub holds a control character where the payload has its caret notation:
+    `gh` prints both alike, and only the exact read tells them apart."""
+    gh = FakeGitHub()
+    gh.gh_sanitizes = True
+    eng = _review_engine(
+        tmp_state_dir,
+        gh,
+        [_finding(1, anchor={"path": "src/x.py", "line": 3}, title="caret ^[ text")],
+    )
+    real = gh.create_pr_review
+
+    def stored_otherwise(*args, **kwargs):
+        created = real(*args, **kwargs)
+        (comment,) = gh.pr_review_comments[PR]
+        gh.pr_review_comments[PR] = [replace(comment, body=comment.body.replace("^[", "\x1b"))]
+        return created
+
+    gh.create_pr_review = stored_otherwise  # type: ignore[method-assign]
+    out = eng.step()
+    assert out.next_phase == "FIX" and "was not completed" in out.message
+    assert "inline_review_id" not in load_state(eng.paths.state_file).review_history[-1]
+
+
 def test_a_resolution_sent_before_the_round_went_stale_is_read_back_never_resent(tmp_state_dir):
     """The crash window: a resolution sent, its reply lost, then a push. The resumed
     round is stale, so nothing is sent; the earlier send is read back and observed."""

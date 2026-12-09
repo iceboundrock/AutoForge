@@ -506,8 +506,12 @@ the PR's diff, with two kinds of advisory effect (ADR 0004's amendment of
   complete review listing and review-comment listing: exactly one review
   carries the marker, it is `COMMENTED` at the reviewed HEAD with the
   planned body, and its comments are exactly the planned ones (path, side,
-  original lines, body). The review's id is recorded in the round's
-  `review_history` entry (`inline_review_id`).
+  original lines, body). `gh` prints bodies through its sanitizer, so a
+  review whose other conditions hold is judged again on exact reads of
+  the review and each of its comments when a printed body differs, or
+  when a planned body holds a `^` another text could print as (#328).
+  The review's id is recorded in the round's `review_history` entry
+  (`inline_review_id`).
 - **K15 `review_thread_resolve`.** At the next round's plan, the
   controller reads the PR's review threads and resolves one only when all
   of the following hold:

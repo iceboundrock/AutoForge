@@ -3878,6 +3878,43 @@ class GitHubClient:
         rows = self._api_full_pages(endpoint, _REVIEW_COMMENT_PAGE_SIZE, what)
         return [_decode_review_comment(row, what) for row in rows]
 
+    def get_pr_review_exact(self, pr_url: str, review_id: int) -> PullReviewInfo:
+        """One review of a PR as GitHub holds it, its body byte for byte (the exact read).
+
+        For a review already listed through `gh` (an HTTP 404 is
+        inconclusive). K14's read-back makes it where `gh`'s sanitizer may
+        have rewritten the body (#651, PR #652 review). An answer naming
+        another review or PR is a conclusive GitHubError.
+        """
+        ref = parse_pr_url(pr_url)
+        what = f"exact read of review {review_id} of {ref.canonical}"
+        path = f"repos/{_repository_path(ref.repository)}/pulls/{ref.number}/reviews/{review_id}"
+        review = _decode_review(self._exact_object(path, what, previously_seen=True), ref, what)
+        if review.id != review_id:
+            raise GitHubError(f"{what}: GitHub answered with review {review.id}")
+        return review
+
+    def get_review_comment_exact(self, pr_url: str, comment_id: int) -> ReviewCommentInfo:
+        """One inline review comment as GitHub holds it, its body byte for byte (the exact read).
+
+        :meth:`get_pr_review_exact` for a comment listed on ``pr_url``. An
+        answer for another comment, or for a comment of another PR, is a
+        conclusive GitHubError.
+        """
+        ref = parse_pr_url(pr_url)
+        what = f"exact read of review comment {comment_id} of {ref.canonical}"
+        repo = _repository_path(ref.repository)
+        data = self._exact_object(f"repos/{repo}/pulls/comments/{comment_id}", what,
+                                  previously_seen=True)  # fmt: skip
+        comment = _decode_review_comment(data, what)
+        on = str(data.get("pull_request_url") or "").lower()
+        if (
+            comment.id != comment_id
+            or on != f"{EXACT_READ_ROOT}repos/{repo}/pulls/{ref.number}".lower()
+        ):
+            raise GitHubError(f"{what}: GitHub answered with another comment or PR")
+        return comment
+
     def list_review_threads(self, pr_url: str) -> list[ReviewThreadRow]:
         """Every review thread of a PR, read by cursor to its end (#651)."""
         ref = parse_pr_url(pr_url)

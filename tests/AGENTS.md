@@ -124,8 +124,9 @@ read it before adding tests for a listed area.
 - `gh` prints every title and body through its JSON sanitizer (#327).
   `FakeGitHub.gh_sanitizes = True` makes the fake's `gh` reads do the same
   (`gh_sanitized`, pinned to go-gh's own vectors in `tests/test_github.py`)
-  while `get_pr_exact`, `get_issue_exact` and `get_comment_exact` return
-  what the fake holds; `exact_read_error` makes every exact read raise. A
+  while `get_pr_exact`, `get_issue_exact`, `get_comment_exact`,
+  `get_pr_review_exact` and `get_review_comment_exact` return what the
+  fake holds; `exact_read_error` makes every exact read raise. A
   real `GitHubClient` takes its HTTPS transport as `https=`; the autouse
   `_no_network_exact_read` fixture fails a test whose client would reach
   `api.github.com`, so give it `https=...` or use the fake.
@@ -472,6 +473,8 @@ directory (#283)                      refusal, no deletion before a verified mer
 a round's inline review and thread    test_inline_review.py (the anchor's shape, the diff's lines,
 resolutions (#651)                    the plan, the thread rule, K14 after K4, advisory failures,
                                       the lost-reply window, a tampered plan, K15 next round;
+                                      a read-back refused after the write, a stale round,
+                                      an edited first comment, bodies `gh` prints otherwise;
                                       FakeGitHub's reviews, threads and compare patches)
 CONTROL_RESULT, prompts, providers    test_result_parser.py, test_prompts.py, test_providers.py
 Pi RPC reducer and adapter (fake pi)  test_pi_rpc.py

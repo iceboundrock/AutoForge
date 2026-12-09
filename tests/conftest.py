@@ -714,8 +714,9 @@ class FakeGitHub:
         self.get_comment_error: GitHubError | None = None  # every get_comment call raises this
         # Every read through `gh` returns titles and bodies as `gh` prints them,
         # through its JSON sanitizer (:func:`gh_sanitized`); the exact reads
-        # (get_pr_exact, get_issue_exact, get_comment_exact) return what the
-        # fake's GitHub holds. Off, every read returns what it holds.
+        # (get_pr_exact, get_issue_exact, get_comment_exact, get_pr_review_exact,
+        # get_review_comment_exact) return what the fake's GitHub holds. Off,
+        # every read returns what it holds.
         self.gh_sanitizes: bool = False
         self.exact_read_error: GitHubError | None = None  # every exact read raises this
         # GitHub Actions read model behind `safety.verify_check_definition`:
@@ -1550,13 +1551,32 @@ class FakeGitHub:
         from autoforge.validation import parse_pr_url
 
         self._review_error("list_pr_reviews")
-        return list(self.pr_reviews.get(parse_pr_url(pr_url).canonical, []))
+        return [self._gh_prints(r) for r in self.pr_reviews.get(parse_pr_url(pr_url).canonical, [])]
 
     def list_pr_review_comments(self, pr_url: str) -> list:
         from autoforge.validation import parse_pr_url
 
         self._review_error("list_pr_review_comments")
-        return list(self.pr_review_comments.get(parse_pr_url(pr_url).canonical, []))
+        canonical = parse_pr_url(pr_url).canonical
+        return [self._gh_prints(c) for c in self.pr_review_comments.get(canonical, [])]
+
+    def get_pr_review_exact(self, pr_url: str, review_id: int):
+        from autoforge.validation import parse_pr_url
+
+        self._exact_read("get_pr_review_exact", f"{pr_url}#{review_id}")
+        for review in self.pr_reviews.get(parse_pr_url(pr_url).canonical, []):
+            if review.id == review_id:
+                return replace(review)
+        raise GitHubNotFoundError(f"exact read of review {review_id}: GitHub answered HTTP 404")
+
+    def get_review_comment_exact(self, pr_url: str, comment_id: int):
+        from autoforge.validation import parse_pr_url
+
+        self._exact_read("get_review_comment_exact", f"{pr_url}#{comment_id}")
+        for comment in self.pr_review_comments.get(parse_pr_url(pr_url).canonical, []):
+            if comment.id == comment_id:
+                return replace(comment)
+        raise GitHubNotFoundError(f"exact read of comment {comment_id}: GitHub answered HTTP 404")
 
     def _thread_row(self, thread: dict):
         from autoforge.github import ReviewThreadRow
