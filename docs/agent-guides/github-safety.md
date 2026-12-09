@@ -528,7 +528,15 @@ the PR's diff, with two kinds of advisory effect (ADR 0004's amendment of
     after the reviewer returned, are still the ones it reviewed. A push
     during the review may have undone the fix, so a stale round's K15
     records are never sent; one an earlier entry already sent is read
-    back, and observed only if GitHub shows the thread resolved.
+    back, and observed only if GitHub shows the thread resolved. The
+    revision is read again right before each K15 record is driven, since
+    K14 and earlier resolutions take time: from the first read that finds
+    it moved (or that fails, or finds the PR closed), no later resolution
+    is sent. Once K14 and K15 are done the revision is read once more, and
+    that read decides whether the round is stale. What no read can close
+    is the time between the last one and GitHub applying a resolution: a
+    push that lands then leaves a thread resolved for a fix the next round
+    re-checks.
 
   A `no_change_with_rationale` or `follow_up_created` resolution, a reply
   in the thread or any doubt leaves the thread for a human. The read-back

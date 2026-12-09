@@ -1969,6 +1969,54 @@ def _setup_failure(exc: Exception) -> str:
     return f"a file system operation failed: {redact(str(exc))}"
 
 
+def _review_revision_moved(
+    github: GitHubClient, pr: PRInfo, repository: str, head: str, base: str, merge_base: str
+) -> tuple[str, str]:
+    """Why ``pr`` no longer has a REVIEW round's revision, "" when it does, and its merge base.
+
+    Same HEAD and base name: the diff is still the reviewed one only if the
+    base is still the history it was computed against (#96), so the merge
+    base is read only there, and is "" otherwise. A failed read raises the
+    read's GitHubError, named.
+    """
+    if pr.head_sha != head:
+        return f"PR HEAD moved to {pr.head_sha[:12]}", ""
+    if pr.base_ref != base:
+        return f"PR base changed from {base!r} to {pr.base_ref!r}", ""
+    with ControllerEngine._reading(f"merge base of {pr.base_ref!r} and HEAD {pr.head_sha[:12]}"):
+        latest = github.get_merge_base_sha(repository, pr.base_ref, pr.head_sha)
+    if latest != merge_base:
+        return (
+            f"PR merge base moved from {merge_base[:12]} to {latest[:12]} (base {base!r} was "
+            "rewritten under its name)"
+        ), latest
+    return "", latest
+
+
+def _review_revision_check(github: GitHubClient, pr_url: str, *revision: str) -> Callable[[], str]:
+    """``drive_advisory``'s re-read before each thread resolution (PR #652 review).
+
+    ``revision`` is :func:`_review_revision_moved`'s repository, HEAD, base
+    and merge base. A PR that is no longer open, or a read that fails
+    conclusively, sends no resolution either: what it would resolve can no
+    longer be tied to the reviewed revision. An unavailable GitHub
+    propagates for 'resume'.
+    """
+
+    def recheck() -> str:
+        try:
+            pr = github.get_pr(pr_url)
+            if not pr.is_open:
+                return f"PR is {pr.state}"
+            return _review_revision_moved(github, pr, *revision)[0]
+        except GitHubUnavailableError:
+            raise
+        except GitHubError as exc:
+            return f"its revision could not be read again: {exc}"
+
+    return recheck
+
+
 class ControllerEngine:
     def __init__(
         self,
@@ -19280,30 +19328,22 @@ class ControllerEngine:
         # `review_history` entry: the step persists a failed verification
         # together with whatever this method had changed by then.
         latest = self._require_open_pr()
-        moved = ""
-        latest_merge_base = ""
-        if latest.head_sha != expected_head:
-            moved = f"PR HEAD moved to {latest.head_sha[:12]}"
-        elif latest.base_ref != expected_base:
-            moved = f"PR base changed from {expected_base!r} to {latest.base_ref!r}"
-        else:
-            # Same HEAD and base name: the diff is still the reviewed one
-            # only if the base is still the history it was computed against
-            # (#96). The REVIEW entry re-binds all three on the stale path,
-            # so the merge base is read only where it decides the outcome.
-            latest_merge_base = self._merge_base_of(latest)
-            if latest_merge_base != expected_merge_base:
-                moved = (
-                    f"PR merge base moved from {expected_merge_base[:12]} to "
-                    f"{latest_merge_base[:12]} (base {expected_base!r} was rewritten under "
-                    "its name)"
-                )
+        revision = (state.repository, expected_head, expected_base, expected_merge_base)
+        moved, latest_merge_base = _review_revision_moved(self.github, latest, *revision)
 
-        # #651: after the re-read and its owner check (#414); a stale round
-        # resolves no thread, and an outcome that cannot be read stops it.
-        adv = drive_advisory(effects.records[1:], self.github, self._persist_effect, stale=moved)
+        # #651: after the re-read and its owner check (#414). A stale round
+        # resolves no thread, each resolution is preceded by a re-read of its
+        # own (PR #652 review), and an outcome that cannot be read stops it.
+        recheck = _review_revision_check(self.github, state.current_pr_url, *revision)
+        adv = drive_advisory(
+            effects.records[1:], self.github, self._persist_effect, stale=moved, recheck=recheck
+        )
         if adv.unreadable:
             return _blocked(StopReasonCode.GITHUB_READ_FAILED, adv.unreadable)
+        if effects.records[1:] and not moved:
+            # The advisory writes took time: the round is judged on a read after them.
+            latest = self._require_open_pr()
+            moved, latest_merge_base = _review_revision_moved(self.github, latest, *revision)
 
         # Valid review lifecycle: round is consumed regardless of the outcome.
         # The round is bound to the revision it decided on -- the PR the

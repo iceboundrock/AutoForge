@@ -52,7 +52,8 @@
   conclusive read failure is such a refusal only before the write could
   have been sent: an `attempted` record whose read-back fails keeps its
   stage and stops the round, since its outcome is unknown. A stale round
-  sends no K15. This is
+  sends no K15, and the revision is read again before each K15 send and
+  once more before the round is consumed. This is
   allowed only because no decision reads either object: the merge gate,
   FIX and the certificate read K4 and `review_history`. A kind whose
   object a decision reads can never be advisory. D1.2's table gains the

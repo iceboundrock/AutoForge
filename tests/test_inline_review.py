@@ -406,14 +406,16 @@ def test_the_next_round_resolves_only_the_threads_of_verified_fixes(tmp_state_di
 # -- PR #652's review: what an advisory record may and may not drop ---------------------
 
 
-def _next_round(tmp_state_dir, gh: FakeGitHub, during=None):
+def _next_round(tmp_state_dir, gh: FakeGitHub, during=None, fixed=(1,), findings=None):
     """Round 2 of a run whose round 1 left threads for R1-F1 (fixed) and R1-F2."""
-    eng = _review_engine(tmp_state_dir, gh, [_finding(1, 2)], round_done=1, during=during)
+    eng = _review_engine(
+        tmp_state_dir, gh, findings or [_finding(1, 2)], round_done=1, during=during
+    )
     old = [_parsed(_finding(n)) for n in (1, 2)]
     eng.state.review_history = with_fix_resolutions(
         [review_record(1, SHA_B, "needs_fix", [f.to_dict() for f in old], inline_review_id=70)],
         1,
-        [{"finding_id": "R1-F1", "resolution": "fixed", "commit_sha": SHA_A}],
+        [{"finding_id": f"R1-F{n}", "resolution": "fixed", "commit_sha": SHA_A} for n in fixed],
     )
     gh.review_threads[PR] = [
         {"id": f"T{f.id}", "resolved": False, "comments": [comment_body(f, 1, SHA_B)],
@@ -500,6 +502,75 @@ def test_a_stale_round_resolves_no_thread(tmp_state_dir):
     assert "not sent, the round is stale" in out.message
     assert not any(c[0] == "resolve_review_thread" for c in gh.calls)
     assert not any(t["resolved"] for t in gh.review_threads[PR])
+
+
+def test_a_push_during_the_inline_review_resolves_no_thread(tmp_state_dir):
+    """The revision was the reviewed one after the reviewer returned, then moved
+    while K14 was sent: each resolution reads it again first, so none is sent, and
+    the round is judged stale on the read after them (PR #652 review)."""
+    gh = FakeGitHub()
+    anchored = [_finding(1, 2, anchor={"path": "src/x.py", "line": 3})]
+    eng = _next_round(tmp_state_dir, gh, findings=anchored)
+    real = gh.create_pr_review
+
+    def then_pushed(*args, **kwargs):
+        created = real(*args, **kwargs)
+        gh.prs[PR] = replace(gh.prs[PR], head_sha=SHA_B)
+        return created
+
+    gh.create_pr_review = then_pushed  # type: ignore[method-assign]
+    out = eng.step()
+    assert gh.pr_reviews[PR]
+    assert out.next_phase == "REVIEW"
+    assert "not sent, the round is stale (PR HEAD moved to" in out.message
+    assert not any(c[0] == "resolve_review_thread" for c in gh.calls)
+    assert load_state(eng.paths.state_file).last_review_result == "stale"
+
+
+def test_a_push_between_two_resolutions_stops_the_second(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _next_round(tmp_state_dir, gh, fixed=(1, 2))
+    real = gh.resolve_review_thread
+
+    def then_pushed(thread_id):
+        real(thread_id)
+        gh.prs[PR] = replace(gh.prs[PR], head_sha=SHA_B)
+
+    gh.resolve_review_thread = then_pushed  # type: ignore[method-assign]
+    out = eng.step()
+    assert out.next_phase == "REVIEW"
+    assert sum(1 for c in gh.calls if c[0] == "resolve_review_thread") == 1
+    assert {t["id"] for t in gh.review_threads[PR] if t["resolved"]} == {"TR1-F1"}
+    assert "effect 2 on" in out.message and "not sent, the round is stale" in out.message
+
+
+def test_a_revision_that_cannot_be_read_again_sends_no_resolution(tmp_state_dir):
+    """The re-read before a resolution fails conclusively: nothing ties the thread to
+    the reviewed revision any more, so it is not sent, and the round goes on."""
+    gh = FakeGitHub()
+    eng = _next_round(tmp_state_dir, gh)
+    real_pr, real_base = gh.get_pr, gh.get_merge_base_sha
+    armed = []
+
+    def merge_base(*args):
+        # The first merge-base read after the round's comment is the post-review
+        # re-read; the PR read after it is the one before the resolution.
+        if any(c[0] == "create_pr_comment" for c in gh.calls) and not armed:
+            armed.append(True)
+        return real_base(*args)
+
+    def fails_once_armed(url):
+        if armed == [True]:
+            armed.append(False)
+            raise GitHubError("HTTP 403: forbidden")
+        return real_pr(url)
+
+    gh.get_merge_base_sha = merge_base  # type: ignore[method-assign]
+    gh.get_pr = fails_once_armed  # type: ignore[method-assign]
+    out = eng.step()
+    assert out.next_phase == "FIX" and armed == [True, False]
+    assert "could not be read again" in out.message
+    assert not any(c[0] == "resolve_review_thread" for c in gh.calls)
 
 
 def test_a_first_comment_edited_after_the_plan_is_not_resolved(tmp_state_dir):

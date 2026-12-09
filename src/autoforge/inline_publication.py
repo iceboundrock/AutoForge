@@ -178,6 +178,7 @@ def drive_advisory(
     persist: Persist,
     *,
     stale: str = "",
+    recheck: Callable[[], str] | None = None,
 ) -> AdvisoryOutcome:
     """Reconcile and issue each advisory record once; a failure ends that record only.
 
@@ -193,6 +194,16 @@ def drive_advisory(
     push may have undone the fix. Its K15 records are read, never sent
     (:func:`_settle_unsent`); its K14 is driven as usual, since it is
     pinned to the HEAD the round reviewed.
+
+    ``recheck`` reads the PR again and says why the round no longer
+    describes it, "" when it still does. It is called right before each
+    K15 record is driven, so a push during K14 or between two resolutions
+    stops every resolution after it (PR #652 review): from the first
+    answer that is not "", the rest of the round's K15 records are settled
+    as a stale round's. What remains is the window between the last
+    recheck and GitHub applying the mutation, which no read can close; the
+    engine's final re-read before it consumes the round decides whether
+    the round itself is stale.
 
     A conclusive read failure (:class:`GitHubError`) ends a record that
     was never sent with a conflict. Once its write may have left the
@@ -214,6 +225,8 @@ def drive_advisory(
                 latest[0] = saved
 
             try:
+                if record.kind is EffectKind.REVIEW_THREAD_RESOLVE and not stale and recheck:
+                    stale = recheck()
                 if stale and record.kind is EffectKind.REVIEW_THREAD_RESOLVE:
                     record = _settle_unsent(record, ReviewThreadResolveOp(github), keep, stale)
                 else:
