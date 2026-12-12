@@ -448,14 +448,22 @@ Then, in order, all from one persisted plan:
    round's marker, with exactly the planned body. A matching comment with
    another body, or two, is a conflict that blocks naming them; the
    controller never edits, duplicates or chooses between them.
-   Then the round's advisory records are driven ("A round's inline
-   review and its threads" below); none of them can stop the round.
 3. The post-review re-read: a closed or merged PR refuses the round
-   (`VerificationError`, nothing consumed); a HEAD, base or merge base that
-   moved during the review makes it stale; otherwise its verdict decides.
-   The round is judged from the persisted verdict and findings, never from
-   the comment's text, against the revision its marker binds. The save that
-   consumes the round drops the plan.
+   (`VerificationError`, nothing consumed), and a HEAD, base or merge base
+   that moved during the review makes it stale.
+4. The round's advisory records are driven ("A round's inline review and
+   its threads" below), only after that read. A conflict or a conclusive
+   refusal ends that record and never the round, and a write whose outcome
+   is not readable yet propagates for `resume`, as for every kind. One
+   outcome blocks: an `attempted` record whose read-back fails conclusively
+   (`github-read-failed`), with the plan kept. When the plan held advisory
+   records and the round was not already stale, the PR is read once more
+   after them, with the same refusal of a closed or merged PR, and that
+   read decides whether the round is stale.
+5. The round is judged: stale if either read found the revision moved,
+   otherwise by its verdict, from the persisted verdict and findings,
+   never from the comment's text, against the revision its marker binds.
+   The save that consumes the round drops the plan.
 
 A crash anywhere in this sequence resumes from the plan: the comment is
 posted at most once, and the round completes without relaunching the
