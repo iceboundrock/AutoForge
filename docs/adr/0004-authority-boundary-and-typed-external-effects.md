@@ -312,6 +312,7 @@ prompts make no GitHub call and are out of scope.
 | replace the owner in a PR's implementation marker (a takeover) | no prompt before #414; `unblock --take-over` | controller-only | effect K11, on the operator's command (D9.4a) | #414 |
 | replace the description of the run's own PR (a finding says it is stale) | no prompt before #423; `fix.md` "PR description" (the `pr_body_update` resolution) | controller-only | effect K12, under `safety.pr_body_updates` | #423 |
 | audit an automatic-recovery decision (a relaunch or a refusal of the bounded rule) on the run's PR or issue | no prompt: no agent requests it (#434) | controller-only | effect K13, from the controller's own text | #434 |
+| submit a REVIEW round's inline review (`event: COMMENT`); resolve a review thread it started a round earlier | no prompt before #651; `review.md` lets a finding claim an `anchor`, and no agent requests a resolution | controller-only | advisory effects K14 and K15, from the controller's rendering of the round's findings; never approve, request changes, reply or unresolve | #651 |
 | edit the progress comment in place | `update_epic.md` :35–37 | controller-only | removed (D5.2) | #160 |
 | `gh issue edit` on the EPIC | `update_epic.md` :62 (forbidden to agents) | controller-only | unchanged: the controller's roadmap splice | — |
 | source PR close, receipt, compensating reopen | `github.py` :1602, :1619, :1630 | controller-only | unchanged mechanism (D5.4) | — |
@@ -3342,6 +3343,7 @@ mechanisms are unchanged and has no child.
 | #414 | the D5.1, D9.4 and §3 amendments, D9.4a, K11, D13.11; the owner checks and the K11 wiring; its D1.2 row |
 | #423 | the D5.1 amendment, K12, D13.12; `safety.pr_body_updates`; the K12 wiring; its D1.2 row |
 | #434 | the D5.1 amendment, K13, D13.13; the K13 wiring in the recovery journal; its D1.2 row |
+| #651 | the amendment of 2026-12-08: K14 and K15 as advisory kinds; their wiring in the REVIEW plan; its D1.2 row |
 
 ## 6. Tests the implementing children must add
 
