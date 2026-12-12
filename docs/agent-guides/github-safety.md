@@ -500,7 +500,8 @@ the PR's diff, with two kinds of advisory effect (ADR 0004's amendment of
   `commit_id` set to the reviewed HEAD. The review body is a pointer to the
   round's comment ending with the `ai-review-inline` marker. Every other
   finding stays in the round's comment only, and the reason is appended to
-  the step's message. An anchor never makes a result invalid. On load, the
+  the message of the step that completes the round. An anchor never makes
+  a result invalid. On load, the
   saved review must be exactly the controller's rendering of the context's
   anchored findings, like the round's comment. The read-back is the PR's
   complete review listing and review-comment listing: exactly one review
@@ -556,7 +557,24 @@ the write landed is unknown, so the record is kept as it is and the round
 stops (`BLOCKED`, `github-read-failed`) for the operator to fix the read
 and `unblock`, never settled and never sent again. A read
 before the plan that fails (the compare, the thread listing) leaves the
-records out instead. No decision reads either kind's object: the merge
+records out instead.
+
+What the plan left out is saved with it. The reads behind the plan are
+made once, and a malformed anchor's reason is no part of a stored finding,
+so an entry that completes the round from the saved plan (after a
+`resume`, a crash or an `unblock`) could not work the reasons out again.
+Each reason (a finding without an inline comment, a diff or a thread
+listing that could not be read) is a note in the REVIEW completion
+context (`inline_notes`), redacted and clipped before the plan is saved,
+and bounded on load. The step that consumes the round appends the notes,
+then the outcome of each advisory record that was not completed, to its
+message, whether it advances or stops at a loop bound, a refused replan
+or a certificate that does not apply. A stop that keeps the plan (the
+round's comment in conflict, an unreadable advisory outcome) keeps the
+notes with it for the entry that completes the round. Nothing decides on
+a note.
+
+No decision reads either kind's object: the merge
 gate, FIX, carried findings and the certificate read the round's comment
 and `review_history` alone, so a deleted review or a thread a human
 resolves or reopens changes nothing the controller decides. The advisory

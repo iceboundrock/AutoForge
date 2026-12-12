@@ -2267,7 +2267,8 @@ run is fine where it is.
 ### Upgrading to protocol 24
 
 Protocol 24 (#651) adds the round's inline review and thread resolutions
-to a REVIEW plan, a finding's anchor and the round's inline review id. It
+to a REVIEW plan, the plan's notes of what it left out, a finding's anchor
+and the round's inline review id. It
 reads a `state.json` labelled 24 and no other, and refuses a protocol-23
 file as an older AutoForge's: `unsupported protocol_version '23'
 (controller speaks '24'): an older AutoForge wrote it`, with exit 2 and the

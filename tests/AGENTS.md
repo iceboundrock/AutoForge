@@ -474,7 +474,8 @@ a round's inline review and thread    test_inline_review.py (the anchor's shape,
 resolutions (#651)                    the plan, the thread rule, K14 after K4, advisory failures,
                                       the lost-reply window, a tampered plan, K15 next round;
                                       a read-back refused after the write, a stale round,
-                                      an edited first comment, bodies `gh` prints otherwise;
+                                      an edited first comment, bodies `gh` prints otherwise,
+                                      the plan's notes reported after an interruption;
                                       FakeGitHub's reviews, threads and compare patches)
 CONTROL_RESULT, prompts, providers    test_result_parser.py, test_prompts.py, test_providers.py
 Pi RPC reducer and adapter (fake pi)  test_pi_rpc.py

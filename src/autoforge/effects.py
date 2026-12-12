@@ -165,6 +165,13 @@ APPEND_SEPARATOR = "\n\n"
 # and clipped at the writer and bounded on load.
 MAX_CONFLICT_REASON_CHARS = 4096
 
+# What planning a round's inline review left out, and why (#651): one note per
+# finding without an inline comment, or one for a diff that could not be read,
+# and one for a thread listing that could not. Controller prose that may quote
+# a path or a GitHub error; redacted and clipped at the writer, bounded on load.
+MAX_INLINE_NOTES = MAX_FINDINGS_PER_REVIEW + 1
+MAX_INLINE_NOTE_CHARS = 2048
+
 # The entry observation: a phase reads at most a few refs, and one object per
 # identity (an open finding's follow-up, an earlier round's deferral, a PR).
 MAX_OBSERVED_REFS = 4
@@ -1550,6 +1557,19 @@ def unverified_before(records: Sequence[EffectRecord], record: EffectRecord) -> 
     return [r for r in records[: record.position] if r.stage is not Stage.OBSERVED]
 
 
+def stored_inline_note(note: str) -> str:
+    """A planning note of a round's inline review as it is persisted: redacted, then clipped.
+
+    It is saved in the REVIEW completion context
+    (:attr:`ReviewContext.inline_notes`) and can quote a GitHub error, so it
+    crosses the same boundary as a conflict reason.
+    """
+    text = redact(note).strip() or "no reason was given"
+    if len(text) > MAX_INLINE_NOTE_CHARS:
+        text = text[: MAX_INLINE_NOTE_CHARS - 1] + "\u2026"
+    return text
+
+
 def bounded_reason(reason: str) -> str:
     """A conflict reason as it may be persisted: redacted, then clipped at the bound."""
     text = redact(reason or "conflict").strip() or "conflict"
@@ -2577,6 +2597,15 @@ class ReviewContext:
     body that recovery posts, and their composition, was validated under the
     parser's rules when the state was loaded, not only when the result was
     accepted.
+
+    ``inline_notes`` is what planning the inline review left out and why (a
+    finding without an inline comment, a diff or a thread listing that could
+    not be read), in the form :func:`stored_inline_note` gives it. The reads
+    behind it are made once, before the plan is saved, and a malformed
+    anchor's reason is no part of a stored finding, so an entry that
+    completes the round from the saved plan could not work the notes out
+    again: they are saved here and reported by whichever entry completes the
+    round (PR #652 review). Nothing decides on them.
     """
 
     issue_url: str
@@ -2585,6 +2614,7 @@ class ReviewContext:
     needs_fix_round: bool
     findings: tuple[dict, ...]
     sections: dict[str, str]
+    inline_notes: tuple[str, ...] = ()
 
     PHASE = Phase.REVIEW
     # A finding's stored form is bounded by its parser fields, the #452
@@ -2607,7 +2637,8 @@ class ReviewContext:
         2 * MAX_URL_CHARS
         + MAX_FINDINGS_PER_REVIEW * _FINDING_BOUND
         + _SECTIONS_BOUND
-        + 7 * _KEY_OVERHEAD
+        + MAX_INLINE_NOTES * (MAX_INLINE_NOTE_CHARS + _KEY_OVERHEAD)
+        + 8 * _KEY_OVERHEAD
     )
 
     @classmethod
@@ -2622,7 +2653,15 @@ class ReviewContext:
         what = "REVIEW completion context"
         data = _context_header(
             raw,
-            ("issue_url", "pr_url", "round", "needs_fix_round", "findings", "sections"),
+            (
+                "issue_url",
+                "pr_url",
+                "round",
+                "needs_fix_round",
+                "findings",
+                "sections",
+                "inline_notes",
+            ),
             binding,
             cls.PHASE,
         )
@@ -2659,6 +2698,7 @@ class ReviewContext:
         if needs_fix != bool(findings):
             _fail(f"{what}.needs_fix_round", "must be true exactly when findings are present")
         sections = cls._sections(data["sections"], f"{what}.sections")
+        notes = cls._inline_notes(data["inline_notes"], f"{what}.inline_notes")
         kinds = [r.kind for r in records]
         if not kinds or kinds[0] is not EffectKind.REVIEW_COMMENT:
             _fail(what, "must be saved with its review comment first")
@@ -2712,7 +2752,19 @@ class ReviewContext:
         for extra in records[2 if inline else 1 :]:
             if _marker_claim(REVIEW_FINDING, extra.identity["marker"]).round != round_ - 1:
                 _fail(what, "is saved with a thread resolution of another round than the last")
-        return cls(data["issue_url"], data["pr_url"], round_, needs_fix, tuple(findings), sections)
+        return cls(
+            data["issue_url"], data["pr_url"], round_, needs_fix, tuple(findings), sections, notes
+        )
+
+    @staticmethod
+    def _inline_notes(raw: object, what: str) -> tuple[str, ...]:
+        """The planning notes: a bounded list of bounded, non-blank strings."""
+        if not isinstance(raw, list) or len(raw) > MAX_INLINE_NOTES:
+            _fail(what, f"must be a list of at most {MAX_INLINE_NOTES}")
+        for i, note in enumerate(raw):
+            if not _str(note, f"{what}[{i}]", MAX_INLINE_NOTE_CHARS).strip():
+                _fail(f"{what}[{i}]", "is blank")
+        return tuple(raw)
 
     @staticmethod
     def _check_inline(
@@ -2765,6 +2817,7 @@ class ReviewContext:
             "needs_fix_round": self.needs_fix_round,
             "findings": [dict(f) for f in self.findings],
             "sections": dict(self.sections),
+            "inline_notes": list(self.inline_notes),
         }
 
 

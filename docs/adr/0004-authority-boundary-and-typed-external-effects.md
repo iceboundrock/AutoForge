@@ -53,7 +53,10 @@
   have been sent: an `attempted` record whose read-back fails keeps its
   stage and stops the round, since its outcome is unknown. A stale round
   sends no K15, and the revision is read again before each K15 send and
-  once more before the round is consumed. This is
+  once more before the round is consumed. What the plan leaves out (a
+  finding without an inline comment, a diff or a thread listing that
+  could not be read) is saved in the REVIEW completion context, since a
+  later entry completes the plan without making those reads again. This is
   allowed only because no decision reads either object: the merge gate,
   FIX and the certificate read K4 and `review_history`. A kind whose
   object a decision reads can never be advisory. D1.2's table gains the
@@ -728,7 +731,7 @@ referenced, not copied (D4.4):
 | Phase | Validated result data | Entry values the completion checks against |
 |---|---|---|
 | `ANALYZE_EXECUTE` | none: the PR, HEAD, base and branch that completion persists are K1's and K2's or K3's observed results | the entry observation |
-| `REVIEW` | the round, `needs_fix_round`, the structured findings in result order, and the prose sections the comment renders; K4's body must be exactly their rendering (#162) | the review binding in state (PR, HEAD, base ref, merge base) |
+| `REVIEW` | the round, `needs_fix_round`, the structured findings in result order, and the prose sections the comment renders; K4's body must be exactly their rendering (#162); since #651, the notes of what the inline plan left out and why (`inline_notes`), reported by the step that completes the round | the review binding in state (PR, HEAD, base ref, merge base) |
 | `FIX` | one resolution per open finding: the finding id, the resolution, the rationale (redacted form) and the reported `commit_sha`. A deferred finding names its follow-up's source, and never a URL: the plan position of the K5 or K6 effect that carries its marker, or `entry` for a follow-up the entry observation already holds (below) | the reviewed HEAD the fix started from (`current_head_sha`), `open_findings`, and the follow-ups handed over at entry: each open finding's own follow-up or none, and the earlier rounds' deferrals |
 | `REPLAN_REEXECUTE` | the validated `historical_findings_considered` and `unique_failure_constraints` that the K7 marker renders | the `PREPARED` checkpoint |
 | `UPDATE_EPIC` | the roadmap section when one is required, or none (a section that is not required is ignored, as today); the selection, either `null` (the EPIC is complete) or the validated next-issue URL | two SHA-256 digests of the EPIC body outside the roadmap markers: as the entry read before the result's launch saw it (today an in-memory value, `_epic_roadmap_at_entry`), and as the splice of the context's section into that body leaves it |

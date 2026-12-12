@@ -9,14 +9,17 @@ rest of the round's publication:
   resolve) and returns the records to save after K4, in plan order. A read
   that fails is never a reason to stop: the round's comment is the record,
   so the round then has no inline comments, or resolves no thread, and the
-  reason is returned as a note.
+  reason is returned as a note. The notes come back in their stored form,
+  for the engine to save with the plan: the reads are not made again, so an
+  entry that completes the round from the saved plan reports them from
+  there (PR #652 review).
 - :func:`drive_advisory` reconciles and issues those records once K4 is
   observed. Every record still reaches a terminal stage before the phase
   completes, and a write whose outcome is not readable yet propagates for
   'resume', as for every effect (ADR 0004 D4.3). A conflict, or a GitHub
   refusal the read-back confirms, ends that record only: these kinds are
   advisory (``effects.ADVISORY_KINDS``), and the outcome is reported, never
-  a block.
+  a block. The plan's saved notes are reported with it.
 
 Nothing here decides a phase, and the engine reads only the observed review
 id back, which it records in the round's ``review_history`` entry for the
@@ -37,6 +40,7 @@ from .effects import (
     EffectOwner,
     EffectRecord,
     Stage,
+    stored_inline_note,
 )
 from .errors import GitHubError, GitHubUnavailableError, StateError
 from .github import GitHubClient
@@ -56,7 +60,10 @@ Persist = Callable[[EffectRecord], None]
 
 @dataclass(frozen=True)
 class AdvisoryOutcome:
-    """What the round's advisory records came to: the K14 review id, notes, and a stop.
+    """What the round's inline publication came to: the K14 review id, notes, and a stop.
+
+    ``notes`` holds the plan's saved notes first (what planning left out),
+    then what driving the records added (a record that was not completed).
 
     ``unreadable`` is set, and the records after the one it names are left
     as they were, when a record whose write may have left the process
@@ -87,8 +94,14 @@ def plan_inline_records(
     repository: str,
     history: Sequence[dict],
     first_position: int,
-) -> tuple[list[EffectRecord], list[str]]:
-    """The round's K14 (when a finding is anchored in the diff) and K15 records, and notes."""
+) -> tuple[list[EffectRecord], tuple[str, ...]]:
+    """The round's K14 (when a finding is anchored in the diff) and K15 records, and notes.
+
+    The notes say what was left out and why, each as it is persisted
+    (:func:`~autoforge.effects.stored_inline_note`): the engine saves them
+    in the plan's context, so the step that saved the plan and a later entry
+    that completes it report the same text.
+    """
     pr_url = parse_pr_url(owner.pr_url).canonical
     records: list[EffectRecord] = []
     notes: list[str] = []
@@ -131,14 +144,14 @@ def plan_inline_records(
     review_id = int(previous.get("inline_review_id") or 0) if previous else 0
     resolutions = round_fix_resolutions(previous) if previous else []
     if previous is None or not review_id or not resolutions:
-        return records, notes
+        return records, _stored(notes)
     try:
         rows = github.list_review_threads(pr_url)
     except GitHubError as exc:
         notes.append(
             f"no thread of round {round_ - 1} resolved: its threads could not be read ({exc})"
         )
-        return records, notes
+        return records, _stored(notes)
     threads = [
         ThreadInfo(
             r.thread_id,
@@ -169,7 +182,11 @@ def plan_inline_records(
                 payload={},
             )
         )
-    return records, notes
+    return records, _stored(notes)
+
+
+def _stored(notes: Sequence[str]) -> tuple[str, ...]:
+    return tuple(stored_inline_note(note) for note in notes)
 
 
 def drive_advisory(
@@ -179,6 +196,7 @@ def drive_advisory(
     *,
     stale: str = "",
     recheck: Callable[[], str] | None = None,
+    planned: Sequence[str] = (),
 ) -> AdvisoryOutcome:
     """Reconcile and issue each advisory record once; a failure ends that record only.
 
@@ -211,8 +229,13 @@ def drive_advisory(
     the same failure means its outcome is unknown: the record is left as
     persisted and :attr:`AdvisoryOutcome.unreadable` says why, so the round
     stops rather than settle or resend it.
+
+    ``planned`` is the plan's saved notes (``ReviewContext.inline_notes``).
+    They lead the outcome's notes on every entry, so the step that
+    completes the round reports them whether or not it is the one that
+    planned it.
     """
-    notes: list[str] = []
+    notes: list[str] = list(planned)
     review_id = 0
     for record in records:
         if record.kind not in ADVISORY_KINDS:

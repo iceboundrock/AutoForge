@@ -18,6 +18,8 @@ from autoforge.effects import (
     MAX_CONFLICT_REASON_CHARS,
     MAX_EFFECT_STATE_CHARS,
     MAX_EFFECTS_PER_PLAN,
+    MAX_INLINE_NOTE_CHARS,
+    MAX_INLINE_NOTES,
     EffectKind,
     EffectOwner,
     EffectRecord,
@@ -2574,6 +2576,62 @@ def test_review_context_sections_not_in_the_parsers_stored_form_are_refused(
     assert needle in str(exc.value)
     assert CREDENTIAL_SAMPLE not in str(exc.value) and "@octocat" not in str(exc.value)
     assert p.read_bytes() == before
+
+
+def _notes(value):
+    def mutate(d):
+        d["completion_context"]["inline_notes"] = value
+
+    return mutate
+
+
+@pytest.mark.parametrize(
+    ("mutate", "needle"),
+    [
+        pytest.param(
+            lambda d: d["completion_context"].pop("inline_notes"),
+            "REVIEW completion context is missing key(s) ['inline_notes']",
+            id="missing",
+        ),
+        pytest.param(_notes(None), "inline_notes must be a list of at most", id="null"),
+        pytest.param(_notes("a note"), "inline_notes must be a list of at most", id="a-string"),
+        pytest.param(
+            _notes(["a note"] * (MAX_INLINE_NOTES + 1)),
+            f"inline_notes must be a list of at most {MAX_INLINE_NOTES}",
+            id="too-many",
+        ),
+        pytest.param(_notes([7]), "inline_notes[0] must be a string, got int", id="no-string"),
+        pytest.param(_notes(["a note", " \n"]), "inline_notes[1] is blank", id="blank"),
+        pytest.param(
+            _notes(["x" * (MAX_INLINE_NOTE_CHARS + 1)]),
+            f"inline_notes[0] is {MAX_INLINE_NOTE_CHARS + 1} characters, over its bound",
+            id="too-long",
+        ),
+    ],
+)
+def test_review_context_inline_notes_are_required_and_bounded(tmp_path, mutate, needle):
+    """PR #652's review: the notes of a round's inline plan are saved with it, so
+    they are a field of the context like any other: required (an absent list is
+    never read as none), a bounded list of bounded non-blank strings, refused
+    otherwise with the file left unchanged."""
+    d = _review_state().to_dict()
+    assert d["completion_context"]["inline_notes"] == []
+    mutate(d)
+    p = _write(tmp_path / "state.json", d)
+    before = p.read_bytes()
+    with pytest.raises(StateError) as exc:
+        load_state(p)
+    assert needle in str(exc.value)
+    assert p.read_bytes() == before
+
+
+def test_review_context_inline_notes_round_trip(tmp_path):
+    notes = ("R1-F1 has no inline comment: it has no anchor", "x" * MAX_INLINE_NOTE_CHARS)
+    context = dataclasses.replace(_review_context(), inline_notes=notes)
+    state = _review_state(completion_context=context.to_dict())
+    p = tmp_path / "state.json"
+    save_state(state, p)
+    assert load_state(p).phase_effects().context == context
 
 
 def test_a_review_context_and_its_comment_round_trip_with_every_published_field(tmp_path):

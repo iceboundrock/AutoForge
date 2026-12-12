@@ -16,6 +16,11 @@ from dataclasses import replace
 import pytest
 
 from autoforge.claims import REVIEW_FINDING, render_review_finding_marker, scan
+from autoforge.effects import (
+    MAX_INLINE_NOTE_CHARS,
+    MAX_INLINE_NOTES,
+    ReviewContext,
+)
 from autoforge.errors import (
     ControlResultValidationError,
     GitHubError,
@@ -23,6 +28,7 @@ from autoforge.errors import (
     StateError,
 )
 from autoforge.github import DiffPatch
+from autoforge.inline_publication import drive_advisory
 from autoforge.inline_review import (
     ReviewDiff,
     ThreadInfo,
@@ -33,7 +39,7 @@ from autoforge.inline_review import (
     threads_to_resolve,
 )
 from autoforge.loop_guard import review_record, with_fix_resolutions
-from autoforge.result_parser import Finding, FindingAnchor
+from autoforge.result_parser import MAX_FINDINGS_PER_REVIEW, Finding, FindingAnchor
 from autoforge.state import load_state
 from autoforge.transitions import Phase
 from tests.conftest import (
@@ -671,3 +677,178 @@ def test_a_resolution_sent_before_the_round_went_stale_is_read_back_never_resent
     assert out.next_phase == "REVIEW" and "was not completed" not in out.message
     assert sum(1 for c in gh.calls if c[0] == "resolve_review_thread") == 1
     assert {t["id"] for t in gh.review_threads[PR] if t["resolved"]} == {"TR1-F1"}
+
+
+# -- PR #652's review: what planning left out is saved with the plan -------------------
+
+# One finding placed inline, one anchored outside the diff, one with a malformed anchor.
+_MIXED = [
+    {"path": "src/x.py", "line": 3},
+    {"path": "src/x.py", "line": 7},
+    "src/x.py:3",
+]
+_OUTSIDE = "R1-F2 has no inline comment: line 7 of 'src/x.py' is not in a hunk on the RIGHT side"
+_MALFORMED = "R1-F3 has no inline comment: its anchor was not used"
+
+
+def _resumed(tmp_state_dir, gh: FakeGitHub):
+    """A later entry of the saved round: a fresh engine whose reviewer must not run."""
+    eng = make_engine(tmp_state_dir, lambda req: pytest.fail("no relaunch"), github=gh)
+    eng.load()
+    return eng
+
+
+def _interrupt(gh: FakeGitHub, write: str) -> None:
+    """Make the round's comment (K4) or its inline review (K14) fail once, unsent."""
+    if write == "create_pr_comment":
+        gh.write_failures.append((write, GitHubUnavailableError("down"), False))
+    else:
+        gh.review_errors[write] = GitHubUnavailableError("down")
+
+
+@pytest.mark.parametrize("write", ["create_pr_comment", "create_pr_review"])
+def test_the_reasons_a_finding_has_no_inline_comment_outlive_an_interrupted_round(
+    tmp_state_dir, write
+):
+    """The plan is saved, then the round's comment or its inline review cannot be
+    sent. The entry that completes the round launches nothing and reads no diff,
+    and its message still says why two findings are in the round's comment only:
+    an anchor outside the diff, and a malformed one no stored finding records."""
+    gh = FakeGitHub()
+    findings = [_finding(n, anchor=anchor) for n, anchor in enumerate(_MIXED, 1)]
+    eng = _review_engine(tmp_state_dir, gh, findings)
+    _interrupt(gh, write)
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    saved = load_state(eng.paths.state_file)
+    notes = saved.completion_context["inline_notes"]
+    assert len(notes) == 2 and notes[0] == _OUTSIDE and notes[1].startswith(_MALFORMED)
+    gh.review_errors.clear()
+    eng.close()
+    out = _resumed(tmp_state_dir, gh).step()
+    assert out.next_phase == "FIX" and "no reviewer launched" in out.message
+    assert _OUTSIDE in out.message and _MALFORMED in out.message
+    assert sum(1 for c in gh.calls if c[0] == "get_compare_patches") == 1
+    (comment,) = gh.pr_review_comments[PR]
+    assert comment.original_line == 3
+    assert load_state(eng.paths.state_file).completion_context == {}
+
+
+def test_the_step_that_planned_the_round_reports_what_a_resumed_one_would(tmp_state_dir):
+    """One path for both entries: the uninterrupted step's notes are the saved ones."""
+    gh = FakeGitHub()
+    findings = [_finding(n, anchor=anchor) for n, anchor in enumerate(_MIXED, 1)]
+    out = _review_engine(tmp_state_dir, gh, findings).step()
+    assert out.next_phase == "FIX"
+    assert _OUTSIDE in out.message and _MALFORMED in out.message
+
+
+def test_a_diff_that_could_not_be_read_is_still_reported_after_an_interruption(tmp_state_dir):
+    """No K14 was planned, so nothing in the saved records shows an inline review was
+    meant: only the saved note tells the resumed round's operator why there is none.
+    The diff is not read again, since the plan is not made again."""
+    gh = FakeGitHub()
+    gh.review_errors["get_compare_patches"] = GitHubError("HTTP 403: Resource not accessible")
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "src/x.py", "line": 3})])
+    _interrupt(gh, "create_pr_comment")
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    assert [r["kind"] for r in load_state(eng.paths.state_file).effect_records] == [
+        "review_comment"
+    ]
+    gh.review_errors.clear()
+    eng.close()
+    out = _resumed(tmp_state_dir, gh).step()
+    assert out.next_phase == "FIX"
+    assert "no inline comments: the reviewed diff could not be read" in out.message
+    assert "403" in out.message and not gh.pr_reviews.get(PR)
+    assert sum(1 for c in gh.calls if c[0] == "get_compare_patches") == 1
+
+
+def test_a_thread_listing_that_could_not_be_read_is_still_reported_after_an_interruption(
+    tmp_state_dir,
+):
+    gh = FakeGitHub()
+    gh.review_errors["list_review_threads"] = GitHubError("HTTP 403: Resource not accessible")
+    eng = _next_round(tmp_state_dir, gh)
+    _interrupt(gh, "create_pr_comment")
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    gh.review_errors.clear()
+    eng.close()
+    out = _resumed(tmp_state_dir, gh).step()
+    assert out.next_phase == "FIX"
+    assert "no thread of round 1 resolved: its threads could not be read" in out.message
+    assert not any(c[0] == "resolve_review_thread" for c in gh.calls)
+
+
+def test_a_saved_note_is_redacted_and_bounded(tmp_state_dir):
+    """A note can quote a GitHub error, and it is written to state.json: it crosses
+    the redaction boundary and is clipped before the plan is saved, and the message
+    of the step that planned it is the saved text."""
+    gh = FakeGitHub()
+    token = "ghp_" + "A" * 36
+    gh.review_errors["get_compare_patches"] = GitHubError(f"HTTP 403 for {token} " + "x" * 5000)
+    eng = _review_engine(tmp_state_dir, gh, [_finding(1, anchor={"path": "src/x.py", "line": 3})])
+    _interrupt(gh, "create_pr_comment")
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    assert token not in eng.paths.state_file.read_text(encoding="utf-8")
+    (note,) = load_state(eng.paths.state_file).completion_context["inline_notes"]
+    assert len(note) == MAX_INLINE_NOTE_CHARS and note.endswith("…")
+    eng.close()
+    out = _resumed(tmp_state_dir, gh).step()
+    assert out.next_phase == "FIX" and note in out.message and token not in out.message
+
+
+def test_a_round_that_ends_at_the_loop_cap_still_reports_its_notes(tmp_state_dir):
+    """The round is consumed and its plan dropped by the step that blocks, so the
+    block reason is the last place the notes can be shown."""
+    gh = FakeGitHub()
+    findings = [_finding(n, anchor=anchor) for n, anchor in enumerate(_MIXED, 1)]
+    eng = _review_engine(tmp_state_dir, gh, findings)
+    eng.config.workflow.max_review_rounds = 1
+    _interrupt(gh, "create_pr_review")
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    gh.review_errors.clear()
+    eng.close()
+    eng2 = _resumed(tmp_state_dir, gh)
+    eng2.config.workflow.max_review_rounds = 1
+    assert eng2.step().next_phase == "BLOCKED"
+    saved = load_state(eng.paths.state_file)
+    assert saved.review_round == 1 and saved.completion_context == {}
+    assert "workflow.max_review_rounds=1" in saved.block_reason
+    assert _OUTSIDE in saved.block_reason and _MALFORMED in saved.block_reason
+
+
+def test_a_plan_holds_at_most_one_note_per_finding_and_one_for_the_threads(tmp_state_dir):
+    """The most notes a plan can hold load again: every finding of a full round
+    left out, and the previous round's threads unreadable."""
+    gh = FakeGitHub()
+    gh.review_errors["list_review_threads"] = GitHubError("HTTP 403")
+    findings = [
+        _finding(n, 2, anchor={"path": "src/x.py", "line": 7})
+        for n in range(1, MAX_FINDINGS_PER_REVIEW + 1)
+    ]
+    eng = _next_round(tmp_state_dir, gh, findings=findings)
+    _interrupt(gh, "create_pr_comment")
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    saved = load_state(eng.paths.state_file)
+    assert len(saved.completion_context["inline_notes"]) == MAX_INLINE_NOTES
+    assert isinstance(saved.phase_effects().context, ReviewContext)
+
+
+def test_the_saved_notes_lead_what_driving_the_records_adds(tmp_state_dir):
+    """One message for the round's inline publication: what the plan left out, then
+    what became of the records it did plan."""
+    gh = FakeGitHub()
+    gh.review_errors["create_pr_review"] = GitHubError("HTTP 422: line must be part of the diff")
+    findings = [_finding(n, anchor=anchor) for n, anchor in enumerate(_MIXED, 1)]
+    out = _review_engine(tmp_state_dir, gh, findings).step()
+    assert out.next_phase == "FIX"
+    assert out.message.index(_OUTSIDE) < out.message.index(_MALFORMED)
+    assert out.message.index(_MALFORMED) < out.message.index("was not completed")
+    planned = (_OUTSIDE,)
+    assert drive_advisory([], gh, lambda saved: None, planned=planned).notes == planned

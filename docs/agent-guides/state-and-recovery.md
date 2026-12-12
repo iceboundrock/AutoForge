@@ -619,7 +619,12 @@ review comment. It also adds an optional `anchor` to a persisted finding
 (the REVIEW completion context, `open_findings`, `prior_findings`) and an
 optional `inline_review_id` (a positive integer: the PR review the round's
 K14 observed) to a `review_history` entry, which the next round's thread
-resolutions are bound to. A protocol-23 file is refused as older (`"23"`
+resolutions are bound to. The REVIEW completion context gains a required
+`inline_notes`: what the plan left out of the inline review and why, at
+most one note per finding and one for the thread listing, each redacted
+and clipped at the writer (`effects.stored_inline_note`) and bounded on
+load, so the entry that completes a saved plan reports them without
+reading GitHub again. A protocol-23 file is refused as older (`"23"`
 is in `OLDER_PROTOCOLS`), the default since the baseline: its REVIEW plan
 holds the round's comment alone and its history names no inline review,
 and nothing of it is migrated. Finish or retire a protocol-23 run with the

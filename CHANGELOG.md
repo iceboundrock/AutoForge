@@ -13,7 +13,8 @@ the round's review comment, the controller submits one pull-request review
 comment for each finding anchored on a line of the diff GitHub computes
 for the reviewed revision. A finding without an anchor, or with one
 outside that diff, stays in the round's comment only, and the step's
-message says why. At the next round the controller resolves the thread of
+message says why, also when a later `resume` is what completes the round.
+At the next round the controller resolves the thread of
 a finding the last FIX claimed fixed with a commit it verified, unless
 the new round links that finding as the same root cause or someone
 replied in the thread.

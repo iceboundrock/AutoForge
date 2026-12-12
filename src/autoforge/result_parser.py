@@ -1387,7 +1387,8 @@ class Finding:
     # Why the anchor the reviewer gave was not kept, "" when none was
     # refused. A malformed anchor never rejects the result (#651): the
     # finding keeps no anchor, and this reason reaches the step's message.
-    # Never stored, and no part of a finding's identity.
+    # Never stored with the finding (the REVIEW plan's context keeps the note
+    # made from it), and no part of a finding's identity.
     anchor_refused: str = field(default="", compare=False)
 
     @classmethod

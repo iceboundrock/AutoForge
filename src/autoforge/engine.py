@@ -19193,6 +19193,13 @@ class ControllerEngine:
             precondition={"absent": True},
             payload={"body": review_comment_body(res, head, base, merge_base)},
         )
+        # #651: the advisory inline review (K14) and thread resolutions (K15) follow K4.
+        # What planning left out is saved with the plan, for the entry that completes it.
+        extras, notes = plan_inline_records(
+            self.github, record.owner, res.findings, round_=res.round, head=head, base=base,
+            merge_base=merge_base, repository=state.repository, history=state.review_history,
+            first_position=1,
+        )  # fmt: skip
         context = ReviewContext(
             state.current_issue_url,
             state.current_pr_url,
@@ -19200,22 +19207,15 @@ class ControllerEngine:
             res.needs_fix_round,
             tuple(f.to_dict() for f in res.findings),
             dict(res.sections),
+            notes,
         )
-        # #651: the advisory inline review (K14) and thread resolutions (K15) follow K4.
-        extras, notes = plan_inline_records(
-            self.github, record.owner, res.findings, round_=res.round, head=head, base=base,
-            merge_base=merge_base, repository=state.repository, history=state.review_history,
-            first_position=1,
-        )  # fmt: skip
         state.effect_records = [record.to_dict(), *(r.to_dict() for r in extras)]
         state.completion_context = context.to_dict()
         # Strictly validated exactly as a later load will validate it: a plan
         # that fails is never written (D4.6).
         state.phase_effects()
         self._save_plan()
-        nxt, message = self._complete_review()
-        text = message + "".join(f"; {note}" for note in notes)
-        return nxt, CodedReason(message.code, text) if isinstance(message, CodedReason) else text
+        return self._complete_review()
 
     def _finish_review_entry(self, plan: StepPlan) -> StepOutcome:
         """Complete REVIEW from its persisted plan, launching nothing (#162)."""
@@ -19336,8 +19336,9 @@ class ControllerEngine:
         # own (PR #652 review), and an outcome that cannot be read stops it.
         recheck = _review_revision_check(self.github, state.current_pr_url, *revision)
         adv = drive_advisory(
-            effects.records[1:], self.github, self._persist_effect, stale=moved, recheck=recheck
-        )
+            effects.records[1:], self.github, self._persist_effect, stale=moved, recheck=recheck,
+            planned=context.inline_notes,
+        )  # fmt: skip
         if adv.unreadable:
             return _blocked(StopReasonCode.GITHUB_READ_FAILED, adv.unreadable)
         if effects.records[1:] and not moved:
@@ -19429,7 +19430,8 @@ class ControllerEngine:
                     StopReasonCode.REPLAN_REFUSED,
                     self._loop_block_reason(
                         replan_refusal(decision) + ". Human intervention is required"
-                    ),
+                    )
+                    + adv.suffix,
                 )
             replan = decision.action == "replan"
             nxt = self._next_phase(Phase.REVIEW, {"needs_fix_round": True, "replan": replan})
@@ -19457,7 +19459,8 @@ class ControllerEngine:
                             f"policy triggered REPLAN_REEXECUTE ({decision.reason}), but "
                             f"{unbound}, so the replan decision cannot bind the revision it was "
                             "made on. Human intervention is required"
-                        ),
+                        )
+                        + adv.suffix,
                     )
                 # Only the decision is recorded here, together with the issue,
                 # the PR, the revision it was made on, the base that revision
@@ -19487,7 +19490,8 @@ class ControllerEngine:
                     reason_code(stop, StopReasonCode.REVIEW_STAGNATION),
                     self._loop_block_reason(
                         f"review round {round_}: {len(findings)} finding(s), but {stop}"
-                    ),
+                    )
+                    + adv.suffix,
                 )
             return nxt, (
                 f"review round {round_}: {len(findings)} finding(s); REVIEW -> {nxt.value}"
@@ -19534,7 +19538,7 @@ class ControllerEngine:
             return _blocked(
                 StopReasonCode.REVIEW_CERTIFICATE,
                 f"review round {round_} was clean for HEAD {expected_head[:12]}, but "
-                f"{uncertified}, so READY_FOR_MERGE was not entered. {remedy}",
+                f"{uncertified}, so READY_FOR_MERGE was not entered. {remedy}{adv.suffix}",
             )
         return nxt, (
             f"review round {round_} clean for HEAD {expected_head[:12]}; review certificate "
