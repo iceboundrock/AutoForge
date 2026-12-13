@@ -114,6 +114,7 @@ from .result_parser import (
     validate_pr_body,
     validate_pr_body_update,
     validate_pr_title,
+    validate_pr_title_update,
     validate_progress_text,
     validate_review_section,
     validate_roadmap_section,
@@ -690,6 +691,12 @@ def _opt_digest(value: object, what: str) -> None:
         _digest(value, what)
 
 
+def _digest_or_empty(value: object, what: str) -> None:
+    """A digest, or "" where the record has nothing to digest (K12's title, #643)."""
+    if value != "":
+        _digest(value, what)
+
+
 def _repository(value: object, what: str) -> None:
     text = _str(value, what, _MAX_REPOSITORY_CHARS)
     if not _REPOSITORY_RE.match(text):
@@ -975,6 +982,9 @@ class _KindSpec:
     # ``drive`` refuse it, and the load cross-check refuses one that claims
     # an attempt.
     operator_performed: bool = False
+    # Payload keys a record may leave out (K12's body and title, #643); the
+    # kind's cross-check says which combinations stand.
+    optional_payload: Mapping[str, Checker] = field(default_factory=dict)
 
 
 _BODY = _published_text(MAX_BODY_CHARS)
@@ -1019,20 +1029,25 @@ KIND_SPECS: Mapping[EffectKind, _KindSpec] = {
         observed={"url": _pr_url},
         completion="body_equals_payload_marker_names_run",
     ),
+    # K12 (#423): the description of the run's own PR, its title (#643), or
+    # both, replaced at once. ``base_title_sha256`` and the observed
+    # ``title_sha256`` are "" when the record leaves the title alone.
     EffectKind.PR_BODY_UPDATE: _KindSpec(
         identity={"pr_url": _pr_url, "marker": _marker_of(IMPLEMENTATION)},
         target={"pr_url": _pr_url},
         precondition={
             "base_sha256": _digest,
+            "base_title_sha256": _digest_or_empty,
             "reviewed_head_sha": _sha,
             "reviewed_base_ref": _base_ref,
             "reviewed_merge_base_sha": _sha,
             "authorization": _authorization,
             "approved_action_id": _approved_pr_body_action_id,
         },
-        payload={"body": _BODY},
-        observed={"url": _pr_url, "body_sha256": _digest},
+        payload={},
+        observed={"url": _pr_url, "body_sha256": _digest, "title_sha256": _digest_or_empty},
         completion="body_equals_payload_at_reviewed_binding",
+        optional_payload={"body": _BODY, "title": _title},
     ),
     EffectKind.REVIEW_COMMENT: _KindSpec(
         identity={"pr_url": _pr_url, "marker": _marker_of(REVIEW)},
@@ -1144,10 +1159,15 @@ KIND_SPECS: Mapping[EffectKind, _KindSpec] = {
 }
 
 
-def _check_fields(raw: object, schema: Mapping[str, Checker], what: str) -> dict:
-    data = _exact(raw, tuple(schema), what)
+def _check_fields(
+    raw: object, schema: Mapping[str, Checker], what: str, optional: Mapping[str, Checker] = {}
+) -> dict:
+    data = _exact(raw, tuple(schema), what, tuple(optional))
     for key, check in schema.items():
         check(data[key], f"{what}.{key}")
+    for key, check in optional.items():
+        if key in data:
+            check(data[key], f"{what}.{key}")
     return dict(data)
 
 
@@ -1370,7 +1390,9 @@ class EffectRecord:
             precondition=_check_fields(
                 data["precondition"], spec.precondition, f"{what}.precondition"
             ),
-            payload=_check_fields(data["payload"], spec.payload, f"{what}.payload"),
+            payload=_check_fields(
+                data["payload"], spec.payload, f"{what}.payload", spec.optional_payload
+            ),
             completion=completion,
             stage=stage,
             attempts=attempts,
@@ -1480,6 +1502,11 @@ class EffectRecord:
     @property
     def body(self) -> str:
         return str(self.payload.get("body", ""))
+
+    @property
+    def title(self) -> str:
+        """K12's replacement title (#643), "" when the record leaves the title alone."""
+        return str(self.payload.get("title", ""))
 
     @property
     def marker(self) -> str:
@@ -1760,7 +1787,54 @@ def _cross_pr_body_update(record: EffectRecord, what: str) -> None:
         _fail(what, "carries a marker for another issue than its owner's")
     if claim.owner_run_id != record.owner.run_id:
         _fail(what, "carries a marker that does not name its owner's run")
-    closing = f"Closes #{issue.number}{APPEND_SEPARATOR}{record.identity['marker']}"
+    if "body" not in record.payload and "title" not in record.payload:
+        _fail(f"{what}.payload", "replaces neither the body nor the title")
+    _cross_pr_title_update(record, what)
+    if "body" in record.payload:
+        _cross_pr_body_text(record, claim, issue.number, what)
+    authorization = record.precondition["authorization"]
+    approved = record.precondition["approved_action_id"]
+    if approved and approved != record.action_id:
+        _fail(f"{what}.precondition.approved_action_id", "is not the record's action id")
+    if authorization == AUTHORIZATION_POLICY and not approved:
+        _fail(what, "is authorized by policy but records no approved action id")
+    if record.attempts and not approved:
+        _fail(what, "records an issued attempt without an approval of its action id")
+    if record.observed is not None:
+        if record.observed["url"] != record.target["pr_url"]:
+            _fail(what, "is observed on another PR than its target")
+        if record.observed["body_sha256"] != pr_update_body_sha256(record):
+            _fail(
+                what,
+                "is observed with a body digest that is not its payload's, or its base's when "
+                "it leaves the body alone",
+            )
+        if record.observed["title_sha256"] != (
+            sha256_text(record.title) if "title" in record.payload else ""
+        ):
+            _fail(what, "is observed with a title digest that is not its payload's")
+
+
+def _cross_pr_title_update(record: EffectRecord, what: str) -> None:
+    """K12's title (#643): the parser's stored form, and a base digest exactly when replaced."""
+    replaced = "title" in record.payload
+    if replaced != bool(record.precondition["base_title_sha256"]):
+        _fail(
+            f"{what}.precondition.base_title_sha256",
+            "is set exactly when the record replaces the title",
+        )
+    if not replaced:
+        return
+    try:
+        if validate_pr_title_update(record.title) != record.title:
+            _fail(what, "has a replacement title that is not in the parser's stored form")
+    except ControlResultValidationError as exc:
+        _fail(what, f"has an invalid replacement title: {exc}")
+
+
+def _cross_pr_body_text(record: EffectRecord, claim: Any, number: int, what: str) -> None:
+    """K12's body (#423): exactly the controller's block, then the agent's text."""
+    closing = f"Closes #{number}{APPEND_SEPARATOR}{record.identity['marker']}"
     if not record.body.startswith(closing):
         _fail(what, "has a payload body that does not open with the controller's closing block")
     rest = record.body[len(closing) :]
@@ -1783,19 +1857,6 @@ def _cross_pr_body_update(record: EffectRecord, what: str) -> None:
     found = scan(IMPLEMENTATION, record.body)
     if found.defects or found.claims != (claim,):
         _fail(what, "has a payload that does not carry exactly its identity's marker")
-    authorization = record.precondition["authorization"]
-    approved = record.precondition["approved_action_id"]
-    if approved and approved != record.action_id:
-        _fail(f"{what}.precondition.approved_action_id", "is not the record's action id")
-    if authorization == AUTHORIZATION_POLICY and not approved:
-        _fail(what, "is authorized by policy but records no approved action id")
-    if record.attempts and not approved:
-        _fail(what, "records an issued attempt without an approval of its action id")
-    if record.observed is not None:
-        if record.observed["url"] != record.target["pr_url"]:
-            _fail(what, "is observed on another PR than its target")
-        if record.observed["body_sha256"] != sha256_text(record.body):
-            _fail(what, "is observed with a body digest that is not its payload's")
 
 
 def _cross_review_comment(record: EffectRecord, what: str) -> None:
@@ -2349,7 +2410,11 @@ class EntryObservation:
     digest of the PR body as GitHub held it before the launch, when this entry
     offers a K12 update of it, and "" when it does not; stored only when set.
     It is what a replacement written from that body is bound to, so an edit
-    made while the fixer ran is never written over.
+    made while the fixer ran is never written over. ``pr_title_sha256`` (#643)
+    is the digest of the PR's title read with that body, stored exactly when
+    ``pr_body_sha256`` is: what a replacement title is bound to. It is ""
+    when the entry could not read the title exactly (PR #653 R3-F1): the
+    description is then offered without the title.
     """
 
     phase: Phase
@@ -2361,9 +2426,10 @@ class EntryObservation:
     prs: Mapping[str, str | None] = field(default_factory=dict)
     operator_targets: OperatorTargets | None = None
     pr_body_sha256: str = ""
+    pr_title_sha256: str = ""
 
     _KEYS = ("phase", "issue_url", "pr_url", "refs", "base_sha", "objects")
-    _OPTIONAL_KEYS = ("prs", "operator_targets", "pr_body_sha256")
+    _OPTIONAL_KEYS = ("prs", "operator_targets", "pr_body_sha256", "pr_title_sha256")
 
     @classmethod
     def from_dict(cls, raw: object, binding: Binding) -> EntryObservation:
@@ -2436,6 +2502,13 @@ class EntryObservation:
                 _fail(f"{what}.pr_body_sha256", "is recorded by a FIX entry of a PR only")
             _digest(data["pr_body_sha256"], f"{what}.pr_body_sha256")
             body_digest = data["pr_body_sha256"]
+        if ("pr_title_sha256" in data) != bool(body_digest):
+            _fail(f"{what}.pr_title_sha256", "is recorded exactly with pr_body_sha256")
+        title_digest = ""
+        if "pr_title_sha256" in data:
+            # "" records a title the entry could not read exactly: not offered.
+            _digest_or_empty(data["pr_title_sha256"], f"{what}.pr_title_sha256")
+            title_digest = data["pr_title_sha256"]
         return cls(
             phase,
             data["issue_url"],
@@ -2446,6 +2519,7 @@ class EntryObservation:
             dict(prs),
             targets,
             body_digest,
+            title_digest,
         )
 
     def to_dict(self) -> dict:
@@ -2463,6 +2537,7 @@ class EntryObservation:
             data["operator_targets"] = self.operator_targets.to_dict()
         if self.pr_body_sha256:
             data["pr_body_sha256"] = self.pr_body_sha256
+            data["pr_title_sha256"] = self.pr_title_sha256
         return data
 
 
@@ -3777,8 +3852,46 @@ def decide_acceptance(
     return decision
 
 
-def decide_pr_body_update(record: EffectRecord, body_now: str, *, problem: str = "") -> Decision:
-    """K12 (#423) over the PR's exact body, the last read before any write.
+def pr_update_body_sha256(record: EffectRecord) -> str:
+    """The digest K12 leaves the PR body at: its payload's, or its base's when it keeps it."""
+    if "body" in record.payload:
+        return sha256_text(record.body)
+    return str(record.precondition["base_sha256"])
+
+
+def pr_update_holds(record: EffectRecord, body: str, title: str) -> bool:
+    """Whether a PR with this exact body and title holds K12's payload (#423, #643).
+
+    The body equals the payload, or, for a record that leaves the body alone,
+    is still its base, the body the fixer read; the title equals the payload's
+    when the record replaces it, and is not looked at otherwise.
+    """
+    if "body" in record.payload:
+        if body != record.body:
+            return False
+    elif sha256_text(body) != record.precondition["base_sha256"]:
+        return False
+    return "title" not in record.payload or title == record.title
+
+
+def pr_update_observed(record: EffectRecord, body: str, title: str) -> dict:
+    """The observation of a K12 record over a PR holding its payload (:func:`pr_update_holds`)."""
+    return {
+        "url": record.target["pr_url"],
+        "body_sha256": sha256_text(body),
+        "title_sha256": sha256_text(title) if "title" in record.payload else "",
+    }
+
+
+def decide_pr_body_update(
+    record: EffectRecord, body_now: str, title_now: str = "", *, problem: str = ""
+) -> Decision:
+    """K12 (#423) over the PR's exact body and title, the last read before any write.
+
+    Each part the record replaces is judged by itself: it holds the payload,
+    is still its base, or changed outside the plan. A body the record leaves
+    alone must still be its base, the body its title was written over; a title
+    it leaves alone is not looked at (#643).
 
     ``problem`` says why the PR does not qualify now (closed, another target, a
     fork, another holder of the marker, or a HEAD, base or merge base off the
@@ -3802,22 +3915,42 @@ def decide_pr_body_update(record: EffectRecord, body_now: str, *, problem: str =
     terminal = _terminal(record)
     if terminal is not None:
         return terminal
+    holds = pr_update_holds(record, body_now, title_now)
     if problem:
-        written = "the body is written, but " if body_now == record.body else ""
+        part = "body" if "title" not in record.payload else "update"
+        written = f"the {part} is written, but " if holds else ""
         return Decision(Action.CONFLICT, reason=f"{record.describe()}: {written}{problem}")
-    if body_now == record.body:
-        return Decision(
-            Action.OBSERVE,
-            observed={"url": record.target["pr_url"], "body_sha256": sha256_text(body_now)},
-        )
+    if holds:
+        return Decision(Action.OBSERVE, observed=pr_update_observed(record, body_now, title_now))
     digest = sha256_text(body_now)
-    if digest != record.precondition["base_sha256"]:
+    if digest != record.precondition["base_sha256"] and (
+        "body" not in record.payload or body_now != record.body
+    ):
+        expects = (
+            f"{record.precondition['base_sha256']} or its payload {sha256_text(record.body)}"
+            if "body" in record.payload
+            else f"{record.precondition['base_sha256']}, which it leaves as it is"
+        )
         return Decision(
             Action.CONFLICT,
             reason=(
                 f"{record.describe()}: the PR body changed outside the plan: sha256 {digest}, "
-                f"where the plan expects {record.precondition['base_sha256']} or its payload "
-                f"{sha256_text(record.body)}; it is never written over or adopted"
+                f"where the plan expects {expects}; it is never written over or adopted"
+            ),
+        )
+    title_digest = sha256_text(title_now)
+    if (
+        "title" in record.payload
+        and title_now != record.title
+        and title_digest != record.precondition["base_title_sha256"]
+    ):
+        return Decision(
+            Action.CONFLICT,
+            reason=(
+                f"{record.describe()}: the PR title changed outside the plan: sha256 "
+                f"{title_digest}, where the plan expects "
+                f"{record.precondition['base_title_sha256']} or its payload "
+                f"{sha256_text(record.title)}; it is never written over or adopted"
             ),
         )
     if not record.authorized:

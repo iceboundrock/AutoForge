@@ -22,6 +22,7 @@ the agent, not evidence.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
@@ -142,6 +143,26 @@ def render_pr(pr: PRInfo, comments: list[CommentInfo] | None, title: str = "Pull
     return "\n".join(lines)
 
 
+def pr_title_view_problem(title: str, rendered: str) -> str:
+    """Why ``rendered``, a file as written, does not show ``title`` whole and unchanged, or "".
+
+    A K12 update that replaces the title is bound to the title the FIX entry
+    read, so its author must have been shown exactly that (PR #653 R1-F3).
+    The title is one line of the file's header, rendered by :func:`_line`; it
+    shows the title only when neither the redactor nor the escape of control
+    characters changed it, and when the header holds that line. The reason
+    names no byte of the title.
+    """
+    if redact(title) != title:
+        return "the read context redacts part of it"
+    if escape_inline(title) != title:
+        return "it holds a control character the read context escapes"
+    header = rendered.split("\n## Body\n", 1)[0]
+    if _line("Title", title) not in header.split("\n"):
+        return "a bound on the read context's files cut it"
+    return ""
+
+
 def pr_body_view_problem(body: str, rendered: str) -> str:
     """Why ``rendered``, a file as written, does not quote ``body`` whole and unchanged, or "".
 
@@ -159,6 +180,43 @@ def pr_body_view_problem(body: str, rendered: str) -> str:
     if len(body) > MAX_BODY_CHARS:
         return f"it holds {len(body)} characters, and the read context quotes {MAX_BODY_CHARS}"
     return "a bound on the read context's files cut it"
+
+
+def pr_view_problems(
+    pr: PRInfo, rendered: str, body_sha256: str, title_sha256: str
+) -> tuple[str, str]:
+    """Why a FIX launch's ``pull-request.md`` does not show the body, and the title, recorded.
+
+    Each is "" when ``rendered``, the file as written, shows that part
+    exactly. A ``pr_body_update`` discards the whole description, so its
+    author must have read all of it (#423, PR #467 R1-F2); one that replaces
+    the title is bound to the title the FIX entry read, so its author must
+    have been shown that title (PR #653 R1-F3). The digests the entry
+    recorded say what the update would replace, and prove nothing about what
+    the fixer was shown: the file is bounded and redacted, and `gh`'s print
+    may differ from GitHub's bytes. So each part is offered only when ``pr``,
+    this launch's read, holds the recorded bytes and the file quotes them
+    unchanged. The title is judged apart from the body: a title the launch
+    cannot show leaves a description update on offer. A title edited between
+    the entry's read and this one is not offered, even if it later returns to
+    the recorded bytes. A title the entry recorded no digest of ("") is not
+    offered at all.
+    """
+
+    def edited(text: str, digest: str, part: str) -> str:
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() == digest:
+            return ""
+        return (
+            f"what this launch read is not the {part} this FIX entry recorded: it was edited "
+            "since, or it holds a control character `gh` does not print"
+        )
+
+    body = edited(pr.body, body_sha256, "description") or pr_body_view_problem(pr.body, rendered)
+    if not title_sha256:
+        # The FIX entry could not read the title exactly (PR #653 R3-F1).
+        return body, "this FIX entry could not read the title exactly, so it recorded none"
+    title = edited(pr.title, title_sha256, "title") or pr_title_view_problem(pr.title, rendered)
+    return body, title
 
 
 def render_checks(pr: PRInfo) -> str:

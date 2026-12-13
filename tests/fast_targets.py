@@ -111,6 +111,8 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/claims.py": LOOP,
     "src/autoforge/effect_ops.py": (*LOOP, "test_replan", "test_merge_branch"),
     "src/autoforge/effects.py": LOOP,
+    # #423, #643: K12's plan, receipt, outcome and operator text.
+    "src/autoforge/pr_description.py": (*LOOP, "test_pr_body_update", "test_unblock"),
     # #651: a REVIEW round's inline review and thread resolutions.
     "src/autoforge/inline_review.py": (*LOOP, "test_inline_review"),
     "src/autoforge/inline_publication.py": (*LOOP, "test_inline_review"),

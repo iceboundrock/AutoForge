@@ -277,7 +277,10 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        amended with #617's baseline reset
                                        (Q13): the operational baseline at
                                        `69bafe05`, not a pre-remediation
-                                       baseline, and #617 as a first slice)
+                                       baseline, and #617 as a first slice;
+                                       amended with D9's exceptions: #651's
+                                       inline review comments and #643's
+                                       PR title beside its description)
 docs/README.md                         human-oriented documentation index, by intent
 docs/non-code-rules.md                 writing and publishing rules for every non-code artifact
 docs/getting-started.md                operator guide: a first run from nothing, step by step, and the

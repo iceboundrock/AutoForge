@@ -5,6 +5,35 @@ so.
 
 ## Unreleased
 
+### A fix may replace the PR's title with its description; protocol 25 (#643)
+
+A FIX that resolves a finding by replacing the run's own PR description
+(`pr_body_update`, #423) may now give a new title with it, or a new title
+alone. Before, a finding that asked for both left the fixer only able to
+block, and an operator retitled the PR and pasted the fixer's draft by
+hand. The title is checked as the PR's first title is, names no target and
+goes to the run's own PR only; the controller adds nothing to it.
+
+One action covers both and `safety.pr_body_updates` authorizes it, with no
+setting of its own: under the default `auto` a retitle is applied without
+approval, as a description replacement is. Under `approve`, `status` shows
+the proposed title next to the body, and `status --action B-...` prints the
+body, or the title when the update leaves the body alone. A title edited
+while the fixer ran, or after the controller verified its own, is never
+written over. An update that leaves the title alone never looks at it, and
+sends the same write as before; a title the controller cannot read exactly
+withholds only the title from the offer, never the description. A new title is offered only when the fixer
+was shown exactly the title the controller recorded, and every recovery step
+of a title-only update sets the title, never the description; a decline
+refused because a title-only payload is already on the PR asks for the title
+to be changed, not the description.
+
+**Breaking change for a run in progress:** the state protocol is 25, and a
+protocol-24 state is refused as written by an older AutoForge. Finish or
+retire such a run with the version that wrote it
+([upgrading](docs/usage.md#upgrading-to-protocol-25)). The prompt version is
+`v24`. The title write has not been run against the real GitHub API.
+
 ### REVIEW findings are shown as inline review comments, and their threads resolved once fixed; protocol 24 (#651)
 
 A reviewer may now anchor a finding to a line of the diff. After posting

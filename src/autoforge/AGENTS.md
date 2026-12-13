@@ -141,6 +141,9 @@ effect_ops.py       per-kind effect operations: identity read, precondition, wri
 git_transport.py    controller git push: sanitized config, explicit URL, lease, no hooks;
                     the hardened request every local controller git process uses (#160)
 claims.py           durable GitHub claims: marker schemas, renderers, scan, cardinality
+pr_description.py   K12 (#423, #643), pure: the record replacing the run's own PR's
+                    description, title or both, its receipt and outcome, and the
+                    words an operator reads for it
 inline_review.py    a REVIEW round's inline comments (#651), pure: the reviewed diff's
                     commentable lines from GitHub's patches, the anchor check, the
                     K14 bodies and markers, which threads K15 may resolve
@@ -401,6 +404,9 @@ agent_worktree.py, git_workspace.py, engine.py
                                                      and state-and-recovery.md + ADR 0005
                                                      D6
 result_parser.py, prompts/*.md                    -> docs/agent-guides/control-result-protocol.md
+pr_description.py                                 -> docs/adr/0004-authority-boundary-and-
+                                                     typed-external-effects.md (K12) + docs/
+                                                     agent-guides/github-safety.md
 inline_review.py, inline_publication.py           -> docs/agent-guides/github-safety.md ("A
                                                      round's inline review and its threads")
 auto_recovery.py, engine.py (run's recovery path,

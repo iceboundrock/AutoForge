@@ -1012,7 +1012,12 @@ and still judges whether they resolve the finding. `run` refuses to replace a
 A review can find that the code is right and the PR's description is not. The
 fixer has no GitHub credential, so it resolves such a finding as
 `pr_body_update` with the whole new description, and the controller replaces it
-(#423). The fixer gives only the text: the controller keeps `Closes #n` and its
+(#423). The fixer may give a new title with it, or a new title alone, when the
+title no longer says what the PR does (#643): one action covers both, under the
+same setting, and `status` shows the new title beside the body. A title edited
+while the fixer ran blocks the same way a body does; an update that leaves the
+title alone never looks at it. `status --action B-...` prints the body, or the
+title of an update that leaves the body alone. The fixer gives only the text: the controller keeps `Closes #n` and its
 markers above it, and only ever edits the run's own PR. With
 `safety.pr_body_updates: auto`, the default, this happens during the `FIX` step,
 without a commit or a push when nothing else changed, and the next review round
@@ -2263,6 +2268,18 @@ the run aside rather than continuing it), and do not check out another
 branch in the checkout the controller runs from or reinstall over the
 environment that refused: AutoForge changes none of these itself, and the
 run is fine where it is.
+
+### Upgrading to protocol 25
+
+Protocol 25 (#643) lets a FIX's PR description update carry the PR's title:
+its effect record, the FIX entry's observation, the resolution's receipt and
+`pr_body_outcomes` gain the title's digests. It reads a `state.json`
+labelled 25 and no other, and refuses a protocol-24 file as an older
+AutoForge's: `unsupported protocol_version '24' (controller speaks '25'): an
+older AutoForge wrote it`, with exit 2 and the file left unchanged. Nothing
+is converted. Finish or retire every protocol-24 run with the version that
+wrote it, the last commit of `main` before #643, by the procedure below for
+protocol 23, reading 24 for 22 and 25 for 23 in it.
 
 ### Upgrading to protocol 24
 

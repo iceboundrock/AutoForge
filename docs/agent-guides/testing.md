@@ -1714,6 +1714,26 @@ a stated reason it has none. The coverage that must keep working:
   generic per-kind effect tests run for K9, with its hold, approval and
   load rules; `status`, `status --json` and `status --action` show the
   action and its exact bytes
+- the PR title beside the description (#643, ADR 0004 K12 "The title";
+  `tests/test_pr_body_update.py`): the parser's closed schema (a title, a body or
+  both, never neither) and the title's bounds; a title and body in one write and
+  a title alone with the body unwritten, each read back with its receipt; a
+  title already held; a title edited while the fixer ran, and after it was
+  verified, never written over; a body-only update that ignores a human retitle;
+  a title-only update over an edited body as a conflict; the decision table;
+  `status`, `status --json`, `status --action` and approval; saved records that
+  do not hold together; a title the launch could not show exactly (redacted,
+  escaped, rewritten by `gh`, edited between the reads and back) never replaced
+  while the description still is (PR #653 R1-F3); every operator text of a
+  title-only, body-only and combined update in each stage, held, already on
+  the PR, in conflict approved or not and verified then edited, with what a
+  plain unblock, a decline and an approval would decide, setting exactly the
+  parts it replaces and, for a title-only update, never directing a
+  description edit; a title-only conflict followed as displayed; and a decline
+  refused over a payload already on the PR, then followed as displayed for each
+  shape (`tests/test_recovery_package.py`, PR #653 R1-F2, R2-F1); and the
+  client's one PATCH
+  (`tests/test_github.py`)
 - the PR body update (#423, ADR 0004 K12; `tests/test_pr_body_update.py`): the
   offline repro of Forma PR #767 round 2 reaches `READY_FOR_MERGE` with no commit,
   push or `BLOCKED`; a mixed fix replaces the description before it pushes; a body

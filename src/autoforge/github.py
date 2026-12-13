@@ -3721,6 +3721,29 @@ class GitHubClient:
         reply = self._write("PATCH", path, {"body": body}, what)
         _replied_object(reply, what, repository=ref.repository, expect="pr", number=ref.number)
 
+    def write_pr_description(
+        self, pr_url: str, *, body: str | None = None, title: str | None = None
+    ) -> None:
+        """Replace a pull request's body, its title, or both in one write (K12, #643).
+
+        A part given as ``None`` is not sent, so GitHub leaves it as it is.
+        """
+        ref = parse_pr_url(pr_url)
+        what = f"description of {ref.canonical}"
+        if body is None and title is None:
+            raise GitHubError(f"{what}: neither a body nor a title to write; nothing was sent")
+        _check_write_bounds(what, body="" if body is None else body, title=title)
+        if title is not None and (not title.strip() or "\n" in title or "\r" in title):
+            raise GitHubError(f"{what}: the title is not one non-blank line; nothing was sent")
+        payload: dict[str, str] = {}
+        if title is not None:
+            payload["title"] = title
+        if body is not None:
+            payload["body"] = body
+        path = f"repos/{_repository_path(ref.repository)}/pulls/{ref.number}"
+        reply = self._write("PATCH", path, payload, what)
+        _replied_object(reply, what, repository=ref.repository, expect="pr", number=ref.number)
+
     def create_issue(self, repository: str, *, title: str, body: str) -> CreatedObject:
         """Open a new issue in ``repository`` (K5)."""
         repo = _repository_path(repository)

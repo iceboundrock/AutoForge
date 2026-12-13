@@ -91,6 +91,7 @@ from .effects import (
     EffectRecord,
     FixContext,
     Stage,
+    pr_update_body_sha256,
     sha256_text,
 )
 from .engine import (
@@ -464,7 +465,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ACTION_ID",
         help=(
             "print the exact payload of a pending acceptance (A-...), operator (X-...) or PR "
-            "body (B-...) action and nothing else (exit 1 when no such action is persisted)"
+            "body (B-...) action and nothing else: a PR body action's body, or its title when "
+            "it replaces the title alone (exit 1 when no such action is persisted)"
         ),
     )
     st.add_argument(
@@ -2983,9 +2985,11 @@ def _print_action_payload(state: AutoForgeState, action_id: str) -> int:
 
     Exactly the body the controller would publish (and an operator may post
     instead), with nothing before or after it; it is redaction-invariant by
-    the record's validation, so nothing is rewritten here. An id no
-    persisted record has (a declined or stale action keeps no payload)
-    exits 1 and prints nothing.
+    the record's validation, so nothing is rewritten here. A K12 record that
+    leaves the body alone prints its title (#643); one that replaces both
+    prints the body, and ``status`` shows its title. An id no persisted
+    record has (a declined or stale action keeps no payload) exits 1 and
+    prints nothing.
     """
     for record in (
         *_acceptance_records(state),
@@ -2993,7 +2997,8 @@ def _print_action_payload(state: AutoForgeState, action_id: str) -> int:
         *_pr_body_records(state),
     ):
         if record.action_id == action_id.strip():
-            sys.stdout.write(record.body)
+            title_only = record.kind is EffectKind.PR_BODY_UPDATE and "body" not in record.payload
+            sys.stdout.write(record.title if title_only else record.body)
             sys.stdout.flush()
             return 0
     return 1
@@ -3084,7 +3089,13 @@ def _pr_body_updates(state: AutoForgeState) -> list[dict]:
                 "label": label,
                 "expected_body_sha256": record.precondition["base_sha256"],
                 "payload_chars": len(record.body),
-                "payload_sha256": sha256_text(record.body),
+                "payload_sha256": pr_update_body_sha256(record),
+                "replaces_body": "body" in record.payload,
+                "expected_title_sha256": record.precondition["base_title_sha256"],
+                "payload_title": record.title,
+                "payload_title_sha256": (
+                    sha256_text(record.title) if "title" in record.payload else ""
+                ),
             }
         )
     for outcome in state.pr_body_outcomes:
@@ -3099,6 +3110,8 @@ def _pr_body_updates(state: AutoForgeState) -> list[dict]:
                 "label": outcome["outcome"],
                 "expected_body_sha256": outcome["base_sha256"],
                 "payload_sha256": outcome["body_sha256"],
+                "expected_title_sha256": outcome["base_title_sha256"],
+                "payload_title_sha256": outcome["title_sha256"],
                 "changed": outcome["changed"],
                 "reason": outcome["reason"],
                 "at": outcome["at"],
@@ -3213,9 +3226,18 @@ def _render_pr_body_updates(state: AutoForgeState, engine: ControllerEngine) -> 
             f"  authorization: {authorization}",
             f"  state:         {label}",
             f"  expected body: sha256 {expected}",
-            f"  payload:       {len(record.body)} chars, sha256 "
-            f"{sha256_text(record.body)}  ({engine.cli_command('status', '--action', action)})",
+            (
+                f"  payload:       {len(record.body)} chars, sha256 "
+                f"{sha256_text(record.body)}  ({engine.cli_command('status', '--action', action)})"
+                if "body" in record.payload
+                else "  payload:       the title alone; the body stays as it is"
+            ),
         ]
+        if "title" in record.payload:
+            lines += [
+                f"  expected title: sha256 {record.precondition['base_title_sha256']}",
+                f"  new title:     {record.title!r}",
+            ]
         if record.stage is Stage.OBSERVED:
             continue
         if push is not None and push.stage is not Stage.OBSERVED:
@@ -3236,6 +3258,8 @@ def _render_pr_body_updates(state: AutoForgeState, engine: ControllerEngine) -> 
             f"  body:          sha256 {outcome['body_sha256']}"
             + ("" if outcome["changed"] else " (already held; nothing was written)"),
         ]
+        if outcome["title_sha256"]:
+            lines.append(f"  title:         sha256 {outcome['title_sha256']}")
     return lines
 
 

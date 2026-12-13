@@ -624,7 +624,10 @@ the entry recorded the body it may replace (below), and then adds the PR to the
 read context as `pull-request.md`. Each launch decides again on what it shows: the
 offer stands only when that read of the PR has the entry's digest and the file as
 written quotes those bytes unchanged (no bound cut them, the redactor left them
-alone, the reads succeeded, and `gh` printed them as they are).
+alone, the reads succeeded, and `gh` printed them as they are). A new title is
+offered by the same test on the title the entry recorded, judged apart: a title
+the launch cannot show exactly leaves the description on offer and a title in
+the result refused (PR #653 R1-F3).
 
 The journal is read first. A persisted completion context means the
 fixer's result was already accepted and its plan saved: the phase is
@@ -1498,6 +1501,19 @@ conflict, never written over or adopted (`PrBodyUpdateOp`,
 `decide_pr_body_update`). That includes an edit after the body was verified: it is
 read again before each later write of the plan and before the fix is recorded
 (`_pr_body_edit_outcome`).
+#643 lets K12 replace the PR's title beside its description, or the title alone,
+under the same record, authorization and write (`write_pr_description`, one
+PATCH; a body-only record keeps K12's body write). The title is bound to the
+digest the `FIX` entry read with the body (`pr_title_sha256`) only when the
+record replaces it; a record that leaves the title alone never reads it, and a
+title-only record still needs its body to be the base it was written over. Only
+a caller that writes or judges the title asks `held_pr` for the title's exact
+read (`title=True`), so a body-only update and every other body write never
+depend on a title `gh` printed with a `^` (PR #653 R3-F1); a FIX entry whose
+exact read of such a title fails records no title digest and offers the
+description alone. The
+controller holds no title convention, so it publishes the fixer's title as
+written (`pr_description.py`, `pr_update_holds`).
 #434 adds K13, the audit comment of one decision of the bounded automatic
 recovery rule (ADR 0012 D11): the controller's own text about its own decision
 (the rule, the typed category and evidence, the decision, the effect, the
@@ -1918,7 +1934,7 @@ operation the prompts used to name is in one class.
 | post the acceptance comment on the run's issue | controller-only | the controller, effect K9, once authorized (#211) |
 | post a comment on another issue of the run's repository as acceptance evidence | controller-only | the operator; the controller never posts it and verifies it as effect K10 (#243) |
 | replace the owner in the implementation PR's marker (a takeover) | controller-only | the controller, effect K11, on the operator's `unblock --take-over` (#414) |
-| replace the description of the run's own PR | controller-only | the controller, effect K12, under `safety.pr_body_updates` (#423); never another PR or any issue |
+| replace the description or title of the run's own PR | controller-only | the controller, effect K12, under `safety.pr_body_updates` (#423, #643); never another PR or any issue |
 | close, reopen or comment on the source PR of a replan | controller-only | the controller's replan transaction |
 | merge; disable auto-merge | controller-only | the controller, behind `safety.allow_merge` |
 | delete the merged PR's head branch on GitHub | controller-only | the controller, after a verified merge, behind `merge.delete_branch` (#283) |

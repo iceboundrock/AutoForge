@@ -55,6 +55,8 @@ from autoforge.effect_ops import (
     ReviewCommentOp,
     drive,
     gh_prints_as,
+    held_description,
+    held_pr,
     operation_for,
     raise_conflict,
     verify,
@@ -5847,6 +5849,60 @@ def test_a_target_or_listing_that_cannot_be_read_now_raises_with_nothing_saved(f
     with pytest.raises(error):
         verify(record, OperatorCommentOp(fake, plan=plan), saves)
     assert saves.log == [] and fake.effect_writes == []
+
+
+# -- a title nobody writes costs no exact read (PR #653 R3-F1) --------------------------------
+
+CARET_TITLE = "Keep ^C working in the terminal"
+
+
+@pytest.mark.parametrize("error", EXACT_READ_FAILURES)
+def test_a_caret_title_takes_the_exact_read_only_for_a_caller_that_needs_the_title(error):
+    """K12 writes or judges the title, so only it asks for the title's exact read. A body
+    write that leaves the title alone reads `gh`'s print of a caret title as it is: an
+    exact read that would fail costs it neither a request nor the write."""
+    fake = FakeGitHub()
+    fake.gh_sanitizes = True
+    fake.add_pr(PR, head_sha=SHA_A, branch="human/feature", body=ADOPT_BASE)
+    fake.prs[PR].title = CARET_TITLE
+    fake.exact_read_error = error
+    pr = held_pr(fake, PR)
+    assert pr.body == ADOPT_BASE and exact_reads(fake) == []
+    with pytest.raises(GitHubError) as info:
+        held_pr(fake, PR, title=True)
+    assert info.value is error and exact_reads(fake) == [PR]
+
+
+@pytest.mark.parametrize("error", EXACT_READ_FAILURES)
+def test_a_k12_offer_reads_the_title_exactly_but_never_needs_it(error):
+    """``held_description``: a caret title takes the exact read; when only the title
+    needed it, its failure withholds the title (``None``), never the body. A caret body
+    still needs its exact read, whose failure raises."""
+    fake = FakeGitHub()
+    fake.gh_sanitizes = True
+    fake.add_pr(PR, head_sha=SHA_A, branch="human/feature", body=ADOPT_BASE)
+    fake.prs[PR].title = CARET_TITLE
+    assert held_description(fake, PR, fake.get_pr(PR)) == (ADOPT_BASE, CARET_TITLE)
+    assert exact_reads(fake) == [PR]
+    fake.exact_read_error = error
+    assert held_description(fake, PR, fake.get_pr(PR)) == (ADOPT_BASE, None)
+    fake.prs[PR].body = f"{ADOPT_BASE} ^C"
+    with pytest.raises(GitHubError) as info:
+        held_description(fake, PR, fake.get_pr(PR))
+    assert info.value is error
+
+
+@pytest.mark.parametrize("error", EXACT_READ_FAILURES)
+def test_a_body_write_over_a_caret_title_whose_exact_read_fails_still_goes(error):
+    """K3 appends to the body alone: the title `gh` printed with a ``^`` is no reason to
+    read the PR again, so an exact read that would fail does not hold the write back."""
+    fake, record = world_of(AdoptPrCase())
+    fake.gh_sanitizes = True
+    fake.prs[PR].title = CARET_TITLE
+    fake.exact_read_error = error
+    driven = drive(record, AdoptPrOp(fake), saves_for(fake))
+    assert driven.record.stage is Stage.OBSERVED and driven.issued
+    assert fake.prs[PR].body == record.body and exact_reads(fake) == []
 
 
 # -- K10: exact evidence on GitHub's text (#328) --------------------------------------------

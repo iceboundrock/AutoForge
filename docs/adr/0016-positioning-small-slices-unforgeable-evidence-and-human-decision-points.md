@@ -31,6 +31,11 @@
   how a REVIEW round is published, which adds no routing, bound, verdict
   input or gate. Implemented with protocol 24 by the change that adds
   this section.
+- **Amended (2026-12-13, #643).** §11 records the maintainer's
+  exception to D9's first freeze for the PR's title: what K12 may
+  replace on the run's own PR is the title beside the description. It
+  adds no routing, bound, verdict input or gate. Implemented with
+  protocol 25 by the change that adds this section.
 - **Written at:** `main` `17c0d54` (2026-11-29). Every figure in §1.2 not
   attributed to the local audit was measured there.
 - **Changes no code, configuration key, state field, protocol number,
@@ -1240,3 +1245,44 @@ its resolution is never evidence, and the controller never answers a reply.
 change makes its output cheaper for a human to read on the diff, and
 marks on the PR which findings a verified fix addressed. It does not
 raise the review's authority, and a human still merges.
+
+## 11. Amendment of 2026-12-13: the PR title beside its description (#643)
+
+D9's first bullet stops new elaboration of the REVIEW/FIX loop after #452
+to #456. A FIX could replace the description of the run's own PR (K12,
+#423) but not its title, which the controller wrote once, from
+ANALYZE_EXECUTE's `pr_title`. A finding that asks for an accurate
+description often asks for an accurate title too, so the fixer could only
+block and leave a human to retitle the PR and paste the fixer's draft by
+hand (Lychee-Technology/ltseq PR #458, run `af-20261203T204532Z-2fc233`).
+Letting FIX replace the title is a new FIX capability, so it falls under
+that freeze. On 2026-12-13 the maintainer decided to go ahead and record
+the exception here, in the form of §10. #643 holds the decisions.
+
+**What the exception covers.** What K12 may replace on the run's own PR,
+and nothing that decides:
+
+- The `pr_body_update` object of a FIX resolution carries an optional
+  `title` beside the now optional `body`, at least one of them. It is not
+  a resolution kind of its own. A title-only update is possible.
+- The title is validated as ANALYZE_EXECUTE's `pr_title` is, names no
+  target, and is applied to the run's own PR only. The controller holds no
+  convention for a title, so it publishes the fixer's as written.
+- One effect record and one authorization cover both parts (ADR 0004's
+  amendment of the same date). The title shares `safety.pr_body_updates`
+  (`off`, `approve`, `auto`); there is no setting of its own, so under the
+  default `auto` a retitle is applied without approval, as a description
+  replacement is. `status` and the approval show the proposed title next to
+  the body.
+
+**What it does not cover.** The freeze stands for everything else in the
+loop: no new routing, round bound, stagnation rule, verdict input, finding
+class or reviewer role comes with it. A replaced title is the fixer's
+text, which the next review reads and judges like the description; the
+controller's receipt proves only which bytes the PR held when it read them
+back.
+
+**Why the line holds.** The title is part of the same description K12
+already lets FIX replace, under the same authorization and the same
+read-back. Without it a finding about the description closes only with an
+operator copying text the agent already wrote.

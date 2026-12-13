@@ -613,6 +613,20 @@ The `protocol_version` is the state file's schema, the nested replan journal inc
 - **Kept on purpose:** an empty `config_fingerprint` or `sandbox_pin` still loads, is not checked, and is recorded as `upgraded` by the next `step`, `resume` or `unblock`. `run` and a scheduler's worker record both before a run's first save, but `ControllerEngine.new_run` does not require it, so the cut could not prove the empty records unreachable. `launch_seq`, the run-wide launch ordinal (ADR 0015 D19; #622's `AttemptID` is `(run_id, launch_seq)`), stays with its bound `state.MAX_LAUNCH_SEQ` (2^63 − 1): the loader refuses a value outside it, and a run at it is refused its next launch before anything is saved.
 - **The independent records keep their own schema and refusal:** `binding.json`, `claim.json`, `scheduler.json`, the stop request, the configuration fingerprint, the sandbox pin, the evidence records and the rebind journal are each schema 1, were not touched by the cut and have no migration code.
 
+**Protocol 25 (#643)** lets K12 replace the run's own PR's title beside its
+description, or the title alone (ADR 0004 K12 "The title", D13.14). A K12
+record's payload holds `body`, `title` or both; its precondition gains
+`base_title_sha256` and its observation `title_sha256` (each a digest when the
+record replaces the title, `""` otherwise). A FIX entry observation gains
+`pr_title_sha256`, stored exactly when `pr_body_sha256` is (`""` when the
+entry could not read the title exactly: the description is then offered
+without the title). A
+`last_fix_resolutions` receipt and a `pr_body_outcomes` entry gain
+`base_title_sha256` and `title_sha256` (both set or both `""`), and `changed`
+says whether the body's or the title's digests differ. A protocol-24 file is
+refused as older (`"24"` is in `OLDER_PROTOCOLS`): its K12 state holds no
+title digest, and nothing of it is migrated.
+
 **Protocol 24 (#651)** adds two advisory effect kinds to a REVIEW plan, the
 inline review (K14) and the thread resolution (K15), saved after the round's
 review comment. It also adds an optional `anchor` to a persisted finding

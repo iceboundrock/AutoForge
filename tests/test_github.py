@@ -3067,6 +3067,15 @@ _WRITES = {
         {"number": 42, "html_url": _W_PR},
         None,
     ),
+    # K12 with a title (#643): one PATCH carrying the title and the body.
+    "write_pr_description": (
+        lambda gh, body: gh.write_pr_description(_W_PR, body=body, title=_W_TITLE),
+        "PATCH",
+        "repos/o/r/pulls/42",
+        {"title": _W_TITLE, "body": _W_BODY},
+        {"number": 42, "html_url": _W_PR},
+        None,
+    ),
     "create_issue": (
         lambda gh, body: gh.create_issue("o/r", title=_W_TITLE, body=body),
         "POST",
@@ -3216,6 +3225,19 @@ def test_write_reply_naming_another_object_has_an_unknown_outcome(name, reply):
     seen, gh = _recording(lambda req: _res(reply))
     with pytest.raises(GitHubUnavailableError, match="outcome is unknown"):
         _WRITES[name][0](gh, _W_BODY)
+    assert len(seen) == 1
+
+
+def test_a_title_alone_is_sent_without_a_body_and_an_empty_description_write_is_refused():
+    """#643: a part left out is not sent, so GitHub keeps it; a write of nothing,
+    or of a title GitHub would not keep as one line, never runs a process."""
+    seen, gh = _recording(lambda req: _res({"number": 42, "html_url": _W_PR}))
+    gh.write_pr_description(_W_PR, title=_W_TITLE)
+    (req,) = seen
+    assert json.loads(req.stdin_data.decode("utf-8")) == {"title": _W_TITLE}
+    for title in (None, "two\nlines", "  ", "x" * 257):
+        with pytest.raises(GitHubError):
+            gh.write_pr_description(_W_PR, title=title)
     assert len(seen) == 1
 
 

@@ -198,11 +198,13 @@ def _validate_findings_field(name: str, findings: object) -> None:
 # later protocol decides for itself what it does with a protocol-23 file.
 # Protocol 24 (#651) refuses one as older: a REVIEW plan of 23 holds K4 alone
 # and its review_history names no inline review, so nothing of it is migrated.
+# Protocol 25 (#643) refuses a 24 file as older: its K12 record, receipt and
+# outcome hold no title digest, so nothing of it is migrated.
 _BASELINE_PROTOCOL = 23
 _NEVER_ISSUED_PROTOCOLS = frozenset({"6"})
 OLDER_PROTOCOLS: frozenset[str] = (
     frozenset(str(n) for n in range(1, _BASELINE_PROTOCOL)) - _NEVER_ISSUED_PROTOCOLS
-) | frozenset({"23"})
+) | frozenset({"23", "24"})
 # Every label :meth:`AutoForgeState.from_dict` loads: the current one. Any
 # other label is refused by :func:`protocol_support`'s classification before
 # the file's phase or fields are read (#265).
@@ -311,17 +313,22 @@ _PR_BODY_OUTCOME_KEYS = (
     "at",
     "base_sha256",
     "body_sha256",
+    "base_title_sha256",
+    "title_sha256",
     "changed",
     "reason",
 )
 # A ``last_fix_resolutions`` entry's ``pr_body_update``: the receipt the next
 # reviewer is handed, what the controller verified and never a judgement of
-# the text. ``null`` on every other resolution.
+# the text. ``null`` on every other resolution. The title's two digests are
+# both "" when the update left the title alone (#643).
 _PR_BODY_RECEIPT_KEYS = (
     "action_id",
     "pr_url",
     "base_sha256",
     "body_sha256",
+    "base_title_sha256",
+    "title_sha256",
     "reviewed_head_sha",
     "changed",
 )
@@ -1633,8 +1640,7 @@ def _validate_pr_body_state(state: AutoForgeState) -> None:
             raise StateError(f"{what}.at must be a non-empty timestamp")
         _digest_field(entry["base_sha256"], f"{what}.base_sha256", True)
         _digest_field(entry["body_sha256"], f"{what}.body_sha256", True)
-        if entry["changed"] is not (entry["base_sha256"] != entry["body_sha256"]):
-            raise StateError(f"{what}.changed must say whether the two digests differ")
+        _pr_title_digests(entry, what)
         reason = entry["reason"]
         if not isinstance(reason, str) or len(reason) > MAX_CONFLICT_REASON_CHARS:
             raise StateError(
@@ -1656,8 +1662,7 @@ def _validate_pr_body_state(state: AutoForgeState) -> None:
         _pr_body_action_id_field(receipt["action_id"], f"{what}.action_id")
         _digest_field(receipt["base_sha256"], f"{what}.base_sha256", True)
         _digest_field(receipt["body_sha256"], f"{what}.body_sha256", True)
-        if receipt["changed"] is not (receipt["base_sha256"] != receipt["body_sha256"]):
-            raise StateError(f"{what}.changed must say whether the two digests differ")
+        _pr_title_digests(receipt, what)
         if not isinstance(receipt["reviewed_head_sha"], str) or not re.fullmatch(
             r"[0-9a-f]{40}", receipt["reviewed_head_sha"]
         ):
@@ -1666,6 +1671,24 @@ def _validate_pr_body_state(state: AutoForgeState) -> None:
             receipt["pr_url"], state.current_pr_url
         ):
             raise StateError(f"{what}.pr_url must be the current PR")
+
+
+def _pr_title_digests(entry: dict, what: str) -> None:
+    """A K12 outcome's or receipt's title digests and ``changed`` (#643).
+
+    The two title digests are both set, when the update replaced the title, or
+    both "", when it left the title alone; ``changed`` says whether the body's
+    digests or the title's differ.
+    """
+    replaced = entry["base_title_sha256"] != "" or entry["title_sha256"] != ""
+    _digest_field(entry["base_title_sha256"], f"{what}.base_title_sha256", replaced)
+    _digest_field(entry["title_sha256"], f"{what}.title_sha256", replaced)
+    differs = (
+        entry["base_sha256"] != entry["body_sha256"]
+        or entry["base_title_sha256"] != entry["title_sha256"]
+    )
+    if entry["changed"] is not differs:
+        raise StateError(f"{what}.changed must say whether the body's or title's digests differ")
 
 
 def _pr_body_action_id_field(value: object, what: str) -> None:

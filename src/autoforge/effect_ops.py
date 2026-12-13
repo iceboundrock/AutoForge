@@ -406,7 +406,7 @@ def _exactly(
     return [replace(found[0], in_end_state=completes_exactly(objects[0]))]
 
 
-def held_pr(github: GitHubClient, url: str) -> PRInfo:
+def held_pr(github: GitHubClient, url: str, *, title: bool = False) -> PRInfo:
     """The PR with its body as GitHub holds it, to compose or judge a write on (#328).
 
     `gh`'s identity read (:meth:`GitHubClient.get_pr`), or, when the body it
@@ -418,9 +418,38 @@ def held_pr(github: GitHubClient, url: str) -> PRInfo:
     sent; GitHubError: the caller blocks), so a body that could not be read
     exactly is never written over. The exact text is for comparison and the
     write only: it is never printed, logged or handed to an agent.
+
+    ``title`` is for a caller that composes or judges a write of the title
+    too (K12 replacing it, #643): a title `gh` printed with a ``^`` then
+    takes the exact read as a body does. Every other caller leaves the title
+    alone, so a title it never looks at costs it no request and no failure
+    (PR #653 R3-F1); its ``title`` is `gh`'s print, not to be compared.
     """
     pr = github.get_pr(url)
-    return github.get_pr_exact(url) if gh_may_rewrite(pr.body) else pr
+    if gh_may_rewrite(pr.body) or (title and gh_may_rewrite(pr.title)):
+        return github.get_pr_exact(url)
+    return pr
+
+
+def held_description(github: GitHubClient, url: str, pr: PRInfo) -> tuple[str, str | None]:
+    """The body and title of ``pr``, `gh`'s read of ``url``, as GitHub holds them (#643).
+
+    A K12 offer binds both, but needs only the body (PR #653 R3-F1). A body
+    `gh` printed with a ``^`` takes the exact read, whose failure raises as
+    :func:`held_pr`'s does, and that read answers for the title too. A body
+    printed without one is GitHub's text; then only a title printed with a
+    ``^`` takes the exact read, and its failure, transient or not, answers
+    ``None`` for the title (not offered) and never withholds the body.
+    """
+    if gh_may_rewrite(pr.body):
+        held = github.get_pr_exact(url)
+        return held.body, held.title
+    if not gh_may_rewrite(pr.title):
+        return pr.body, pr.title
+    try:
+        return pr.body, github.get_pr_exact(url).title
+    except GitHubError:
+        return pr.body, None
 
 
 def held_issue(github: GitHubClient, url: str) -> IssueInfo:
@@ -818,14 +847,16 @@ class OwnerTakeoverOp:
 
 
 class PrBodyUpdateOp:
-    """K12 (#423, ADR 0004): the description of the run's bound PR, replaced once.
+    """K12 (#423, ADR 0004): the description of the run's bound PR, its title, or both.
 
     Target: the PR, open, in the owner issue's repository, not headed in a
     fork, the one open PR carrying the issue's implementation marker (the
     complete listing, D4.5), and at the reviewed HEAD, base and merge base.
-    Precondition: its exact body has the digest the FIX entry recorded. Payload:
-    the block the controller derived from that body, then the agent's text.
-    Completion: the exact body equals the payload (:func:`decide_pr_body_update`).
+    Precondition: its exact body has the digest the FIX entry recorded, and so
+    has its title when the record replaces it (#643). Payload: the block the
+    controller derived from that body, then the agent's text; the agent's title;
+    or both. Completion: the PR holds the payload, a body left alone still its
+    base (:func:`decide_pr_body_update`). One write sends both together.
 
     The read order is the point: the body (:func:`held_pr`, #328) is read last,
     so the precondition is judged on the controller's last read before the
@@ -853,7 +884,7 @@ class PrBodyUpdateOp:
         merge_base = self.github.get_merge_base_sha(
             repo, binding["reviewed_base_ref"], binding["reviewed_head_sha"]
         )
-        pr = held_pr(self.github, pr_url)
+        pr = held_pr(self.github, pr_url, title="title" in record.payload)
         if claimants.defects:
             return _unreadable(record, f"open PRs of {repo}", claimants.defects)
         others = sorted({h.obj.url for h in claimants.holders if not _same_pr(h.obj.url, pr_url)})
@@ -884,10 +915,18 @@ class PrBodyUpdateOp:
                 f"PR merge base is {merge_base[:12]}, not the reviewed merge base "
                 f"{binding['reviewed_merge_base_sha'][:12]}"
             )
-        return decide_pr_body_update(record, pr.body, problem=problem)
+        return decide_pr_body_update(record, pr.body, pr.title, problem=problem)
 
     def issue(self, record: EffectRecord) -> None:
-        self.github.write_pr_body(record.target["pr_url"], record.body)
+        if "title" not in record.payload:
+            # The body alone: the write K12 made before it could carry a title.
+            self.github.write_pr_body(record.target["pr_url"], record.body)
+            return
+        self.github.write_pr_description(
+            record.target["pr_url"],
+            body=record.body if "body" in record.payload else None,
+            title=record.title,
+        )
 
 
 # -- K4: the review round comment -----------------------------------------------------
