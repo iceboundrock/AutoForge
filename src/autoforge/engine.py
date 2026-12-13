@@ -279,6 +279,7 @@ from .effect_ops import (
     drive,
     gh_may_rewrite,
     gh_prints_as,
+    held_description,
     held_issue,
     held_pr,
     operation_for,
@@ -9174,7 +9175,7 @@ class ControllerEngine:
                 "way, or report status 'blocked' with a message"
             )
         try:
-            held = held_pr(self.github, state.current_pr_url)
+            held = held_pr(self.github, state.current_pr_url, title=bool(title))
         except GitHubUnavailableError:
             raise
         except GitHubError as exc:
@@ -11556,7 +11557,7 @@ class ControllerEngine:
         state = self._require_state()
         action = record.action_id
         try:
-            held = held_pr(self.github, record.target["pr_url"])
+            held = held_pr(self.github, record.target["pr_url"], title="title" in record.payload)
         except GitHubUnavailableError:
             raise
         except GitHubError as exc:
@@ -15391,9 +15392,9 @@ class ControllerEngine:
         under ``safety.pr_body_updates: off``, when the review bound no complete
         revision (an older state file), when the body cannot be read exactly,
         or when it does not qualify (:func:`protected_pr_body_block`). The title
-        is read with the body and its digest recorded with it (#643): a
-        replacement title is bound to it the same way. A transient failure
-        propagates: nothing was launched yet.
+        is read with the body and its digest recorded with it (#643), or ``""``
+        when only the title's exact read failed (:func:`held_description`, PR
+        #653 R3-F1). A transient failure the body's read raises propagates.
         """
         state = self._require_state()
         if (
@@ -15403,18 +15404,16 @@ class ControllerEngine:
         ):
             return "", ""
         try:
-            held = (
-                self.github.get_pr_exact(state.current_pr_url)
-                if gh_may_rewrite(pr.body) or gh_may_rewrite(pr.title)
-                else pr
-            )
+            body, title = held_description(self.github, state.current_pr_url, pr)
         except GitHubUnavailableError:
             raise
         except GitHubError:
             return "", ""
         issue = parse_issue_url(state.current_issue_url).canonical
-        _, problem = protected_pr_body_block(held.body, issue, state.run_id)
-        return ("", "") if problem else (sha256_text(held.body), sha256_text(held.title))
+        _, problem = protected_pr_body_block(body, issue, state.run_id)
+        if problem:
+            return "", ""
+        return sha256_text(body), "" if title is None else sha256_text(title)
 
     def _operator_targets_at_entry(self) -> OperatorTargets | None:
         """The issues this FIX entry allows operator comments on, or ``None`` (#243).
@@ -19839,7 +19838,7 @@ class ControllerEngine:
         held = pr
         if res.pr_body_update:
             try:
-                held = held_pr(self.github, state.current_pr_url)
+                held = held_pr(self.github, state.current_pr_url, title=bool(title_text))
                 current_body, current_title = held.body, held.title
             except GitHubUnavailableError:
                 raise
@@ -20840,7 +20839,7 @@ class ControllerEngine:
             return None
         state = self._require_state()
         try:
-            held = held_pr(self.github, record.target["pr_url"])
+            held = held_pr(self.github, record.target["pr_url"], title="title" in record.payload)
         except GitHubUnavailableError:
             raise
         except GitHubError as exc:

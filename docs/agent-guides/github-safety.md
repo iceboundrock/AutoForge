@@ -1506,7 +1506,12 @@ under the same record, authorization and write (`write_pr_description`, one
 PATCH; a body-only record keeps K12's body write). The title is bound to the
 digest the `FIX` entry read with the body (`pr_title_sha256`) only when the
 record replaces it; a record that leaves the title alone never reads it, and a
-title-only record still needs its body to be the base it was written over. The
+title-only record still needs its body to be the base it was written over. Only
+a caller that writes or judges the title asks `held_pr` for the title's exact
+read (`title=True`), so a body-only update and every other body write never
+depend on a title `gh` printed with a `^` (PR #653 R3-F1); a FIX entry whose
+exact read of such a title fails records no title digest and offers the
+description alone. The
 controller holds no title convention, so it publishes the fixer's title as
 written (`pr_description.py`, `pr_update_holds`).
 #434 adds K13, the audit comment of one decision of the bounded automatic

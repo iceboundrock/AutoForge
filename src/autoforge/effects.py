@@ -2412,7 +2412,9 @@ class EntryObservation:
     It is what a replacement written from that body is bound to, so an edit
     made while the fixer ran is never written over. ``pr_title_sha256`` (#643)
     is the digest of the PR's title read with that body, stored exactly when
-    ``pr_body_sha256`` is: what a replacement title is bound to.
+    ``pr_body_sha256`` is: what a replacement title is bound to. It is ""
+    when the entry could not read the title exactly (PR #653 R3-F1): the
+    description is then offered without the title.
     """
 
     phase: Phase
@@ -2504,7 +2506,8 @@ class EntryObservation:
             _fail(f"{what}.pr_title_sha256", "is recorded exactly with pr_body_sha256")
         title_digest = ""
         if "pr_title_sha256" in data:
-            _digest(data["pr_title_sha256"], f"{what}.pr_title_sha256")
+            # "" records a title the entry could not read exactly: not offered.
+            _digest_or_empty(data["pr_title_sha256"], f"{what}.pr_title_sha256")
             title_digest = data["pr_title_sha256"]
         return cls(
             phase,

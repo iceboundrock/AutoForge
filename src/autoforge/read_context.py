@@ -199,7 +199,8 @@ def pr_view_problems(
     unchanged. The title is judged apart from the body: a title the launch
     cannot show leaves a description update on offer. A title edited between
     the entry's read and this one is not offered, even if it later returns to
-    the recorded bytes.
+    the recorded bytes. A title the entry recorded no digest of ("") is not
+    offered at all.
     """
 
     def edited(text: str, digest: str, part: str) -> str:
@@ -211,6 +212,9 @@ def pr_view_problems(
         )
 
     body = edited(pr.body, body_sha256, "description") or pr_body_view_problem(pr.body, rendered)
+    if not title_sha256:
+        # The FIX entry could not read the title exactly (PR #653 R3-F1).
+        return body, "this FIX entry could not read the title exactly, so it recorded none"
     title = edited(pr.title, title_sha256, "title") or pr_title_view_problem(pr.title, rendered)
     return body, title
 

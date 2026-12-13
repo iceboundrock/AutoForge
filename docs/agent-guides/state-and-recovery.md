@@ -618,7 +618,9 @@ description, or the title alone (ADR 0004 K12 "The title", D13.14). A K12
 record's payload holds `body`, `title` or both; its precondition gains
 `base_title_sha256` and its observation `title_sha256` (each a digest when the
 record replaces the title, `""` otherwise). A FIX entry observation gains
-`pr_title_sha256`, stored exactly when `pr_body_sha256` is. A
+`pr_title_sha256`, stored exactly when `pr_body_sha256` is (`""` when the
+entry could not read the title exactly: the description is then offered
+without the title). A
 `last_fix_resolutions` receipt and a `pr_body_outcomes` entry gain
 `base_title_sha256` and `title_sha256` (both set or both `""`), and `changed`
 says whether the body's or the title's digests differ. A protocol-24 file is

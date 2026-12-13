@@ -1698,7 +1698,11 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
     and a title edited while the fixer ran blocks `_apply_fix` with
     `effect-conflict`, nothing planned, as an edited body does. A record that
     leaves the title alone carries `""` and never reads the title: a human
-    retitle is not its business. The fixer must have been shown that title,
+    retitle is not its business, and no exact read of a title `gh` printed
+    with a `^` is made for it (`held_pr(..., title=True)` only where the
+    title is written or judged; PR #653 R3-F1). An entry that needs the exact
+    read for the title alone, and cannot make it, records `pr_title_sha256`
+    as `""`: the description stays on offer, the title is not. The fixer must have been shown that title,
     as it must have read the body (above): each launch offers a title only
     when its read of the PR has the entry's title digest and its
     `pull-request.md`, as written, holds that title unchanged in its header

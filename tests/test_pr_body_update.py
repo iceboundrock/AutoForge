@@ -2949,6 +2949,70 @@ def test_a_title_shown_exactly_is_offered(tmp_state_dir):
     assert gh.prs[PR].title == NEW_TITLE
 
 
+# -- a title the entry cannot read exactly withholds only the title (PR #653 R3-F1) ------------
+
+CARET_TITLE = "Keep ^C working in the terminal"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [GitHubError("HTTP 403 on the exact read"), GitHubUnavailableError("gh: HTTP 502")],
+    ids=["conclusive", "unavailable"],
+)
+def test_a_caret_title_that_cannot_be_read_exactly_leaves_the_description_on_offer(
+    tmp_state_dir, error
+):
+    """`gh` prints the title with a ``^`` and the exact read fails; the body it printed
+    without one is GitHub's text. The description stays on offer and a body-only update
+    goes, with no exact read at the plan, the write or the read-back. A request with a
+    title is a correction naming why, and the title is never written."""
+    gh = FakeGitHub()
+    gh.gh_sanitizes = True
+    prompts: list[str] = []
+
+    def recording(step):
+        def handler(req):
+            prompts.append(req.prompt)
+            return step(req)
+
+        return handler
+
+    eng = _updating(
+        tmp_state_dir,
+        gh,
+        scripted(
+            recording(fixer(_retitle("R1-F1", body=PR_BODY_TEXT), commit=False)),
+            recording(fixer(pr_body_update("R1-F1"), commit=False)),
+        ),
+    )
+    gh.prs[PR].title = CARET_TITLE
+    gh.exact_read_error = error
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert _body_writes(gh) == [_payload(eng.state.run_id)] and _description_writes(gh) == []
+    assert gh.prs[PR].title == CARET_TITLE
+    assert [c for c in gh.calls if c[0] == "get_pr_exact"] == [("get_pr_exact", PR)]
+    first, second = prompts
+    needle = "could not read the title exactly"
+    assert "This launch does not offer a new title" in first and needle in first
+    assert "This run authorizes it by policy" in first
+    assert "could not show you the PR's title as FIX recorded it" in second and needle in second
+    [resolution] = load_state(eng.paths.state_file).last_fix_resolutions
+    assert resolution["pr_body_update"]["title_sha256"] == ""
+
+
+def test_a_caret_title_read_exactly_is_offered_and_replaced(tmp_state_dir):
+    gh = FakeGitHub()
+    gh.gh_sanitizes = True
+    eng = _updating(tmp_state_dir, gh, scripted(fixer(_retitle("R1-F1"), commit=False)))
+    gh.prs[PR].title = CARET_TITLE
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert "does not offer a new title" not in eng.provider.calls[0].prompt
+    assert _description_writes(gh) == [{"title": NEW_TITLE, "body": None}]
+    assert gh.prs[PR].title == NEW_TITLE
+
+
 def test_the_title_line_is_read_from_the_files_header_alone():
     """A title the file's header does not hold, or holds only quoted inside the body,
     is not shown: a bound may cut the header, and the body is the PR's author's text."""
@@ -3013,3 +3077,20 @@ def test_a_saved_title_that_does_not_hold_together_is_refused_at_load(
     path = _saved(tmp_state_dir, change)
     with pytest.raises(StateError, match=re.escape(needle)):
         load_state(path)
+
+
+def test_an_entry_that_could_not_read_the_title_exactly_loads_and_a_bad_digest_does_not(
+    tmp_state_dir,
+):
+    """PR #653 R3-F1: ``""`` records a title the entry could not read exactly; any
+    other value that is not a digest is still refused."""
+
+    def unread(data, run):
+        data["entry_observation"]["pr_title_sha256"] = ""
+
+    def malformed(data, run):
+        data["entry_observation"]["pr_title_sha256"] = "not a digest"
+
+    assert load_state(_saved(tmp_state_dir, unread)).entry_observation["pr_title_sha256"] == ""
+    with pytest.raises(StateError, match="pr_title_sha256 must be a 64-character"):
+        load_state(_saved(tmp_state_dir, malformed))
