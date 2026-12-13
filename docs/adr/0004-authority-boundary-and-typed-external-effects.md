@@ -61,6 +61,14 @@
   FIX and the certificate read K4 and `review_history`. A kind whose
   object a decision reads can never be advisory. D1.2's table gains the
   row. Protocol 24 carries both kinds.
+- **Amended by #643 (2026-12-13):** K12 may replace the run's own PR's
+  title beside its description, or the title alone. The
+  `pr_body_update` object carries an optional `title` beside the now
+  optional `body`, at least one; one record and one authorization
+  (`safety.pr_body_updates`) cover both, and one write sends both. The
+  record binds the title only when it replaces it, and binds the body
+  always (K12, "The title"). Protocol 25 (D13.14). ADR 0016 §11 records
+  the exception to its D9.
 - **Amended by #267 (accepted with required changes, 2026-11-08):** D1.1's sentence naming the
   candidate, for the container backend only ([ADR 0013](0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md) D5). It
   takes effect when #273 makes that backend selectable. ADR 0013 §5.2
@@ -310,7 +318,7 @@ prompts make no GitHub call and are out of scope.
 | comment on the run's own issue as acceptance evidence (a finding or acceptance criterion asks for text posted on the issue) | no prompt before #211; `fix.md` "Acceptance actions" (the `acceptance_action` resolution) | controller-only | effect K9, authorized per D5.6 | #211 |
 | comment on another issue of the run's repository as acceptance evidence (a finding or acceptance criterion asks for a note on an issue the run's issue references, or on the EPIC) | no prompt before #243; `fix.md` "Operator actions" (the `operator_acceptance` resolution) | controller-only | operator-performed: effect K10, which the operator posts and the controller verifies and never issues (D2.1a) | #243 |
 | replace the owner in a PR's implementation marker (a takeover) | no prompt before #414; `unblock --take-over` | controller-only | effect K11, on the operator's command (D9.4a) | #414 |
-| replace the description of the run's own PR (a finding says it is stale) | no prompt before #423; `fix.md` "PR description" (the `pr_body_update` resolution) | controller-only | effect K12, under `safety.pr_body_updates` | #423 |
+| replace the description or title of the run's own PR (a finding says it is stale) | no prompt before #423; `fix.md` "PR description" (the `pr_body_update` resolution) | controller-only | effect K12, under `safety.pr_body_updates` | #423, #643 |
 | audit an automatic-recovery decision (a relaunch or a refusal of the bounded rule) on the run's PR or issue | no prompt: no agent requests it (#434) | controller-only | effect K13, from the controller's own text | #434 |
 | submit a REVIEW round's inline review (`event: COMMENT`); resolve a review thread it started a round earlier | no prompt before #651; `review.md` lets a finding claim an `anchor`, and no agent requests a resolution | controller-only | advisory effects K14 and K15, from the controller's rendering of the round's findings; never approve, request changes, reply or unresolve | #651 |
 | edit the progress comment in place | `update_epic.md` :35–37 | controller-only | removed (D5.2) | #160 |
@@ -1672,6 +1680,50 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
   `pull-request.md` and judges it against the diff. A finding the description
   still fails to resolve is raised again, so an idempotent update resolves
   nothing by itself.
+- **The title (#643).** A finding about the description often asks for an
+  accurate title too, so K12 may replace the title beside the body, or the
+  title alone. It is not a kind of its own, and nothing above changes for a
+  record that leaves the title alone, which sends the same write as before.
+  - *Request.* The `pr_body_update` object carries `body`, `title` or both,
+    and nothing else. The title is validated as ANALYZE_EXECUTE's
+    `pr_title` (`validate_pr_title_update`: one non-blank line of at most
+    256 characters, under the published-content policy), stripped, and names
+    no target. Several findings resolved this way carry the same body and
+    the same title, or leave the same one out. The controller holds no title
+    convention (K2 and K7 publish `pr_title` as written), so it keeps
+    nothing of the old title and publishes the new one as written.
+  - *Precondition.* The entry records `pr_title_sha256`, the digest of the
+    title read with the body, exactly when it records `pr_body_sha256`. A
+    record that replaces the title carries `base_title_sha256`, that digest,
+    and a title edited while the fixer ran blocks `_apply_fix` with
+    `effect-conflict`, nothing planned, as an edited body does. A record that
+    leaves the title alone carries `""` and never reads the title: a human
+    retitle is not its business. The body stays bound either way: a
+    title-only record is planned only over a body that qualifies (its
+    marker is the record's identity), and that body must still be its base,
+    since the title was written over it.
+  - *Payload and write.* The payload holds `body`, `title` or both; the
+    action id is computed over it as before, so the operator approves the
+    exact title with the exact body. With a title, the one write is a PATCH
+    of the PR carrying the title and, when replaced, the body
+    (`write_pr_description`); without one it is K12's body write as before.
+    GitHub's PATCH is no more conditional for a title than for a body: the
+    read-to-write race above is the same window.
+  - *Completion and reconciliation* (`decide_pr_body_update`,
+    `pr_update_holds`): the PR holds the payload when each part the record
+    replaces equals it and a body it leaves alone is still its base. Each
+    replaced part that is neither its base nor its payload is a conflict
+    naming its digests; a body a title-only record leaves alone that is no
+    longer its base is one too. The observation adds `title_sha256` (`""`
+    when the title is left alone), and `_pr_body_edit_outcome` reads both
+    parts again before each later write.
+  - *Recovery and evidence.* `status` shows the new title, its base digest
+    and whether the body is replaced; `status --action` prints the body, or
+    the title of a record that leaves the body alone. The block, the
+    conflict and the Recovery steps name the title's base and payload beside
+    the body's. The receipt and `pr_body_outcomes` add `base_title_sha256`
+    and `title_sha256` (both `""` when the title is left alone), and
+    `changed` says whether the body's or the title's digests differ.
 
 #### K13. Create the audit comment of an automatic-recovery decision (#434)
 
@@ -3236,6 +3288,17 @@ D13.2, by label:
 - a K13 record in `effect_records`, under any label, is refused;
 - an older controller refuses a protocol-18 file by its label.
 
+**D13.14 (#643).** **K12's title is its own protocol bump.** Protocol 24 → 25,
+with the prompt label moving from `v23` to `v24`. It changes K12's stored
+shape: the payload's `body` becomes optional beside an optional `title`; the
+precondition gains `base_title_sha256` and the observation `title_sha256`; a
+`FIX` entry observation gains `pr_title_sha256` beside `pr_body_sha256`; a
+receipt and a `pr_body_outcomes` entry gain `base_title_sha256` and
+`title_sha256`. Since the protocol-23 baseline (ADR 0016 §8, A5) nothing is
+migrated: a protocol-24 file is refused as older, and an older controller
+refuses a protocol-25 file by its label. The number is announced on #23
+before the change merges.
+
 ## 3. What does not change
 
 - **`CONTROL_RESULT` stays untrusted, and read-back stays authoritative.** The
@@ -3344,6 +3407,7 @@ mechanisms are unchanged and has no child.
 | #423 | the D5.1 amendment, K12, D13.12; `safety.pr_body_updates`; the K12 wiring; its D1.2 row |
 | #434 | the D5.1 amendment, K13, D13.13; the K13 wiring in the recovery journal; its D1.2 row |
 | #651 | the amendment of 2026-12-08: K14 and K15 as advisory kinds; their wiring in the REVIEW plan; its D1.2 row |
+| #643 | the amendment of 2026-12-13: K12's title, D13.14; its wiring (`pr_description.py`) |
 
 ## 6. Tests the implementing children must add
 

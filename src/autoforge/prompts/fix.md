@@ -33,9 +33,9 @@ before it is sent, in this order:
    that comment is on GitHub exactly as prepared; or, for the operator
    actions you ask for (see "Operator actions" below), it sends nothing at
    all until it has verified every one of them on its target issue;
-2. it replaces this PR's description when you ask (see "PR description"
-   below), and sends nothing further until the description is on GitHub
-   exactly as prepared;
+2. it replaces this PR's description, its title or both when you ask (see
+   "PR description" below), and sends nothing further until they are on
+   GitHub exactly as prepared;
 3. it creates each new follow-up issue you ask for, with your title and with
    your body followed by its own reference to this PR and finding and the
    finding's follow-up marker;
@@ -185,8 +185,9 @@ existing comment.
      issue itself, and only when "Acceptance actions" above offers it.
    - `operator_acceptance`: the finding asks for text on other issues of
      this repository, and only when "Operator actions" above offers it.
-   - `pr_body_update`: the finding asks for a change to this PR's description
-     and needs no commit, and only when "PR description" above offers it.
+   - `pr_body_update`: the finding asks for a change to this PR's description,
+     its title or both, and needs no commit, and only when "PR description"
+     above offers it.
 5. Run the relevant tests / lint / typecheck. Commit locally on the detached
    `HEAD`, with messages that reference the finding IDs. A commit message
    must not use a closing keyword (`close`, `fix`, `resolve` in any form)
@@ -203,8 +204,8 @@ existing comment.
 ## What published text may contain
 
 A new follow-up issue's `title` and `body`, an acceptance comment's `body`,
-an operator action's `body` and a replacement PR description's `body` are
-published on GitHub as you return them. Each is rejected, and you are asked to
+an operator action's `body` and a replacement PR description's `body` and
+`title` are published on GitHub as you return them. Each is rejected, and you are asked to
 correct it, when it contains:
 
 - an HTML comment opening a controller marker (`<!-- ai-` or
@@ -245,7 +246,8 @@ Emit exactly one block at the end of your final reply:
        {"kind": "related_issue_comment", "issue": 16, "body": "<Markdown body>"}]}},
     {"finding_id": "R{{REVIEW_ROUND}}-F7", "resolution": "pr_body_update",
      "rationale": "<why this description resolves the finding>",
-     "pr_body_update": {"body": "<the whole new description, Markdown>"}}
+     "pr_body_update": {"body": "<the whole new description, Markdown>",
+                        "title": "<the new title, one line>"}}
   ],
   "tests": ["<each test or check command you ran, with its outcome>"]
 }

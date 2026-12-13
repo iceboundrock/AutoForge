@@ -1714,6 +1714,15 @@ a stated reason it has none. The coverage that must keep working:
   generic per-kind effect tests run for K9, with its hold, approval and
   load rules; `status`, `status --json` and `status --action` show the
   action and its exact bytes
+- the PR title beside the description (#643, ADR 0004 K12 "The title";
+  `tests/test_pr_body_update.py`): the parser's closed schema (a title, a body or
+  both, never neither) and the title's bounds; a title and body in one write and
+  a title alone with the body unwritten, each read back with its receipt; a
+  title already held; a title edited while the fixer ran, and after it was
+  verified, never written over; a body-only update that ignores a human retitle;
+  a title-only update over an edited body as a conflict; the decision table;
+  `status`, `status --json`, `status --action` and approval; saved records that
+  do not hold together; and the client's one PATCH (`tests/test_github.py`)
 - the PR body update (#423, ADR 0004 K12; `tests/test_pr_body_update.py`): the
   offline repro of Forma PR #767 round 2 reaches `READY_FOR_MERGE` with no commit,
   push or `BLOCKED`; a mixed fix replaces the description before it pushes; a body

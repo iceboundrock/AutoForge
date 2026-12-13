@@ -24,9 +24,10 @@ from tests import module_boundaries as mb
 # ``ControllerEngine``'s size on main when #575 landed (audit F4, R3). New
 # capabilities are modules the engine calls (ADR 0016 D3), so neither number
 # may grow. One that shrinks is lowered here in the same change, so the room
-# is not spent again.
-ENGINE_CLASS_LINES = 20408
-ENGINE_METHODS = 479
+# is not spent again. #643 lowered both: K12's plan, receipt, outcome and
+# operator text moved to ``pr_description``.
+ENGINE_CLASS_LINES = 20383
+ENGINE_METHODS = 477
 # How far the class may shrink before the pin must follow it.
 ENGINE_LINES_SLACK = 100
 

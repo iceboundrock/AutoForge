@@ -1730,6 +1730,28 @@ class FakeGitHub:
 
         self._effect_write("write_pr_body", canonical, body, perform)
 
+    def write_pr_description(
+        self, pr_url: str, *, body: str | None = None, title: str | None = None
+    ) -> None:
+        from autoforge.validation import parse_pr_url
+
+        canonical = parse_pr_url(pr_url).canonical
+        self.calls.append(("write_pr_description", canonical, title, body))
+        assert body is not None or title is not None
+        self._write_bounds("write_pr_description", "" if body is None else body, title)
+
+        def perform() -> None:
+            stored = self._stored(canonical)
+            if title is not None:
+                stored.title = title
+            if body is not None:
+                stored.body = body
+                self.unbodied.discard(canonical)
+
+        self._effect_write(
+            "write_pr_description", canonical, {"title": title, "body": body}, perform
+        )
+
     def create_issue(self, repository: str, *, title: str, body: str) -> CreatedObject:
         self.calls.append(("create_issue", repository, title, body))
         self._write_bounds("create_issue", body, title)

@@ -321,8 +321,7 @@ from .effects import (
     operator_comment_body,
     operator_comment_problem,
     plan_size_problem,
-    pr_body_action_id,
-    pr_body_update_body,
+    pr_update_holds,
     progress_comment_body,
     protected_pr_body_block,
     replacement_pr_body,
@@ -483,6 +482,15 @@ from .loop_guard import (
 )
 from .materialize import METHOD as MATERIALIZATION_METHOD
 from .materialize import materialize, read_object_format
+from .pr_description import (
+    later_writes_out,
+    plan_pr_description_update,
+    pr_update_base_text,
+    pr_update_outcome,
+    pr_update_parts,
+    pr_update_payload_text,
+    pr_update_receipt,
+)
 from .premerge import (
     commit_is_local,
     describe_definition_difference,
@@ -723,6 +731,7 @@ FIX_BOUND_VARIABLES: dict[str, str | int | None] = {
     "MAX_OPERATOR_ACTIONS_PER_FIX": MAX_OPERATOR_ACTIONS_PER_FIX,
     "MAX_OPERATOR_COMMENT_CHARS": MAX_OPERATOR_COMMENT_CHARS,
     "MAX_PR_BODY_UPDATE_CHARS": MAX_PR_BODY_CHARS,
+    "MAX_PR_TITLE_UPDATE_CHARS": MAX_PR_TITLE_CHARS,
 }
 # The FIX prompt's description of the ``acceptance_action`` resolution
 # (#211), rendered into ``{{ACCEPTANCE_ACTIONS}}`` when
@@ -8929,7 +8938,7 @@ class ControllerEngine:
                     f"issue the controller handed over for this PR (listed: {listed}); name one "
                     "of those, or ask for a new issue with 'follow_up_issue'"
                 )
-        if res.pr_body_text:
+        if res.pr_body_update:
             with self._held_hint(partial):
                 new_chars += self._check_pr_body_update(res)
         if new_chars + FixContext.STORED_BOUND > MAX_EFFECT_STATE_CHARS:
@@ -9125,6 +9134,7 @@ class ControllerEngine:
         state = self._require_state()
         named = ", ".join(r.finding_id for r in res.resolutions if r.pr_body_update)
         text = res.pr_body_text
+        title = res.pr_title_text
         if self.config.safety.pr_body_updates == PR_BODY_UPDATES_OFF:
             raise ControlResultValidationError(
                 f"FIX: {named} resolved as pr_body_update, which this run does not offer "
@@ -9154,80 +9164,52 @@ class ControllerEngine:
                 "way, or report status 'blocked' with a message"
             )
         try:
-            body = held_pr(self.github, state.current_pr_url).body
+            held = held_pr(self.github, state.current_pr_url)
         except GitHubUnavailableError:
             raise
         except GitHubError as exc:
             self._fix_block = f"the body of PR {state.current_pr_url} could not be read: {exc}"
-            return len(text)
-        if sha256_text(body) != offered:
-            return len(text)
-        record = self._pr_body_plan(0, self._fix_owner(), text, body)
+            return len(text) + len(title)
+        observation = state.phase_effects().observation
+        assert observation is not None  # it recorded the body digest offered
+        if sha256_text(held.body) != offered or (
+            title and sha256_text(held.title) != observation.pr_title_sha256
+        ):
+            return len(text) + len(title)
+        record = self._pr_description_plan(0, self._fix_owner(), text, title, held)
         if isinstance(record, str):
             raise ControlResultValidationError(f"FIX: {record}")
         for outcome in self._declined_pr_body_outcomes():
             if outcome["action_id"] == record.action_id:
                 raise ControlResultValidationError(
-                    f"FIX: the replacement PR description requested for {named} is action "
+                    f"FIX: the replacement PR description or title requested for {named} is action "
                     f"{record.action_id}, which the operator declined for review round "
                     f"{outcome['round']}; the controller does not request it again unchanged. "
                     "Resolve the finding another way, or change the text where the operator's "
                     "reason (listed in the prompt) asks for it, and re-emit the CONTROL_RESULT"
                 )
-        return len(record.body)
+        return len(record.body) + len(record.title)
 
-    def _pr_body_plan(
-        self, position: int, owner: EffectOwner, text: str, body: str
+    def _pr_description_plan(
+        self, position: int, owner: EffectOwner, text: str, title: str, held: PRInfo
     ) -> EffectRecord | str:
-        """The K12 record replacing ``body`` by ``text``, or why it cannot be (#423).
-
-        The target is the run's bound PR, derived here and never from the
-        result; what precedes the text is derived from ``body``, the PR's exact
-        bytes. The authorization is the policy at plan time, recorded with the
-        record so a later configuration change never widens it: ``auto`` is the
-        policy's, with the record's own action id approved; anything else waits
-        for the operator's approval of that id. A body the controller would
-        refuse to publish is refused here, before the record is validated.
-        """
+        """The K12 record over ``held``, the PR's exact read (``plan_pr_description_update``)."""
         state = self._require_state()
-        issue_url = parse_issue_url(state.current_issue_url).canonical
-        pr_url = parse_pr_url(owner.pr_url).canonical
-        block, problem = protected_pr_body_block(body, issue_url, state.run_id)
-        if problem:
-            return f"the body of PR {pr_url} may not be replaced: {problem}"
-        composed = pr_body_update_body(text, block)
-        problem = published_payload_problem("replacement PR description", composed) or ""
-        if problem:
-            return problem
-        if len(composed) > MAX_BODY_CHARS:
-            return (
-                f"the replacement PR description with the controller's markers holds "
-                f"{len(composed)} characters, over GitHub's limit of {MAX_BODY_CHARS}; shorten it "
-                "and re-emit the CONTROL_RESULT"
-            )
-        marker = IMPLEMENTATION.pattern.search(body)
-        assert marker is not None  # protected_pr_body_block found exactly one
-        identity = {"pr_url": pr_url, "marker": marker.group(0)}
-        target = {"pr_url": pr_url}
-        payload = {"body": composed}
-        by_policy = self.config.safety.pr_body_updates == PR_BODY_UPDATES_AUTO
-        return EffectRecord.plan(
+        return plan_pr_description_update(
             position,
-            EffectKind.PR_BODY_UPDATE,
             owner,
-            identity=identity,
-            target=target,
-            precondition={
-                "base_sha256": sha256_text(body),
-                "reviewed_head_sha": state.reviewed_head_sha.lower(),
-                "reviewed_base_ref": state.reviewed_base_ref,
-                "reviewed_merge_base_sha": state.reviewed_merge_base_sha,
-                "authorization": AUTHORIZATION_POLICY if by_policy else AUTHORIZATION_OPERATOR,
-                "approved_action_id": (
-                    pr_body_action_id(owner, identity, target, payload) if by_policy else ""
-                ),
-            },
-            payload=payload,
+            text=text,
+            title=title,
+            body=held.body,
+            current_title=held.title,
+            issue_url=state.current_issue_url,
+            run_id=state.run_id,
+            reviewed=(
+                state.reviewed_head_sha.lower(),
+                state.reviewed_base_ref,
+                state.reviewed_merge_base_sha,
+            ),
+            by_policy=self.config.safety.pr_body_updates == PR_BODY_UPDATES_AUTO,
         )
 
     def _check_operator_acceptance(self, r: FindingResolution) -> int:
@@ -11401,8 +11383,8 @@ class ControllerEngine:
             )
         op = PrBodyUpdateOp(self.github)
         reopened = record.reopened()
-        expected = record.precondition["base_sha256"]
-        payload = self._pr_body_payload_text(record)
+        base = pr_update_base_text(record)
+        payload = self._pr_update_payload_text(record)
         if request is not None and request.verb == "approve":
             if record.authorized:
                 return UnblockDecision(
@@ -11423,8 +11405,8 @@ class ControllerEngine:
             if found.action in (Action.HOLD, Action.CONFLICT):
                 return UnblockDecision(
                     None,
-                    f"action {action} cannot be approved: {found.reason}. Put the body back to "
-                    f"sha256 {expected}, set it to exactly the payload, {payload}, or decline it",
+                    f"action {action} cannot be approved: {found.reason}. Put {base}, set it to "
+                    f"exactly the payload, {payload}, or decline it",
                     pr=pr,
                 )
             return UnblockDecision(
@@ -11457,7 +11439,7 @@ class ControllerEngine:
         decline = self.cli_command("unblock", "--decline-action", action, "--reason")
         if found.action is Action.CONFLICT:
             if record.authorized:
-                ways = f"put the body back to sha256 {expected}, set it to exactly the payload, "
+                ways = f"put {base}, set it to exactly the payload, "
                 ways += f"{payload}, or"
             else:
                 # Never approved: a body put back to its base still awaits the
@@ -11484,10 +11466,11 @@ class ControllerEngine:
             )
         return None
 
-    def _pr_body_payload_text(self, record: EffectRecord) -> str:
-        """A K12 payload as an operator's text names it: its digest and how to print it."""
-        status = self.cli_command("status", "--action", record.action_id)
-        return f"sha256 {sha256_text(record.body)} ({status})"
+    def _pr_update_payload_text(self, record: EffectRecord) -> str:
+        """:func:`pr_update_payload_text` with this run's ``status --action`` command."""
+        return pr_update_payload_text(
+            record, self.cli_command("status", "--action", record.action_id)
+        )
 
     def _pr_body_decline_decision(
         self, record: EffectRecord, pr: PRInfo, canonical: str, instead: str
@@ -11530,7 +11513,7 @@ class ControllerEngine:
                 f"action {action} cannot be declined: review round {state.review_round} already "
                 f"records {declined} declined actions, the most the controller keeps for one "
                 f"round. {instead} the PR body to exactly its payload, "
-                f"{self._pr_body_payload_text(record)}, and unblock",
+                f"{self._pr_update_payload_text(record)}, and unblock",
                 pr=pr,
             )
         return UnblockDecision(
@@ -11562,7 +11545,7 @@ class ControllerEngine:
         state = self._require_state()
         action = record.action_id
         try:
-            body = held_pr(self.github, record.target["pr_url"]).body
+            held = held_pr(self.github, record.target["pr_url"])
         except GitHubUnavailableError:
             raise
         except GitHubError as exc:
@@ -11572,7 +11555,7 @@ class ControllerEngine:
                 "GitHub failure, so re-checking would not help; fix the cause first",
                 pr=pr,
             )
-        if body == record.body:
+        if pr_update_holds(record, held.body, held.title):
             if request is None:
                 return None
             return UnblockDecision(
@@ -11598,11 +11581,15 @@ class ControllerEngine:
                 "FIX re-reads the PR and routes the drift to REVIEW, sending nothing",
                 pr=pr,
             )
+        found = f"sha256 {sha256_text(held.body)}"
+        if "title" in record.payload:
+            found = f"body {found}, title sha256 {sha256_text(held.title)}"
         edited = (
-            f"the PR body changed after the controller verified action {action}: sha256 "
-            f"{sha256_text(body)}, where its payload is {self._pr_body_payload_text(record)}"
+            f"the PR {'description' if 'title' in record.payload else 'body'} changed after the "
+            f"controller verified action {action}: {found}, where its payload is "
+            f"{self._pr_update_payload_text(record)}"
         )
-        later = self._pr_body_later_writes(records, record)
+        later = later_writes_out(records, record)
         if request is None or request.verb == "approve":
             decline = self.cli_command("unblock", "--decline-action", action, "--reason")
             keep = (
@@ -15344,6 +15331,7 @@ class ControllerEngine:
             # later entry finds is explained by this read or not at all. The
             # operator actions' allowed targets are read once here too
             # (#243): a relaunch of this entry offers the same set.
+            offered_body, offered_title = self._pr_body_at_entry(pr)
             self._record_entry_observation(
                 EntryObservation(
                     Phase.FIX,
@@ -15353,7 +15341,8 @@ class ControllerEngine:
                     reviewed,
                     observed,
                     operator_targets=self._operator_targets_at_entry(),
-                    pr_body_sha256=self._pr_body_at_entry(pr),
+                    pr_body_sha256=offered_body,
+                    pr_title_sha256=offered_title,
                 )
             )
         self._existing_follow_ups = own
@@ -15383,16 +15372,18 @@ class ControllerEngine:
             state.entry_observation = previous
             raise
 
-    def _pr_body_at_entry(self, pr: PRInfo) -> str:
-        """The digest of the PR body this FIX entry offers to replace, or "" (#423).
+    def _pr_body_at_entry(self, pr: PRInfo) -> tuple[str, str]:
+        """The digests of the PR body and title this FIX entry offers to replace, or "" (#423).
 
         Read before the launch and persisted with the entry, so a replacement
         the fixer writes from this body is bound to it: an edit made while the
         fixer ran is a mismatch, never written over. ``""`` (no update offered)
         under ``safety.pr_body_updates: off``, when the review bound no complete
         revision (an older state file), when the body cannot be read exactly,
-        or when it does not qualify (:func:`protected_pr_body_block`). A
-        transient failure propagates: nothing was launched yet.
+        or when it does not qualify (:func:`protected_pr_body_block`). The title
+        is read with the body and its digest recorded with it (#643): a
+        replacement title is bound to it the same way. A transient failure
+        propagates: nothing was launched yet.
         """
         state = self._require_state()
         if (
@@ -15400,16 +15391,20 @@ class ControllerEngine:
             or not state.reviewed_base_ref
             or not state.reviewed_merge_base_sha
         ):
-            return ""
+            return "", ""
         try:
-            held = self.github.get_pr_exact(state.current_pr_url) if gh_may_rewrite(pr.body) else pr
+            held = (
+                self.github.get_pr_exact(state.current_pr_url)
+                if gh_may_rewrite(pr.body) or gh_may_rewrite(pr.title)
+                else pr
+            )
         except GitHubUnavailableError:
             raise
         except GitHubError:
-            return ""
+            return "", ""
         issue = parse_issue_url(state.current_issue_url).canonical
         _, problem = protected_pr_body_block(held.body, issue, state.run_id)
-        return "" if problem else sha256_text(held.body)
+        return ("", "") if problem else (sha256_text(held.body), sha256_text(held.title))
 
     def _operator_targets_at_entry(self) -> OperatorTargets | None:
         """The issues this FIX entry allows operator comments on, or ``None`` (#243).
@@ -19829,10 +19824,13 @@ class ControllerEngine:
                 "appended or pushed. Fix the cause, then 'unblock'",
             )
         body_text = res.pr_body_text
-        current_body = ""
-        if body_text:
+        title_text = res.pr_title_text
+        current_body = current_title = ""
+        held = pr
+        if res.pr_body_update:
             try:
-                current_body = held_pr(self.github, state.current_pr_url).body
+                held = held_pr(self.github, state.current_pr_url)
+                current_body, current_title = held.body, held.title
             except GitHubUnavailableError:
                 raise
             except GitHubError as exc:
@@ -19853,6 +19851,19 @@ class ControllerEngine:
                     f"for {named} from that. The controller neither writes over nor adopts an "
                     "edit it did not plan, so nothing was created, appended or pushed. Next: "
                     f"'unblock' launches the fixer afresh over the body as it is now, or "
+                    f"{rereview} '<why>' asks a fresh review to judge it",
+                )
+            digest = sha256_text(current_title)
+            if title_text and digest != observation.pr_title_sha256:
+                named = ", ".join(r.finding_id for r in res.resolutions if r.pr_body_update)
+                rereview = self.cli_command("unblock", "--rereview", "--reason")
+                return stop(
+                    StopReasonCode.EFFECT_CONFLICT,
+                    f"the title of PR {pr_url} changed while the fixer ran: sha256 {digest}, "
+                    f"where FIX read {observation.pr_title_sha256} and the fixer wrote its "
+                    f"replacement for {named} over that. The controller neither writes over nor "
+                    "adopts an edit it did not plan, so nothing was created, appended or pushed. "
+                    f"Next: 'unblock' launches the fixer afresh over the title as it is now, or "
                     f"{rereview} '<why>' asks a fresh review to judge it",
                 )
         owner = self._fix_owner()
@@ -19886,8 +19897,8 @@ class ControllerEngine:
             acceptance[r.finding_id] = len(records)
             records.append(planned)
         body_source: int | None = None
-        if body_text:
-            planned = self._pr_body_plan(len(records), owner, body_text, current_body)
+        if res.pr_body_update:
+            planned = self._pr_description_plan(len(records), owner, body_text, title_text, held)
             if isinstance(planned, str):
                 raise StateError(f"a FIX PR body update its check accepted is refused: {planned}")
             body_source = len(records)
@@ -20274,13 +20285,10 @@ class ControllerEngine:
         action = record.action_id
         decline = self.cli_command("unblock", "--decline-action", action, "--reason")
         plain = self.cli_command("unblock", "--reason")
-        exact = (
-            f"exactly the payload, sha256 {sha256_text(record.body)} "
-            f"({self.cli_command('status', '--action', action)})"
-        )
+        exact = f"exactly the payload, {self._pr_update_payload_text(record)}"
         if record.authorized:
             ways = (
-                f"put the body back to exactly sha256 {record.precondition['base_sha256']} "
+                f"put {pr_update_base_text(record)} "
                 f"(GitHub keeps its edit history), or set it to {exact}, then {plain} '<why>': "
                 "the record is reconciled again within its attempt bound with no fixer launched."
             )
@@ -20298,8 +20306,9 @@ class ControllerEngine:
         return _blocked(
             StopReasonCode.EFFECT_CONFLICT,
             f"{record.reason}. FIX of review round {state.review_round} resolved "
-            f"{self._pr_body_findings_text()} by asking the controller to replace the description "
-            f"of PR {record.target['pr_url']} (action {action}); the controller never writes over "
+            f"{self._pr_body_findings_text()} by asking the controller to replace the "
+            f"{pr_update_parts(record)} of PR {record.target['pr_url']} (action {action}); "
+            "the controller never writes over "
             "or adopts a body its plan did not expect, the fix is not recorded and the findings "
             f"stay open. Next: {ways} To keep the body as it is: {decline} '<why>', which drops "
             "the plan and runs FIX again over that body",
@@ -20316,7 +20325,7 @@ class ControllerEngine:
             return ""
         approve = self.cli_command("unblock", "--approve-action", record.action_id, "--reason")
         return (
-            f"{lead} put the body back to exactly sha256 {record.precondition['base_sha256']} "
+            f"{lead} put {pr_update_base_text(record)} "
             "(GitHub keeps its edit history) and approve exactly this action in place of a "
             f"plain unblock ({approve} '<why>')"
         )
@@ -20730,7 +20739,7 @@ class ControllerEngine:
                 "pr_body_update": (
                     None
                     if r["pr_body_source"] is None
-                    else self._pr_body_receipt(records[r["pr_body_source"]])
+                    else pr_update_receipt(records[r["pr_body_source"]])
                 ),
             }
             for r in context.resolutions
@@ -20785,24 +20794,13 @@ class ControllerEngine:
             )
             + "".join(
                 f", PR description verified byte for byte ({r.action_id}"
-                + (
-                    ""
-                    if self._pr_body_receipt(r)["changed"]
-                    else ", which it already held; no write"
-                )
+                + ("" if pr_update_receipt(r)["changed"] else ", which it already held; no write")
                 + ")"
                 for r in records
                 if r.kind is EffectKind.PR_BODY_UPDATE
             )
         )
         return f"{created} follow-up issue(s) created, {appended} marker append(s){accepted}"
-
-    @staticmethod
-    def _pr_body_later_writes(records: Sequence[EffectRecord], record: EffectRecord) -> bool:
-        """Whether a write the plan orders after ``record`` may be out (PR #467 R1-F1)."""
-        return any(
-            r.attempts or r.stage is not Stage.INTENDED for r in records[record.position + 1 :]
-        )
 
     def _pr_body_edit_outcome(
         self, records: Sequence[EffectRecord], sent: str
@@ -20832,7 +20830,7 @@ class ControllerEngine:
             return None
         state = self._require_state()
         try:
-            body = held_pr(self.github, record.target["pr_url"]).body
+            held = held_pr(self.github, record.target["pr_url"])
         except GitHubUnavailableError:
             raise
         except GitHubError as exc:
@@ -20843,11 +20841,14 @@ class ControllerEngine:
                 f"(authentication, permissions, or malformed data); {sent}. Fix the cause, then "
                 "'unblock'",
             )
-        if body == record.body:
+        if pr_update_holds(record, held.body, held.title):
             return None
+        found = f"sha256 {sha256_text(held.body)}"
+        if "title" in record.payload:
+            found = f"body {found}, title sha256 {sha256_text(held.title)}"
         action = record.action_id
         plain = self.cli_command("unblock", "--reason")
-        if self._pr_body_later_writes(records, record):
+        if later_writes_out(records, record):
             keep = (
                 "A later write of the plan is out, so it can no longer be declined: edit the "
                 "description once FIX has completed, and the next review reads it as it stands"
@@ -20860,9 +20861,9 @@ class ControllerEngine:
             )
         return _blocked(
             StopReasonCode.EFFECT_CONFLICT,
-            f"{record.describe()}: the PR body changed after the controller verified it: sha256 "
-            f"{sha256_text(body)}, where action {action} wrote "
-            f"{self._pr_body_payload_text(record)}. The controller never writes over or adopts a "
+            f"{record.describe()}: the PR {'description' if 'title' in record.payload else 'body'} "
+            f"changed after the controller verified it: {found}, where action {action} wrote "
+            f"{self._pr_update_payload_text(record)}. The controller never writes over or adopts a "
             f"body its plan did not expect; {sent}, the fix of review round {state.review_round} "
             f"is not recorded and the findings stay open. Next: set the body back to exactly that "
             f"payload (GitHub keeps its edit history), then {plain} '<why>': FIX completes the "
@@ -21189,20 +21190,6 @@ class ControllerEngine:
             )
         state.bound_acceptance_outcomes()
 
-    @staticmethod
-    def _pr_body_receipt(record: EffectRecord) -> dict:
-        """What the next reviewer is handed for an observed K12 (#423): facts, no judgement."""
-        body = str((record.observed or {})["body_sha256"])
-        base = str(record.precondition["base_sha256"])
-        return {
-            "action_id": record.action_id,
-            "pr_url": record.target["pr_url"],
-            "base_sha256": base,
-            "body_sha256": body,
-            "reviewed_head_sha": record.precondition["reviewed_head_sha"],
-            "changed": base != body,
-        }
-
     def _record_pr_body_outcomes(
         self, records: Sequence[EffectRecord], outcome: str, reason: str, *, at: str = ""
     ) -> None:
@@ -21219,20 +21206,15 @@ class ControllerEngine:
             if record.kind is not EffectKind.PR_BODY_UPDATE:
                 continue
             observed = record.stage is Stage.OBSERVED and outcome != "declined"
-            body = sha256_text(record.body)
-            base = str(record.precondition["base_sha256"])
             state.pr_body_outcomes.append(
-                {
-                    "action_id": record.action_id,
-                    "round": state.review_round,
-                    "finding_ids": self._pr_body_finding_ids(),
-                    "outcome": "verified" if observed else outcome,
-                    "at": at or utcnow_iso(),
-                    "base_sha256": base,
-                    "body_sha256": body,
-                    "changed": base != body,
-                    "reason": "" if observed or not reason else bounded_reason(reason),
-                }
+                pr_update_outcome(
+                    record,
+                    round_=state.review_round,
+                    finding_ids=self._pr_body_finding_ids(),
+                    outcome="verified" if observed else outcome,
+                    at=at or utcnow_iso(),
+                    reason="" if observed or not reason else bounded_reason(reason),
+                )
             )
         state.bound_pr_body_outcomes()
 
@@ -21280,11 +21262,18 @@ class ControllerEngine:
         return (
             f"FIX of review round {state.review_round} awaits operator action {action} "
             f"({driven.held}). The fixer resolved {self._pr_body_findings_text()} by asking the "
-            f"controller to replace the description of PR {record.target['pr_url']}; the body must "
-            f"still be sha256 {record.precondition['base_sha256']} when it does. The payload is "
-            f"{len(record.body)} characters, sha256 {sha256_text(record.body)}; print it with "
-            f"{self.cli_command('status', '--action', action)}. Meanwhile {held_back}. Next: "
-            f"{approval}; or set the PR body to exactly that payload yourself, then {plain} and "
+            f"controller to replace the {pr_update_parts(record)} of PR "
+            f"{record.target['pr_url']}; the body must still be sha256 "
+            f"{record.precondition['base_sha256']} when it does"
+            + (
+                f", and the title sha256 {record.precondition['base_title_sha256']}"
+                if "title" in record.payload
+                else ""
+            )
+            + f". The payload is {self._pr_update_payload_text(record)}"
+            + (f", {len(record.body)} characters of body" if "body" in record.payload else "")
+            + f". Meanwhile {held_back}. Next: "
+            f"{approval}; or set the PR to exactly that payload yourself, then {plain} and "
             f"{resume}; or decline it: {decline} (FIX runs the fixer again, with the decline in "
             "its prompt)"
         )

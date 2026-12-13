@@ -153,7 +153,7 @@ the file valid.
 - `safety.pr_body_updates` is `off`, `approve` or `auto` (the default; a bare
   YAML `off`, read as false, means `off`); anything else is a configuration
   error. It decides who authorizes a `FIX` agent's replacement of the description
-  of the run's own PR: nobody (`off`: the resolution is refused), the operator per
+  of the run's own PR, and of its title, which shares this setting (#643): nobody (`off`: the resolution is refused), the operator per
   action id (`approve`: the run blocks until `autoforge unblock --approve-action
   B-…`), or this setting (`auto`: replaced during the `FIX` step). It reaches no
   other PR and no issue, and the controller keeps `Closes #n` and its markers. The

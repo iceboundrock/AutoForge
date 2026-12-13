@@ -251,10 +251,13 @@ ACCEPTANCE_TARGET_KEYS = ("url", "issue", "repository", "target", "method", "pat
 MAX_ACCEPTANCE_BODY_CHARS = 60000
 MAX_ACCEPTANCE_ACTIONS_PER_FIX = 1
 # A ``pr_body_update`` resolution (K12, #423): the full replacement text of the
-# description of the run's own PR. A closed schema of one key, the text, under
-# the rules of a ``pr_body``: it names no PR, URL or method, and carries neither
-# the controller's ``Closes #n`` nor any marker, which the controller keeps.
-PR_BODY_UPDATE_KEYS = ("body",)
+# description of the run's own PR, its new title, or both (#643). A closed
+# schema of two optional keys, at least one present: ``body`` under the rules of
+# a ``pr_body``, ``title`` under those of a ``pr_title``. It names no PR, URL or
+# method, and the body carries neither the controller's ``Closes #n`` nor any
+# marker, which the controller keeps. The controller holds no convention for a
+# title, so a replacement title is published as it is.
+PR_BODY_UPDATE_KEYS = ("body", "title")
 # An ``operator_acceptance`` resolution (#243): 1 to
 # ``MAX_OPERATOR_ACTIONS_PER_FIX`` comments on *other* issues of the run's
 # repository that the operator posts and the controller only verifies (K10).
@@ -1046,16 +1049,32 @@ def validate_pr_body_update(text: object, subject: str = "pr_body_update") -> st
     return _pr_text(text.strip(), f"body of {subject}", MAX_PR_BODY_CHARS, _multi_line, "FIX")
 
 
-def _pr_body_update_text(raw: object, fid: str) -> str:
-    """The text of ``fid``'s ``pr_body_update`` object, or a rejection.
+def validate_pr_title_update(text: object, subject: str = "pr_body_update") -> str:
+    """``text`` as the replacement title of a K12 update (#643), or a rejection.
 
-    The object is a closed schema of one key. A key that would name a target
-    is refused by name, any other unknown key as unknown: nothing is ignored,
-    because an ignored ``url`` would read as a target the controller honoured.
+    A ``pr_title``'s rules with the subject in the message: one non-blank line
+    of at most :data:`MAX_PR_TITLE_CHARS`, publishable. The checks
+    :meth:`FindingResolution.from_payload` applies, so a persisted K12 title
+    can be re-validated. Surrounding whitespace is not part of the stored form,
+    as for the body.
+    """
+    if not isinstance(text, str):
+        raise ControlResultValidationError(f"FIX: {subject} field 'title' must be a string")
+    return _pr_text(text.strip(), f"title of {subject}", MAX_PR_TITLE_CHARS, _one_line, "FIX")
+
+
+def _pr_body_update_text(raw: object, fid: str) -> tuple[str, str]:
+    """The body and title of ``fid``'s ``pr_body_update`` object, or a rejection.
+
+    Either is "" when the object does not carry it, and at least one is
+    carried (#643). The object is a closed schema of those two keys. A key that
+    would name a target is refused by name, any other unknown key as unknown:
+    nothing is ignored, because an ignored ``url`` would read as a target the
+    controller honoured.
     """
     if not isinstance(raw, dict):
         raise ControlResultValidationError(
-            f"FIX: {fid} field 'pr_body_update' must be an object with body"
+            f"FIX: {fid} field 'pr_body_update' must be an object with body, title or both"
         )
     targets = sorted(k for k in raw if k in ACCEPTANCE_TARGET_KEYS)
     if targets:
@@ -1068,10 +1087,18 @@ def _pr_body_update_text(raw: object, fid: str) -> str:
     if unknown:
         raise ControlResultValidationError(
             f"FIX: {fid} pr_body_update has unknown field(s) "
-            f"{', '.join(repr(k[:MAX_FINDING_ID_CHARS]) for k in unknown)}; it carries exactly "
-            "'body'"
+            f"{', '.join(repr(k[:MAX_FINDING_ID_CHARS]) for k in unknown)}; it carries "
+            "'body', 'title' or both"
         )
-    return validate_pr_body_update(raw.get("body"), f"pr_body_update of {fid}")
+    if not any(k in raw for k in PR_BODY_UPDATE_KEYS):
+        raise ControlResultValidationError(
+            f"FIX: {fid} pr_body_update carries neither 'body' nor 'title'; it replaces the "
+            "description, the title or both, so it carries at least one of them"
+        )
+    subject = f"pr_body_update of {fid}"
+    body = validate_pr_body_update(raw["body"], subject) if "body" in raw else ""
+    title = validate_pr_title_update(raw["title"], subject) if "title" in raw else ""
+    return body, title
 
 
 # Control characters a *multi-line* text field may still carry: a newline
@@ -1907,7 +1934,8 @@ class FindingResolution:
     ``operator_acceptance`` object, #243) and a rationale too. A
     ``pr_body_update`` resolution carries the full replacement text of the
     description of the run's own PR (``pr_body_text``; the payload's
-    ``pr_body_update`` object, #423) and a rationale. ``commit_sha``
+    ``pr_body_update`` object, #423), its replacement title
+    (``pr_title_text``, #643), or both, and a rationale. ``commit_sha``
     is allowed on ``fixed`` only. ``to_dict`` keeps the persisted shape of
     ``state.last_fix_resolutions``.
     """
@@ -1922,6 +1950,7 @@ class FindingResolution:
     acceptance_body: str = ""
     operator_actions: tuple[OperatorAction, ...] = ()
     pr_body_text: str = ""
+    pr_title_text: str = ""
 
     @property
     def new_follow_up(self) -> bool:
@@ -1940,7 +1969,7 @@ class FindingResolution:
 
     @property
     def pr_body_update(self) -> bool:
-        """A replacement of the description of the run's own PR for this finding (K12, #423)."""
+        """A replacement of the run's own PR's description or title for this finding (K12)."""
         return self.resolution == "pr_body_update"
 
     @classmethod
@@ -2035,14 +2064,14 @@ class FindingResolution:
                     "'operator_acceptance' object with 'actions'"
                 )
             operator_actions = _operator_actions(operator, fid)
-        pr_body_text = ""
+        pr_body_text = pr_title_text = ""
         if res == "pr_body_update":
             if body_update is None:
                 raise ControlResultValidationError(
                     f"{ph}: {fid} uses pr_body_update and must carry a 'pr_body_update' object "
-                    "with body"
+                    "with body, title or both"
                 )
-            pr_body_text = _pr_body_update_text(body_update, fid)
+            pr_body_text, pr_title_text = _pr_body_update_text(body_update, fid)
         return cls(
             finding_id=fid,
             resolution=res,
@@ -2054,6 +2083,7 @@ class FindingResolution:
             acceptance_body=acceptance,
             operator_actions=operator_actions,
             pr_body_text=pr_body_text,
+            pr_title_text=pr_title_text,
         )
 
     def to_dict(self) -> dict:
@@ -2082,9 +2112,19 @@ class FixResult:
     tests: list[str] = field(default_factory=list)
 
     @property
+    def pr_body_update(self) -> bool:
+        """Whether this result asks for a K12 update of the PR's description or title."""
+        return any(r.pr_body_update for r in self.resolutions)
+
+    @property
     def pr_body_text(self) -> str:
         """The one replacement description of this result, "" when it asks for none (#423)."""
         return next((r.pr_body_text for r in self.resolutions if r.pr_body_update), "")
+
+    @property
+    def pr_title_text(self) -> str:
+        """The one replacement title of this result, "" when it asks for none (#643)."""
+        return next((r.pr_title_text for r in self.resolutions if r.pr_body_update), "")
 
     @classmethod
     def from_payload(cls, p: dict) -> FixResult:
@@ -2121,16 +2161,18 @@ class FixResult:
                 "Re-emit the CONTROL_RESULT with fewer."
             )
         # One replacement per result (#423): a description is one whole text,
-        # so two findings asking for it must ask for the same bytes. The
-        # controller never chooses between them or composes one from both.
-        bodies = {r.pr_body_text for r in resolutions if r.pr_body_update}
-        if len(bodies) > 1:
+        # so two findings asking for it must ask for the same bytes, and so
+        # for the title (#643): each carries the same body and the same title,
+        # or leaves the same one out. The controller never chooses between
+        # them or composes one from several.
+        updates = {(r.pr_body_text, r.pr_title_text) for r in resolutions if r.pr_body_update}
+        if len(updates) > 1:
             named = ", ".join(r.finding_id for r in resolutions if r.pr_body_update)
             raise ControlResultValidationError(
                 f"{ph}: the pr_body_update resolutions of {named} carry different text; a FIX "
-                "result replaces the PR description once, so each must carry the same complete "
-                "body. Write one description that resolves them all and re-emit the "
-                "CONTROL_RESULT."
+                "result replaces the PR description and title once, so each must carry the "
+                "same complete body and the same title, or leave the same one out. Write one "
+                "update that resolves them all and re-emit the CONTROL_RESULT."
             )
         tests = _reported_tests(p, ph)
         return cls(previous_head_sha=previous, head_sha=head, resolutions=resolutions, tests=tests)

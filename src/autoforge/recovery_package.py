@@ -479,6 +479,15 @@ def acceptance_label(record: EffectRecord) -> tuple[str, str]:
     return "approved", "approved, not yet published"
 
 
+def k12_title_note(record: EffectRecord) -> str:
+    """For a K12 record that replaces the title too (#643), what an operator sets with the body."""
+    if "title" not in record.payload:
+        return ""
+    if "body" not in record.payload:
+        return " (the title alone: the payload is the new title 'status' shows; leave the body)"
+    return ", and the PR title to exactly the new title 'status' shows"
+
+
 def pr_body_label(record: EffectRecord) -> tuple[str, str]:
     """``(state, label)`` of a persisted K12 record, as ``status`` names it (#423)."""
     if record.stage is Stage.OBSERVED:
@@ -2631,8 +2640,8 @@ class _Builder:
             self.steps.append(
                 Step(
                     "",
-                    "set the PR description back to exactly that payload (GitHub keeps the "
-                    "edit in its history)",
+                    "set the PR description back to exactly that payload"
+                    f"{k12_title_note(record)} (GitHub keeps the edit in its history)",
                 )
             )
             self.steps.append(
@@ -2648,8 +2657,13 @@ class _Builder:
                 Step(
                     "",
                     "put the PR description back to sha256 "
-                    f"{record.precondition.get('base_sha256', '-')}, or set it to exactly the "
-                    "payload",
+                    f"{record.precondition.get('base_sha256', '-')}"
+                    + (
+                        f" and its title to sha256 {record.precondition['base_title_sha256']}"
+                        if "title" in record.payload
+                        else ""
+                    )
+                    + f", or set it to exactly the payload{k12_title_note(record)}",
                 )
             )
             self.steps.append(Step(self.plain_unblock(), self.unblock_text("then a plain unblock")))
@@ -2657,7 +2671,9 @@ class _Builder:
         elif record.stage is Stage.CONFLICT:
             self.unapproved_conflict_steps(record)
         else:
-            self.approval_steps(record, "set the PR description to exactly that payload")
+            self.approval_steps(
+                record, f"set the PR description to exactly that payload{k12_title_note(record)}"
+            )
         if not self.pr_body_decline_refusal(record):
             self.steps.append(
                 Step(
@@ -2684,7 +2700,9 @@ class _Builder:
         self.steps.append(
             Step(self.cli("status", "--action", action), f"read the exact payload of {action}")
         )
-        self.steps.append(Step("", "set the PR description to exactly that payload"))
+        self.steps.append(
+            Step("", f"set the PR description to exactly that payload{k12_title_note(record)}")
+        )
         self.steps.append(
             Step(
                 self.plain_unblock(),

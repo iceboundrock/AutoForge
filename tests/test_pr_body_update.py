@@ -246,6 +246,8 @@ def test_a_stale_description_reaches_ready_for_merge_with_no_commit_push_or_bloc
         "pr_url": PR,
         "base_sha256": sha256_text(_base(run)),
         "body_sha256": sha256_text(_payload(run)),
+        "base_title_sha256": "",
+        "title_sha256": "",
         "reviewed_head_sha": head,
         "changed": True,
     }
@@ -574,7 +576,7 @@ def test_an_injected_text_is_a_correction_and_the_published_payload_keeps_one_ma
 
 
 def test_a_body_too_long_with_the_controllers_block_is_a_correction(tmp_state_dir, monkeypatch):
-    monkeypatch.setattr("autoforge.engine.MAX_BODY_CHARS", 100)
+    monkeypatch.setattr("autoforge.pr_description.MAX_BODY_CHARS", 100)
     gh = FakeGitHub()
     eng = _updating(
         tmp_state_dir,
@@ -1993,6 +1995,7 @@ def test_the_decision_table(tmp_state_dir):
     assert decide_pr_body_update(held, payload).observed == {
         "url": PR,
         "body_sha256": sha256_text(payload),
+        "title_sha256": "",
     }
 
 
@@ -2059,6 +2062,7 @@ def _entry_digest(value) -> object:
 
 def _no_entry_digest(data, run):
     del data["entry_observation"]["pr_body_sha256"]
+    del data["entry_observation"]["pr_title_sha256"]
 
 
 def _second_record(data, run):
@@ -2615,3 +2619,289 @@ def test_validation_that_fails_stops_a_mixed_fix_before_the_description_is_sent(
     record_fix_round(eng.state)
     eng.step()
     assert _body_writes(gh) == [] and eng.origin.head(BRANCH) == head
+
+
+# -- the title beside the description (#643) ----------------------------------------------------
+
+NEW_TITLE = "ci: keep the Python suite serial and document the worker counts"
+
+
+def _retitle(finding_id: str, title: str = NEW_TITLE, body: str | None = None) -> dict:
+    """A K12 request carrying a new title, and a new body when ``body`` is given."""
+    request = pr_body_update(finding_id)
+    request["pr_body_update"] = {"title": title} if body is None else {"title": title, "body": body}
+    return request
+
+
+def _description_writes(gh: FakeGitHub) -> list:
+    return [w[2] for w in gh.effect_writes if w[0] == "write_pr_description"]
+
+
+def test_a_parsed_update_may_carry_a_title_a_body_or_both():
+    titled = _parsed(_retitle("R1-F1", f"  {NEW_TITLE} \n"))
+    assert titled.pr_title_text == NEW_TITLE and titled.pr_body_text == ""
+    assert titled.pr_body_update
+    both = _parsed(_retitle("R1-F1", body="## Why\n\nBecause."))
+    assert (both.pr_title_text, both.pr_body_text) == (NEW_TITLE, "## Why\n\nBecause.")
+    plain = _parsed(pr_body_update("R1-F1"))
+    assert plain.pr_title_text == "" and plain.pr_body_text == PR_BODY_TEXT
+
+
+@pytest.mark.parametrize(
+    "update, needle",
+    [
+        ({}, "neither 'body' nor 'title'"),
+        ({"title": 1}, "title"),
+        ({"title": "  "}, "title"),
+        ({"title": "two\nlines"}, "title"),
+        ({"title": "x" * 257}, "256"),
+        ({"title": "Closes #2"}, "closing keyword"),
+        ({"title": "<!-- ai-implementation -->"}, "marker"),
+        ({"title": "ping @octocat"}, "mention"),
+        ({"title": NEW_TITLE, "url": PR}, "names no target"),
+        ({"title": NEW_TITLE, "head": "x"}, "unknown field"),
+    ],
+)
+def test_a_title_outside_the_contract_is_refused(update, needle):
+    request = {**pr_body_update("R1-F1"), "pr_body_update": update}
+    with pytest.raises(ControlResultValidationError, match=needle):
+        _parsed(request)
+
+
+def test_findings_resolved_together_carry_the_same_title_or_none():
+    assert _parsed(_retitle("R1-F1"), _retitle("R1-F2")).pr_title_text == NEW_TITLE
+    with pytest.raises(ControlResultValidationError, match="different text"):
+        _parsed(_retitle("R1-F1"), _retitle("R1-F2", "Another title"))
+    with pytest.raises(ControlResultValidationError, match="different text"):
+        _parsed(_retitle("R1-F1", body=PR_BODY_TEXT), pr_body_update("R1-F2"))
+
+
+def test_a_title_and_a_body_are_replaced_in_one_write_and_read_back(tmp_state_dir):
+    """ltseq PR #458 round 2: the finding asks for a new title and a new description.
+    One record, one write; the receipt names both digests; REVIEW at the same HEAD."""
+    gh = FakeGitHub()
+    eng = _updating(
+        tmp_state_dir, gh, scripted(fixer(_retitle("R1-F1", body=PR_BODY_TEXT), commit=False))
+    )
+    run, head = eng.state.run_id, eng.state.reviewed_head_sha
+    old_title = gh.prs[PR].title
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert _body_writes(gh) == []
+    assert _description_writes(gh) == [{"title": NEW_TITLE, "body": _payload(run)}]
+    assert (gh.prs[PR].title, gh.prs[PR].body) == (NEW_TITLE, _payload(run))
+    assert eng.origin.head(BRANCH) == head
+    s = load_state(eng.paths.state_file)
+    [resolution] = s.last_fix_resolutions
+    receipt = resolution["pr_body_update"]
+    assert receipt["base_title_sha256"] == sha256_text(old_title)
+    assert receipt["title_sha256"] == sha256_text(NEW_TITLE)
+    assert receipt["body_sha256"] == sha256_text(_payload(run)) and receipt["changed"] is True
+    [outcome] = s.pr_body_outcomes
+    assert outcome["outcome"] == "verified" and outcome["title_sha256"] == sha256_text(NEW_TITLE)
+
+
+def test_a_title_alone_leaves_the_body_unwritten(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _updating(tmp_state_dir, gh, scripted(fixer(_retitle("R1-F1"), commit=False)))
+    run = eng.state.run_id
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert _description_writes(gh) == [{"title": NEW_TITLE, "body": None}]
+    assert (gh.prs[PR].title, gh.prs[PR].body) == (NEW_TITLE, _base(run))
+    [resolution] = load_state(eng.paths.state_file).last_fix_resolutions
+    receipt = resolution["pr_body_update"]
+    assert receipt["body_sha256"] == receipt["base_sha256"] == sha256_text(_base(run))
+    assert receipt["changed"] is True
+    assert "pr_body_update" in eng.provider.calls[0].prompt
+
+
+def test_a_title_already_held_is_observed_with_nothing_written(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _updating(tmp_state_dir, gh, scripted(fixer(_retitle("R1-F1"), commit=False)))
+    gh.prs[PR].title = NEW_TITLE
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert _description_writes(gh) == [] and _body_writes(gh) == []
+    [resolution] = load_state(eng.paths.state_file).last_fix_resolutions
+    assert resolution["pr_body_update"]["changed"] is False
+
+
+def test_a_title_edited_while_the_fixer_ran_is_never_written_over(tmp_state_dir):
+    gh = FakeGitHub()
+
+    def retitled(req):
+        gh.prs[PR].title = "A human's title"
+        return fixer(_retitle("R1-F1"), commit=False)(req)
+
+    eng = _updating(tmp_state_dir, gh, scripted(retitled))
+    out = eng.step()
+    assert out.next_phase == "BLOCKED", out.message
+    assert out.stop.code is StopReasonCode.EFFECT_CONFLICT
+    assert "the title of PR" in out.message and "changed while the fixer ran" in out.message
+    assert gh.effect_writes == [] and gh.prs[PR].title == "A human's title"
+
+
+def test_a_body_only_update_does_not_look_at_the_title(tmp_state_dir):
+    """A record that leaves the title alone neither binds nor writes it: a human
+    retitle while the fixer ran is no conflict, and the write sends the body alone."""
+    gh = FakeGitHub()
+
+    def retitled(req):
+        gh.prs[PR].title = "A human's title"
+        return fixer(pr_body_update("R1-F1"), commit=False)(req)
+
+    eng = _updating(tmp_state_dir, gh, scripted(retitled))
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert _body_writes(gh) == [_payload(eng.state.run_id)] and _description_writes(gh) == []
+    assert gh.prs[PR].title == "A human's title"
+
+
+def test_a_title_only_update_over_an_edited_body_is_a_conflict(tmp_state_dir):
+    """The title was written over the description the fixer read: a body edited
+    since is never left under a title that may no longer describe it."""
+    gh = FakeGitHub()
+
+    def edited(req):
+        gh.prs[PR].body = gh.prs[PR].body + "\n" + A_HUMAN_EDIT
+        return fixer(_retitle("R1-F1"), commit=False)(req)
+
+    eng = _updating(tmp_state_dir, gh, scripted(edited))
+    out = eng.step()
+    assert out.next_phase == "BLOCKED" and out.stop.code is StopReasonCode.EFFECT_CONFLICT
+    assert "the body of PR" in out.message and gh.effect_writes == []
+
+
+def test_the_title_decision_table(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _held(tmp_state_dir, gh, _retitle("R1-F1"))
+    run = eng.state.run_id
+    held = _k12(eng)
+    approved = held.approving()
+    base, old = _base(run), "PR"
+    assert held.precondition["base_title_sha256"] == sha256_text(old)
+    assert "body" not in held.payload and held.title == NEW_TITLE
+    assert decide_pr_body_update(held, base, NEW_TITLE).action is Action.OBSERVE
+    assert decide_pr_body_update(held, base, old).action is Action.HOLD
+    assert decide_pr_body_update(approved, base, old).action is Action.ISSUE
+    other = decide_pr_body_update(approved, base, "Someone else's title")
+    assert other.action is Action.CONFLICT and "PR title changed outside" in other.reason
+    edited = decide_pr_body_update(approved, base + A_HUMAN_EDIT, NEW_TITLE)
+    assert edited.action is Action.CONFLICT and "PR body changed outside" in edited.reason
+    assert decide_pr_body_update(held, base, NEW_TITLE).observed == {
+        "url": PR,
+        "body_sha256": sha256_text(base),
+        "title_sha256": sha256_text(NEW_TITLE),
+    }
+
+
+def test_a_held_retitle_shows_its_title_and_approval_writes_it(tmp_state_dir, capsys):
+    gh = FakeGitHub()
+    eng = _held(tmp_state_dir, gh, _retitle("R1-F1", body=PR_BODY_TEXT))
+    run = eng.state.run_id
+    record = _k12(eng)
+    s = load_state(eng.paths.state_file)
+    assert repr(NEW_TITLE) in s.block_reason and "description and title" in s.block_reason
+    block = "\n".join(cli._render_pr_body_updates(s, eng))
+    assert f"new title:     {NEW_TITLE!r}" in block
+    assert f"expected title: sha256 {sha256_text('PR')}" in block
+    [entry] = cli._pr_body_updates(s)
+    assert entry["payload_title"] == NEW_TITLE and entry["replaces_body"] is True
+    assert entry["payload_title_sha256"] == sha256_text(NEW_TITLE)
+    assert cli._print_action_payload(s, record.action_id) == 0
+    assert capsys.readouterr().out == _payload(run)
+
+    done = eng.unblock(REASON, approve_action=record.action_id)
+    assert done.unblocked and done.phase == "FIX", done.message
+    assert gh.effect_writes == []
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert _description_writes(gh) == [{"title": NEW_TITLE, "body": _payload(run)}]
+
+
+def test_status_action_prints_the_title_of_a_title_only_update(tmp_state_dir, capsys):
+    gh = FakeGitHub()
+    eng = _held(tmp_state_dir, gh, _retitle("R1-F1"))
+    s = load_state(eng.paths.state_file)
+    record = _k12(eng)
+    assert cli._print_action_payload(s, record.action_id) == 0
+    assert capsys.readouterr().out == NEW_TITLE
+    block = "\n".join(cli._render_pr_body_updates(s, eng))
+    assert "the title alone; the body stays as it is" in block
+
+
+def test_a_verified_title_edited_afterwards_blocks_the_fix(tmp_state_dir):
+    """PR #467 R1-F1 for the title: a verified retitle is read again before the fix
+    is recorded, and a title edited since is never written over or adopted."""
+    gh = FakeGitHub()
+    eng = _updating(tmp_state_dir, gh, scripted(fixer(_retitle("R1-F1"), commit=False)))
+    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    with pytest.raises(KeyboardInterrupt):
+        eng.step()
+    assert gh.prs[PR].title == NEW_TITLE
+    human = "A human's title"
+    gh.prs[PR].title = human
+    eng2 = _resumed(eng, tmp_state_dir, gh)
+    out = eng2.step()
+    assert out.next_phase == "BLOCKED", out.message
+    assert out.stop.code is StopReasonCode.EFFECT_CONFLICT
+    assert "the PR description changed after the controller verified it" in out.message
+    assert f"title sha256 {sha256_text(human)}" in out.message
+    assert gh.prs[PR].title == human and len(_description_writes(gh)) == 1
+
+
+_TITLE_BASE_RULE = "base_title_sha256 is set exactly when the record replaces the title"
+
+
+def _title_in_record(data, run):
+    data["effect_records"][0]["precondition"]["base_title_sha256"] = "a" * 64
+
+
+def _title_without_base(data, run):
+    data["effect_records"][0]["payload"]["title"] = NEW_TITLE
+
+
+def _no_part(data, run):
+    del data["effect_records"][0]["payload"]["body"]
+
+
+def _entry_title_alone(data, run):
+    del data["entry_observation"]["pr_body_sha256"]
+
+
+def _receipt_title_half(data, run):
+    data["pr_body_outcomes"] = [
+        {
+            "action_id": "B-" + "0" * 16,
+            "round": 1,
+            "finding_ids": ["R1-F1"],
+            "outcome": "declined",
+            "at": "2026-12-13T00:00:00Z",
+            "base_sha256": "a" * 64,
+            "body_sha256": "b" * 64,
+            "base_title_sha256": "c" * 64,
+            "title_sha256": "",
+            "changed": True,
+            "reason": "",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "change, needle",
+    [
+        (_title_in_record, _TITLE_BASE_RULE),
+        (_title_without_base, _TITLE_BASE_RULE),
+        (_no_part, "replaces neither the body nor the title"),
+        (_entry_title_alone, "pr_title_sha256 is recorded exactly with pr_body_sha256"),
+        (_receipt_title_half, "title_sha256 must be a 64-character"),
+    ],
+    ids=["base-title-without-title", "title-without-base", "no-part", "entry-title", "outcome"],
+)
+def test_a_saved_title_that_does_not_hold_together_is_refused_at_load(
+    tmp_state_dir, change, needle
+):
+    path = _saved(tmp_state_dir, change)
+    with pytest.raises(StateError, match=re.escape(needle)):
+        load_state(path)
