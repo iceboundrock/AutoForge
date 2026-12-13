@@ -64,7 +64,17 @@ historical structural baseline stays #574's audit at ``fdee87e``.
   ``unblock`` exits (each ended a BLOCKED stop that needed a human);
 - **duration and cost** where the artifacts record them, with how many
   launches reported each: a launch's ``started_at`` to ``finished_at``, and
-  the ``cost_micro_usd`` a provider's summary carries.
+  the ``cost_micro_usd`` a provider's summary carries;
+- **slices**: each ``<phase>-slice-facts`` line the producer gate wrote
+  (#624, ADR 0016 D5), in run log order: its phase, base and candidate,
+  the shadow changed-lines count (counted, added and deleted lines,
+  lockfile and generated lines, moved and binary files) or ``unreadable``
+  with the reason the controller recorded, and the path contract with its
+  violations. No budget is enforced, so the count is a measurement for
+  calibration, never a verdict. A line whose facts do not have the
+  producer's shape is ``malformed``, counted and not read; a run whose
+  agents produced at ANALYZE_EXECUTE or FIX but whose log holds no such
+  line is ``unknown`` (a log written before #624, or no gate reached).
 
 **Never zero, never a pass.** What the artifacts cannot show is reported
 ``unknown``, what they contradict ``inconsistent`` or ``invalid``, each
@@ -381,6 +391,8 @@ class _Launches:
         self.cost = 0
         self.costed = 0
         self.repeated = 0
+        self.slices: list[dict] = []
+        self.malformed_slices = 0
         self._seqs: set[int] = set()
 
     def count(self, data: bytes, run_id: str) -> None:
@@ -434,8 +446,18 @@ class _Launches:
             if kept := bookkeeping_kind(record):
                 if kept == "auto-recovery":
                     self.auto_recovery += 1
+                elif kept == "slice-facts":
+                    self._slice(record, seq)
                 continue
             self._launch(record)
+
+    def _slice(self, record: dict, seq: int) -> None:
+        facts = slice_facts(record.get("metadata"))
+        if facts is None:
+            self.malformed_slices += 1
+            return
+        phase = str(record.get("phase", "")).removesuffix("-slice-facts")
+        self.slices.append({"seq": seq, "phase": phase, **facts})
 
     def _launch(self, record: dict) -> None:
         kind = launch_kind(record)
@@ -468,6 +490,124 @@ class _Launches:
         return sum(self.agent_by_phase.values())
 
 
+# The producer's slice facts (``autoforge.change_brief.SliceFacts.record``):
+# the size's counts, each a non-negative integer (``ChangeSize.to_dict``).
+SIZE_FIELDS = (
+    "files",
+    "counted_lines",
+    "added",
+    "deleted",
+    "lockfile_lines",
+    "generated_lines",
+    "moved_files",
+    "pure_moves",
+    "binary_files",
+)
+_SHA_CHARS = frozenset("0123456789abcdef")
+
+
+def _sha(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 40 and set(value) <= _SHA_CHARS
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def slice_facts(metadata: object) -> dict | None:
+    """One slice-facts line's facts as the scorecard reports them, ``None`` when malformed.
+
+    The shape is the producer's: a candidate SHA, a base SHA or "" (none
+    recorded), the size as its counts or ``null`` with a non-empty reason,
+    the contract's kinds and its violations, the labels or ``null`` with a
+    reason, and ``budget: shadow``. Anything else is not read as a slice:
+    a count is never guessed from a field of another type.
+    """
+    if not isinstance(metadata, dict):
+        return None
+    base, commit = metadata.get("base"), metadata.get("commit")
+    size, size_problem = metadata.get("size"), metadata.get("size_problem")
+    labels, labels_problem = metadata.get("labels"), metadata.get("labels_problem")
+    contract, violations = metadata.get("contract"), metadata.get("violations")
+    if (
+        not _sha(commit)
+        or not (base == "" or _sha(base))
+        or metadata.get("budget") != "shadow"
+        or not isinstance(size_problem, str)
+        or not isinstance(labels_problem, str)
+        or not (
+            labels is None or (isinstance(labels, list) and all(isinstance(x, str) for x in labels))
+        )
+        or (labels is None) != bool(labels_problem)
+        or not (isinstance(contract, list) and all(isinstance(x, str) for x in contract))
+        or not (isinstance(violations, list) and all(isinstance(x, dict) for x in violations))
+    ):
+        return None
+    facts: dict[str, object] = {
+        "base": base,
+        "commit": commit,
+        "contract": list(contract),
+        "violations": len(violations),
+        "labels": "read" if labels is not None else "unreadable",
+    }
+    if labels is None:
+        facts["labels_problem"] = labels_problem
+    if size is None:
+        if not size_problem:
+            return None
+        facts["size"] = "unreadable"
+        facts["size_problem"] = size_problem
+        return facts
+    if (
+        size_problem
+        or not isinstance(size, dict)
+        or set(size) != set(SIZE_FIELDS)
+        or not all(_count(size[name]) for name in SIZE_FIELDS)
+    ):
+        return None
+    facts["size"] = "read"
+    facts.update({name: size[name] for name in SIZE_FIELDS})
+    return facts
+
+
+# The phases whose accepted result reaches the producer gate, which writes a slice-facts line.
+PRODUCER_PHASES = ("ANALYZE_EXECUTE", "FIX")
+
+
+def slices_section(counted: _Launches) -> dict:
+    """The run's shadow changed-lines measurements (#624): every slice, never a verdict."""
+    reasons: list[str] = []
+    unreadable = sum(1 for s in counted.slices if s["size"] == "unreadable")
+    if unreadable:
+        reasons.append(f"{unreadable} slice(s) whose changed lines the controller could not read")
+    if counted.malformed_slices:
+        reasons.append(
+            f"{counted.malformed_slices} slice-facts line(s) without the producer's shape, not read"
+        )
+    producers = sum(counted.agent_by_phase[p] for p in PRODUCER_PHASES)
+    if not counted.slices:
+        status = UNKNOWN
+        if producers:
+            reasons.append(
+                f"{producers} agent launch(es) at ANALYZE_EXECUTE or FIX and no readable "
+                "slice-facts line: the run log predates #624, or no result reached the "
+                "producer gate"
+            )
+        else:
+            reasons.append("no slice-facts line: no producer gate ran")
+    elif unreadable or counted.malformed_slices:
+        status = "partial"
+    else:
+        status = "complete"
+    return {
+        "status": status,
+        "budget": "shadow",
+        "slices": counted.slices,
+        "malformed": counted.malformed_slices,
+        "reasons": reasons,
+    }
+
+
 _STATUS_RANK = {"complete": 0, "incomplete": 1, "inconsistent": 2}
 
 
@@ -476,8 +616,8 @@ def _worse(status: str, other: str) -> str:
     return max(status, other, key=_STATUS_RANK.__getitem__)
 
 
-def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
-    """The run log's launches, duration and cost, each with what it cannot show."""
+def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict, dict]:
+    """The run log's launches, duration, cost and slices, each with what it cannot show."""
     relpath = f"{LOGS_DIRNAME}/{state.run_id}/{JOURNAL_NAME}"
     try:
         status, data = _journal_bytes(root, relpath)
@@ -492,7 +632,7 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
             "reasons": [reason],
         }
         none = {"status": UNKNOWN, "reasons": [reason]}
-        return launches, dict(none), dict(none)
+        return launches, dict(none), dict(none), dict(none)
     counted = _Launches()
     counted.count(data, state.run_id)
     reasons: list[str] = []
@@ -563,10 +703,16 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
             "of": counted.agents,
         }
 
+    slices = slices_section(counted)
+    if partial and slices["status"] == "complete":
+        # A line the log lost may have been a slice's.
+        slices["status"] = "partial"
+        slices["reasons"].append(f"the run log is {status}: a slice-facts line may be missing")
     return (
         launches,
         measure("agent_seconds", counted.seconds, counted.timed),
         measure("micro_usd", counted.cost, counted.costed),
+        slices,
     )
 
 
@@ -617,7 +763,8 @@ def score(state_dir: Path) -> dict:
                 card["verified_outcome"] = verified_outcome(state)
                 card["rounds"] = rounds(state)
                 card["stops"] = stops(state)
-                card["launches"], card["duration"], card["cost"] = read_log(root, state)
+                logged = read_log(root, state)
+                card["launches"], card["duration"], card["cost"], card["slices"] = logged
                 return card
             why = "the state was not read"
     except FileNotFoundError:
@@ -630,7 +777,7 @@ def score(state_dir: Path) -> dict:
     card["run_id"] = state_status.get("run_id", "") or UNKNOWN
     for key in ("controller_outcome", "verified_outcome", "rounds", "stops"):
         card[key] = {"value": UNKNOWN, "reasons": [why]}
-    for key in ("launches", "duration", "cost"):
+    for key in ("launches", "duration", "cost", "slices"):
         card[key] = {"status": UNKNOWN, "reasons": [why]}
     return card
 
@@ -677,6 +824,7 @@ def render(document: dict) -> str:
             "launches",
             "duration",
             "cost",
+            "slices",
         ):
             lines.append(_line(key, card[key]))
     return "\n".join(lines) + "\n"

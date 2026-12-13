@@ -225,7 +225,8 @@ def test_conventional_plugin_and_hook_paths_are_outside_tests_only(path):
 
 
 @pytest.mark.parametrize(
-    "path", ["src/plugin.py", "src/app/hooks/use_thing.py", "tests/test_plugin.py", "lib/plugins.py"]
+    "path",
+    ["src/plugin.py", "src/app/hooks/use_thing.py", "tests/test_plugin.py", "lib/plugins.py"],
 )
 def test_plugin_names_outside_a_test_directory_are_not_runner_plugins(path):
     """The plugin-module and directory rules hold under a test directory only."""

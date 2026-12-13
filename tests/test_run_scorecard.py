@@ -605,3 +605,151 @@ def test_a_hand_off_phase_in_an_unknown_view_is_unknown(tmp_path):
     # A phase both views agree on keeps its outcome.
     save_state(_state(Phase.REVIEW), copied / "state.json")
     assert _card(copied)["controller_outcome"]["outcome"] == "in_progress"
+
+
+# -- the producer gate's slice facts (#624, R1-F5 of PR #655) ---------------------------
+
+
+def _slice_line(seq: int, phase: str, facts) -> dict:
+    """A slice-facts line exactly as the producer gate writes it."""
+    from autoforge.change_brief import slice_log_record
+
+    state = _state(current_pr_url=PR)
+    record = slice_log_record(state, Phase(phase), facts)
+    record.seq = seq
+    return asdict(record)
+
+
+def _slice_facts(size: str | None = "3\t1\tsrc/a.py\x0010\t0\tuv.lock\x00", **kw):
+    from autoforge.change_brief import SliceFacts
+    from autoforge.change_size import ChangeSize, parse_numstat
+
+    return SliceFacts(
+        base=kw.get("base", "b" * 40),
+        commit=kw.get("commit", "c" * 40),
+        labels=kw.get("labels", ()),
+        labels_problem=kw.get("labels_problem", ""),
+        size=ChangeSize(parse_numstat(size)) if size is not None else None,
+        size_problem=kw.get("size_problem", ""),
+    )
+
+
+def test_the_producers_slice_facts_are_reported_with_their_counts(tmp_path):
+    state = _state(current_pr_url=PR, launch_seq=2)
+    records = [
+        _agent(1, "ANALYZE_EXECUTE"),
+        _slice_line(2, "ANALYZE_EXECUTE", _slice_facts(labels=("autoforge:refactor",))),
+        _agent(3, "FIX"),
+        _slice_line(4, "FIX", _slice_facts(size="1\t1\ttests/test_a.py\x00", commit="d" * 40)),
+    ]
+    card = _card(_run(tmp_path, state, records))
+
+    assert card["launches"]["status"] == "complete", card["launches"]["reasons"]
+    assert card["launches"]["agent"] == 2  # a slice-facts line is no launch
+    slices = card["slices"]
+    assert slices["status"] == "complete" and slices["budget"] == "shadow"
+    assert slices["malformed"] == 0 and slices["reasons"] == []
+    first, second = slices["slices"]
+    assert first == {
+        "seq": 2,
+        "phase": "ANALYZE_EXECUTE",
+        "base": "b" * 40,
+        "commit": "c" * 40,
+        "contract": ["refactor"],
+        "violations": 0,
+        "labels": "read",
+        "size": "read",
+        "files": 2,
+        "counted_lines": 4,
+        "added": 3,
+        "deleted": 1,
+        "lockfile_lines": 10,
+        "generated_lines": 0,
+        "moved_files": 0,
+        "pure_moves": 0,
+        "binary_files": 0,
+    }
+    assert (second["phase"], second["commit"], second["counted_lines"]) == ("FIX", "d" * 40, 2)
+    text = run_scorecard.render(run_scorecard.scorecard([tmp_path / "run" / ".autoforge"]))
+    assert "  slices: " in text and '"counted_lines": 4' in text
+
+
+def test_an_unreadable_slice_is_reported_with_its_reason_never_as_zero(tmp_path):
+    state = _state(current_pr_url=PR, launch_seq=1)
+    facts = _slice_facts(
+        size=None,
+        size_problem="MaterializationError: no such commit",
+        labels=None,
+        labels_problem="GitHubError: nope",
+    )
+    card = _card(
+        _run(
+            tmp_path,
+            state,
+            [_agent(1, "ANALYZE_EXECUTE"), _slice_line(2, "ANALYZE_EXECUTE", facts)],
+        )
+    )
+
+    slices = card["slices"]
+    assert slices["status"] == "partial"
+    (only,) = slices["slices"]
+    assert only["size"] == "unreadable" and "counted_lines" not in only
+    assert only["size_problem"] == "MaterializationError: no such commit"
+    assert only["labels"] == "unreadable" and only["labels_problem"] == "GitHubError: nope"
+    assert slices["reasons"] == ["1 slice(s) whose changed lines the controller could not read"]
+
+
+def _malformed(line: dict, **changes) -> dict:
+    line = json.loads(json.dumps(line))
+    line["metadata"].update(changes)
+    return line
+
+
+def test_a_slice_line_without_the_producers_shape_is_malformed_and_not_read(tmp_path):
+    good = _slice_line(2, "FIX", _slice_facts())
+    bad = [
+        _malformed(good, size={"counted_lines": "4"}),
+        _malformed(good, commit="not-a-sha"),
+        _malformed(good, size=None, size_problem=""),
+        _malformed(good, budget="enforced"),
+        _malformed(good, size={**good["metadata"]["size"], "added": -1}),
+        _malformed(good, size={**good["metadata"]["size"], "added": True}),
+    ]
+    records = [_agent(1, "FIX")]
+    for n, line in enumerate(bad, start=2):
+        line["seq"] = n
+        records.append(line)
+    state = _state(current_pr_url=PR, launch_seq=1)
+    card = _card(_run(tmp_path, state, records))
+
+    slices = card["slices"]
+    assert slices["malformed"] == len(bad) and slices["slices"] == []
+    assert slices["status"] == "unknown"
+    assert any("without the producer's shape" in r for r in slices["reasons"])
+    assert any("no readable slice-facts line" in r for r in slices["reasons"])
+
+
+def test_a_producer_run_without_slice_facts_is_unknown_never_zero(tmp_path):
+    state = _state(current_pr_url=PR, launch_seq=2)
+    card = _card(_run(tmp_path, state, [_agent(1, "ANALYZE_EXECUTE"), _agent(2, "REVIEW")]))
+    assert card["slices"]["status"] == "unknown" and card["slices"]["slices"] == []
+    assert "predates #624" in card["slices"]["reasons"][0]
+
+    other = tmp_path / "other"
+    other.mkdir()
+    review_only = _card(_run(other, _state(launch_seq=1), [_agent(1, "REVIEW")]))
+    assert review_only["slices"]["reasons"] == ["no slice-facts line: no producer gate ran"]
+
+
+def test_a_missing_run_log_leaves_the_slices_unknown(tmp_path):
+    card = _card(_run(tmp_path, _state(), None))
+    assert card["slices"]["status"] == "unknown"
+
+
+def test_slices_of_an_incomplete_log_are_partial(tmp_path):
+    state = _state(current_pr_url=PR, launch_seq=2)
+    records = [_agent(1, "ANALYZE_EXECUTE"), _slice_line(2, "ANALYZE_EXECUTE", _slice_facts())]
+    card = _card(_run(tmp_path, state, records))
+    assert card["launches"]["status"] == "incomplete"
+    assert card["slices"]["status"] == "partial"
+    assert "a slice-facts line may be missing" in card["slices"]["reasons"][-1]

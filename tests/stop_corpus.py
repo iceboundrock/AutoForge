@@ -520,7 +520,9 @@ def bookkeeping_kind(record: dict) -> str:
     a ``(...; no agent)`` profile, with no provider and no command: the EPIC
     a new run binds (``<phase>-epic-binding``, #293) is ``epic-binding``, an
     automatic-recovery decision (``<phase>-auto-recovery``, #434) is
-    ``auto-recovery``, another such line ``other``. It is no launch. A line that says no agent
+    ``auto-recovery``, the producer gate's slice facts (``<phase>-slice-facts``,
+    #624) are ``slice-facts``, another such line ``other``. It is no launch.
+    A line that says no agent
     but names a provider or a command, and a ``(controller ...)`` profile,
     is none: what it records is not established, so it stays a launch for
     :func:`launch_kind` to type.
@@ -536,6 +538,8 @@ def bookkeeping_kind(record: dict) -> str:
     phase = record.get("phase", "")
     if phase.endswith("-epic-binding"):
         return "epic-binding"
+    if phase.endswith("-slice-facts"):
+        return "slice-facts"
     return "auto-recovery" if phase.endswith("-auto-recovery") else "other"
 
 

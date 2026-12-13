@@ -744,7 +744,8 @@ prompt's change brief.
 
 Every gate also counts the slice's changed lines (lockfiles, generated
 files and moves apart) and records the count in the run log as a
-`<phase>-slice-facts` line, for the run scorecard. It is a shadow measure:
+`<phase>-slice-facts` line, which the run scorecard reports per slice
+(`tests/run_scorecard.py`'s `slices`). It is a shadow measure:
 no budget is enforced. The PR the controller opens carries a
 "Verification by the controller" section with the count, the contract and
 each validation command's outcome on the published commit, and REVIEW and

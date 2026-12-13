@@ -291,7 +291,9 @@ read it before adding tests for a listed area.
   read by the controller's loader, and its run log by the stop corpus's
   readers. It reports the controller outcome apart from the verified one,
   round churn by #617's 2026-11-30 definition, launches never attributed to
-  a round, stops, duration and cost; what the artifacts cannot show is
+  a round, stops, duration and cost, and each `<phase>-slice-facts` line
+  the producer gate wrote (#624: base, candidate, the shadow changed-lines
+  counts or `unreadable` with its reason, the contract); what the artifacts cannot show is
   `unknown`, `incomplete`, `inconsistent`, `invalid` or `unsupported` with
   its reasons, never zero. `tests/test_run_scorecard.py` runs it on
   synthetic runs and proves it writes nothing.
