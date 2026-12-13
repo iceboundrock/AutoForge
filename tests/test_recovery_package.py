@@ -30,6 +30,7 @@ from autoforge.effects import EffectKind, Stage, sha256_text
 from autoforge.engine import ControllerEngine
 from autoforge.errors import ExecutionTimeoutError, GitHubError, GitHubUnavailableError
 from autoforge.locking import ControllerLock, IssueRunLock, repository_lock_path
+from autoforge.pr_description import PR_UPDATE_WORDS
 from autoforge.providers import AgentExecutionResult, ProviderRegistry, ScriptedProvider
 from autoforge.recovery_package import (
     CLAIM_AMBIGUOUS_UNBOUND,
@@ -3283,10 +3284,20 @@ _PARTS = {
 }
 
 
+def _apply_k12_payload(eng) -> None:
+    """A human puts exactly the parts ``eng``'s K12 record replaces on the PR."""
+    record = _k12(eng)
+    if "body" in record.payload:
+        eng.github.prs[PR].body = record.body
+    if "title" in record.payload:
+        eng.github.prs[PR].title = record.title
+
+
 def _k12_at(tmp_state_dir, part: str, stage: str):
     """A K12 record replacing ``part``, stopped at ``stage``.
 
-    ``held``: awaiting approval under ``approve``. ``conflict``: authorized by
+    ``held``: awaiting approval under ``approve``. ``applied``: the same, then a
+    human puts its exact payload on the PR. ``conflict``: authorized by
     ``auto``, its plan saved, then a human edits the description. ``unapproved``:
     the same under ``approve``. ``observed``: verified within a mixed fix, then the
     description edited before the push.
@@ -3302,8 +3313,10 @@ def _k12_at(tmp_state_dir, part: str, stage: str):
     policy = "auto" if stage == "conflict" else "approve"
     request = _PARTS[part]("R1-F1")
     eng = _updating(tmp_state_dir, gh, scripted(fixer(request, commit=False)), policy=policy)
-    if stage == "held":
+    if stage in ("held", "applied"):
         assert eng.step().next_phase == "BLOCKED"
+        if stage == "applied":
+            _apply_k12_payload(eng)
         return eng
     save = eng._save
 
@@ -3326,19 +3339,35 @@ def _k12_at(tmp_state_dir, part: str, stage: str):
 
 def _k12_guidance(status_cli, eng, capsys) -> list[str]:
     """Every text an operator is shown for the stop: the Recovery steps, the pending
-    action's requirement, the reason saved with it and a plain unblock's refusal."""
+    action's requirement, the reason saved with it, and what a plain unblock, a
+    decline and an approval of the action would decide (PR #653 R2-F1)."""
     package = _recovery(status_cli, eng, capsys)
     [pending] = [p for p in package["pending"] if p["kind"] == EffectKind.PR_BODY_UPDATE.value]
-    rc, out, err = status_cli(eng, "unblock", "--dry-run", "--reason", "x", capsys=capsys)
+    action = _k12(eng).action_id
+    decisions = []
+    for flag in ((), ("--decline-action", action), ("--approve-action", action)):
+        rc, out, err = status_cli(
+            eng, "unblock", "--dry-run", *flag, "--reason", "x", capsys=capsys
+        )
+        decisions.append(out + err)
     return [
         *(s["text"] for s in package["next"]),
         pending["required"],
         load_state(eng.paths.state_file).block_reason,
-        out + err,
+        *decisions,
     ]
 
 
-@pytest.mark.parametrize("stage", ["held", "conflict", "unapproved", "observed"])
+#: An instruction to change the description other than back to its base, or a
+#: claim that the body holds a payload: never words for a title-only record.
+_DESCRIPTION_EDIT = re.compile(
+    r"(?<!never )\b(change|edit|set|put) the (PR )?(body|description)\b"
+    r"(?! back to (exactly )?sha256)|\b(body|description) (already )?holds",
+    re.IGNORECASE,
+)
+
+
+@pytest.mark.parametrize("stage", ["held", "applied", "conflict", "unapproved", "observed"])
 @pytest.mark.parametrize("part", ["body", "title", "both"])
 def test_each_step_sets_exactly_the_parts_the_record_replaces(
     tmp_state_dir, status_cli, capsys, part, stage
@@ -3363,6 +3392,7 @@ def test_each_step_sets_exactly_the_parts_the_record_replaces(
         base = record.precondition["base_sha256"]
         assert all(f"description at its base, sha256 {base}" in t for t in named)
         assert all("never paste it into the description" in t for t in named)
+        assert not [m.group(0) for t in texts for m in _DESCRIPTION_EDIT.finditer(t)], joined
     elif part == "both":
         assert re.search(
             rf"and the PR title (back )?to exactly {re.escape(repr(NEW_TITLE))}", joined
@@ -3415,3 +3445,45 @@ def test_a_title_only_conflict_followed_as_displayed_completes_with_the_descript
     assert eng.step().next_phase == "REVIEW"
     assert eng.github.prs[PR].body == _base(eng.state.run_id)
     assert eng.github.prs[PR].title == NEW_TITLE
+
+
+#: How the decline refusal of each shape says to move the PR off its payload, done.
+_UNSET_AS_DISPLAYED = {
+    "body": lambda pr: setattr(pr, "body", pr.body + "\n" + A_HUMAN_EDIT),
+    "title": lambda pr: setattr(pr, "title", "A human's title"),
+    "both": lambda pr: setattr(pr, "title", "A human's title"),
+}
+
+
+@pytest.mark.parametrize("part", ["body", "title", "both"])
+def test_a_payload_already_on_the_pr_is_declined_by_changing_only_the_parts_it_replaces(
+    tmp_state_dir, status_cli, capsys, part
+):
+    """PR #653 R2-F1: a human put the exact payload on the PR. A decline is refused,
+    worded by the parts the record replaces: for a title-only update the title holds
+    the payload and only the title is to be changed, never the description. A plain
+    unblock would adopt it, said the same way. Followed as displayed, the decline
+    then goes, and FIX relaunches over the PR with its description untouched by
+    the steps (a title-only or combined update)."""
+    eng = _k12_at(tmp_state_dir, part, "applied")
+    record = _k12(eng)
+    words = PR_UPDATE_WORDS[part]
+    refused = eng.unblock("x", decline_action=[record.action_id])
+    assert not refused.unblocked and refused.phase == "BLOCKED", refused.message
+    held = f"{words.holds} its exact payload{words.held_rest}"
+    assert f"cannot be declined: {held}. To decline it, {words.unset} first" in (refused.message)
+    rc, out, err = status_cli(eng, "unblock", "--dry-run", "--reason", "x", capsys=capsys)
+    assert f"{words.holds} the exact payload of action {record.action_id}" in out + err
+    if part == "title":
+        assert "change the PR title and leave the description at its base" in refused.message
+        assert not _DESCRIPTION_EDIT.search(refused.message), refused.message
+        assert not _DESCRIPTION_EDIT.search(out + err), out + err
+    pr = eng.github.prs[PR]
+    body = pr.body
+    _UNSET_AS_DISPLAYED[part](pr)
+    done = eng.unblock("x", decline_action=[record.action_id])
+    assert done.unblocked and done.phase == "FIX", done.message
+    assert f"over {words.as_is} now" in done.message
+    if part != "body":
+        assert pr.body == body
+    assert eng.github.effect_writes == []

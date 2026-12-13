@@ -486,11 +486,15 @@ from .pr_description import (
     later_writes_out,
     plan_pr_description_update,
     pr_update_base_text,
+    pr_update_decline_held_text,
+    pr_update_found_text,
+    pr_update_held_text,
     pr_update_outcome,
     pr_update_parts,
     pr_update_payload_text,
     pr_update_receipt,
     pr_update_set_text,
+    pr_update_words,
 )
 from .premerge import (
     commit_is_local,
@@ -11392,6 +11396,7 @@ class ControllerEngine:
         base = pr_update_base_text(record)
         payload = self._pr_update_payload_text(record)
         put = pr_update_set_text(record, f"the payload, {payload}")
+        words = pr_update_words(record)
         if request is not None and request.verb == "approve":
             if record.authorized:
                 return UnblockDecision(
@@ -11419,8 +11424,8 @@ class ControllerEngine:
             return UnblockDecision(
                 Phase.FIX,
                 f"PR {canonical} is OPEN at the reviewed HEAD, base and merge base and action "
-                f"{action} is approved; FIX replaces the PR body, then completes the persisted "
-                "plan without launching the fixer",
+                f"{action} is approved; FIX replaces the PR {words.parts}, then completes the "
+                "persisted plan without launching the fixer",
                 pr=pr,
                 action=f"approved {action}",
                 approve=approved,
@@ -11430,17 +11435,17 @@ class ControllerEngine:
             if found.action is Action.OBSERVE:
                 return UnblockDecision(
                     None,
-                    f"action {action} cannot be declined: the PR body already holds its exact "
-                    "payload. Change the body first, or unblock without the flag to adopt it",
+                    f"action {action} cannot be declined: {pr_update_decline_held_text(record)}; "
+                    "or unblock without the flag to adopt it",
                     pr=pr,
                 )
             return self._pr_body_decline_decision(record, pr, canonical, "Approve it, or")
         if found.action is Action.OBSERVE:
             return UnblockDecision(
                 Phase.FIX,
-                f"PR {canonical} is OPEN at the reviewed HEAD and its body holds the exact "
-                f"payload of action {action}; FIX adopts it and completes the persisted plan "
-                "without launching the fixer",
+                f"PR {canonical} is OPEN at the reviewed HEAD and "
+                f"{pr_update_held_text(record, f'the exact payload of action {action}')}; FIX "
+                "adopts it and completes the persisted plan without launching the fixer",
                 pr=pr,
             )
         decline = self.cli_command("unblock", "--decline-action", action, "--reason")
@@ -11457,7 +11462,7 @@ class ControllerEngine:
                 None,
                 f"action {action}: {found.reason}. An unblock reason is not evidence and the "
                 f"edit is not adopted: {ways} keep the edit and decline the action ({decline} "
-                "'<why>'), which runs FIX again over the body as it is",
+                f"'<why>'), which runs FIX again over {words.as_is}",
                 pr=pr,
             )
         if found.action is Action.HOLD:
@@ -11526,8 +11531,8 @@ class ControllerEngine:
             Phase.FIX,
             f"PR {canonical} is OPEN at the reviewed HEAD, base and merge base and action "
             f"{action} is declined; its plan is dropped and FIX launches the fixer afresh "
-            "over the PR body as it is now, with the decline in its prompt (the worktree "
-            "and its commits are kept)",
+            f"over {pr_update_words(record).as_is} now, with the decline in its prompt (the "
+            "worktree and its commits are kept)",
             pr=pr,
             action=f"declined {action}",
             pr_body_decline=record,
@@ -11566,8 +11571,9 @@ class ControllerEngine:
                 return None
             return UnblockDecision(
                 None,
-                f"unblock {request.flag} is refused: the PR body already holds the payload of "
-                f"action {action}, verified. Unblock without the flag: FIX completes its plan",
+                f"unblock {request.flag} is refused: "
+                f"{pr_update_held_text(record, f'the verified payload of action {action}')}. "
+                "Unblock without the flag: FIX completes its plan",
                 pr=pr,
             )
         records = state.phase_effects().records
@@ -11587,13 +11593,11 @@ class ControllerEngine:
                 "FIX re-reads the PR and routes the drift to REVIEW, sending nothing",
                 pr=pr,
             )
-        found = f"sha256 {sha256_text(held.body)}"
-        if "title" in record.payload:
-            found = f"body {found}, title sha256 {sha256_text(held.title)}"
+        found = pr_update_found_text(record, held.body, held.title)
+        words = pr_update_words(record)
         edited = (
-            f"the PR {'description' if 'title' in record.payload else 'body'} changed after the "
-            f"controller verified action {action}: {found}, where its payload is "
-            f"{self._pr_update_payload_text(record)}"
+            f"{words.changed} changed after the controller verified action {action}: {found}, "
+            f"where its payload is {self._pr_update_payload_text(record)}"
         )
         later = later_writes_out(records, record)
         if request is None or request.verb == "approve":
@@ -11602,7 +11606,7 @@ class ControllerEngine:
                 ""
                 if later
                 else f", or keep the edit and decline the action ({decline} '<why>'), which runs "
-                "FIX again over the body as it is"
+                f"FIX again over {words.as_is}"
             )
             return UnblockDecision(
                 None,
@@ -11616,7 +11620,7 @@ class ControllerEngine:
                 f"action {action} cannot be declined: {edited}, and a later write of its plan "
                 "is out, which a decline would abandon. Instead, "
                 f"{pr_update_set_text(record, back=True)}, then unblock: FIX completes the "
-                "plan, and the next review reads the description as it stands by then",
+                "plan, and the next review reads the PR as it stands by then",
                 pr=pr,
             )
         return self._pr_body_decline_decision(record, pr, canonical, "Instead,")
@@ -20303,8 +20307,8 @@ class ControllerEngine:
             # approval, so the base is named only with it (PR #470 R2-F2, R4-F1).
             ways = (
                 f"{put}, then {plain} '<why>': FIX adopts it with no fixer "
-                "launched. The update was never approved, so a plain unblock over any other body, "
-                "its base included, is refused."
+                "launched. The update was never approved, so a plain unblock over any other "
+                "description or title, its base included, is refused."
             )
             approval = self._pr_body_approval_way(record, "Or")
             if approval:
@@ -20313,11 +20317,11 @@ class ControllerEngine:
             StopReasonCode.EFFECT_CONFLICT,
             f"{record.reason}. FIX of review round {state.review_round} resolved "
             f"{self._pr_body_findings_text()} by asking the controller to replace the "
-            f"{pr_update_parts(record)} of PR {record.target['pr_url']} (action {action}); "
-            "the controller never writes over "
-            "or adopts a body its plan did not expect, the fix is not recorded and the findings "
-            f"stay open. Next: {ways} To keep the body as it is: {decline} '<why>', which drops "
-            "the plan and runs FIX again over that body",
+            f"{pr_update_parts(record)} of PR {record.target['pr_url']} (action {action}); the "
+            "controller never writes over or adopts an edit its plan did not expect, the fix is "
+            f"not recorded and the findings stay open. Next: {ways} To keep "
+            f"{pr_update_words(record).as_is}: {decline} '<why>', which drops the plan and runs "
+            "FIX again over the PR",
         )
 
     def _pr_body_approval_way(self, record: EffectRecord, lead: str) -> str:
@@ -20849,28 +20853,28 @@ class ControllerEngine:
             )
         if pr_update_holds(record, held.body, held.title):
             return None
-        found = f"sha256 {sha256_text(held.body)}"
-        if "title" in record.payload:
-            found = f"body {found}, title sha256 {sha256_text(held.title)}"
+        found = pr_update_found_text(record, held.body, held.title)
         action = record.action_id
+        words = pr_update_words(record)
         plain = self.cli_command("unblock", "--reason")
         if later_writes_out(records, record):
             keep = (
-                "A later write of the plan is out, so it can no longer be declined: edit the "
-                "description once FIX has completed, and the next review reads it as it stands"
+                "A later write of the plan is out, so it can no longer be declined: edit "
+                f"{words.changed} once FIX has completed, and the next review reads the PR as "
+                "it stands"
             )
         else:
             decline = self.cli_command("unblock", "--decline-action", action, "--reason")
             keep = (
-                f"To keep the body as it is: {decline} '<why>', which drops the plan and runs FIX "
-                "again over that body"
+                f"To keep {words.as_is}: {decline} '<why>', which drops the plan and runs FIX "
+                "again over the PR"
             )
         return _blocked(
             StopReasonCode.EFFECT_CONFLICT,
-            f"{record.describe()}: the PR {'description' if 'title' in record.payload else 'body'} "
-            f"changed after the controller verified it: {found}, where action {action} wrote "
-            f"{self._pr_update_payload_text(record)}. The controller never writes over or adopts a "
-            f"body its plan did not expect; {sent}, the fix of review round {state.review_round} "
+            f"{record.describe()}: {words.changed} changed after the controller verified it: "
+            f"{found}, where action {action} wrote {self._pr_update_payload_text(record)}. The "
+            "controller never writes over or adopts an edit its plan did not expect; "
+            f"{sent}, the fix of review round {state.review_round} "
             f"is not recorded and the findings stay open. Next: "
             f"{pr_update_set_text(record, back=True)} (GitHub keeps its edit history), then "
             f"{plain} '<why>': FIX completes the plan with no fixer launched. {keep}",

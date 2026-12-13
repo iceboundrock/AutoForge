@@ -2576,7 +2576,7 @@ def test_status_names_a_conflict_with_its_remedy(tmp_state_dir):
         f"put the PR description back to sha256 {base}, or set the PR description to exactly"
         in lines
     )
-    assert "keep the description as it is and decline the update" in lines
+    assert "keep the PR description as it is and decline the update" in lines
     assert cli._pr_body_updates(state)[0]["state"] == "conflict"
 
 
@@ -2850,7 +2850,7 @@ def test_a_verified_title_edited_afterwards_blocks_the_fix(tmp_state_dir):
     out = eng2.step()
     assert out.next_phase == "BLOCKED", out.message
     assert out.stop.code is StopReasonCode.EFFECT_CONFLICT
-    assert "the PR description changed after the controller verified it" in out.message
+    assert "the PR title or description changed after the controller verified it" in out.message
     assert f"title sha256 {sha256_text(human)}" in out.message
     assert gh.prs[PR].title == human and len(_description_writes(gh)) == 1
 

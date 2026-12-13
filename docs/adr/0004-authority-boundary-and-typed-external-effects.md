@@ -1734,7 +1734,11 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
     the parts the record replaces (`pr_update_set_text`; PR #653 R1-F2): a
     title-only record's step sets the title, with the description at its
     base, and never directs the description to the payload `status --action`
-    prints, which is that title. The receipt and `pr_body_outcomes` add `base_title_sha256`
+    prints, which is that title. Every other K12 hold, conflict, decline and
+    adoption text, and each recovery step, takes its words about the PR from
+    one table keyed by the payload's shape (`PR_UPDATE_WORDS`; PR #653
+    R2-F1): a decline refused over a title-only payload already on the PR
+    asks for the title to be changed, never the description. The receipt and `pr_body_outcomes` add `base_title_sha256`
     and `title_sha256` (both `""` when the title is left alone), and
     `changed` says whether the body's or the title's digests differ.
 

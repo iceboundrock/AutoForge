@@ -23,7 +23,9 @@ while the fixer ran, or after the controller verified its own, is never
 written over. An update that leaves the title alone never looks at it, and
 sends the same write as before. A new title is offered only when the fixer
 was shown exactly the title the controller recorded, and every recovery step
-of a title-only update sets the title, never the description.
+of a title-only update sets the title, never the description; a decline
+refused because a title-only payload is already on the PR asks for the title
+to be changed, not the description.
 
 **Breaking change for a run in progress:** the state protocol is 25, and a
 protocol-24 state is refused as written by an older AutoForge. Finish or

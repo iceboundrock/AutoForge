@@ -62,7 +62,7 @@ from .effects import (
     unverified_before,
 )
 from .loop_guard import step_budget_reason
-from .pr_description import pr_update_set_text
+from .pr_description import pr_update_set_text, pr_update_words
 from .redaction import redact
 from .state import MAX_DECLINES_PER_ROUND, AutoForgeState
 from .stop_classification import (
@@ -1797,8 +1797,8 @@ class _Builder:
                 state = "changed_after_verification"
                 label = (
                     f"verified at sha256 {(record.observed or {}).get('body_sha256', '-')}, then "
-                    "the description changed: the run stopped with code effect-conflict and no "
-                    "record in conflict"
+                    f"{pr_update_words(record).changed} changed: the run stopped with code "
+                    "effect-conflict and no record in conflict"
                 )
                 restore = (
                     "the description back to exactly the payload"
@@ -2690,8 +2690,9 @@ class _Builder:
                 Step(
                     f"{self.cli('unblock', '--decline-action', action, '--reason')} {_WHY}",
                     self.unblock_text(
-                        "or keep the description as it is and decline the update in place of "
-                        "the steps above: FIX runs the fixer again over it; then 'resume'"
+                        f"or keep {pr_update_words(record).as_is} and decline the update in "
+                        "place of the steps above: FIX runs the fixer again over the PR; then "
+                        "'resume'"
                     ),
                     alternative=True,
                 )
@@ -2766,8 +2767,9 @@ class _Builder:
         self.steps.append(
             Step(
                 "",
-                "no code says why the run stopped; if 'status --live' says the PR description "
-                f"changed after the controller verified {action}: "
+                f"no code says why the run stopped; if 'status --live' says "
+                f"{pr_update_words(record).changed} changed after the controller verified "
+                f"{action}: "
                 f"{pr_update_set_text(record, f'its payload ({payload})', back=True)} and unblock"
                 f"{decline}. "
                 "Otherwise read the reason and the run's log",

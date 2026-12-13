@@ -15,6 +15,7 @@ alone is not looked at.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from .claims import IMPLEMENTATION
 from .effects import (
@@ -164,11 +165,103 @@ def pr_update_outcome(
     }
 
 
+@dataclass(frozen=True)
+class PrUpdateWords:
+    """How operator text names the parts of the PR one K12 payload shape replaces.
+
+    Every K12 hold, conflict, refusal and recovery step takes its words about
+    the PR from here, never from a literal, so no message can direct an edit
+    of a part the record does not replace (PR #653 R1-F2, R2-F1). The payload
+    of a title-only record, as ``status --action`` prints it, is its title,
+    and its description must stay at its base.
+    """
+
+    #: What the record replaces: "description", "title" or both.
+    parts: str
+    #: The subject of "... holds the payload", agreeing with its verb.
+    holds: str
+    #: What follows the payload when the PR holds it: the part it leaves alone.
+    held_rest: str
+    #: How to move the PR off the payload, touching only the parts it replaces.
+    unset: str
+    #: The PR as a decline keeps it and the fixer then reads it.
+    as_is: str
+    #: The parts whose edit after verification takes the PR off the payload.
+    changed: str
+
+
+#: Keyed by :func:`pr_update_shape`; a test drives every K12 unblock and
+#: recovery text through each shape.
+PR_UPDATE_WORDS: dict[str, PrUpdateWords] = {
+    "body": PrUpdateWords(
+        parts="description",
+        holds="the PR description holds",
+        held_rest="",
+        unset="change the PR description",
+        as_is="the PR description as it is",
+        changed="the PR description",
+    ),
+    "title": PrUpdateWords(
+        parts="title",
+        holds="the PR title holds",
+        held_rest=", with the description at its base",
+        unset=(
+            "change the PR title and leave the description at its base: only the title is "
+            "the payload, so never edit the description to reject it"
+        ),
+        as_is="the PR title and description as they are",
+        changed="the PR title or description",
+    ),
+    "both": PrUpdateWords(
+        parts="description and title",
+        holds="the PR description and title hold",
+        held_rest="",
+        unset="change the PR title or the description",
+        as_is="the PR description and title as they are",
+        changed="the PR description or title",
+    ),
+}
+
+
+def pr_update_shape(record: EffectRecord) -> str:
+    """Which parts a K12 record replaces: ``body``, ``title`` or ``both``."""
+    if "title" not in record.payload:
+        return "body"
+    return "both" if "body" in record.payload else "title"
+
+
+def pr_update_words(record: EffectRecord) -> PrUpdateWords:
+    """The operator's words for the parts ``record`` replaces (:class:`PrUpdateWords`)."""
+    return PR_UPDATE_WORDS[pr_update_shape(record)]
+
+
 def pr_update_parts(record: EffectRecord) -> str:
     """What a K12 record replaces, in an operator's words."""
+    return pr_update_words(record).parts
+
+
+def pr_update_held_text(record: EffectRecord, payload: str) -> str:
+    """That the PR holds ``payload`` (the words naming it), part by part (PR #653 R2-F1)."""
+    words = pr_update_words(record)
+    return f"{words.holds} {payload}{words.held_rest}"
+
+
+def pr_update_decline_held_text(record: EffectRecord) -> str:
+    """Why a decline of ``record`` is refused over a PR holding its payload, and the way on.
+
+    The way on changes only the parts the record replaces: a title-only
+    payload is rejected by changing the title, never the description
+    (PR #653 R2-F1).
+    """
+    held = pr_update_held_text(record, "its exact payload")
+    return f"{held}. To decline it, {pr_update_words(record).unset} first"
+
+
+def pr_update_found_text(record: EffectRecord, body: str, title: str) -> str:
+    """The digests of the parts of a PR read off ``record``'s payload, for its conflict."""
     if "title" not in record.payload:
-        return "description"
-    return "description and title" if "body" in record.payload else "title"
+        return f"sha256 {sha256_text(body)}"
+    return f"body sha256 {sha256_text(body)}, title sha256 {sha256_text(title)}"
 
 
 def pr_update_payload_text(record: EffectRecord, status_command: str) -> str:
