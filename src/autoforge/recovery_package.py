@@ -62,6 +62,7 @@ from .effects import (
     unverified_before,
 )
 from .loop_guard import step_budget_reason
+from .pr_description import pr_update_set_text
 from .redaction import redact
 from .state import MAX_DECLINES_PER_ROUND, AutoForgeState
 from .stop_classification import (
@@ -479,13 +480,16 @@ def acceptance_label(record: EffectRecord) -> tuple[str, str]:
     return "approved", "approved, not yet published"
 
 
-def k12_title_note(record: EffectRecord) -> str:
-    """For a K12 record that replaces the title too (#643), what an operator sets with the body."""
-    if "title" not in record.payload:
-        return ""
-    if "body" not in record.payload:
-        return " (the title alone: the payload is the new title 'status' shows; leave the body)"
-    return ", and the PR title to exactly the new title 'status' shows"
+def k12_base_text(record: EffectRecord) -> str:
+    """Where a K12 record expects the PR before its write, as a step restores it (PR #653 R1-F2).
+
+    The title's base is named only for a record that replaces the title; a
+    title-only record still needs the description at its base.
+    """
+    text = f"the PR description back to sha256 {record.precondition.get('base_sha256', '-')}"
+    if "title" in record.payload:
+        text += f" and its title to sha256 {record.precondition['base_title_sha256']}"
+    return text
 
 
 def pr_body_label(record: EffectRecord) -> tuple[str, str]:
@@ -1780,6 +1784,8 @@ class _Builder:
             state, label = pr_body_label(record)
             authorization = str(record.precondition.get("authorization", ""))
             base = record.precondition.get("base_sha256", "-")
+            if "title" in record.payload:
+                base = f"{base}, and the title at sha256 {record.precondition['base_title_sha256']}"
             required = (
                 f"{_granted(record)}; the description must still be at sha256 {base}"
                 if record.authorized
@@ -1794,9 +1800,14 @@ class _Builder:
                     "the description changed: the run stopped with code effect-conflict and no "
                     "record in conflict"
                 )
+                restore = (
+                    "the description back to exactly the payload"
+                    if "title" not in record.payload
+                    else f"the PR back at its payload: {pr_update_set_text(record, back=True)}"
+                )
                 required = (
-                    "the description back to exactly the payload; or, where 'unblock' allows "
-                    "one, a decline of exactly this id, which keeps the edit and runs FIX again"
+                    f"{restore}; or, where 'unblock' allows one, a decline of exactly this id, "
+                    "which keeps the edit and runs FIX again"
                 )
             context = self.effects.context
             if isinstance(context, FixContext):
@@ -1812,8 +1823,15 @@ class _Builder:
             )
             target = _target_of(record)
         if record.action_id:
-            chars = len(record.body)
-            digest = sha256_text(record.body)
+            # What 'status --action' prints: a K12 record that leaves the body alone
+            # prints its title (PR #653 R1-F2).
+            printed = (
+                record.title
+                if kind is EffectKind.PR_BODY_UPDATE and "body" not in record.payload
+                else record.body
+            )
+            chars = len(printed)
+            digest = sha256_text(printed)
             payload_command = self.cli("status", "--action", record.action_id)
         if record.stage is Stage.CONFLICT:
             required = (
@@ -2630,18 +2648,20 @@ class _Builder:
         if record.stage is Stage.OBSERVED:
             # PR #470 R1-F5: verified, then edited; FIX never writes over the edit.
             digest = (record.observed or {}).get("body_sha256", "-")
+            verified = (
+                f"which the controller verified as the PR's description (sha256 {digest})"
+                if "body" in record.payload
+                else "the title the controller verified on the PR, its description then at "
+                f"sha256 {digest},"
+            )
             self.steps.append(
-                Step(
-                    payload,
-                    f"read the payload of {action}, which the controller verified as the PR's "
-                    f"description (sha256 {digest}) before the description was edited",
-                )
+                Step(payload, f"read the payload of {action}, {verified} before it was edited")
             )
             self.steps.append(
                 Step(
                     "",
-                    "set the PR description back to exactly that payload"
-                    f"{k12_title_note(record)} (GitHub keeps the edit in its history)",
+                    f"{pr_update_set_text(record, back=True)} (GitHub keeps the edit in its "
+                    "history)",
                 )
             )
             self.steps.append(
@@ -2656,14 +2676,7 @@ class _Builder:
             self.steps.append(
                 Step(
                     "",
-                    "put the PR description back to sha256 "
-                    f"{record.precondition.get('base_sha256', '-')}"
-                    + (
-                        f" and its title to sha256 {record.precondition['base_title_sha256']}"
-                        if "title" in record.payload
-                        else ""
-                    )
-                    + f", or set it to exactly the payload{k12_title_note(record)}",
+                    f"put {k12_base_text(record)}, or {pr_update_set_text(record)}",
                 )
             )
             self.steps.append(Step(self.plain_unblock(), self.unblock_text("then a plain unblock")))
@@ -2671,9 +2684,7 @@ class _Builder:
         elif record.stage is Stage.CONFLICT:
             self.unapproved_conflict_steps(record)
         else:
-            self.approval_steps(
-                record, f"set the PR description to exactly that payload{k12_title_note(record)}"
-            )
+            self.approval_steps(record, pr_update_set_text(record))
         if not self.pr_body_decline_refusal(record):
             self.steps.append(
                 Step(
@@ -2696,13 +2707,11 @@ class _Builder:
         records one (not under ``safety.pr_body_updates: off``).
         """
         action = record.action_id
-        base = record.precondition.get("base_sha256", "-")
+        base = k12_base_text(record)
         self.steps.append(
             Step(self.cli("status", "--action", action), f"read the exact payload of {action}")
         )
-        self.steps.append(
-            Step("", f"set the PR description to exactly that payload{k12_title_note(record)}")
-        )
+        self.steps.append(Step("", pr_update_set_text(record)))
         self.steps.append(
             Step(
                 self.plain_unblock(),
@@ -2720,7 +2729,7 @@ class _Builder:
                     self.cli("status"),
                     "or, in place of the steps above, set safety.pr_body_updates to 'approve' in "
                     "the configuration first: 'status' then names the approval of exactly "
-                    f"{action} over the description put back to sha256 {base}",
+                    f"{action}, to give once you put {base}",
                     alternative=True,
                 )
             )
@@ -2729,9 +2738,9 @@ class _Builder:
             Step(
                 f"{self.cli('unblock', '--approve-action', action, '--reason')} {_WHY}",
                 self.unblock_text(
-                    f"or, in place of the steps above, put the PR description back to sha256 "
-                    f"{base} and then approve exactly this action: FIX writes the payload over "
-                    "that description and completes the plan; then 'resume'"
+                    f"or, in place of the steps above, put {base} and then approve exactly "
+                    "this action: FIX writes the payload over that base and completes the plan; "
+                    "then 'resume'"
                 ),
                 alternative=True,
             )
@@ -2758,8 +2767,9 @@ class _Builder:
             Step(
                 "",
                 "no code says why the run stopped; if 'status --live' says the PR description "
-                f"changed after the controller verified {action}: set it back to exactly its "
-                f"payload ({payload}) and unblock{decline}. "
+                f"changed after the controller verified {action}: "
+                f"{pr_update_set_text(record, f'its payload ({payload})', back=True)} and unblock"
+                f"{decline}. "
                 "Otherwise read the reason and the run's log",
             )
         )

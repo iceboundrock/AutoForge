@@ -132,11 +132,13 @@ from tests.test_operator_actions import (
 )
 from tests.test_pr_body_update import (
     A_HUMAN_EDIT,
+    NEW_TITLE,
     _base,
     _edit_once_saved,
     _k12,
     _mixed,
     _payload,
+    _retitle,
     _updating,
 )
 from tests.test_troubleshooting_guide import ROOT, _anchors
@@ -1243,7 +1245,9 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
     """Pure: it imports no I/O, process, clock, GitHub or engine module, and only the
     CLI imports it (``test_only_the_sinks_and_the_cli_import_the_classification``).
     ``validation`` parses GitHub URLs and reads nothing: a saved FIX plan's deferral to
-    the run's own issue is told by issue identity, as FIX tells it (PR #470 R6-F1)."""
+    the run's own issue is told by issue identity, as FIX tells it (PR #470 R6-F1).
+    ``pr_description`` holds K12's operator text, pure, so a recovery step words a
+    title-only update as the engine does (PR #653 R1-F2)."""
     tree = ast.parse((SRC / "recovery_package.py").read_text())
     imported = set()
     for node in ast.walk(tree):
@@ -1259,6 +1263,7 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
         ".claims",
         ".effects",
         ".loop_guard",
+        ".pr_description",
         ".redaction",
         ".state",
         ".stop_classification",
@@ -2634,14 +2639,14 @@ def test_an_unapproved_update_in_conflict_the_whole_status_never_restores_then_u
     ]
     assert len(restores) == 2 and all(f"--approve-action {action}" in r for r in restores)
     [reason] = [line for line in out.splitlines() if line.startswith("Reason:")]
-    assert "Next: set the body to exactly the payload" in reason
+    assert "Next: set the PR description to exactly the payload" in reason
     assert "its base included, is refused. Or put the body back to exactly sha256" in reason
     [restore] = [line for line in block.splitlines() if f"back to sha256 {base}" in line]
     assert restore.startswith(
         f'      or: {prefix} unblock --approve-action {action} --reason "..."  ('
     )
     rc, out, err = status_cli(eng, "unblock", "--dry-run", "--reason", "x", capsys=capsys)
-    assert "would stay BLOCKED" in out and "set the body to exactly the payload" in out
+    assert "would stay BLOCKED" in out and "set the PR description to exactly the payload" in out
     assert f"or put the body back to exactly sha256 {base}" in out
     assert f"--approve-action {action}" in out, out + err
     eng.github.prs[PR].body = _base(eng.state.run_id)
@@ -2659,7 +2664,7 @@ def test_an_update_never_approved_names_no_approval_in_its_reason_under_off(tmp_
     refused = eng.unblock("x")
     assert not refused.unblocked
     for text in (reason, refused.message):
-        assert "set the body to exactly the payload" in text
+        assert "set the PR description to exactly the payload" in text
         assert f"--decline-action {action}" in text
         assert "--approve-action" not in text and "put the body back" not in text
 
@@ -3266,3 +3271,147 @@ def test_a_recurring_failure_class_is_diagnosed_and_offers_a_rereview(tmp_state_
     assert "the design must change or the acceptance criterion" in diagnosis["remedy"]
     [rereview] = [s for s in package["next"] if "--rereview" in s["command"]]
     assert rereview["alternative"]
+
+
+# -- each part a K12 record replaces, as every step words it (PR #653 R1-F2) --------------------
+
+#: A ``pr_body_update`` request of finding ``fid`` replacing each part, or both.
+_PARTS = {
+    "body": lambda fid: pr_body_update(fid),
+    "title": lambda fid: _retitle(fid),
+    "both": lambda fid: _retitle(fid, body="A replacement description."),
+}
+
+
+def _k12_at(tmp_state_dir, part: str, stage: str):
+    """A K12 record replacing ``part``, stopped at ``stage``.
+
+    ``held``: awaiting approval under ``approve``. ``conflict``: authorized by
+    ``auto``, its plan saved, then a human edits the description. ``unapproved``:
+    the same under ``approve``. ``observed``: verified within a mixed fix, then the
+    description edited before the push.
+    """
+    gh = FakeGitHub()
+    if stage == "observed":
+        eng = _mixed(tmp_state_dir, gh, fixed("R1-F1"), _PARTS[part]("R1-F2"))
+        _edit_once_saved(
+            eng, gh, EffectKind.PR_BODY_UPDATE, _payload(eng.state.run_id, A_HUMAN_EDIT)
+        )
+        assert eng.step().next_phase == "BLOCKED"
+        return eng
+    policy = "auto" if stage == "conflict" else "approve"
+    request = _PARTS[part]("R1-F1")
+    eng = _updating(tmp_state_dir, gh, scripted(fixer(request, commit=False)), policy=policy)
+    if stage == "held":
+        assert eng.step().next_phase == "BLOCKED"
+        return eng
+    save = eng._save
+
+    def dying(*args, **kwargs):
+        save(*args, **kwargs)
+        records = load_state(eng.paths.state_file).effect_records
+        if any(r["kind"] == EffectKind.PR_BODY_UPDATE.value for r in records):
+            eng._save = save
+            raise KeyboardInterrupt
+
+    eng._save = dying
+    with pytest.raises(KeyboardInterrupt):
+        eng.step()
+    gh.prs[PR].body = _base(eng.state.run_id, A_HUMAN_EDIT)
+    eng.load()
+    assert eng.step().next_phase == "BLOCKED"
+    assert _k12(eng).stage is Stage.CONFLICT
+    return eng
+
+
+def _k12_guidance(status_cli, eng, capsys) -> list[str]:
+    """Every text an operator is shown for the stop: the Recovery steps, the pending
+    action's requirement, the reason saved with it and a plain unblock's refusal."""
+    package = _recovery(status_cli, eng, capsys)
+    [pending] = [p for p in package["pending"] if p["kind"] == EffectKind.PR_BODY_UPDATE.value]
+    rc, out, err = status_cli(eng, "unblock", "--dry-run", "--reason", "x", capsys=capsys)
+    return [
+        *(s["text"] for s in package["next"]),
+        pending["required"],
+        load_state(eng.paths.state_file).block_reason,
+        out + err,
+    ]
+
+
+@pytest.mark.parametrize("stage", ["held", "conflict", "unapproved", "observed"])
+@pytest.mark.parametrize("part", ["body", "title", "both"])
+def test_each_step_sets_exactly_the_parts_the_record_replaces(
+    tmp_state_dir, status_cli, capsys, part, stage
+):
+    """A title-only record's payload, as 'status --action' prints it, is its title: no
+    step, requirement, reason or refusal says to set the description to it, and each
+    says to set the title with the description at its base. A record replacing both
+    names both; a body-only one never names a title. A way back to the base names the
+    title's base exactly when the record replaces the title."""
+    eng = _k12_at(tmp_state_dir, part, stage)
+    record = _k12(eng)
+    texts = _k12_guidance(status_cli, eng, capsys)
+    joined = "\n".join(texts)
+    set_title = re.compile(rf"set the PR title (back )?to exactly {re.escape(repr(NEW_TITLE))}")
+    if part == "title":
+        assert "set the PR description" not in joined and "set the body" not in joined
+        assert (
+            "description to exactly" not in joined and "description back to exactly" not in joined
+        )
+        named = [t for t in texts if set_title.search(t)]
+        assert named, joined
+        base = record.precondition["base_sha256"]
+        assert all(f"description at its base, sha256 {base}" in t for t in named)
+        assert all("never paste it into the description" in t for t in named)
+    elif part == "both":
+        assert re.search(
+            rf"and the PR title (back )?to exactly {re.escape(repr(NEW_TITLE))}", joined
+        )
+        assert re.search(r"set the PR description (back )?to exactly", joined), joined
+    else:
+        assert "the PR title" not in joined and "set the body" not in joined
+        assert re.search(r"set the PR description (back )?to exactly", joined), joined
+    if stage in ("conflict", "unapproved"):
+        title_base = f"title to sha256 {record.precondition['base_title_sha256']}"
+        assert (title_base in joined) is (part != "body"), joined
+
+
+def test_a_title_only_records_pending_payload_is_the_title_status_prints(
+    tmp_state_dir, status_cli, capsys
+):
+    eng = _k12_at(tmp_state_dir, "title", "held")
+    package = _recovery(status_cli, eng, capsys)
+    [pending] = [p for p in package["pending"] if p["kind"] == EffectKind.PR_BODY_UPDATE.value]
+    rc, out, _ = status_cli(eng, "status", "--action", _k12(eng).action_id, capsys=capsys)
+    assert rc == 0 and out == NEW_TITLE
+    assert (pending["payload_chars"], pending["payload_sha256"]) == (
+        len(NEW_TITLE),
+        sha256_text(NEW_TITLE),
+    )
+
+
+@pytest.mark.parametrize("stage", ["conflict", "unapproved"])
+def test_a_title_only_conflict_followed_as_displayed_completes_with_the_description_kept(
+    tmp_state_dir, status_cli, capsys, stage
+):
+    """Run as the steps say: the title set to the payload 'status --action' prints, the
+    description at its base, then the plain unblock. FIX adopts the payload with no
+    write, and the description is the one the controller opened the PR with."""
+    eng = _k12_at(tmp_state_dir, "title", stage)
+    prefix = _prefix(eng)
+    package = _recovery(status_cli, eng, capsys)
+    rc, printed, _ = status_cli(eng, "status", "--action", _k12(eng).action_id, capsys=capsys)
+    assert rc == 0 and printed == NEW_TITLE
+    eng.github.prs[PR].title = printed
+    eng.github.prs[PR].body = _base(eng.state.run_id)
+    [plain] = [
+        s["command"]
+        for s in package["next"]
+        if s["command"] == f'{prefix} unblock --reason "..."' and not s["alternative"]
+    ]
+    rc, out, err = _run_displayed(status_cli, eng, plain, capsys)
+    assert rc == 0 and "BLOCKED -> FIX" in out, out + err
+    eng.load()
+    assert eng.step().next_phase == "REVIEW"
+    assert eng.github.prs[PR].body == _base(eng.state.run_id)
+    assert eng.github.prs[PR].title == NEW_TITLE

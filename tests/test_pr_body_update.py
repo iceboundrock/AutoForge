@@ -42,6 +42,7 @@ from autoforge.errors import (
 )
 from autoforge.github import MAX_BODY_CHARS
 from autoforge.read_context import MAX_BODY_CHARS as MAX_QUOTED_BODY_CHARS
+from autoforge.read_context import pr_title_view_problem
 from autoforge.result_parser import MAX_PR_BODY_CHARS, FixResult
 from autoforge.state import MAX_DECLINES_PER_ROUND, load_state
 from autoforge.stop_classification import StopReasonCode, classify_state
@@ -2571,7 +2572,10 @@ def test_status_names_a_conflict_with_its_remedy(tmp_state_dir):
     lines = _status_text(state, eng2)
     assert "state:         conflict:" in lines
     # Authorized by the policy saved with the plan: back to the base, or the payload.
-    assert f"put the PR description back to sha256 {base}, or set it to exactly" in lines
+    assert (
+        f"put the PR description back to sha256 {base}, or set the PR description to exactly"
+        in lines
+    )
     assert "keep the description as it is and decline the update" in lines
     assert cli._pr_body_updates(state)[0]["state"] == "conflict"
 
@@ -2849,6 +2853,110 @@ def test_a_verified_title_edited_afterwards_blocks_the_fix(tmp_state_dir):
     assert "the PR description changed after the controller verified it" in out.message
     assert f"title sha256 {sha256_text(human)}" in out.message
     assert gh.prs[PR].title == human and len(_description_writes(gh)) == 1
+
+
+# -- the title the fixer was shown is the title recorded (PR #653 R1-F3) ------------------------
+
+
+def _retitled_at_the_launch(gh: FakeGitHub):
+    """The title reads otherwise for the launch's context only, then returns to the
+    title the FIX entry recorded, before the result is checked and the plan saved."""
+    recorded = gh.prs[PR].title
+    gh.prs[PR].title = "A human's title"
+
+    def undo():
+        gh.prs[PR].title = recorded
+
+    return undo
+
+
+_TITLE_NOT_SHOWN = {
+    "redacted": {
+        "title": f"Rotate the token {A_CREDENTIAL}",
+        "needle": "the read context redacts part of it",
+    },
+    "escaped-control-character": {
+        "title": "With \x07 inside",
+        "needle": "a control character the read context escapes",
+    },
+    "gh-rewrites-a-control-character": {
+        "title": "With \x07 inside",
+        "sanitizes": True,
+        "needle": "a control character `gh` does not print",
+    },
+    "edited-between-the-reads-and-back": {
+        "launch": _retitled_at_the_launch,
+        "needle": "it was edited since",
+    },
+}
+
+
+@pytest.mark.parametrize("name", list(_TITLE_NOT_SHOWN))
+def test_a_title_the_fixer_was_not_shown_exactly_is_never_replaced_but_the_body_is(
+    tmp_state_dir, name
+):
+    """The title's digest the entry recorded authorizes nothing the fixer did not see.
+    The prompt offers the description but not a title, and says why; a request with a
+    title is a correction naming the reason, even when the PR's title is back at the
+    recorded bytes by the time the result is checked; a description alone still goes."""
+    case = _TITLE_NOT_SHOWN[name]
+    gh = FakeGitHub()
+    gh.gh_sanitizes = case.get("sanitizes", False)
+    prompts: list[str] = []
+
+    def recording(step):
+        def handler(req):
+            prompts.append(req.prompt)
+            return step(req)
+
+        return handler
+
+    eng = _updating(
+        tmp_state_dir,
+        gh,
+        scripted(
+            recording(fixer(_retitle("R1-F1", body=PR_BODY_TEXT), commit=False)),
+            recording(fixer(pr_body_update("R1-F1"), commit=False)),
+        ),
+    )
+    if "title" in case:
+        gh.prs[PR].title = case["title"]
+    if "launch" in case:
+        _at_the_launch(eng, gh, case["launch"])
+    title = gh.prs[PR].title
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert _description_writes(gh) == []
+    assert _body_writes(gh) == [_payload(eng.state.run_id)]
+    assert gh.prs[PR].title == title
+    first, second = prompts
+    assert "This launch does not offer a new title" in first and case["needle"] in first
+    assert "This run authorizes it by policy" in first
+    assert "could not show you the PR's title as FIX recorded it" in second
+    assert case["needle"] in second
+    assert A_CREDENTIAL not in first + second
+    [resolution] = load_state(eng.paths.state_file).last_fix_resolutions
+    assert resolution["pr_body_update"]["title_sha256"] == ""
+
+
+def test_a_title_shown_exactly_is_offered(tmp_state_dir):
+    gh = FakeGitHub()
+    eng = _updating(tmp_state_dir, gh, scripted(fixer(_retitle("R1-F1"), commit=False)))
+    gh.prs[PR].title = "A title with `code`, a \\ backslash and a ## hash"
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert "does not offer a new title" not in eng.provider.calls[0].prompt
+    assert gh.prs[PR].title == NEW_TITLE
+
+
+def test_the_title_line_is_read_from_the_files_header_alone():
+    """A title the file's header does not hold, or holds only quoted inside the body,
+    is not shown: a bound may cut the header, and the body is the PR's author's text."""
+    cut = "a bound on the read context's files cut it"
+    assert pr_title_view_problem("A title", "# Pull request\n- Title: A title\n\n## Body\n") == ""
+    assert pr_title_view_problem("A title", "# Pull request\n- Title: Another\n\n## Body\n") == cut
+    inside = "# Pull request\n\n## Body\n\n- Title: A title\n"
+    assert pr_title_view_problem("A title", inside) == cut
 
 
 _TITLE_BASE_RULE = "base_title_sha256 is set exactly when the record replaces the title"

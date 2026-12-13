@@ -1698,7 +1698,16 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
     and a title edited while the fixer ran blocks `_apply_fix` with
     `effect-conflict`, nothing planned, as an edited body does. A record that
     leaves the title alone carries `""` and never reads the title: a human
-    retitle is not its business. The body stays bound either way: a
+    retitle is not its business. The fixer must have been shown that title,
+    as it must have read the body (above): each launch offers a title only
+    when its read of the PR has the entry's title digest and its
+    `pull-request.md`, as written, holds that title unchanged in its header
+    (`pr_view_problems`, `pr_title_view_problem`; PR #653 R1-F3). A redacted
+    title, one with a control character the file escapes or `gh` rewrites,
+    and one edited between the entry's read and the launch's are not
+    offered, even when the title is back at the recorded bytes by the time
+    the result is checked: a result carrying a title is then a correction,
+    and the description alone stays on offer. The body stays bound either way: a
     title-only record is planned only over a body that qualifies (its
     marker is the record's identity), and that body must still be its base,
     since the title was written over it.
@@ -1721,7 +1730,11 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
     and whether the body is replaced; `status --action` prints the body, or
     the title of a record that leaves the body alone. The block, the
     conflict and the Recovery steps name the title's base and payload beside
-    the body's. The receipt and `pr_body_outcomes` add `base_title_sha256`
+    the body's, and each step that sets the PR to the payload names exactly
+    the parts the record replaces (`pr_update_set_text`; PR #653 R1-F2): a
+    title-only record's step sets the title, with the description at its
+    base, and never directs the description to the payload `status --action`
+    prints, which is that title. The receipt and `pr_body_outcomes` add `base_title_sha256`
     and `title_sha256` (both `""` when the title is left alone), and
     `changed` says whether the body's or the title's digests differ.
 

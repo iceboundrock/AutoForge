@@ -188,6 +188,33 @@ def pr_update_payload_text(record: EffectRecord, status_command: str) -> str:
     return f"{' and '.join(parts)} ({status_command})"
 
 
+def pr_update_set_text(
+    record: EffectRecord, payload: str = "that payload", *, back: bool = False
+) -> str:
+    """How an operator makes the PR hold ``record``'s payload, part by part (PR #653 R1-F2).
+
+    The instruction names each part the record replaces and nothing else:
+    the description set to ``payload`` (the words naming the payload body),
+    the title set to the payload title, or both. A record that leaves the
+    body alone never directs the description to its payload, which
+    ``status --action`` prints as the title then: the description stays at,
+    or goes back to, its base, the body the title was written over. ``back``
+    words it as a restoration.
+    """
+    again = " back" if back else ""
+    title = f"the PR title{again} to exactly {record.title!r}"
+    if "body" not in record.payload:
+        return (
+            f"set {title}, with the PR description at its base, sha256 "
+            f"{record.precondition['base_sha256']}: only the title is replaced, so never paste "
+            "it into the description"
+        )
+    text = f"set the PR description{again} to exactly {payload}"
+    if "title" in record.payload:
+        text += f", and {title}"
+    return text
+
+
 def pr_update_base_text(record: EffectRecord) -> str:
     """What a K12 record expects the PR to hold before its write: its bases, by digest."""
     text = f"the body back to exactly sha256 {record.precondition['base_sha256']}"

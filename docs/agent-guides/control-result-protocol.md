@@ -658,7 +658,10 @@ nothing composes several. It needs no commit, and
 when every finding is resolved without one, `head_sha` equals the reviewed HEAD.
 The engine also refuses it under `safety.pr_body_updates: off`, when this `FIX`
 entry recorded no body it offers to replace, when this launch's `pull-request.md`
-does not quote that body whole and unchanged, at the shared decline bound, when
+does not quote that body whole and unchanged, for a request carrying a title when
+that file does not show the title the entry recorded exactly (redacted, escaped,
+rewritten by `gh` or edited between the entry's read and the launch's; PR #653
+R1-F3, the description alone still offered), at the shared decline bound, when
 the body the controller would compose breaks the published-content rules or
 GitHub's limit, and for an action id the operator declined for the round. A body
 changed since the entry read it is no correction, because the agent cannot know:

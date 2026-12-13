@@ -1722,7 +1722,14 @@ a stated reason it has none. The coverage that must keep working:
   verified, never written over; a body-only update that ignores a human retitle;
   a title-only update over an edited body as a conflict; the decision table;
   `status`, `status --json`, `status --action` and approval; saved records that
-  do not hold together; and the client's one PATCH (`tests/test_github.py`)
+  do not hold together; a title the launch could not show exactly (redacted,
+  escaped, rewritten by `gh`, edited between the reads and back) never replaced
+  while the description still is (PR #653 R1-F3); every operator text of a
+  title-only, body-only and combined update in each stage, held, in conflict
+  approved or not and verified then edited, setting exactly the parts it
+  replaces, and a title-only conflict followed as displayed
+  (`tests/test_recovery_package.py`, PR #653 R1-F2); and the client's one PATCH
+  (`tests/test_github.py`)
 - the PR body update (#423, ADR 0004 K12; `tests/test_pr_body_update.py`): the
   offline repro of Forma PR #767 round 2 reaches `READY_FOR_MERGE` with no commit,
   push or `BLOCKED`; a mixed fix replaces the description before it pushes; a body

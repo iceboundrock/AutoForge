@@ -490,6 +490,7 @@ from .pr_description import (
     pr_update_parts,
     pr_update_payload_text,
     pr_update_receipt,
+    pr_update_set_text,
 )
 from .premerge import (
     commit_is_local,
@@ -520,7 +521,7 @@ from .read_context import (
     REVIEW_HISTORY_FILE,
     OperatorEvidence,
     ReadContext,
-    pr_body_view_problem,
+    pr_view_problems,
     render_checks,
     render_checks_refused,
     render_comment,
@@ -774,6 +775,12 @@ PR_BODY_UPDATE_UNAVAILABLE = (
     'finding needs a human").'
 )
 PR_BODY_VIEW_NOT_WRITTEN = "no read context was written for this launch"
+PR_TITLE_NOT_OFFERED = (
+    "This launch does not offer a new title: `pull-request.md` does not show you the PR's title "
+    "exactly as FIX recorded it ({why}). Leave `title` out of `pr_body_update`; the controller "
+    "refuses a result carrying one. A new description is still offered. When a finding needs a "
+    'new title, report it as "When a finding needs a human" says.'
+)
 
 
 # Launches of one REMOTE validation definition after a launch or setup
@@ -2164,10 +2171,11 @@ class ControllerEngine:
         # while `_invoke_phase` renders that launch's prompt.
         self._read_context_dir: str | None = None
         # Why the read context of this process's last FIX launch does not show
-        # the PR body a K12 update would replace, "" when it shows it whole
-        # (#423, PR #467 R1-F2). Not persisted: a result is only ever checked
-        # in the process that launched for it, right after that launch.
+        # the PR body, and the title, a K12 update would replace, "" when it
+        # shows it whole (#423, PR #467 R1-F2, PR #653 R1-F3). Not persisted: a
+        # result is only ever checked in the process that launched for it.
         self._pr_body_view_problem = PR_BODY_VIEW_NOT_WRITTEN
+        self._pr_title_view_problem = PR_BODY_VIEW_NOT_WRITTEN
         # The ``{{WORKTREE_STATE}}`` of the write-phase launch being rendered
         # (#187): what the worktree holds uncommitted, "" when it is clean or
         # could not be read, set only while `_invoke_phase` renders that
@@ -4681,6 +4689,8 @@ class ControllerEngine:
                 "nothing, and your commits stay unpushed in this worktree. The operator may also "
                 "decline it; this phase then runs again with the decline listed below."
             )
+        if self._read_context_dir and self._pr_title_view_problem:
+            authorization += " " + PR_TITLE_NOT_OFFERED.format(why=self._pr_title_view_problem)
         declined = self._declined_pr_body_outcomes()
         listed = "(none)"
         if declined:
@@ -5108,9 +5118,8 @@ class ControllerEngine:
             if checks is not None:
                 context.add("checks.md", "the check summary of the PR's head commit", checks)
         if phase == Phase.FIX and pr_url:
-            offered = self._pr_body_offered()
-            self._pr_body_view_problem = (
-                self._add_pr_body_view(context, pr_url, offered) if offered else ""
+            self._pr_body_view_problem, self._pr_title_view_problem = (
+                self._add_pr_body_view(context, pr_url) if self._pr_body_offered() else ("", "")
             )
         if phase == Phase.REVIEW and s.last_review_comment_url:
             context.add(
@@ -5168,36 +5177,26 @@ class ControllerEngine:
                 )
         return context
 
-    def _add_pr_body_view(self, context: ReadContext, url: str, offered: str) -> str:
-        """Add ``pull-request.md`` for a K12 offer; why it does not show the body, or "".
+    def _add_pr_body_view(self, context: ReadContext, url: str) -> tuple[str, str]:
+        """Add ``pull-request.md`` for a K12 offer; why it does not show the body, the title.
 
-        A ``pr_body_update`` discards the whole description, so its author must
-        have read all of it (#423, PR #467 R1-F2). The digest the entry recorded
-        says what the update would replace, and proves nothing about what the
-        fixer was shown: the file is bounded and redacted, a failed read makes
-        it a note saying so, and `gh`'s print may differ from GitHub's bytes. So
-        the offer of this launch stands only when this read is of the recorded
-        bytes and the file as written quotes them unchanged. The exact text
-        never reaches an agent (:func:`held_pr`), so a body only that read can
-        show is one this launch cannot offer. Otherwise the file stays a
-        convenience, never evidence: it is never read back, and the write stays
-        bound to the digest, read again before the plan and before the write.
+        Judged by :func:`pr_view_problems` against the digests the FIX entry
+        recorded. The exact text never reaches an agent (:func:`held_pr`), so a
+        part only that read can show is one this launch cannot offer. The file
+        stays a convenience, never evidence: it is never read back, and the
+        write stays bound to the digests, read again before the plan and the write.
         """
-        name = "pull-request.md"
-        description = "the pull request, its body and comments"
+        name, description = "pull-request.md", "the pull request, its body and comments"
         try:
             pr = self.github.get_pr(url)
             thread = self.github.get_pr_comments(url)
         except GitHubError as exc:
             context.add(name, description, unreadable("Pull request", url, exc))
-            return "the pull request could not be read for this launch"
+            return ("the pull request could not be read for this launch",) * 2
         context.add(name, description, render_pr(pr, thread, "Pull request"))
-        if sha256_text(pr.body) != offered:
-            return (
-                "what this launch read is not the description this FIX entry recorded: it was "
-                "edited since, or it holds a control character `gh` does not print"
-            )
-        return pr_body_view_problem(pr.body, context.files[name])
+        obs = self._require_state().phase_effects().observation
+        assert obs is not None  # it recorded the body digest offered
+        return pr_view_problems(pr, context.files[name], obs.pr_body_sha256, obs.pr_title_sha256)
 
     def _read_operator_evidence(self) -> str:
         """``operator-evidence.md`` (#243): this PR's operator actions, as quoted data.
@@ -9121,8 +9120,8 @@ class ControllerEngine:
         Refused (a correction) while ``safety.pr_body_updates`` is ``off``;
         when this FIX entry recorded no body it offers to replace (it did not
         qualify when the fixer was launched); when this launch's read context
-        could not show the fixer the whole of that body
-        (:meth:`_add_pr_body_view`); once the round holds the most declines
+        could not show the fixer the whole of that body, or, for a new title,
+        the title recorded (:meth:`_add_pr_body_view`); at the most declines
         the controller records; when the body the controller would compose
         fails the published-content policy as a whole or GitHub's limit; and when its
         action id is one the operator declined for this round. A body that
@@ -9154,6 +9153,13 @@ class ControllerEngine:
                 f"whole description ({self._pr_body_view_problem}), and the controller replaces "
                 "only a description its author could read; resolve it another way, or report "
                 "status 'blocked' with a message"
+            )
+        if title and self._pr_title_view_problem:
+            raise ControlResultValidationError(
+                f"FIX: {named} resolved as pr_body_update with a title, but this launch could not "
+                f"show you the PR's title as FIX recorded it ({self._pr_title_view_problem}), and "
+                "the controller replaces only a title its author was shown; leave the title out, "
+                "resolve the finding another way, or report status 'blocked' with a message"
             )
         shared = state.round_declines()
         if shared >= MAX_DECLINES_PER_ROUND:
@@ -11385,6 +11391,7 @@ class ControllerEngine:
         reopened = record.reopened()
         base = pr_update_base_text(record)
         payload = self._pr_update_payload_text(record)
+        put = pr_update_set_text(record, f"the payload, {payload}")
         if request is not None and request.verb == "approve":
             if record.authorized:
                 return UnblockDecision(
@@ -11405,8 +11412,8 @@ class ControllerEngine:
             if found.action in (Action.HOLD, Action.CONFLICT):
                 return UnblockDecision(
                     None,
-                    f"action {action} cannot be approved: {found.reason}. Put {base}, set it to "
-                    f"exactly the payload, {payload}, or decline it",
+                    f"action {action} cannot be approved: {found.reason}. Put {base}, {put}, or "
+                    "decline it",
                     pr=pr,
                 )
             return UnblockDecision(
@@ -11427,7 +11434,7 @@ class ControllerEngine:
                     "payload. Change the body first, or unblock without the flag to adopt it",
                     pr=pr,
                 )
-            return self._pr_body_decline_decision(record, pr, canonical, "Approve it, or set")
+            return self._pr_body_decline_decision(record, pr, canonical, "Approve it, or")
         if found.action is Action.OBSERVE:
             return UnblockDecision(
                 Phase.FIX,
@@ -11439,12 +11446,11 @@ class ControllerEngine:
         decline = self.cli_command("unblock", "--decline-action", action, "--reason")
         if found.action is Action.CONFLICT:
             if record.authorized:
-                ways = f"put {base}, set it to exactly the payload, "
-                ways += f"{payload}, or"
+                ways = f"put {base}, {put}, or"
             else:
                 # Never approved: a body put back to its base still awaits the
                 # approval a plain unblock cannot give (PR #470 R2-F2, R4-F1).
-                ways = f"set the body to exactly the payload, {payload};"
+                ways = f"{put};"
                 approval = self._pr_body_approval_way(record, "or")
                 ways += f" {approval}; or" if approval else " or"
             return UnblockDecision(
@@ -11458,9 +11464,9 @@ class ControllerEngine:
             approve = self.cli_command("unblock", "--approve-action", action, "--reason")
             return UnblockDecision(
                 None,
-                f"action {action} awaits approval: the PR body does not hold its payload, "
+                f"action {action} awaits approval: the PR does not hold its payload, "
                 f"{payload}, and an unblock reason is not evidence. Approve it ({approve} "
-                f"'<why>'), set the body to exactly that payload yourself, or decline it "
+                f"'<why>'), {pr_update_set_text(record)} yourself, or decline it "
                 f"({decline} '<why>')",
                 pr=pr,
             )
@@ -11486,8 +11492,8 @@ class ControllerEngine:
         those records keeps its own way on, its own decline included.
 
         Refused too when the round holds the most declines the controller
-        records; that refusal offers ``instead``, a clause ending where the
-        payload's text goes on.
+        records; that refusal offers ``instead``, a lead-in to the instruction
+        that sets the PR to the payload, part by part (PR #653 R1-F2).
         """
         state = self._require_state()
         action = record.action_id
@@ -11508,12 +11514,12 @@ class ControllerEngine:
             )
         declined = state.round_declines()
         if declined >= MAX_DECLINES_PER_ROUND:
+            put = pr_update_set_text(record, f"its payload, {self._pr_update_payload_text(record)}")
             return UnblockDecision(
                 None,
                 f"action {action} cannot be declined: review round {state.review_round} already "
                 f"records {declined} declined actions, the most the controller keeps for one "
-                f"round. {instead} the PR body to exactly its payload, "
-                f"{self._pr_update_payload_text(record)}, and unblock",
+                f"round. {instead} {put}, and unblock",
                 pr=pr,
             )
         return UnblockDecision(
@@ -11600,20 +11606,20 @@ class ControllerEngine:
             )
             return UnblockDecision(
                 None,
-                f"{edited}. An unblock reason is not evidence and the edit is not adopted: set "
-                f"the body back to exactly that payload, then unblock{keep}",
+                f"{edited}. An unblock reason is not evidence and the edit is not adopted: "
+                f"{pr_update_set_text(record, back=True)}, then unblock{keep}",
                 pr=pr,
             )
         if later:
             return UnblockDecision(
                 None,
                 f"action {action} cannot be declined: {edited}, and a later write of its plan "
-                "is out, which a decline would abandon. Set the body back to exactly that "
-                "payload, then unblock: FIX completes the plan, and the next review reads the "
-                "description as it stands by then",
+                "is out, which a decline would abandon. Instead, "
+                f"{pr_update_set_text(record, back=True)}, then unblock: FIX completes the "
+                "plan, and the next review reads the description as it stands by then",
                 pr=pr,
             )
-        return self._pr_body_decline_decision(record, pr, canonical, "Set")
+        return self._pr_body_decline_decision(record, pr, canonical, "Instead,")
 
     def _operator_unblock(
         self,
@@ -20285,18 +20291,18 @@ class ControllerEngine:
         action = record.action_id
         decline = self.cli_command("unblock", "--decline-action", action, "--reason")
         plain = self.cli_command("unblock", "--reason")
-        exact = f"exactly the payload, {self._pr_update_payload_text(record)}"
+        put = pr_update_set_text(record, f"the payload, {self._pr_update_payload_text(record)}")
         if record.authorized:
             ways = (
                 f"put {pr_update_base_text(record)} "
-                f"(GitHub keeps its edit history), or set it to {exact}, then {plain} '<why>': "
+                f"(GitHub keeps its edit history), or {put}, then {plain} '<why>': "
                 "the record is reconciled again within its attempt bound with no fixer launched."
             )
         else:
             # Never approved: over its base too, a plain unblock is refused until the
             # approval, so the base is named only with it (PR #470 R2-F2, R4-F1).
             ways = (
-                f"set the body to {exact}, then {plain} '<why>': FIX adopts it with no fixer "
+                f"{put}, then {plain} '<why>': FIX adopts it with no fixer "
                 "launched. The update was never approved, so a plain unblock over any other body, "
                 "its base included, is refused."
             )
@@ -20865,9 +20871,9 @@ class ControllerEngine:
             f"changed after the controller verified it: {found}, where action {action} wrote "
             f"{self._pr_update_payload_text(record)}. The controller never writes over or adopts a "
             f"body its plan did not expect; {sent}, the fix of review round {state.review_round} "
-            f"is not recorded and the findings stay open. Next: set the body back to exactly that "
-            f"payload (GitHub keeps its edit history), then {plain} '<why>': FIX completes the "
-            f"plan with no fixer launched. {keep}",
+            f"is not recorded and the findings stay open. Next: "
+            f"{pr_update_set_text(record, back=True)} (GitHub keeps its edit history), then "
+            f"{plain} '<why>': FIX completes the plan with no fixer launched. {keep}",
         )
 
     def _operator_prefix(self, records: list[EffectRecord]) -> tuple[Phase, str] | None:
@@ -21252,10 +21258,11 @@ class ControllerEngine:
         plain = f"{self.cli_command('unblock', '--reason')} {why!r}"
         decline = f"{self.cli_command('unblock', '--decline-action', action, '--reason')} {why!r}"
         resume = self.resume_command()
+        put = pr_update_set_text(record, "the payload")
         if self.config.safety.pr_body_updates == PR_BODY_UPDATES_OFF:
             approval = (
-                "safety.pr_body_updates is now off, so it cannot be approved: set the body to the "
-                f"payload yourself, decline it, or set the key back to 'approve' and run {approve}"
+                f"safety.pr_body_updates is now off, so it cannot be approved: {put} yourself, "
+                f"decline it, or set the key back to 'approve' and run {approve}"
             )
         else:
             approval = f"approve it: {approve}, then {resume}"
@@ -21273,7 +21280,7 @@ class ControllerEngine:
             + f". The payload is {self._pr_update_payload_text(record)}"
             + (f", {len(record.body)} characters of body" if "body" in record.payload else "")
             + f". Meanwhile {held_back}. Next: "
-            f"{approval}; or set the PR to exactly that payload yourself, then {plain} and "
+            f"{approval}; or {put} yourself, then {plain} and "
             f"{resume}; or decline it: {decline} (FIX runs the fixer again, with the decline in "
             "its prompt)"
         )

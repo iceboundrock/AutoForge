@@ -21,7 +21,9 @@ the proposed title next to the body, and `status --action B-...` prints the
 body, or the title when the update leaves the body alone. A title edited
 while the fixer ran, or after the controller verified its own, is never
 written over. An update that leaves the title alone never looks at it, and
-sends the same write as before.
+sends the same write as before. A new title is offered only when the fixer
+was shown exactly the title the controller recorded, and every recovery step
+of a title-only update sets the title, never the description.
 
 **Breaking change for a run in progress:** the state protocol is 25, and a
 protocol-24 state is refused as written by an older AutoForge. Finish or

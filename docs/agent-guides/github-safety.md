@@ -624,7 +624,10 @@ the entry recorded the body it may replace (below), and then adds the PR to the
 read context as `pull-request.md`. Each launch decides again on what it shows: the
 offer stands only when that read of the PR has the entry's digest and the file as
 written quotes those bytes unchanged (no bound cut them, the redactor left them
-alone, the reads succeeded, and `gh` printed them as they are).
+alone, the reads succeeded, and `gh` printed them as they are). A new title is
+offered by the same test on the title the entry recorded, judged apart: a title
+the launch cannot show exactly leaves the description on offer and a title in
+the result refused (PR #653 R1-F3).
 
 The journal is read first. A persisted completion context means the
 fixer's result was already accepted and its plan saved: the phase is
