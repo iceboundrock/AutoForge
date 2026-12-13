@@ -69,6 +69,8 @@ from .claims import (
     PROGRESS,
     RECOVERY_AUDIT,
     REVIEW,
+    REVIEW_FINDING,
+    REVIEW_INLINE,
     Holder,
     MarkerKind,
     collect,
@@ -107,9 +109,12 @@ from .github import (
     GitHubClient,
     IssueInfo,
     PRInfo,
+    PullReviewInfo,
+    ReviewCommentInfo,
     gh_may_rewrite,
     gh_prints_as,
 )
+from .inline_review import InlineComment
 from .redaction import credential_classes, redact
 from .replan_txn import scan_replan_markers
 from .validation import parse_issue_url, parse_pr_url, same_issue_url
@@ -919,6 +924,197 @@ class ReviewCommentOp:
         self.github.create_pr_comment(record.target["pr_url"], record.body)
 
 
+# -- K14: a round's inline review (#651) ---------------------------------------------
+
+
+def _comment_key(
+    path: str, side: str, line: int | None, start: int | None, body: str
+) -> tuple[str, str, int, int, str]:
+    return (path, side, line or 0, start or 0, body)
+
+
+class ReviewInlineOp:
+    """K14 (#651): one PR review carrying a round's inline comments.
+
+    Identity: the ``ai-review-inline`` marker of the round at its revision.
+    Precondition: no review of the PR carries it. Payload: the review body
+    (ending with the marker) and the comments. Completion: exactly one
+    review carries the marker, submitted as a comment at the reviewed HEAD,
+    with that body, and its inline comments are exactly the payload's, each
+    on the path, side and lines it was sent for (the complete listings of
+    the PR's reviews and review comments). Advisory: a conflict ends this
+    record only (``effects.ADVISORY_KINDS``).
+    """
+
+    def __init__(self, github: GitHubClient) -> None:
+        self.github = github
+
+    def reconcile(self, record: EffectRecord) -> Decision:
+        settled = _settled(record)
+        if settled is not None:
+            return settled
+        pr_url = record.target["pr_url"]
+        claim = scan(REVIEW_INLINE, record.marker).claims[0]
+        reviews = self.github.list_pr_reviews(pr_url)
+        claimants = collect(REVIEW_INLINE, reviews, "review").claimants(
+            claim.key, f"inline review of round {claim.round} on {pr_url}"
+        )
+        if claimants.defects:
+            return _unreadable(record, "PR's reviews", claimants.defects)
+        holders: list[PullReviewInfo] = [h.obj for h in claimants.holders]
+        if not holders:
+            return decide_create(record, ())
+        comments = self.github.list_pr_review_comments(pr_url)
+        wanted = sorted(
+            _comment_key(c["path"], c["side"], c["line"], c["start_line"], c["body"])
+            for c in record.payload["comments"]
+        )
+        found = [
+            Found(
+                url=review.url,
+                in_end_state=self._completes(record, review, self._of(review, comments), wanted),
+                observed={"url": review.url, "review_id": review.id},
+            )
+            for review in holders
+        ]
+
+        def exactly(review: PullReviewInfo) -> bool:
+            return self._completes(
+                record,
+                self.github.get_pr_review_exact(pr_url, review.id),
+                [
+                    self.github.get_review_comment_exact(pr_url, c.id)
+                    for c in self._of(review, comments)
+                ],
+                wanted,
+            )
+
+        # `gh` prints the bodies through its sanitizer (#328): one review
+        # whose other conditions hold is judged again on the exact reads
+        # when a printed body differed, or when a planned body holds a
+        # ``^`` another text could print as (PR #652 review).
+        if (
+            len(found) == 1
+            and self._placed(record, holders[0], self._of(holders[0], comments), wanted)
+            and (not found[0].in_end_state or self._alike(record))
+        ):
+            found = [replace(found[0], in_end_state=exactly(holders[0]))]
+        return decide_create(record, found)
+
+    @staticmethod
+    def _of(
+        review: PullReviewInfo, comments: Sequence[ReviewCommentInfo]
+    ) -> list[ReviewCommentInfo]:
+        return [c for c in comments if c.review_id == review.id]
+
+    @staticmethod
+    def _alike(record: EffectRecord) -> bool:
+        """Whether a planned body holds a ``^``, which another text may print as."""
+        return "^" in record.body or any("^" in c["body"] for c in record.payload["comments"])
+
+    @staticmethod
+    def _placed(
+        record: EffectRecord,
+        review: PullReviewInfo,
+        posted: Sequence[ReviewCommentInfo],
+        wanted: Sequence[tuple[str, str, int, int, str]],
+    ) -> bool:
+        """The review's conditions but its bodies: no sanitizer explains another failing."""
+        return (
+            review.state == "COMMENTED"
+            and review.commit_id == record.target["commit_id"]
+            and sorted(k[:4] for k in ReviewInlineOp._keys(posted)) == [k[:4] for k in wanted]
+        )
+
+    @staticmethod
+    def _completes(
+        record: EffectRecord,
+        review: PullReviewInfo,
+        posted: Sequence[ReviewCommentInfo],
+        wanted: Sequence[tuple[str, str, int, int, str]],
+    ) -> bool:
+        return (
+            review.body == record.body
+            and ReviewInlineOp._placed(record, review, posted, wanted)
+            and sorted(ReviewInlineOp._keys(posted)) == list(wanted)
+        )
+
+    @staticmethod
+    def _keys(comments: Sequence[ReviewCommentInfo]) -> list[tuple[str, str, int, int, str]]:
+        return [
+            _comment_key(c.path, c.side, c.original_line, c.original_start_line, c.body)
+            for c in comments
+        ]
+
+    def issue(self, record: EffectRecord) -> None:
+        comments = [InlineComment(**c).api_payload() for c in record.payload["comments"]]
+        self.github.create_pr_review(
+            record.target["pr_url"], record.target["commit_id"], record.body, comments
+        )
+
+
+# -- K15: one thread of the previous round resolved (#651) ---------------------------
+
+
+class ReviewThreadResolveOp:
+    """K15 (#651): resolve one thread the previous round's K14 started.
+
+    Identity: the thread's node id, bound to the ``ai-review-finding``
+    marker its first comment carries. Precondition: that first comment is
+    in the review the previous round observed (``review_id``). Completion:
+    the thread is resolved, whoever resolved it. A thread whose first
+    comment is no longer the controller's, was edited (GitHub's
+    ``lastEditedAt``), or that gained a reply since the plan, is a
+    conflict: an edit or a reply may be a human's objection, and the
+    controller does not answer it by resolving the thread. Advisory.
+    """
+
+    def __init__(self, github: GitHubClient) -> None:
+        self.github = github
+
+    def reconcile(self, record: EffectRecord) -> Decision:
+        settled = _settled(record)
+        if settled is not None:
+            return settled
+        thread_id = record.target["thread_id"]
+        try:
+            thread = self.github.get_review_thread(thread_id)
+        except GitHubNotFoundError:
+            return Decision(
+                Action.CONFLICT, reason=f"{record.describe()}: thread {thread_id} is gone"
+            )
+        found = scan(REVIEW_FINDING, thread.first_body)
+        if (
+            found.defects
+            or [c.key for c in found.claims] != [scan(REVIEW_FINDING, record.marker).claims[0].key]
+            or thread.first_review_id != record.precondition["review_id"]
+            or thread.first_edited
+        ):
+            return Decision(
+                Action.CONFLICT,
+                reason=(
+                    f"{record.describe()}: thread {thread_id}'s first comment is not the "
+                    "controller's comment of the finding it was planned for, as posted"
+                ),
+            )
+        if thread.is_resolved:
+            return Decision(Action.OBSERVE, observed={"thread_id": thread_id})
+        if thread.comment_count != 1:
+            return Decision(
+                Action.CONFLICT,
+                reason=(
+                    f"{record.describe()}: thread {thread_id} has a reply, which is left for a "
+                    "human; the controller does not resolve it"
+                ),
+            )
+        if not record.bound_left:
+            return decide_create(record, ())
+        return Decision(Action.ISSUE)
+
+    def issue(self, record: EffectRecord) -> None:
+        self.github.resolve_review_thread(record.target["thread_id"])
+
+
 # -- K5: a follow-up issue ------------------------------------------------------------
 
 
@@ -1465,6 +1661,8 @@ _GITHUB_OPS: dict[EffectKind, Callable[[GitHubClient], EffectOperation]] = {
     EffectKind.ADOPT_PR: AdoptPrOp,
     EffectKind.OWNER_TAKEOVER: OwnerTakeoverOp,
     EffectKind.REVIEW_COMMENT: ReviewCommentOp,
+    EffectKind.REVIEW_INLINE: ReviewInlineOp,
+    EffectKind.REVIEW_THREAD_RESOLVE: ReviewThreadResolveOp,
     EffectKind.FOLLOW_UP_ISSUE: FollowUpIssueOp,
     EffectKind.FOLLOW_UP_APPEND: FollowUpAppendOp,
     EffectKind.REPLACEMENT_PR: ReplacementPrOp,

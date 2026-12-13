@@ -1133,7 +1133,7 @@ def test_status_json_carries_none_of_the_local_fields_since_protocol_13(
     capsys.readouterr()
     assert cli.main(["--state-dir", sd, "status", "--json"]) == 0
     printed = json.loads(capsys.readouterr().out)
-    assert printed["protocol_version"] == "23" and printed["mode"] == "REMOTE"
+    assert printed["protocol_version"] == "24" and printed["mode"] == "REMOTE"
     assert not set(LOCAL_STATE_FIELDS) & set(printed)
     state_file = tmp_path / ".autoforge" / "state.json"
     data = json.loads(state_file.read_text())
@@ -2365,7 +2365,7 @@ def test_run_refuses_foreign_protocol_state_without_force(tmp_path, capsys, monk
     monkeypatch.chdir(tmp_path)
     sd = tmp_path / ".autoforge"
     sd.mkdir()
-    # A protocol-23 file in every field but its phase (#637: a file missing a
+    # A protocol-24 file in every field but its phase (#637: a file missing a
     # field is refused for that before its phase is read).
     data = AutoForgeState(
         run_id="x",
@@ -2658,7 +2658,7 @@ def test_run_refuses_a_state_that_does_not_load_and_force_moves_it_aside_whole(
 
 
 def _newer_controllers_run(tmp_path, capsys) -> tuple[Path, bytes]:
-    """A run started in ``tmp_path/.autoforge``, then relabelled as protocol 24 wrote it.
+    """A run started in ``tmp_path/.autoforge``, then relabelled as protocol 25 wrote it.
 
     Its phase is one this controller does not have, so a refusal that read
     the phase before the label would misreport it. The run's logs stay.
@@ -2670,8 +2670,8 @@ def _newer_controllers_run(tmp_path, capsys) -> tuple[Path, bytes]:
     state_file = sd / "state.json"
     data = json.loads(state_file.read_text(encoding="utf-8"))
     data.update(
-        protocol_version="24",
-        phase="A_PHASE_OF_PROTOCOL_24",
+        protocol_version="25",
+        phase="A_PHASE_OF_PROTOCOL_25",
         controller_version="0.2.0",
         run_id="af-written-by-protocol-20",
         # The run's own recovery decisions name its run id (#434): none of this one's.
@@ -2685,16 +2685,16 @@ def _assert_the_newer_run_is_named(err: str, state_file: Path, flags: str) -> No
     import autoforge
 
     assert (
-        f"autoforge: error: state file {state_file}: unsupported protocol_version '24' "
-        "(controller speaks '23'): a newer AutoForge wrote it\n"
+        f"autoforge: error: state file {state_file}: unsupported protocol_version '25' "
+        "(controller speaks '24'): a newer AutoForge wrote it\n"
     ) in err
     assert "AutoForge controller/state protocol mismatch" in err
-    assert f"  state:      {state_file} (protocol_version '24')" in err
+    assert f"  state:      {state_file} (protocol_version '25')" in err
     assert "  recorded:   run af-written-by-protocol-20, written by autoforge 0.2.0" in err
     assert f"  import:     {os.path.abspath(autoforge.__file__)}\n" in err
     assert f"  python:     {sys.executable}\n" in err
     assert f"  cwd:        {os.getcwd()}\n" in err
-    assert f"<an autoforge that speaks protocol 24> {flags}status\n" in err
+    assert f"<an autoforge that speaks protocol 25> {flags}status\n" in err
     assert "unknown phase" not in err and "--force" not in err and "repair" not in err
     _assert_the_result_claims_only_what_holds(err)
 
@@ -2783,7 +2783,7 @@ def test_a_state_a_newer_controller_replaced_after_the_first_load_is_refused_und
     sd, newer = _newer_controllers_run(tmp_path, capsys)
     state_file = sd / "state.json"
     data = json.loads(newer)
-    data.update(protocol_version="23", phase="ANALYZE_EXECUTE")
+    data.update(protocol_version="24", phase="ANALYZE_EXECUTE")
     state_file.write_text(json.dumps(data), encoding="utf-8")
     assert load_state(state_file).phase is Phase.ANALYZE_EXECUTE
     real = ControllerEngine.locked
@@ -2817,7 +2817,7 @@ def test_the_refusal_under_the_lock_claims_no_more_than_it_established(
     sd, newer = _newer_controllers_run(tmp_path, capsys)
     state_file = sd / "state.json"
     data = json.loads(newer)
-    data.update(protocol_version="23", phase="ANALYZE_EXECUTE")
+    data.update(protocol_version="24", phase="ANALYZE_EXECUTE")
     state_file.write_text(json.dumps(data), encoding="utf-8")
     lock_file = repository_lock_path(tmp_path)
     real = ControllerEngine.locked
@@ -2863,7 +2863,7 @@ def test_run_over_a_label_no_protocol_has_suggests_no_force(
         err = captured.err
         assert captured.out == ""
         assert (
-            f"unsupported protocol_version {label!r} (controller speaks '23'): no AutoForge "
+            f"unsupported protocol_version {label!r} (controller speaks '24'): no AutoForge "
             "protocol has that label\n"
         ) in err
         assert "AutoForge controller/state protocol mismatch" in err
@@ -2912,7 +2912,7 @@ def _older_controllers_run(tmp_path, capsys, label: str, mode: str = "REMOTE") -
 def _assert_the_older_run_is_named(err: str, state_file: Path, label: str) -> None:
     assert (
         f"autoforge: error: state file {state_file}: unsupported protocol_version {label!r} "
-        "(controller speaks '23'): an older AutoForge wrote it\n"
+        "(controller speaks '24'): an older AutoForge wrote it\n"
     ) in err
     assert "AutoForge controller/state protocol mismatch" in err
     assert "an older AutoForge wrote this run, and this controller migrates nothing" in err
@@ -3018,7 +3018,7 @@ def test_run_force_still_moves_a_run_of_a_label_no_protocol_has_aside(
 
 
 def _a_newer_state_at(sd: Path) -> None:
-    """A protocol-24 state at ``sd``, saved by this controller and relabelled."""
+    """A protocol-25 state at ``sd``, saved by this controller and relabelled."""
     sd.mkdir(parents=True, exist_ok=True)
     state = AutoForgeState(
         run_id="af-written-by-protocol-20",
@@ -3031,7 +3031,7 @@ def _a_newer_state_at(sd: Path) -> None:
     )
     save_state(state, sd / "state.json")
     data = json.loads((sd / "state.json").read_text(encoding="utf-8"))
-    data.update(protocol_version="24")
+    data.update(protocol_version="25")
     (sd / "state.json").write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -3082,9 +3082,9 @@ def test_an_odd_state_dir_or_config_never_reaches_the_diagnostic_raw(
         assert line.isprintable(), line
         assert len(line) <= 2 * MAX_PATH_CHARS + 300, len(line)
         assert not line.startswith("autoforge: error: forged")
-    (command,) = [line for line in lines if "<an autoforge that speaks protocol 24>" in line]
+    (command,) = [line for line in lines if "<an autoforge that speaks protocol 25>" in line]
     assert command.strip() == (
-        "<an autoforge that speaks protocol 24> --config <the --config value this command was "
+        "<an autoforge that speaks protocol 25> --config <the --config value this command was "
         "given> --state-dir <the --state-dir value this command was given> status"
     )
     assert "put back the value you typed" in err
@@ -3273,7 +3273,7 @@ def test_doctor_writes_no_state_directory_for_a_configuration_it_refused(
 
 
 # Every label a state file has had (1 to the current one), the next one, and none.
-_EVERY_LABEL = (*(str(n) for n in range(1, 15)), "23", "24", None)
+_EVERY_LABEL = (*(str(n) for n in range(1, 15)), "23", "24", "25", None)
 
 
 def _local_state_refusal(label: str | None) -> str:
@@ -3281,7 +3281,7 @@ def _local_state_refusal(label: str | None) -> str:
     does not read, by its class, before the mode (PR #639 R1-F1); this
     controller's own label, or none, as an unknown mode (ADR 0009 D4)."""
     if label is not None and not protocol_support(label).supported:
-        return f"unsupported protocol_version {label!r} (controller speaks '23')"
+        return f"unsupported protocol_version {label!r} (controller speaks '24')"
     return "state file has unknown mode 'LOCAL'"
 
 
@@ -3389,7 +3389,7 @@ _LOCKING_COMMANDS = (
 @pytest.mark.parametrize("lock_file", ["absent", "existing"])
 @pytest.mark.parametrize(
     "label",
-    ["12", "13", "14", "15", "16", "17", "18", "19", "23", None],
+    ["12", "13", "14", "15", "16", "17", "18", "19", "24", None],
     ids=lambda label: f"label-{label}",
 )
 def test_a_local_state_in_the_locks_directory_is_refused_without_taking_the_lock(
@@ -3442,7 +3442,7 @@ def test_a_state_that_loads_before_the_lock_is_read_again_under_it(
     elif words[0] != "run":
         save_state(_other_controller_state("af-stale"), sf)
     other = tmp_path / "other"
-    raw = _write_local_state(other, "23", False)
+    raw = _write_local_state(other, "24", False)
     fakes["handler"] = implement
     fired = _interleave_before_first_lock(monkeypatch, lambda: os.replace(other / "state.json", sf))
     assert cli.main(["--state-dir", str(sd), *words]) == 2 and fired
@@ -6127,7 +6127,7 @@ def test_an_old_state_file_without_a_recorded_configuration_loads_and_resumes(
     state_file = os.path.join(sd, "state.json")
     with open(state_file, encoding="utf-8") as handle:
         data = json.load(handle)
-    assert data["protocol_version"] == "23"
+    assert data["protocol_version"] == "24"
     data["config_fingerprint"] = {}
     data["sandbox_pin"] = {}
     with open(state_file, "w", encoding="utf-8") as handle:
@@ -6146,7 +6146,7 @@ def test_an_old_state_file_without_a_recorded_configuration_loads_and_resumes(
     assert f"--config {cfg} is recorded as the run's" in out.err
     assert "ANALYZE_EXECUTE -> REVIEW" in out.out
     saved = load_state(state_file)
-    assert saved.protocol_version == "23"
+    assert saved.protocol_version == "24"
     assert saved.config_fingerprint["source"] == "upgraded"
     assert saved.sandbox_pin["mode"] == "disabled" and saved.sandbox_pin["source"] == "upgraded"
     assert saved.config_fingerprint["profiles"]["analyze_execute"]["model"] == "opus"

@@ -54,6 +54,10 @@ from autoforge.claims import render_follow_up_marker
 from autoforge.delivered_result import KeptReply
 from autoforge.effects import EffectKind, Stage, compose_append
 from autoforge.errors import GitHubUnavailableError, StateError
+from autoforge.github import DiffPatch
+from autoforge.inline_review import comment_body
+from autoforge.loop_guard import review_record, with_fix_resolutions
+from autoforge.result_parser import Finding
 from autoforge.state import MAX_LAUNCH_SEQ, load_state
 from autoforge.transitions import Phase
 from tests.conftest import (
@@ -65,6 +69,7 @@ from tests.conftest import (
     MERGE_BASE_B,
     PR,
     SHA_A,
+    SHA_B,
     FakeGitHub,
     acceptance,
     block,
@@ -112,6 +117,8 @@ from tests.test_engine import (
     _review_posts,
     _worktree_head,
 )
+from tests.test_inline_review import PATCH as INLINE_PATCH
+from tests.test_inline_review import _finding as _inline_finding
 from tests.test_integration import T16, T158, _notes_run, _operator_records, _restarted
 from tests.test_integration import _marked as _operator_marked
 from tests.test_pr_body_update import _base as _body_base
@@ -1055,6 +1062,37 @@ def _dry_review(tmp_state_dir, gh):
     return eng, lambda e: _next_process(e, gh)
 
 
+def _dry_review_inline(tmp_state_dir, gh):
+    """#651: a round with an anchored finding plans K14 after K4."""
+    anchored = _inline_finding(1, anchor={"path": "src/x.py", "line": 3})
+    eng = _in_review(tmp_state_dir, gh, [block(review_result(1, SHA_A, [anchored]))])
+    gh.compare_patches[(MERGE_BASE, SHA_A)] = [DiffPatch("src/x.py", INLINE_PATCH)]
+    eng.save()
+    return eng, lambda e: _next_process(e, gh)
+
+
+def _dry_thread_resolve(tmp_state_dir, gh):
+    """#651: round 2 resolves the thread of round 1's finding a verified FIX fixed."""
+    eng = _in_review(
+        tmp_state_dir,
+        gh,
+        [block(review_result(2, SHA_A, [_inline_finding(1, 2, required_resolution="rename x")]))],
+        round_done=1,
+    )
+    old = Finding.from_payload(_inline_finding(1), 1, 0)
+    eng.state.review_history = with_fix_resolutions(
+        [review_record(1, SHA_B, "needs_fix", [old.to_dict()], inline_review_id=70)],
+        1,
+        [{"finding_id": "R1-F1", "resolution": "fixed", "commit_sha": SHA_A}],
+    )
+    gh.review_threads[PR] = [
+        {"id": "T1", "resolved": False, "comments": [comment_body(old, 1, SHA_B)],
+         "review_id": 70}
+    ]  # fmt: skip
+    eng.save()
+    return eng, lambda e: _next_process(e, gh)
+
+
 def _dry_replan(tmp_state_dir, gh):
     eng = _park_at_hard_threshold(tmp_state_dir, gh, _replan_agent(gh))
     assert eng.step().next_phase == "REPLAN_REEXECUTE"
@@ -1132,6 +1170,16 @@ _DRY_RUN_CASES = {
     EffectKind.REVIEW_COMMENT: (
         _dry_review,
         _holds(EffectKind.REVIEW_COMMENT, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.REVIEW_INLINE: (
+        _dry_review_inline,
+        _holds(EffectKind.REVIEW_INLINE, Stage.ATTEMPTED),
+        False,
+    ),
+    EffectKind.REVIEW_THREAD_RESOLVE: (
+        _dry_thread_resolve,
+        _holds(EffectKind.REVIEW_THREAD_RESOLVE, Stage.ATTEMPTED),
         False,
     ),
     EffectKind.FOLLOW_UP_ISSUE: (

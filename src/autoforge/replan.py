@@ -283,3 +283,18 @@ class HistoricalReviewCollector:
             list(verification_failures),
             len(findings),
         )
+
+
+def replan_refusal(decision: ReplanDecision) -> str:
+    """Human-readable text for a ``block_for_human`` replan decision."""
+    if decision.reason == "replan_evidence_truncated":
+        listed = (decision.metadata or {}).get("truncated_evidence_rounds")
+        rounds = ", ".join(str(r) for r in listed) if isinstance(listed, list) else ""
+        return (
+            "Automatic reimplementation is refused (replan_evidence_truncated): the "
+            f"persisted findings of review round(s) {rounds or '(unknown)'} are an "
+            "incomplete copy of the review, so a replacement could never be required "
+            "to consider every actionable finding. The PR is kept so its findings are "
+            "not lost"
+        )
+    return f"Automatic reimplementation limit reached ({decision.reason})"

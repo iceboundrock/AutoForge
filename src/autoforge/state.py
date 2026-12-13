@@ -196,11 +196,13 @@ def _validate_findings_field(name: str, findings: object) -> None:
 # migrated: 1 to 22 without 6, which #23 skipped for good and no controller
 # ever wrote. The set is fixed by the baseline, not by the current label: a
 # later protocol decides for itself what it does with a protocol-23 file.
+# Protocol 24 (#651) refuses one as older: a REVIEW plan of 23 holds K4 alone
+# and its review_history names no inline review, so nothing of it is migrated.
 _BASELINE_PROTOCOL = 23
 _NEVER_ISSUED_PROTOCOLS = frozenset({"6"})
 OLDER_PROTOCOLS: frozenset[str] = (
     frozenset(str(n) for n in range(1, _BASELINE_PROTOCOL)) - _NEVER_ISSUED_PROTOCOLS
-)
+) | frozenset({"23"})
 # Every label :meth:`AutoForgeState.from_dict` loads: the current one. Any
 # other label is refused by :func:`protocol_support`'s classification before
 # the file's phase or fields are read (#265).

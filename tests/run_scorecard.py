@@ -17,7 +17,7 @@ links unfollowed, within its size bound, by the readers of
 :mod:`tests.stop_corpus`. The same inputs give the same output: no clock,
 no environment and no ordering but the arguments' is read.
 
-**Protocol.** Only a protocol-23 state is read. A state of any other
+**Protocol.** Only a protocol-24 state is read. A state of any other
 protocol is reported ``unsupported`` with the label it carries and the
 loader's class for it (``unsupported-older``, ``-newer``, ``-unknown``); it
 is not converted, and its run log is not read either.
@@ -109,7 +109,7 @@ from tests.stop_corpus import (
 )
 
 SCHEMA = "autoforge.run-scorecard/1"
-PROTOCOL = "23"
+PROTOCOL = "24"
 BASELINE_SHA = "69bafe059201e718e251d3971888f105d626ce52"
 UNKNOWN = "unknown"
 MAX_REASON_CHARS = 300
@@ -169,7 +169,7 @@ def _seconds(started: object, finished: object) -> int | None:
 
 
 def read_state(root: SafeRoot, state_dir: Path) -> tuple[dict, AutoForgeState | None]:
-    """The state file's status and, when it is a protocol-23 state that loads, the state."""
+    """The state file's status and, when it is a protocol-24 state that loads, the state."""
     st = root.lstat(STATE_FILENAME)
     if st is None:
         return {"status": "absent", "reasons": [f"no {STATE_FILENAME}"]}, None

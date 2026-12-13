@@ -40,6 +40,27 @@
   recovery rule (ADR 0012 as amended by #434), on the run's PR or, while it
   has none, its issue. The first kind no phase plan holds: it lives in the
   recovery journal (`auto_recovery`), with its own protocol bump (D13.13).
+- **Amended by #651 (2026-12-08):** effect kinds K14 (`review_inline`,
+  a REVIEW round's inline comments as one PR review submitted with
+  `event: COMMENT`) and K15 (`review_thread_resolve`, the resolution of a
+  thread K14 started a round earlier), and the first **advisory** kinds:
+  D2.3's "only `observed` lets the consuming phase advance" holds for every
+  other kind. A K14 or K15 record still reaches a terminal stage before
+  REVIEW completes, and a write whose outcome is unreadable still
+  propagates for `resume` (D4.3). A conflict, or a conclusive refusal,
+  ends that record only, and the round completes and reports it. A
+  conclusive read failure is such a refusal only before the write could
+  have been sent: an `attempted` record whose read-back fails keeps its
+  stage and stops the round, since its outcome is unknown. A stale round
+  sends no K15, and the revision is read again before each K15 send and
+  once more before the round is consumed. What the plan leaves out (a
+  finding without an inline comment, a diff or a thread listing that
+  could not be read) is saved in the REVIEW completion context, since a
+  later entry completes the plan without making those reads again. This is
+  allowed only because no decision reads either object: the merge gate,
+  FIX and the certificate read K4 and `review_history`. A kind whose
+  object a decision reads can never be advisory. D1.2's table gains the
+  row. Protocol 24 carries both kinds.
 - **Amended by #267 (accepted with required changes, 2026-11-08):** D1.1's sentence naming the
   candidate, for the container backend only ([ADR 0013](0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md) D5). It
   takes effect when #273 makes that backend selectable. ADR 0013 §5.2
@@ -291,6 +312,7 @@ prompts make no GitHub call and are out of scope.
 | replace the owner in a PR's implementation marker (a takeover) | no prompt before #414; `unblock --take-over` | controller-only | effect K11, on the operator's command (D9.4a) | #414 |
 | replace the description of the run's own PR (a finding says it is stale) | no prompt before #423; `fix.md` "PR description" (the `pr_body_update` resolution) | controller-only | effect K12, under `safety.pr_body_updates` | #423 |
 | audit an automatic-recovery decision (a relaunch or a refusal of the bounded rule) on the run's PR or issue | no prompt: no agent requests it (#434) | controller-only | effect K13, from the controller's own text | #434 |
+| submit a REVIEW round's inline review (`event: COMMENT`); resolve a review thread it started a round earlier | no prompt before #651; `review.md` lets a finding claim an `anchor`, and no agent requests a resolution | controller-only | advisory effects K14 and K15, from the controller's rendering of the round's findings; never approve, request changes, reply or unresolve | #651 |
 | edit the progress comment in place | `update_epic.md` :35–37 | controller-only | removed (D5.2) | #160 |
 | `gh issue edit` on the EPIC | `update_epic.md` :62 (forbidden to agents) | controller-only | unchanged: the controller's roadmap splice | — |
 | source PR close, receipt, compensating reopen | `github.py` :1602, :1619, :1630 | controller-only | unchanged mechanism (D5.4) | — |
@@ -710,7 +732,7 @@ referenced, not copied (D4.4):
 | Phase | Validated result data | Entry values the completion checks against |
 |---|---|---|
 | `ANALYZE_EXECUTE` | none: the PR, HEAD, base and branch that completion persists are K1's and K2's or K3's observed results | the entry observation |
-| `REVIEW` | the round, `needs_fix_round`, the structured findings in result order, and the prose sections the comment renders; K4's body must be exactly their rendering (#162) | the review binding in state (PR, HEAD, base ref, merge base) |
+| `REVIEW` | the round, `needs_fix_round`, the structured findings in result order, and the prose sections the comment renders; K4's body must be exactly their rendering (#162); since #651, the notes of what the inline plan left out and why (`inline_notes`), reported by the step that completes the round | the review binding in state (PR, HEAD, base ref, merge base) |
 | `FIX` | one resolution per open finding: the finding id, the resolution, the rationale (redacted form) and the reported `commit_sha`. A deferred finding names its follow-up's source, and never a URL: the plan position of the K5 or K6 effect that carries its marker, or `entry` for a follow-up the entry observation already holds (below) | the reviewed HEAD the fix started from (`current_head_sha`), `open_findings`, and the follow-ups handed over at entry: each open finding's own follow-up or none, and the earlier rounds' deferrals |
 | `REPLAN_REEXECUTE` | the validated `historical_findings_considered` and `unique_failure_constraints` that the K7 marker renders | the `PREPARED` checkpoint |
 | `UPDATE_EPIC` | the roadmap section when one is required, or none (a section that is not required is ignored, as today); the selection, either `null` (the EPIC is complete) or the validated next-issue URL | two SHA-256 digests of the EPIC body outside the roadmap markers: as the entry read before the result's launch saw it (today an in-memory value, `_epic_roadmap_at_entry`), and as the splice of the context's section into that body leaves it |
@@ -3321,6 +3343,7 @@ mechanisms are unchanged and has no child.
 | #414 | the D5.1, D9.4 and §3 amendments, D9.4a, K11, D13.11; the owner checks and the K11 wiring; its D1.2 row |
 | #423 | the D5.1 amendment, K12, D13.12; `safety.pr_body_updates`; the K12 wiring; its D1.2 row |
 | #434 | the D5.1 amendment, K13, D13.13; the K13 wiring in the recovery journal; its D1.2 row |
+| #651 | the amendment of 2026-12-08: K14 and K15 as advisory kinds; their wiring in the REVIEW plan; its D1.2 row |
 
 ## 6. Tests the implementing children must add
 

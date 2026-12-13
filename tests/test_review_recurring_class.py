@@ -101,4 +101,4 @@ def test_the_rendered_review_prompt_shows_both_sections(engine):
 
 
 def test_the_prompt_label_moved_with_the_review_change():
-    assert autoforge.__prompt_version__ == "v22"
+    assert autoforge.__prompt_version__ == "v23"

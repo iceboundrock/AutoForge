@@ -52,7 +52,7 @@ import ssl
 import tempfile
 import time
 import urllib.request
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -85,6 +85,7 @@ from .validation import (
     parse_github_url,
     parse_issue_url,
     parse_pr_url,
+    parse_review_url,
 )
 
 # Transient `gh` failures: the same read may well succeed later, so the engine
@@ -474,6 +475,64 @@ class CommentInfo:
     author: str = ""
     created_at: str = ""
     parent_url: str = ""  # canonical issue/PR URL this comment belongs to
+
+
+@dataclass(frozen=True)
+class DiffPatch:
+    """One file of a compare as GitHub lists it (#651): its path and unified patch.
+
+    ``patch`` is ``None`` when GitHub sends none (a binary file, or one too
+    large to show), and then no line of the file may carry a comment.
+    """
+
+    path: str
+    patch: str | None
+
+
+@dataclass(frozen=True)
+class PullReviewInfo:
+    """One review of a PR (#651)."""
+
+    id: int
+    url: str  # canonical ``...pull/<n>#pullrequestreview-<id>``
+    body: str
+    state: str
+    commit_id: str
+
+
+@dataclass(frozen=True)
+class ReviewCommentInfo:
+    """One inline review comment of a PR, as it was posted (#651).
+
+    ``original_line`` and ``original_start_line`` are the lines the comment
+    was made on at ``original_commit_id``; GitHub moves ``line`` with later
+    commits, never these. ``original_start_line`` is ``None`` for a one-line
+    comment.
+    """
+
+    id: int
+    review_id: int | None
+    path: str
+    body: str
+    side: str
+    original_line: int | None
+    original_start_line: int | None
+    start_side: str | None
+    original_commit_id: str
+
+
+@dataclass(frozen=True)
+class ReviewThreadRow:
+    """A review thread of a PR: what K15 decides on (#651)."""
+
+    thread_id: str
+    is_resolved: bool
+    comment_count: int
+    first_body: str
+    first_review_id: int | None
+    # GitHub's `lastEditedAt` of the first comment is set: someone edited it
+    # after it was posted, so it may no longer say what the controller wrote.
+    first_edited: bool = False
 
 
 @dataclass(frozen=True)
@@ -1191,6 +1250,32 @@ def _comment_page_query(parent: str) -> str:
 _ISSUE_COMMENT_PAGE_QUERY = _comment_page_query("issue")
 _PR_COMMENT_PAGE_QUERY = _comment_page_query("pullRequest")
 
+# One page of a PR's review threads (#651), read by cursor to the end: K15
+# decides "this thread is the controller's and has no reply" on it.
+_THREAD_PAGE_SIZE = 50
+_THREAD_FIELDS = (
+    "id isResolved comments(first: 1) { totalCount nodes { body lastEditedAt"
+    " pullRequestReview { databaseId } } }"
+)
+_PR_THREAD_PAGE_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) {"
+    " pullRequest(number: $number) {"
+    f" reviewThreads(first: {_THREAD_PAGE_SIZE}, after: $after) {{"
+    f" pageInfo {{ hasNextPage endCursor }} nodes {{ {_THREAD_FIELDS} }} }} }} }} }}"
+)
+_THREAD_QUERY = (
+    "query($id: ID!) { node(id: $id) {"
+    f" ... on PullRequestReviewThread {{ {_THREAD_FIELDS} }} }} }}"
+)
+_RESOLVE_THREAD_MUTATION = (
+    "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id})"
+    " { thread { id isResolved } } }"
+)
+_THREAD_ID_RE = re.compile(r"^[A-Za-z0-9_=-]{1,200}$")
+_REVIEW_COMMENT_PAGE_SIZE = 100
+_REVIEW_PAGE_SIZE = 100
+
 # One page of a PR's commits, read by cursor to the end like the comments
 # (#416). GitHub lists at most 250 commits of a PR; that is the listing.
 _COMMIT_PAGE_SIZE = 100
@@ -1475,6 +1560,99 @@ def _branch_path(branch: str, what: str) -> str:
     ):
         raise GitHubError(f"{what}: {branch!r:.120} is not a branch name")
     return quote(branch, safe="/")
+
+
+def _opt_int(value: object, role: str, what: str) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise GitHubError(f"{what}: {role} is not an integer: {value!r:.80}")
+    return value
+
+
+def _decode_review(row: object, pr: GitHubPullRequestRef, what: str) -> PullReviewInfo:
+    data = _row_object(row, what)
+    review_id = data.get("id")
+    if not isinstance(review_id, int) or isinstance(review_id, bool) or review_id < 1:
+        raise GitHubError(f"{what}: a review has no usable id: {review_id!r:.80}")
+    try:
+        ref = parse_review_url(str(data.get("html_url") or ""))
+    except ConfigurationError as exc:
+        raise GitHubError(f"{what}: a review's html_url is unusable ({exc})") from None
+    if ref.review_id != review_id or not ref.on(pr):
+        raise GitHubError(f"{what}: review {review_id} names another review or PR in its URL")
+    body = data.get("body")
+    state = data.get("state")
+    commit = data.get("commit_id")
+    if body is None:
+        body = ""
+    if not isinstance(body, str) or not isinstance(state, str):
+        raise GitHubError(f"{what}: review {review_id} has no readable body or state")
+    return PullReviewInfo(
+        id=review_id,
+        url=ref.canonical,
+        body=body,
+        state=state,
+        commit_id=commit.lower() if isinstance(commit, str) else "",
+    )
+
+
+def _decode_review_comment(row: object, what: str) -> ReviewCommentInfo:
+    data = _row_object(row, what)
+    comment_id = data.get("id")
+    if not isinstance(comment_id, int) or isinstance(comment_id, bool) or comment_id < 1:
+        raise GitHubError(f"{what}: a review comment has no usable id: {comment_id!r:.80}")
+    path, body, side = data.get("path"), data.get("body"), data.get("side")
+    if not isinstance(path, str) or not isinstance(body, str):
+        raise GitHubError(f"{what}: review comment {comment_id} has no readable path or body")
+    start_side = data.get("start_side")
+    commit = data.get("original_commit_id")
+    return ReviewCommentInfo(
+        id=comment_id,
+        review_id=_opt_int(data.get("pull_request_review_id"), "its review id", what),
+        path=path,
+        body=body,
+        side=side if isinstance(side, str) else "",
+        original_line=_opt_int(data.get("original_line"), "its original line", what),
+        original_start_line=_opt_int(
+            data.get("original_start_line"), "its original start line", what
+        ),
+        start_side=start_side if isinstance(start_side, str) else None,
+        original_commit_id=commit.lower() if isinstance(commit, str) else "",
+    )
+
+
+def _decode_thread(row: object, what: str) -> ReviewThreadRow:
+    data = _row_object(row, what)
+    thread_id, resolved = data.get("id"), data.get("isResolved")
+    if not isinstance(thread_id, str) or not _THREAD_ID_RE.match(thread_id):
+        raise GitHubError(f"{what}: a review thread has no usable id")
+    if not isinstance(resolved, bool):
+        raise GitHubError(f"{what}: thread {thread_id} does not say whether it is resolved")
+    comments = data.get("comments")
+    if not isinstance(comments, dict):
+        raise GitHubError(f"{what}: thread {thread_id} has no readable comments")
+    count = comments.get("totalCount")
+    nodes = comments.get("nodes")
+    if not isinstance(count, int) or isinstance(count, bool) or not isinstance(nodes, list):
+        raise GitHubError(f"{what}: thread {thread_id} has no readable comment count")
+    first_body = ""
+    first_review: int | None = None
+    first_edited = False
+    if nodes:
+        first = _row_object(nodes[0], what)
+        body = first.get("body")
+        if not isinstance(body, str):
+            raise GitHubError(f"{what}: thread {thread_id}'s first comment has no readable body")
+        first_body = body
+        edited = first.get("lastEditedAt")
+        if edited is not None and not isinstance(edited, str):
+            raise GitHubError(f"{what}: thread {thread_id}'s first comment has no readable edit")
+        first_edited = edited is not None
+        review = first.get("pullRequestReview")
+        if isinstance(review, dict):
+            first_review = _opt_int(review.get("databaseId"), "its review id", what)
+    return ReviewThreadRow(thread_id, resolved, count, first_body, first_review, first_edited)
 
 
 def _check_write_bounds(what: str, *, body: str, title: str | None = None) -> None:
@@ -2077,7 +2255,7 @@ class GitHubClient:
             )
         return res
 
-    def _write(self, method: str, path: str, payload: dict[str, str], what: str) -> dict:
+    def _write(self, method: str, path: str, payload: Mapping[str, object], what: str) -> dict:
         """One REST write: ``gh api --method <method> <path> --input -``, payload on stdin.
 
         The reply is parsed whole in Python (no ``--jq``): a reply that is
@@ -3472,6 +3650,48 @@ class GitHubClient:
         path = f"repos/{_repository_path(ref.repository)}/issues/{ref.number}/comments"
         return _created_comment(self._write("POST", path, {"body": body}, what), ref, what)
 
+    def create_pr_review(
+        self, pr_url: str, commit_id: str, body: str, comments: list[dict]
+    ) -> CreatedObject:
+        """Submit one review on a PR, ``event: COMMENT``, with inline ``comments`` (K14, #651).
+
+        Never ``APPROVE`` or ``REQUEST_CHANGES``: the review is a view of
+        the round's comment and decides nothing. ``commit_id`` pins the
+        comments to the reviewed HEAD. The reply is informational; the
+        record completes on the read-back.
+        """
+        ref = parse_pr_url(pr_url)
+        what = f"review on {ref.canonical}"
+        _check_write_bounds(what, body=body)
+        for comment in comments:
+            _check_write_bounds(what, body=str(comment.get("body", "")))
+        sha = _full_sha(commit_id, "commit", what)
+        path = f"repos/{_repository_path(ref.repository)}/pulls/{ref.number}/reviews"
+        payload = {"commit_id": sha, "event": "COMMENT", "body": body, "comments": comments}
+        reply = self._write("POST", path, payload, what)
+        try:
+            review = parse_review_url(str(reply.get("html_url") or ""))
+        except ConfigurationError:
+            _write_unknown(what, "the reply's html_url is not a GitHub review URL")
+        if not review.on(ref):
+            _write_unknown(what, f"the reply names a review on another PR ({review.canonical})")
+        return CreatedObject(url=review.canonical, number=None)
+
+    def resolve_review_thread(self, thread_id: str) -> None:
+        """Resolve one review thread (K15, #651). The outcome is the read-back's to tell."""
+        what = f"resolution of review thread {thread_id[:40]}"
+        if not _THREAD_ID_RE.match(thread_id):
+            raise GitHubError(f"{what}: not a review thread id; nothing was sent")
+        res = self._run_gh_once(
+            ["api", "graphql", "-f", f"query={_RESOLVE_THREAD_MUTATION}", "-f", f"id={thread_id}"]
+        )
+        try:
+            reply = json.loads(res.stdout)
+        except json.JSONDecodeError:
+            _write_unknown(what, "`gh` returned a reply that is not JSON")
+        if isinstance(reply, dict) and reply.get("errors"):
+            raise GitHubError(f"{what}: GraphQL reported errors")
+
     def create_pull_request(
         self, repository: str, *, base: str, head: str, title: str, body: str
     ) -> CreatedObject:
@@ -3611,6 +3831,125 @@ class GitHubClient:
         """Every conversation comment of a PR, oldest first (:meth:`_comments`)."""
         ref = parse_pr_url(url)
         return self._comments(_PR_COMMENT_PAGE_QUERY, "pullRequest", ref)
+
+    def get_compare_patches(self, repository: str, base_sha: str, head_sha: str) -> list[DiffPatch]:
+        """The files of the diff from ``base_sha`` to ``head_sha`` as GitHub computes it (#651).
+
+        This is the diff GitHub accepts inline comments on for a PR whose
+        merge base is ``base_sha`` and HEAD ``head_sha``. GitHub lists at most
+        300 files and omits the patch of a large one; a file it does not list
+        or sends no patch for simply has no commentable line.
+        """
+        what = f"compare of {base_sha[:12]}...{head_sha[:12]} in {repository}"
+        base = _full_sha(base_sha, "base", what)
+        head = _full_sha(head_sha, "head", what)
+        data = self._api_json(["api", f"repos/{repository}/compare/{base}...{head}"])
+        files = data.get("files")
+        if not isinstance(files, list):
+            raise GitHubError(f"{what}: the reply lists no files")
+        out: list[DiffPatch] = []
+        for row in files:
+            entry = _row_object(row, what)
+            name, patch = entry.get("filename"), entry.get("patch")
+            if not isinstance(name, str) or not name:
+                raise GitHubError(f"{what}: a file has no readable name")
+            out.append(DiffPatch(name, patch if isinstance(patch, str) else None))
+        return out
+
+    def list_pr_reviews(self, pr_url: str) -> list[PullReviewInfo]:
+        """Every review of a PR, every page read (#651); an incomplete listing is an error."""
+        ref = parse_pr_url(pr_url)
+        what = f"reviews of {ref.canonical}"
+        endpoint = (
+            f"repos/{_repository_path(ref.repository)}/pulls/{ref.number}/reviews"
+            f"?per_page={_REVIEW_PAGE_SIZE}"
+        )
+        rows = self._api_full_pages(endpoint, _REVIEW_PAGE_SIZE, what)
+        return [_decode_review(row, ref, what) for row in rows]
+
+    def list_pr_review_comments(self, pr_url: str) -> list[ReviewCommentInfo]:
+        """Every inline review comment of a PR, every page read (#651)."""
+        ref = parse_pr_url(pr_url)
+        what = f"review comments of {ref.canonical}"
+        endpoint = (
+            f"repos/{_repository_path(ref.repository)}/pulls/{ref.number}/comments"
+            f"?per_page={_REVIEW_COMMENT_PAGE_SIZE}"
+        )
+        rows = self._api_full_pages(endpoint, _REVIEW_COMMENT_PAGE_SIZE, what)
+        return [_decode_review_comment(row, what) for row in rows]
+
+    def get_pr_review_exact(self, pr_url: str, review_id: int) -> PullReviewInfo:
+        """One review of a PR as GitHub holds it, its body byte for byte (the exact read).
+
+        For a review already listed through `gh` (an HTTP 404 is
+        inconclusive). K14's read-back makes it where `gh`'s sanitizer may
+        have rewritten the body (#651, PR #652 review). An answer naming
+        another review or PR is a conclusive GitHubError.
+        """
+        ref = parse_pr_url(pr_url)
+        what = f"exact read of review {review_id} of {ref.canonical}"
+        path = f"repos/{_repository_path(ref.repository)}/pulls/{ref.number}/reviews/{review_id}"
+        review = _decode_review(self._exact_object(path, what, previously_seen=True), ref, what)
+        if review.id != review_id:
+            raise GitHubError(f"{what}: GitHub answered with review {review.id}")
+        return review
+
+    def get_review_comment_exact(self, pr_url: str, comment_id: int) -> ReviewCommentInfo:
+        """One inline review comment as GitHub holds it, its body byte for byte (the exact read).
+
+        :meth:`get_pr_review_exact` for a comment listed on ``pr_url``. An
+        answer for another comment, or for a comment of another PR, is a
+        conclusive GitHubError.
+        """
+        ref = parse_pr_url(pr_url)
+        what = f"exact read of review comment {comment_id} of {ref.canonical}"
+        repo = _repository_path(ref.repository)
+        data = self._exact_object(f"repos/{repo}/pulls/comments/{comment_id}", what,
+                                  previously_seen=True)  # fmt: skip
+        comment = _decode_review_comment(data, what)
+        on = str(data.get("pull_request_url") or "").lower()
+        if (
+            comment.id != comment_id
+            or on != f"{EXACT_READ_ROOT}repos/{repo}/pulls/{ref.number}".lower()
+        ):
+            raise GitHubError(f"{what}: GitHub answered with another comment or PR")
+        return comment
+
+    def list_review_threads(self, pr_url: str) -> list[ReviewThreadRow]:
+        """Every review thread of a PR, read by cursor to its end (#651)."""
+        ref = parse_pr_url(pr_url)
+        what = f"review threads of {ref.canonical}"
+        owner, _, name = ref.repository.partition("/")
+
+        def threads(data: dict, page_what: str) -> dict:
+            repository = data.get("repository")
+            holder = repository.get("pullRequest") if isinstance(repository, dict) else None
+            connection = holder.get("reviewThreads") if isinstance(holder, dict) else None
+            if not isinstance(connection, dict):
+                raise GitHubError(f"{page_what} is not a review-thread connection")
+            return connection
+
+        variables = ["-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={ref.number}"]
+        return [
+            _decode_thread(node, what)
+            for node in self._walk_connection(_PR_THREAD_PAGE_QUERY, variables, threads, what)
+        ]
+
+    def get_review_thread(self, thread_id: str) -> ReviewThreadRow:
+        """One review thread by its node id (#651)."""
+        what = f"review thread {thread_id[:40]}"
+        if not _THREAD_ID_RE.match(thread_id):
+            raise GitHubError(f"{what}: not a review thread id")
+        data = self._graphql_data(
+            ["api", "graphql", "-f", f"query={_THREAD_QUERY}", "-f", f"id={thread_id}"], what
+        )
+        node = data.get("node")
+        if not isinstance(node, dict) or not node:
+            raise GitHubNotFoundError(f"{what} does not exist")
+        thread = _decode_thread(node, what)
+        if thread.thread_id != thread_id:
+            raise GitHubError(f"{what}: GitHub answered with another thread")
+        return thread
 
     def get_issue_comments(self, url: str) -> list[CommentInfo]:
         """Every comment of an issue (an EPIC's progress comments), oldest first."""

@@ -290,6 +290,37 @@ Never drop a prior finding silently: every one is either a finding of this
 round or accounted for under `observations`. The prior round's comment
 (`Previous review comment` above) has the full text.
 
+## Anchoring a finding to the diff
+
+A finding may carry an optional `anchor`: where it sits in the reviewed diff
+(`git diff {{REVIEWED_MERGE_BASE_SHA}} {{REVIEWED_HEAD_SHA}}`). The
+controller then also shows the finding as an inline comment on that line of
+the PR, in one pull-request review it submits after the round's comment.
+
+- `path`: the file as the diff names it (its path at the reviewed HEAD; for
+  a renamed file, the new path), relative to the repository root.
+- `line`: the line the finding is about. On `"side": "RIGHT"` (the default)
+  it is a line number of the file at the reviewed HEAD, an added or an
+  unchanged line shown in the diff; on `"side": "LEFT"` it is a line number
+  of the file at the merge base, for a finding about a removed line.
+- `start_line`: optional, for a range: its first line, below `line`, on the
+  same side and in the same hunk.
+
+Anchor a finding only on a line the diff shows, and only when one place
+carries it; omit `anchor` for a finding about the change as a whole, about
+code outside the diff, or about several places (name them in `location`
+and the text). The controller checks every anchor against the diff GitHub
+computes for this revision. A finding whose anchor is not in it simply has
+no inline comment; the anchor never changes the verdict, and the round's
+comment below is the record either way. Keep `location` as it is: the
+round's comment shows it, not the anchor.
+
+The controller resolves the thread of an earlier round's finding only when
+the last FIX claimed it `fixed` with a commit it verified, no finding of
+this round links it through `same_root_cause_as`, and nobody replied in the
+thread. So when a `fixed` claim does not hold, say so with a finding of this
+round linked to it, as the sections above already ask.
+
 ## The review comment the controller posts
 
 From an accepted result the controller renders this round's comment and
@@ -397,6 +428,7 @@ longer is rejected, and you are asked for a shorter one.
       "location": "<file:line or area>",
       "criterion": "<optional: the acceptance criterion or standard>",
       "same_root_cause_as": ["<optional: earlier finding ids, e.g. R1-F2>"],
+      "anchor": {"path": "<optional: file as the diff names it>", "line": 42, "side": "RIGHT"},
       "required_resolution": "<what must change>"
     }
   ],

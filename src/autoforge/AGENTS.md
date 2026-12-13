@@ -141,6 +141,12 @@ effect_ops.py       per-kind effect operations: identity read, precondition, wri
 git_transport.py    controller git push: sanitized config, explicit URL, lease, no hooks;
                     the hardened request every local controller git process uses (#160)
 claims.py           durable GitHub claims: marker schemas, renderers, scan, cardinality
+inline_review.py    a REVIEW round's inline comments (#651), pure: the reviewed diff's
+                    commentable lines from GitHub's patches, the anchor check, the
+                    K14 bodies and markers, which threads K15 may resolve
+inline_publication.py  plans K14 and K15 after K4 from GitHub reads whose failure only
+                    leaves them out, and drives them as advisory records: a conflict
+                    or refusal ends that record, never the round (#651)
 validation.py       typed GitHub URL parsing and run-argument validation
 run_binding.py      the EPIC a new standalone run records: the issue's native parent, else
                     `run --epic`; get_issue_node reads only (the issue again last), fails
@@ -395,6 +401,8 @@ agent_worktree.py, git_workspace.py, engine.py
                                                      and state-and-recovery.md + ADR 0005
                                                      D6
 result_parser.py, prompts/*.md                    -> docs/agent-guides/control-result-protocol.md
+inline_review.py, inline_publication.py           -> docs/agent-guides/github-safety.md ("A
+                                                     round's inline review and its threads")
 auto_recovery.py, engine.py (run's recovery path,
 _automatic_recovery and the K13 audit)          -> docs/adr/0012-recovery-and-escalation-stop-
                                                      authority-and-advisor-gates.md (D11) + docs/

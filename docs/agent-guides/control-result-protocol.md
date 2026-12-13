@@ -431,6 +431,42 @@ rules are unchanged, and a real defect stays a finding.
   the same unbounded demand. A FIX that finds no bounded design meets the
   demand as worded answers with the `blocked` route below.
 
+### A finding's anchor (#651)
+
+A finding may carry an optional `anchor`, absent or `null` when it makes no
+such claim:
+
+```text
+anchor   {"path": <repository-relative path, at most MAX_ANCHOR_PATH_CHARS>,
+          "line": <1..MAX_ANCHOR_LINE>,
+          "side": "RIGHT" (default) | "LEFT",
+          "start_line": <optional, below line>}
+```
+
+The parser checks the shape only: an object with no other key, a path that
+is one line of printable text with no leading `/` and no empty, `.` or `..`
+component, integer lines (a boolean is no integer), and a start line below
+the line. Unlike every other finding field, a malformed anchor is neither a
+correction nor clipped: the parser drops it, the finding is kept without
+one, and the reason reaches the step's message (#651: the result is never
+rejected for an anchor, so no correction launch is spent on it). The stored
+form holds only a well-formed anchor, so on load an anchor that does not
+parse is a finding not in the parser's stored form, which is corruption.
+Whether the lines are in the diff is not the parser's to know. The
+controller reads it from GitHub before planning
+(`src/autoforge/inline_review.py`), and an anchor outside the diff only
+leaves the finding without an inline comment. Neither makes the result
+invalid.
+
+**Trust.** The anchor is the reviewer's claim, like `same_root_cause_as`.
+It decides only where the controller also shows the finding (K14, see
+[github-safety.md](github-safety.md), "A round's inline review and its
+threads"), never the verdict, a finding's resolution or a gate.
+`Finding.to_dict` writes it only when present, so a finding without one is
+stored as before. It is kept in the REVIEW completion context and in
+`open_findings` / `prior_findings`, where nothing reads it, and is not part
+of a `review_history` entry.
+
 ### Control characters in finding text
 
 A finding's one-line fields (`title`, `location`, `criterion`) may carry

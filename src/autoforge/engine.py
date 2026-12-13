@@ -455,6 +455,7 @@ from .github import (
     build_merge_argv,
     checks_access_remedy,
 )
+from .inline_publication import drive_advisory, plan_inline_records
 from .interaction import InteractionBroker, Lifecycle, Resolver, Unattended
 from .locking import (
     ControllerLock,
@@ -525,7 +526,11 @@ from .read_context import (
     unreadable,
 )
 from .redaction import credential_classes, redact, redact_argv, redact_dict, redact_obj
-from .replan import HistoricalReviewCollector, ReplanDecision, evaluate_replan_policy
+from .replan import (
+    HistoricalReviewCollector,
+    evaluate_replan_policy,
+    replan_refusal,
+)
 from .replan_txn import (
     CLOSE_BEGUN_STAGES,
     MAX_CLOSE_ATTEMPTS,
@@ -673,7 +678,8 @@ from .transitions import (
     Phase,
     WorkflowMode,
     decide_next_phase,
-    edges_for,
+    expected_next_text,
+    legal_next_for,
     validate_transition,
 )
 from .validation import (
@@ -1961,6 +1967,54 @@ def _setup_failure(exc: Exception) -> str:
     if isinstance(exc, (VerificationError, GitTransportError)):
         return redact(str(exc))
     return f"a file system operation failed: {redact(str(exc))}"
+
+
+def _review_revision_moved(
+    github: GitHubClient, pr: PRInfo, repository: str, head: str, base: str, merge_base: str
+) -> tuple[str, str]:
+    """Why ``pr`` no longer has a REVIEW round's revision, "" when it does, and its merge base.
+
+    Same HEAD and base name: the diff is still the reviewed one only if the
+    base is still the history it was computed against (#96), so the merge
+    base is read only there, and is "" otherwise. A failed read raises the
+    read's GitHubError, named.
+    """
+    if pr.head_sha != head:
+        return f"PR HEAD moved to {pr.head_sha[:12]}", ""
+    if pr.base_ref != base:
+        return f"PR base changed from {base!r} to {pr.base_ref!r}", ""
+    with ControllerEngine._reading(f"merge base of {pr.base_ref!r} and HEAD {pr.head_sha[:12]}"):
+        latest = github.get_merge_base_sha(repository, pr.base_ref, pr.head_sha)
+    if latest != merge_base:
+        return (
+            f"PR merge base moved from {merge_base[:12]} to {latest[:12]} (base {base!r} was "
+            "rewritten under its name)"
+        ), latest
+    return "", latest
+
+
+def _review_revision_check(github: GitHubClient, pr_url: str, *revision: str) -> Callable[[], str]:
+    """``drive_advisory``'s re-read before each thread resolution (PR #652 review).
+
+    ``revision`` is :func:`_review_revision_moved`'s repository, HEAD, base
+    and merge base. A PR that is no longer open, or a read that fails
+    conclusively, sends no resolution either: what it would resolve can no
+    longer be tied to the reviewed revision. An unavailable GitHub
+    propagates for 'resume'.
+    """
+
+    def recheck() -> str:
+        try:
+            pr = github.get_pr(pr_url)
+            if not pr.is_open:
+                return f"PR is {pr.state}"
+            return _review_revision_moved(github, pr, *revision)[0]
+        except GitHubUnavailableError:
+            raise
+        except GitHubError as exc:
+            return f"its revision could not be read again: {exc}"
+
+    return recheck
 
 
 class ControllerEngine:
@@ -5555,7 +5609,7 @@ class ControllerEngine:
                 command=self._merge_plan_command(),
             )
         notes: list[str] = []
-        expected_next = self._expected_next(s.phase)
+        expected_next = expected_next_text(s.phase)
         budget = step_budget_reason(s.step_count, self.config.workflow.max_total_steps)
         if budget and not self._budget_may_stop(s.phase):
             notes.append(self._replan_finishes_under_budget_note(budget))
@@ -5627,7 +5681,7 @@ class ControllerEngine:
             review_round=s.review_round + 1 if s.phase == Phase.REVIEW else s.review_round,
             variables={k: str(v) for k, v in variables.items()},
             expected_next=expected_next,
-            legal_next=self._legal_next_for(s.phase),
+            legal_next=legal_next_for(s.phase),
             notes=notes,
         )
 
@@ -5709,30 +5763,9 @@ class ControllerEngine:
             template="",
             review_round=state.review_round,
             expected_next=expected,
-            legal_next=ControllerEngine._legal_next_for(state.phase),
+            legal_next=legal_next_for(state.phase),
             notes=notes,
         )
-
-    @staticmethod
-    def _expected_next(phase: Phase) -> str:
-        return {
-            Phase.ANALYZE_EXECUTE: (
-                "REVIEW (after the controller pushes the verified HEAD, opens or adopts the "
-                "PR, and reads it back via gh)"
-            ),
-            Phase.REVIEW: "FIX if any finding, READY_FOR_MERGE if clean, REVIEW if HEAD moved",
-            Phase.FIX: (
-                "REVIEW (after the controller creates the follow-up issues, appends the "
-                "markers, pushes the verified HEAD and reads all of it back via gh)"
-            ),
-            Phase.REPLAN_REEXECUTE: "REVIEW (replacement PR; fresh review round 1)",
-            Phase.MERGE: "UPDATE_EPIC (controller merge verified as MERGED via gh) | REVIEW",
-            Phase.UPDATE_EPIC: "ANALYZE_EXECUTE | DONE",
-        }.get(phase, "")
-
-    @staticmethod
-    def _legal_next_for(phase: Phase) -> list[str]:
-        return sorted(p.value for p in edges_for().get(phase, frozenset()))
 
     def _next_phase(self, current: Phase, decision: dict) -> Phase:
         """The lifecycle edge out of ``current`` for the controller's ``decision``.
@@ -12603,7 +12636,7 @@ class ControllerEngine:
         """
         source = txn.source_pr_url or txn.decision_pr_url or "(unknown)"
         replacement = txn.replacement_pr_url or "(none)"
-        to_review = ControllerEngine._expected_next(Phase.REPLAN_REEXECUTE)
+        to_review = expected_next_text(Phase.REPLAN_REEXECUTE)
         if txn.journal_defects:
             return [
                 "the persisted replan transaction could not be read whole; would refuse "
@@ -19160,6 +19193,13 @@ class ControllerEngine:
             precondition={"absent": True},
             payload={"body": review_comment_body(res, head, base, merge_base)},
         )
+        # #651: the advisory inline review (K14) and thread resolutions (K15) follow K4.
+        # What planning left out is saved with the plan, for the entry that completes it.
+        extras, notes = plan_inline_records(
+            self.github, record.owner, res.findings, round_=res.round, head=head, base=base,
+            merge_base=merge_base, repository=state.repository, history=state.review_history,
+            first_position=1,
+        )  # fmt: skip
         context = ReviewContext(
             state.current_issue_url,
             state.current_pr_url,
@@ -19167,8 +19207,9 @@ class ControllerEngine:
             res.needs_fix_round,
             tuple(f.to_dict() for f in res.findings),
             dict(res.sections),
+            notes,
         )
-        state.effect_records = [record.to_dict()]
+        state.effect_records = [record.to_dict(), *(r.to_dict() for r in extras)]
         state.completion_context = context.to_dict()
         # Strictly validated exactly as a later load will validate it: a plan
         # that fails is never written (D4.6).
@@ -19228,7 +19269,7 @@ class ControllerEngine:
         state = self._require_state()
         effects = state.phase_effects()
         context = effects.context
-        if not isinstance(context, ReviewContext) or len(effects.records) != 1:
+        if not isinstance(context, ReviewContext) or not effects.records:
             raise StateError("REVIEW has no persisted review comment plan to complete")
         record = effects.records[0]
         if record.stage == Stage.CONFLICT:
@@ -19287,24 +19328,23 @@ class ControllerEngine:
         # `review_history` entry: the step persists a failed verification
         # together with whatever this method had changed by then.
         latest = self._require_open_pr()
-        moved = ""
-        latest_merge_base = ""
-        if latest.head_sha != expected_head:
-            moved = f"PR HEAD moved to {latest.head_sha[:12]}"
-        elif latest.base_ref != expected_base:
-            moved = f"PR base changed from {expected_base!r} to {latest.base_ref!r}"
-        else:
-            # Same HEAD and base name: the diff is still the reviewed one
-            # only if the base is still the history it was computed against
-            # (#96). The REVIEW entry re-binds all three on the stale path,
-            # so the merge base is read only where it decides the outcome.
-            latest_merge_base = self._merge_base_of(latest)
-            if latest_merge_base != expected_merge_base:
-                moved = (
-                    f"PR merge base moved from {expected_merge_base[:12]} to "
-                    f"{latest_merge_base[:12]} (base {expected_base!r} was rewritten under "
-                    "its name)"
-                )
+        revision = (state.repository, expected_head, expected_base, expected_merge_base)
+        moved, latest_merge_base = _review_revision_moved(self.github, latest, *revision)
+
+        # #651: after the re-read and its owner check (#414). A stale round
+        # resolves no thread, each resolution is preceded by a re-read of its
+        # own (PR #652 review), and an outcome that cannot be read stops it.
+        recheck = _review_revision_check(self.github, state.current_pr_url, *revision)
+        adv = drive_advisory(
+            effects.records[1:], self.github, self._persist_effect, stale=moved, recheck=recheck,
+            planned=context.inline_notes,
+        )  # fmt: skip
+        if adv.unreadable:
+            return _blocked(StopReasonCode.GITHUB_READ_FAILED, adv.unreadable)
+        if effects.records[1:] and not moved:
+            # The advisory writes took time: the round is judged on a read after them.
+            latest = self._require_open_pr()
+            moved, latest_merge_base = _review_revision_moved(self.github, latest, *revision)
 
         # Valid review lifecycle: round is consumed regardless of the outcome.
         # The round is bound to the revision it decided on -- the PR the
@@ -19343,7 +19383,7 @@ class ControllerEngine:
             # that reviewer was shown the earlier findings and re-raised
             # the ones that still applied.
             state.prior_findings = findings
-            self._record_review(round_, expected_head, RESULT_STALE, findings)
+            self._record_review(round_, expected_head, RESULT_STALE, findings, adv.review_id)
             carried = (
                 f"; its {len(findings)} finding(s) are carried to that review to re-check"
                 if findings
@@ -19356,6 +19396,7 @@ class ControllerEngine:
             return nxt, (
                 f"review round {round_} completed for {expected_head[:12]} but {moved} "
                 f"during the review; REVIEW -> {nxt.value} of the latest revision{carried}"
+                f"{adv.suffix}"
             )
         # The revision is the bound one. It is written back because an
         # unblock into this plan rebinds the HEAD and base and leaves the
@@ -19370,7 +19411,7 @@ class ControllerEngine:
         if needs_fix_round:
             state.last_review_result = "needs_fix"
             state.open_findings = findings
-            self._record_review(round_, expected_head, RESULT_NEEDS_FIX, findings)
+            self._record_review(round_, expected_head, RESULT_NEEDS_FIX, findings, adv.review_id)
             # Every workflow stagnation verdict, the class-recurrence rule's
             # included (#454), reaches the replan policy the same way: from
             # `soft_threshold` it is a replan trigger, below it the loop
@@ -19388,8 +19429,9 @@ class ControllerEngine:
                 return _blocked(
                     StopReasonCode.REPLAN_REFUSED,
                     self._loop_block_reason(
-                        self._replan_refusal(decision) + ". Human intervention is required"
-                    ),
+                        replan_refusal(decision) + ". Human intervention is required"
+                    )
+                    + adv.suffix,
                 )
             replan = decision.action == "replan"
             nxt = self._next_phase(Phase.REVIEW, {"needs_fix_round": True, "replan": replan})
@@ -19417,7 +19459,8 @@ class ControllerEngine:
                             f"policy triggered REPLAN_REEXECUTE ({decision.reason}), but "
                             f"{unbound}, so the replan decision cannot bind the revision it was "
                             "made on. Human intervention is required"
-                        ),
+                        )
+                        + adv.suffix,
                     )
                 # Only the decision is recorded here, together with the issue,
                 # the PR, the revision it was made on, the base that revision
@@ -19438,7 +19481,7 @@ class ControllerEngine:
                 ).to_dict()
                 return nxt, (
                     f"review round {round_}: {len(findings)} finding(s); controller policy "
-                    f"triggered {nxt.value} ({decision.reason})"
+                    f"triggered {nxt.value} ({decision.reason}){adv.suffix}"
                 )
             stop = self._review_loop_stop_reason(round_)
             if stop:
@@ -19447,14 +19490,16 @@ class ControllerEngine:
                     reason_code(stop, StopReasonCode.REVIEW_STAGNATION),
                     self._loop_block_reason(
                         f"review round {round_}: {len(findings)} finding(s), but {stop}"
-                    ),
+                    )
+                    + adv.suffix,
                 )
             return nxt, (
                 f"review round {round_}: {len(findings)} finding(s); REVIEW -> {nxt.value}"
+                f"{adv.suffix}"
             )
         state.last_review_result = "clean"
         state.open_findings = []
-        self._record_review(round_, expected_head, RESULT_CLEAN, findings)
+        self._record_review(round_, expected_head, RESULT_CLEAN, findings, adv.review_id)
         nxt = self._next_phase(Phase.REVIEW, {"needs_fix_round": False})
         # ADR 0006 D12.2: the certificate, issued in this transition's write
         # from the round's binding and the comment the K4 read-back (or its
@@ -19493,29 +19538,16 @@ class ControllerEngine:
             return _blocked(
                 StopReasonCode.REVIEW_CERTIFICATE,
                 f"review round {round_} was clean for HEAD {expected_head[:12]}, but "
-                f"{uncertified}, so READY_FOR_MERGE was not entered. {remedy}",
+                f"{uncertified}, so READY_FOR_MERGE was not entered. {remedy}{adv.suffix}",
             )
         return nxt, (
             f"review round {round_} clean for HEAD {expected_head[:12]}; review certificate "
-            f"issued; REVIEW -> {nxt.value}"
+            f"issued; REVIEW -> {nxt.value}{adv.suffix}"
         )
 
-    @staticmethod
-    def _replan_refusal(decision: ReplanDecision) -> str:
-        """Human-readable text for a ``block_for_human`` replan decision."""
-        if decision.reason == "replan_evidence_truncated":
-            listed = (decision.metadata or {}).get("truncated_evidence_rounds")
-            rounds = ", ".join(str(r) for r in listed) if isinstance(listed, list) else ""
-            return (
-                "Automatic reimplementation is refused (replan_evidence_truncated): the "
-                f"persisted findings of review round(s) {rounds or '(unknown)'} are an "
-                "incomplete copy of the review, so a replacement could never be required "
-                "to consider every actionable finding. The PR is kept so its findings are "
-                "not lost"
-            )
-        return f"Automatic reimplementation limit reached ({decision.reason})"
-
-    def _record_review(self, round: int, head: str, result: str, findings: list[dict]) -> None:
+    def _record_review(
+        self, round: int, head: str, result: str, findings: list[dict], inline_review_id: int
+    ) -> None:
         """Append the completed round to ``review_history``.
 
         Bounded twice over: one entry per round (rounds are capped by
@@ -19534,6 +19566,7 @@ class ControllerEngine:
                 findings,
                 state.last_review_comment_url,
                 utcnow_iso(),
+                inline_review_id,
             )
         )
 

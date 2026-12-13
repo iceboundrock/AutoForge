@@ -680,7 +680,7 @@ def test_a_state_an_older_autoforge_wrote_is_refused_for_its_namespace_only(comm
         eleven.state.newer_protocol,
     ) == ("unsupported-older", label, "")
     assert (
-        f"unsupported protocol_version {label!r} (controller speaks '23'): "
+        f"unsupported protocol_version {label!r} (controller speaks '24'): "
         "an older AutoForge wrote it"
     ) in eleven.state.reason
     assert older_run_advice() in eleven.state.reason and OLDER_RUNBOOK in eleven.state.reason

@@ -314,7 +314,7 @@ def test_a_round_3_link_to_a_recorded_finding_is_accepted_and_persisted(tmp_stat
     assert eng.step().next_phase == "FIX"
     assert len(eng.provider.calls) == 1
     s = load_state(eng.paths.state_file)
-    assert s.protocol_version == __protocol_version__ == "23"
+    assert s.protocol_version == __protocol_version__ == "24"
     (record,) = [r for r in s.review_history if r["round"] == 3]
     assert record["findings"][0]["same_root_cause_as"] == ["R2-F2"]
     assert record["findings"][0]["criterion"] == "acceptance criterion 4"

@@ -310,7 +310,7 @@ def test_the_records_round_trip_through_the_state_file(tmp_path):
     )
     path = _saved(tmp_path, _state(review_history=history))
     loaded = load_state(path)
-    assert loaded.protocol_version == __protocol_version__ == "23"
+    assert loaded.protocol_version == __protocol_version__ == "24"
     assert loaded.review_history == history
     save_state(loaded, path)
     assert load_state(path).review_history == history

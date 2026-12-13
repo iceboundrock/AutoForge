@@ -26,6 +26,11 @@
   #617 removed; and the limits of the pin's evidence. §5 step 1 is kept
   as written and marked. The amendment changes no code, protocol number
   or gate.
+- **Amended (2026-12-08, #651).** §10 records the maintainer's
+  exception to D9's first freeze for inline review comments: a change of
+  how a REVIEW round is published, which adds no routing, bound, verdict
+  input or gate. Implemented with protocol 24 by the change that adds
+  this section.
 - **Written at:** `main` `17c0d54` (2026-11-29). Every figure in §1.2 not
   attributed to the local audit was measured there.
 - **Changes no code, configuration key, state field, protocol number,
@@ -1203,3 +1208,35 @@ assessment.
 
 Like §8, this amendment preserves every invariant and gate that §8's
 "What this amendment preserves" lists.
+
+## 10. Amendment of 2026-12-08: inline review comments (#651)
+
+D9's first bullet stops new elaboration of the REVIEW/FIX loop after #452
+to #456. On 2026-12-08 the maintainer asked for review findings to be
+published as inline review comments, and decided, knowing they fall under
+that freeze, to go ahead and record the exception here. #651 holds the
+design and the decisions.
+
+**What the exception covers.** How a round is published, and nothing that
+decides:
+
+- A finding may name where it sits in the diff (`anchor`). The controller
+  checks the anchor against the diff GitHub computes for the bound revision.
+- The controller then submits one pull-request review of the round's
+  anchored findings as inline comments (effect K14), and at the next
+  round resolves the threads of findings a verified `fixed` commit
+  addressed and nobody disputed (effect K15).
+- Both kinds are advisory (ADR 0004's amendment of the same date). The
+  round's comment (K4) stays the record, and the merge gate, FIX, carried
+  findings, the loop bounds, stagnation and the certificate read nothing
+  of either.
+
+**What it does not cover.** The freeze stands for everything else in the
+loop: no new routing, round bound, stagnation rule, verdict input, finding
+class or reviewer role comes with it. A thread's state, a reply in it or
+its resolution is never evidence, and the controller never answers a reply.
+
+**Why the line holds.** LLM review keeps the role D6 gives it. This
+change makes its output cheaper for a human to read on the diff, and
+marks on the PR which findings a verified fix addressed. It does not
+raise the review's authority, and a human still merges.

@@ -25,8 +25,8 @@ from tests import module_boundaries as mb
 # capabilities are modules the engine calls (ADR 0016 D3), so neither number
 # may grow. One that shrinks is lowered here in the same change, so the room
 # is not spent again.
-ENGINE_CLASS_LINES = 20424
-ENGINE_METHODS = 482
+ENGINE_CLASS_LINES = 20408
+ENGINE_METHODS = 479
 # How far the class may shrink before the pin must follow it.
 ENGINE_LINES_SLACK = 100
 

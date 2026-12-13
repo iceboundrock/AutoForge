@@ -4179,6 +4179,62 @@ def test_an_exact_read_returns_github_s_text_byte_for_byte_with_one_bounded_get(
     assert _EXACT_TOKEN not in repr(request)
 
 
+def _rest_review(review_id: int = 70, pr: int = 42) -> dict:
+    return {
+        "id": review_id,
+        "html_url": f"https://github.com/o/r/pull/{pr}#pullrequestreview-{review_id}",
+        "body": _EXACT_TEXT,
+        "state": "COMMENTED",
+        "commit_id": "a" * 40,
+    }
+
+
+def _rest_review_comment(comment_id: int = 9, pr: int = 42) -> dict:
+    return {
+        "id": comment_id,
+        "pull_request_review_id": 70,
+        "pull_request_url": f"https://api.github.com/repos/o/r/pulls/{pr}",
+        "path": "src/x.py",
+        "body": _EXACT_TEXT,
+        "side": "RIGHT",
+        "original_line": 3,
+        "original_start_line": None,
+        "start_side": None,
+        "original_commit_id": "a" * 40,
+    }
+
+
+def test_a_review_and_its_comment_are_read_exactly():
+    """K14's read-back past `gh`'s sanitizer (PR #652 review): one GET each, under
+    the API root, the bodies as GitHub holds them."""
+    _, gets, client = _exact_client(_json_reply(_rest_review()))
+    review = client.get_pr_review_exact(_EXACT_PR_URL, 70)
+    assert (review.id, review.body, review.state) == (70, _EXACT_TEXT, "COMMENTED")
+    assert gets[0].url == EXACT_READ_ROOT + "repos/o/r/pulls/42/reviews/70"
+
+    _, gets, client = _exact_client(_json_reply(_rest_review_comment()))
+    comment = client.get_review_comment_exact(_EXACT_PR_URL, 9)
+    assert (comment.id, comment.body, comment.original_line) == (9, _EXACT_TEXT, 3)
+    assert gets[0].url == EXACT_READ_ROOT + "repos/o/r/pulls/comments/9"
+
+
+@pytest.mark.parametrize(
+    ("read", "row"),
+    [
+        pytest.param("get_pr_review_exact", _rest_review(71), id="another-review"),
+        pytest.param("get_pr_review_exact", _rest_review(70, pr=43), id="review-of-another-pr"),
+        pytest.param("get_review_comment_exact", _rest_review_comment(10), id="another-comment"),
+        pytest.param(
+            "get_review_comment_exact", _rest_review_comment(9, pr=43), id="comment-of-another-pr"
+        ),
+    ],
+)
+def test_an_exact_review_read_naming_another_object_is_refused(read, row):
+    _, _, client = _exact_client(_json_reply(row))
+    with pytest.raises(GitHubError):
+        getattr(client, read)(_EXACT_PR_URL, 70 if read == "get_pr_review_exact" else 9)
+
+
 def test_the_identity_read_through_gh_and_the_exact_read_differ_only_by_the_sanitizer():
     """The same PR, read through `gh` (its JSON through the sanitizer) and exactly: the
     identity fields agree, and only the exact read holds the body as GitHub does."""

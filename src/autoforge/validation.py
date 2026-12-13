@@ -9,6 +9,7 @@ Accepted shapes (HTTPS, ``github.com`` host only)::
     https://github.com/<owner>/<repo>/pull/<number>
     https://github.com/<owner>/<repo>/pull/<number>#issuecomment-<id>
     https://github.com/<owner>/<repo>/issues/<number>#issuecomment-<id>
+    https://github.com/<owner>/<repo>/pull/<number>#pullrequestreview-<id>
 
 The REST API names an issue's parent and repository by API URL instead
 (``parent_issue_url``, ``repository_url``); :func:`parse_api_issue_url` and
@@ -33,6 +34,7 @@ _PATH_RE = re.compile(
     rf"^/(?P<owner>{_NAME})/(?P<repo>{_NAME})/(?P<kind>issues|pull)/(?P<number>[0-9]+)/?$"
 )
 _COMMENT_FRAGMENT_RE = re.compile(r"^issuecomment-(?P<id>[0-9]+)$")
+_REVIEW_FRAGMENT_RE = re.compile(r"^pullrequestreview-(?P<id>[0-9]+)$")
 _API_REPOSITORY_RE = re.compile(rf"^/repos/(?P<owner>{_NAME})/(?P<repo>{_NAME})/?$")
 _API_ISSUE_RE = re.compile(
     rf"^/repos/(?P<owner>{_NAME})/(?P<repo>{_NAME})/issues/(?P<number>[0-9]+)/?$"
@@ -251,6 +253,46 @@ def parse_comment_url(url: str) -> GitHubCommentRef:
         raise ConfigurationError(f"GitHub comment URL must end with '#issuecomment-<id>': {url!r}")
     parent = parse_github_url(url.split("#", 1)[0])
     return GitHubCommentRef(parent=parent, comment_id=_number(fm.group("id"), "comment id", url))
+
+
+@dataclass(frozen=True)
+class GitHubReviewRef:
+    """A pull-request review (``#pullrequestreview-<id>``) on a PR (#651).
+
+    A review lives only on a pull request, so its parent is always one.
+    :attr:`identity` compares the repository (case-folded), the PR number
+    and the review id.
+    """
+
+    pr: GitHubPullRequestRef
+    review_id: int
+
+    @property
+    def canonical(self) -> str:
+        return f"{self.pr.canonical}#pullrequestreview-{self.review_id}"
+
+    @property
+    def identity(self) -> tuple[str, str, int, int]:
+        return (self.pr.owner.lower(), self.pr.repo.lower(), self.pr.number, self.review_id)
+
+    def on(self, pr: GitHubPullRequestRef) -> bool:
+        """Whether the review is on ``pr``."""
+        return self.pr.identity == pr.identity
+
+
+def parse_review_url(url: str) -> GitHubReviewRef:
+    """Parse ``.../pull/<n>#pullrequestreview-<id>`` (#651)."""
+    parts = _split(url)
+    m = _PATH_RE.match(parts.path)
+    if not m or m.group("kind") != "pull":
+        raise ConfigurationError(f"malformed GitHub pull-request review URL: {url!r}")
+    fm = _REVIEW_FRAGMENT_RE.match(parts.fragment or "")
+    if not fm:
+        raise ConfigurationError(
+            f"GitHub review URL must end with '#pullrequestreview-<id>': {url!r}"
+        )
+    pr = parse_pr_url(url.split("#", 1)[0])
+    return GitHubReviewRef(pr=pr, review_id=_number(fm.group("id"), "review id", url))
 
 
 def _split_api(url: str):

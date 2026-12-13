@@ -1,7 +1,7 @@
 """The run scorecard's first slice (#617, Q13): ``tests/run_scorecard.py``.
 
 Synthetic runs, each a state directory as the controller leaves one. The
-scorecard reads only the directories named, a protocol-23 state only, and
+scorecard reads only the directories named, a protocol-24 state only, and
 reports what the artifacts cannot show as ``unknown``, ``incomplete``,
 ``inconsistent``, ``invalid`` or ``unsupported``, with its reasons and the
 known part, never as zero or as a pass. It writes nothing, and the same
@@ -155,7 +155,7 @@ def test_a_complete_run_is_scored_from_its_state_and_run_log(tmp_path):
     ]
     card = _card(_run(tmp_path, state, records))
 
-    assert card["state"] == {"status": "read", "protocol": "23"}
+    assert card["state"] == {"status": "read", "protocol": "24"}
     assert card["run_id"] == RUN
     assert card["controller_outcome"] == {
         "phase": "REVIEW",
@@ -440,7 +440,7 @@ def test_it_writes_nothing_and_the_same_inputs_give_the_same_output(tmp_path, ca
     assert capsys.readouterr().out == first
     assert state_tree(tmp_path) == before
     document = json.loads(first)
-    assert document["protocol"] == "23"
+    assert document["protocol"] == "24"
     assert document["baseline"]["commit"] == "69bafe059201e718e251d3971888f105d626ce52"
     assert document["baseline"]["kind"] == "operational"
     assert len(document["runs"]) == 2
