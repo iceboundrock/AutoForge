@@ -210,6 +210,7 @@ from .change_brief import (
     CHANGE_BRIEF_PENDING,
     VALIDATION_EVIDENCE_PENDING,
     SliceFacts,
+    adoption_block,
     launch_brief,
     observe_slice,
     outcome_detail,
@@ -18237,8 +18238,8 @@ class ControllerEngine:
                 },
             )
         else:
-            url = adopt_url
-            block = self._analyze_closing_block()
+            url, closing = adopt_url, self._analyze_closing_block()
+            block = adoption_block(adopt_body, closing, self._slice, res.tests)  # #624
             body = compose_append(adopt_body, block)
             problem = append_problem(f"PR {url}", IMPLEMENTATION, body)
             if problem:

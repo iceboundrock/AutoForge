@@ -1065,12 +1065,16 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
 - **Payload:** a title and body. The body is the agent's validated text
   followed by a controller-rendered `Closes #n` line and the implementation
   marker, which names the record's run as the PR's owner (D9.4a). *Amended
-  by #624:* between the two, the controller's verification section of the
-  candidate (ADR 0016 D6), rendered from its own gate facts and validation
-  records when the record is planned and saved in this payload, so a
-  recovery sends the same bytes and the completion read-back compares them
-  as before. K3 appends no section, and K12 keeps none: the section is part
-  of the base a K12 record binds to, and a replacement leaves it out.
+  by #624:* the body opens with the controller's verification section of
+  the candidate (ADR 0016 D6), before the agent's text, so no agent text
+  precedes it (PR #655 R1-F3); it is rendered from the controller's own gate
+  facts and validation records when the record is planned and saved in this
+  payload, so a recovery sends the same bytes and the completion read-back
+  compares them as before. It is one paragraph run under a fixed heading
+  with a budget of its own (`MAX_VERIFICATION_CHARS`), and the load check
+  splits it off (`split_verification`) and holds the agent's text alone to
+  the parser's `pr_body` rules. K3 puts it before its closing block, and K12
+  keeps it (PR #655 R1-F4).
 - **Completion read-back:** the all-states listing filtered by head branch
   shows exactly one PR, and it is:
   - open;
@@ -1106,7 +1110,10 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
     for the issue (D5.5).
 - **Payload:** a body append (D5.5). The block is `Closes #n` and the
   implementation marker naming the record's run as the owner (D9.4a), and
-  the base is the PR body. D5.5's credential
+  the base is the PR body. *Amended by #624 (PR #655 R1-F4):* the block
+  opens with the controller's verification section, as K2's body does,
+  when it fits GitHub's limit after the base; the base is a human's text,
+  so a fence it leaves open runs over the section as over `Closes #n`. D5.5's credential
   check judges the whole payload, base included.
 - **Completion read-back:**
   - the body equals the payload, byte for byte;
@@ -1553,7 +1560,10 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
   and merge base; the authorization, below.
 - **Payload:** `Closes #n`, the marker and every other controller marker the base
   holds, each byte for byte and in its order (`protected_pr_body_block`), then
-  the agent's text. The base qualifies only with exactly one readable
+  the agent's text. *Amended by #624 (PR #655 R1-F4):* between the two, the
+  controller's verification section the base holds where K2, K3 or K12 put
+  one (`kept_verification`), byte for byte; a text that opens with its
+  heading is refused, since it would stand where the section stands. The base qualifies only with exactly one readable
   implementation marker, for this issue and naming this run; the `Closes #n`
   line; no closing reference to another issue, which a replacement would drop;
   and no controller marker that never closes. A base that does not qualify is

@@ -19,16 +19,24 @@ only, and never quotes an agent's text as a fact:
   contract is a stop (``path-contract``, ADR 0011), checked before any
   validation; the count is a shadow fact, recorded in the run log for #617
   (:func:`slice_log_record`) and never a stop (ADR 0016 D5).
-- **The PR verification section** (:func:`pr_body_with_verification`): K2's
-  body gets, between the agent's text and the controller's closing block, a
-  section rendered from the gate's facts and validation records, and the
-  agent's ``tests`` field compared with them by count only (the agent's
-  text is never quoted into it). It is written once, in the create that
-  opens the PR, so it is part of the base any later K12 record binds to and
-  no write lands between a FIX entry and a K12 (#643). It names the
-  candidate it describes; a later push is not covered by it, and a K12
-  replacement, which keeps only the controller's closing block, leaves it
-  out. A later round's facts are in that round's brief.
+- **The PR verification section** (:func:`pr_body_with_verification`,
+  :func:`adoption_block`): a block rendered from the gate's facts and
+  validation records, with the agent's ``tests`` field compared with them
+  entry by entry (:func:`check_claims`: the command line each names and the
+  outcome it states; an entry is never quoted). It stands where no agent
+  text precedes it (R1-F3 of PR #655): it opens K2's body, and opens the
+  block K3 appends to an adopted PR's body. It is written once, in the
+  write that opens or adopts the PR, so it is part of the base any later K12
+  record binds to and no write lands between a FIX entry and a K12 (#643);
+  a K12 replacement keeps it byte for byte after its protected block
+  (:func:`autoforge.effects.kept_verification`, R1-F4). It has a budget of
+  its own (``effects.MAX_VERIFICATION_CHARS``) outside the agent's
+  ``MAX_PR_BODY_CHARS``, with a short form that stands in when the full one
+  does not fit. It names the candidate it describes; a later push is not
+  covered by it, and a later round's facts are in that round's brief.
+  Nothing records the body the controller published, so no brief presents
+  the description, this section included, as evidence: REVIEW and FIX are
+  told it is a claim, and the facts are the brief's own lines.
 - **The change brief** (:func:`launch_brief`): ``{{CHANGE_BRIEF}}`` of an
   ANALYZE_EXECUTE, REVIEW or FIX launch, read immediately before the launch.
   It is information, never a decision: a read that fails is said to have
@@ -40,15 +48,22 @@ K2 writes (an existing effect payload) and the prompt.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Protocol
 
 from .change_size import ChangeSize, parse_numstat
-from .effects import APPEND_SEPARATOR
+from .effects import (
+    APPEND_SEPARATOR,
+    MAX_BODY_CHARS,
+    MAX_VERIFICATION_CHARS,
+    VERIFICATION_HEADING,
+    verification_block_problem,
+)
 from .errors import (
     AutoForgeError,
-    ControlResultValidationError,
     GitHubUnavailableError,
     StateError,
 )
@@ -72,7 +87,7 @@ from .path_contract import (
     violations_text,
 )
 from .prompts import escape_inline, fenced_untrusted_block, load_template, render
-from .result_parser import markdown_code_span, validate_pr_body
+from .result_parser import markdown_code_span
 from .runlog import ExecutionRecord
 from .state import AutoForgeState, utcnow_iso
 from .transitions import Phase
@@ -440,14 +455,18 @@ OBSERVED = "**controller-observed**"
 CLAIM = "**agent claim**"
 _KIND_WORDS = {
     ContractKind.TESTS_ONLY: (
-        "test files and test doubles only, no runner configuration, plugin or hook file"
+        "test files and test doubles only, no runner configuration, plugin or hook file, "
+        "conventional plugin and hook paths included"
     ),
     ContractKind.REFACTOR: "no test file and no checker configuration changed, added or removed",
     ContractKind.DEPENDENCY_UPGRADE: (
         "dependency manifests, lockfiles and the code that adapts to them, at least one "
         "manifest or lockfile, and no test file or other checker configuration"
     ),
-    ContractKind.DOCS_ONLY: "documentation only",
+    ContractKind.DOCS_ONLY: (
+        "documentation files, and images or diagrams under a documentation directory; no "
+        "code, checker input or dependency manifest"
+    ),
 }
 _NO_CONTRACT = "no path contract applies: the issue carries none of the labels " + ", ".join(
     f"`{label}`" for label in LABELS
@@ -487,94 +506,254 @@ def _contract_line(facts: SliceFacts) -> str:
 
 # -- the PR verification section (ADR 0016 D6) -----------------------------------------
 
-PR_VERIFICATION_HEADING = "## Verification by the controller"
+PR_VERIFICATION_HEADING = VERIFICATION_HEADING
 _PR_VERIFICATION_INTRO = (
-    "Rendered by the AutoForge controller from its own records when it opened this pull "
-    f"request; the agent did not write it. {OBSERVED} marks what the controller ran or read "
-    f"itself; {CLAIM} marks what the agent reported, which is recorded and never evidence "
-    "on its own. It describes commit `{commit}` only: a later push is not covered here."
+    "Rendered by the AutoForge controller from its own records when it published this pull "
+    "request; the agent did not write it. It opens a description the controller opens, "
+    "follows `Closes #n` in one a FIX replaced, and precedes `Closes #n` in one it adopted: "
+    "a section of this name anywhere else is not the controller's. "
+    f"{OBSERVED} marks what the controller ran or read itself; {CLAIM} marks what the agent "
+    "reported, which is recorded and never evidence on its own. It describes commit "
+    "`{commit}` only: a later push is not covered here."
 )
-# What stands in for the section when it cannot be published whole.
-PR_VERIFICATION_OMITTED = (
-    f"{PR_VERIFICATION_HEADING}\n\nThe controller's verification section of commit "
-    "`{commit}` was left out: {why}. Its facts are in the run log."
+_PR_VERIFICATION_SHORT = (
+    "The full section did not fit the description, so this is its short form: the paths "
+    "and command lines are in the run log."
+)
+
+# -- the agent's ``tests`` field against the records (R1-F6 of PR #655) ----------------
+#
+# Each entry is matched to the records whose command line it names (the argv
+# joined by spaces, as a substring), and the outcome it states is read from
+# fixed words: a failure word with no zero count before it says it failed,
+# otherwise a pass word says it passed, otherwise it states none. The words
+# are a heuristic over free text, so the comparison is a claim checked
+# against facts, never a fact: an entry is only ever reported by its number
+# and the record it names, and its text is never quoted.
+
+_FAILURE_WORD_RE = re.compile(
+    r"(?<![\w-])(?:(?P<count>\d+|no|zero)\s+)?"
+    r"(?:fail(?:s|ed|ing|ures?)?|errors?|errored|timed\s+out|timeouts?|broken)\b",
+    re.IGNORECASE,
+)
+_PASS_WORD_RE = re.compile(
+    r"(?<![\w-])(?:pass(?:es|ed|ing)?|ok|succeeded|success(?:ful)?|green|clean)\b",
+    re.IGNORECASE,
 )
 
 
-def _claims_line(claims: Sequence[str], records: Sequence[RecordView]) -> str:
-    """The agent's ``tests`` field against the records, by count: its text is not quoted."""
+class ClaimOutcome(Enum):
+    PASSED = "passed"
+    FAILED = "failed"
+    UNSTATED = "unstated"
+
+
+def claimed_outcome(entry: str) -> ClaimOutcome:
+    """The outcome an entry of the agent's ``tests`` field states, read from fixed words."""
+    for match in _FAILURE_WORD_RE.finditer(entry):
+        count = (match.group("count") or "").casefold()
+        if count not in ("0", "no", "zero") and not (count.isdigit() and int(count) == 0):
+            return ClaimOutcome.FAILED
+    return ClaimOutcome.PASSED if _PASS_WORD_RE.search(entry) else ClaimOutcome.UNSTATED
+
+
+class ClaimMatch(Enum):
+    AGREES = "agrees"
+    DISAGREES = "disagrees"
+    UNSTATED = "states no outcome"
+    AMBIGUOUS = "ambiguous"
+    UNMATCHED = "names no command the controller ran"
+
+
+@dataclass(frozen=True)
+class ClaimCheck:
+    """One entry of the agent's ``tests`` field against the records it names."""
+
+    number: int  # 1-based, the entry's place in the field
+    claimed: ClaimOutcome
+    match: ClaimMatch
+    records: tuple[RecordView, ...]
+
+
+def check_claims(claims: Sequence[str], records: Sequence[RecordView]) -> list[ClaimCheck]:
+    """Each entry of ``claims`` against the controller's ``records`` (ADR 0016 D6).
+
+    An entry that names no record's command line is ``UNMATCHED``; one that
+    names records whose outcomes differ, or the same command line run more
+    than once with different outcomes, is ``AMBIGUOUS``; otherwise the
+    record's outcome (``PASS``, or not) is compared with the outcome the
+    entry states: ``AGREES``, ``DISAGREES`` or ``UNSTATED``.
+    """
+    checks = []
+    for number, entry in enumerate(claims, start=1):
+        claimed = claimed_outcome(entry)
+        named = tuple(v for v in records if (line := " ".join(v.argv)) and line in entry)
+        passed = {v.outcome is Outcome.PASS for v in named}
+        if not named:
+            match = ClaimMatch.UNMATCHED
+        elif len(passed) > 1:
+            match = ClaimMatch.AMBIGUOUS
+        elif claimed is ClaimOutcome.UNSTATED:
+            match = ClaimMatch.UNSTATED
+        elif (claimed is ClaimOutcome.PASSED) == passed.pop():
+            match = ClaimMatch.AGREES
+        else:
+            match = ClaimMatch.DISAGREES
+        checks.append(ClaimCheck(number, claimed, match, named))
+    return checks
+
+
+def _record_names(views: Sequence[RecordView]) -> str:
+    return ", ".join(f"`[{v.index}]` {v.outcome.value}" for v in views)
+
+
+def claims_lines(claims: Sequence[str], records: Sequence[RecordView]) -> list[str]:
+    """The agent's ``tests`` field against the records: counts, then each disagreement.
+
+    Never quotes an entry: a disagreement names the entry by its number, the
+    outcome it states and the record it names, with that record's outcome.
+    """
     if not claims:
-        return f"- {CLAIM}: the agent's `tests` field lists nothing it ran."
-    commands = [(v.index, " ".join(v.argv)) for v in records]
-    backed = [c for c in claims if any(command and command in c for _, command in commands)]
-    return (
-        f"- {CLAIM}: the agent's `tests` field lists {len(claims)} entr(ies) it says it ran; "
-        f"{len(backed)} name a command line the controller ran above, and "
-        f"{len(claims) - len(backed)} name none, so nothing the controller observed backs "
-        "them. The entries are in the run log, not here."
+        return [f"- {CLAIM}: the agent's `tests` field lists nothing it ran."]
+    checks = check_claims(claims, records)
+    counts = ", ".join(
+        f"{sum(1 for c in checks if c.match is kind)} {kind.value}"
+        for kind in ClaimMatch
+        if any(c.match is kind for c in checks)
     )
+    lines = [
+        f"- {CLAIM}: the agent's `tests` field lists {len(claims)} entr(ies) it says it ran, "
+        f"compared with the records above by the command line each names and the outcome "
+        f"it states: {counts}. The entries are not quoted here; an outcome is read from "
+        "their words, so a comparison is a check of a claim, not a fact."
+    ]
+    for c in checks:
+        if c.match is ClaimMatch.DISAGREES:
+            lines.append(
+                f"  - entry {c.number} says it {c.claimed.value}; the controller observed "
+                f"{_record_names(c.records)}."
+            )
+        elif c.match is ClaimMatch.AMBIGUOUS:
+            lines.append(
+                f"  - entry {c.number} names command lines the controller observed with "
+                f"different outcomes: {_record_names(c.records)}."
+            )
+    return lines
 
 
-def pr_verification_section(facts: SliceFacts, claims: Sequence[str]) -> str:
-    """The section K2's body carries between the agent's text and the closing block."""
-    records = [v for v in facts.records if v.candidate.commit == facts.commit]
-    if records:
-        validation = (
-            f"- {OBSERVED} (`validation.commands`, run by the controller on the exact "
-            "candidate):\n" + "\n".join("  " + _record_line(v) for v in records)
-        )
-    else:
-        validation = (
+def _validation_lines(records: Sequence[RecordView], short: bool) -> list[str]:
+    if not records:
+        return [
             f"- {OBSERVED} (`validation.commands`): no controller validation is configured, so "
             "the controller ran no command against this candidate."
-        )
-    lines = [
-        PR_VERIFICATION_HEADING,
-        "",
-        _PR_VERIFICATION_INTRO.format(commit=facts.commit),
-        "",
-        _size_line(facts, "the candidate"),
-        _contract_line(facts),
-        validation,
-        _claims_line(claims, records),
-    ]
+        ]
+    head = f"- {OBSERVED} (`validation.commands`, run by the controller on the exact candidate):"
+    if short:
+        return [
+            f"{head} "
+            + "; ".join(
+                f"`[{v.index}]` **{v.outcome.value}** ({outcome_detail(v)}), record #{v.seq}"
+                for v in records
+            )
+            + "."
+        ]
+    return [head, *("  " + _record_line(v) for v in records)]
+
+
+def _short_size_line(facts: SliceFacts) -> str:
+    span = f"`git diff-tree --numstat -M` from `{facts.base}` to the candidate `{facts.commit}`"
+    if facts.size is None:
+        return f"- {OBSERVED} ({span}): the changed lines could not be read."
+    return f"- {OBSERVED} ({span}): {facts.size.text()}. A shadow measure: no budget is enforced."
+
+
+def _short_contract_line(facts: SliceFacts) -> str:
+    source = f"- {OBSERVED} (the issue's labels, read from GitHub)"
+    if facts.labels is None:
+        return f"{source}: they could not be read."
+    kinds = facts.kinds
+    if not kinds:
+        return f"{source}: no path contract applies."
+    if facts.size is None:
+        return f"{source}: {kinds_text(kinds)}; not checked, the changed paths were not read."
+    outside = len(facts.violations)
+    inside = "every changed path is inside" if not outside else f"{outside} outside it"
+    return f"{source}: {kinds_text(kinds)}; {inside}."
+
+
+def pr_verification_section(
+    facts: SliceFacts, claims: Sequence[str], *, short: bool = False
+) -> str:
+    """The controller's verification block for ``facts``' candidate (one paragraph run).
+
+    ``short`` leaves out every path, command line and read error, so its size
+    is bounded by the number of records alone: the form that stands in when
+    the full one is not a block that fits (:func:`verification_block`).
+    """
+    records = [v for v in facts.records if v.candidate.commit == facts.commit]
+    lines = [VERIFICATION_HEADING, _PR_VERIFICATION_INTRO.format(commit=facts.commit)]
+    if short:
+        lines += [_short_size_line(facts), _short_contract_line(facts)]
+    else:
+        lines += [_size_line(facts, "the candidate"), _contract_line(facts)]
+    lines += _validation_lines(records, short)
+    lines += claims_lines(claims, records)
+    if short:
+        lines.append(_PR_VERIFICATION_SHORT)
     return "\n".join(lines)
 
 
-def _stored_form_problem(text: str) -> str:
-    """Why ``text`` would fail K2's load check of its agent part, or "" (#624)."""
-    try:
-        validate_pr_body(text)
-    except ControlResultValidationError as exc:
-        return str(exc)
+def verification_block(facts: SliceFacts | None, claims: Sequence[str], room: int) -> str:
+    """The fullest verification block of ``facts`` that is valid and fits ``room`` characters.
+
+    The full form, else the short one; "" only when neither fits (``room``
+    below the short form's size) or there are no facts.
+    """
+    if facts is None:
+        return ""
+    for short in (False, True):
+        section = pr_verification_section(facts, claims, short=short)
+        if len(section) <= room and not verification_block_problem(section):
+            return section
     return ""
 
 
 def pr_body_with_verification(
     text: str, closing_block: str, facts: SliceFacts | None, claims: Sequence[str]
 ) -> str:
-    """K2's body: the agent's text, the verification section, the closing block.
+    """K2's body: the verification block, the agent's text, the closing block.
 
-    Everything before the closing block is what a state load holds to the
-    parser's ``pr_body`` rules again (:func:`autoforge.effects` K2's cross
-    check): the bound of ``MAX_PR_BODY_CHARS``, the line rules and the
-    publication rules. So the section is added only when the text with it
-    passes them; otherwise a one-line note stands in its place, and when
-    even that does not pass, the body is as it was before #624. With no
-    facts (no gate ran in this process) the body is as before too.
+    The block comes first, where no agent text can precede it, so neither an
+    unclosed fence or comment nor an imitation of the heading in the agent's
+    text can hide or replace it (R1-F3 of PR #655). It has a budget of its own
+    (:data:`~autoforge.effects.MAX_VERIFICATION_CHARS`): K2's cross check
+    splits it off and holds the agent's text to ``pr_body``'s rules alone, so
+    a long agent text never displaces it (R1-F4). The short form stands in
+    when the full one does not fit GitHub's limit. With no facts (no gate ran
+    in this process) the body is the agent's text and the closing block.
     """
     body = text.rstrip()
-    if facts is not None:
-        section = pr_verification_section(facts, claims)
-        problem = _stored_form_problem(f"{body}{APPEND_SEPARATOR}{section}")
-        if problem:
-            note = PR_VERIFICATION_OMITTED.format(
-                commit=facts.commit, why=escape_inline(problem[:_MAX_PROBLEM_CHARS])
-            )
-            section = "" if _stored_form_problem(f"{body}{APPEND_SEPARATOR}{note}") else note
-        if section:
-            body = f"{body}{APPEND_SEPARATOR}{section}"
-    return f"{body}{APPEND_SEPARATOR}{closing_block}"
+    rest = f"{body}{APPEND_SEPARATOR}{closing_block}"
+    room = MAX_BODY_CHARS - len(APPEND_SEPARATOR) - len(rest)
+    section = verification_block(facts, claims, min(room, MAX_VERIFICATION_CHARS))
+    return f"{section}{APPEND_SEPARATOR}{rest}" if section else rest
+
+
+def adoption_block(
+    base: str, closing_block: str, facts: SliceFacts | None, claims: Sequence[str]
+) -> str:
+    """K3's block: the verification block, then the closing block (R1-F4 of PR #655).
+
+    The block follows the adopted PR's own body, which a human wrote and the
+    append keeps byte for byte, so it is the closing block alone when even the
+    short form would not fit GitHub's limit after that body. The body comes
+    before the block, so a fence it leaves open runs on over the block as it
+    does over ``Closes #n``; no agent wrote it.
+    """
+    taken = len(base) + 2 * len(APPEND_SEPARATOR) + len(closing_block)
+    room = min(MAX_BODY_CHARS - taken, MAX_VERIFICATION_CHARS)
+    section = verification_block(facts, claims, room)
+    return f"{section}{APPEND_SEPARATOR}{closing_block}" if section else closing_block
 
 
 # -- the change brief (ADR 0016 D6) -----------------------------------------------------
@@ -626,6 +805,20 @@ def _claims_lines(state: AutoForgeState, phase: Phase) -> list[str]:
     return lines
 
 
+# R1-F3 of PR #655: the PR description is never the controller's evidence in a
+# brief. Its verification section cannot be told from a copy by its heading (an
+# agent can write the heading, a human can edit the body), and the controller
+# keeps no record of the body it published to compare it with. So the brief
+# names the description a claim and points at the facts it renders itself.
+_DESCRIPTION_LINE = (
+    f"- {CLAIM} (the PR description and title): not evidence, a section headed "
+    f"`{VERIFICATION_HEADING.lstrip('# ')}` included, which describes only the commit it "
+    "names and which anyone who can edit the description could have changed. The "
+    f"controller's facts about this revision are the {OBSERVED} lines of this brief and "
+    "the controller's validation section; a description that disagrees with them is wrong."
+)
+
+
 def _brief_lines(phase: Phase, state: AutoForgeState, facts: SliceFacts) -> list[str]:
     if phase is Phase.ANALYZE_EXECUTE:
         if facts.labels is None:
@@ -651,16 +844,9 @@ def _brief_lines(phase: Phase, state: AutoForgeState, facts: SliceFacts) -> list
             f"- {OBSERVED} (validation): the section on the controller's validation of what "
             "you review, in this prompt."
         )
-        lines.append(
-            f"- {OBSERVED}: a `{PR_VERIFICATION_HEADING[3:]}` section of the PR description, "
-            "when present, is what the controller observed of the candidate it published at "
-            "ANALYZE_EXECUTE, named by its commit; a later push is not covered by it, and a "
-            "replaced description no longer holds it. The rest of the description is the "
-            "agent's claim."
-        )
     else:
         lines.append(_bound_validation_line(state))
-    return lines + _claims_lines(state, phase)
+    return lines + _claims_lines(state, phase) + [_DESCRIPTION_LINE]
 
 
 def launch_brief(

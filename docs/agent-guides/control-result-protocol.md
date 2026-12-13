@@ -328,14 +328,18 @@ ADR 0016 D6. `analyze_execute.md`, `review.md` and `fix.md` require
 path contract they name; for REVIEW and FIX the changed lines from the
 reviewed merge base to the reviewed HEAD, counted with lockfiles,
 generated files and moves apart (a shadow measure that decides nothing);
-for REVIEW a pointer to the evidence section and to the PR body's
-verification section, which describes only the commit it names; for FIX
-the records the round's validation binding names; and the earlier findings
-and resolutions as the claims they are. No schema has a field for it, and
-nothing in a result is compared with it. The `tests` field of
-ANALYZE_EXECUTE is compared with the gate's validation records by count in
-the PR's verification section ([github-safety.md](github-safety.md),
-"Published content"); its entries are not quoted there.
+for REVIEW a pointer to the evidence section; for FIX the records the
+round's validation binding names; the earlier findings and resolutions as
+the claims they are; and for REVIEW and FIX the PR description, its
+verification section included, as a claim and never evidence (PR #655
+R1-F3: nothing records the body the controller published, so its heading
+authenticates nothing). No schema has a field for it, and nothing in a
+result is compared with it. The `tests` field of ANALYZE_EXECUTE is
+compared with the gate's validation records entry by entry, by the command
+line each names and the outcome its words state, in the PR's verification
+section ([github-safety.md](github-safety.md), "Published content"); its
+entries are not quoted there. The comparison is not carried into a later
+REVIEW brief: the field is not persisted.
 
 ### Review payload bounds
 

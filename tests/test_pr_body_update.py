@@ -265,6 +265,42 @@ def test_a_stale_description_reaches_ready_for_merge_with_no_commit_push_or_bloc
     assert load_state(eng.paths.state_file).block_reason == ""
 
 
+# #624 (PR #655 R1-F4): the verification section a body opened by K2 carries.
+SECTION = (
+    "## Verification by the controller\n"
+    "Rendered by the AutoForge controller from its own records.\n"
+    "- **controller-observed** (`validation.commands`): `[0]` **PASS** (exit 0)."
+)
+
+
+def test_a_replacement_keeps_the_controllers_verification_section(tmp_state_dir):
+    """The section K2 opened the body with stays, between the protected block and the
+    fixer's text, byte for byte (a text opening with its heading: test_change_brief)."""
+    gh = FakeGitHub()
+    gh.add_issue(ISSUE, "Ship the feature")
+
+    def first_review(req):
+        return block(review_result(1, eng.state.current_head_sha, [FINDING]))
+
+    script = scripted(first_review, fixer(pr_body_update("R1-F1"), commit=False))
+    eng = make_engine(tmp_state_dir, script, github=gh, origin=True)
+    head = publish_pr_head(eng)
+    run = eng.state.run_id
+    gh.add_pr(head_sha=head, body=f"{SECTION}\n\n{_base(run)}")
+    eng.state.phase = Phase.REVIEW
+    eng.state.current_pr_url = PR
+    eng.state.current_branch = BRANCH
+    eng.state.current_head_sha = head
+    eng.state.current_base_ref = "main"
+    eng.state.current_merge_base_sha = eng.origin.merge_base("main", head)
+
+    assert eng.step().next_phase == "FIX"
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    expected = f"{implementation_closing_block(ISSUE, run)}\n\n{SECTION}\n\n{PR_BODY_TEXT}"
+    assert gh.prs[PR].body == expected and _body_writes(gh) == [expected]
+
+
 def test_the_fixer_reads_the_current_description_and_is_told_what_it_may_do(tmp_state_dir):
     """The whole body is replaced, so the fixer is given it, with the offer in its prompt."""
     gh = FakeGitHub()

@@ -746,10 +746,14 @@ Every gate also counts the slice's changed lines (lockfiles, generated
 files and moves apart) and records the count in the run log as a
 `<phase>-slice-facts` line, which the run scorecard reports per slice
 (`tests/run_scorecard.py`'s `slices`). It is a shadow measure:
-no budget is enforced. The PR the controller opens carries a
-"Verification by the controller" section with the count, the contract and
-each validation command's outcome on the published commit, and REVIEW and
-FIX launches get a brief with the same facts for the reviewed revision.
+no budget is enforced. The PR the controller opens or adopts carries a
+"Verification by the controller" section with the count, the contract,
+each validation command's outcome on the published commit and the agent's
+`tests` entries compared with those outcomes. It opens a description the
+controller opens, precedes `Closes #n` in one it adopts, and a FIX that
+replaces the description keeps it; a section of that name anywhere else is
+not the controller's. REVIEW and FIX launches get a brief with the same
+facts for the reviewed revision, and are told the description is a claim.
 
 ### A finding the fixer cannot resolve
 

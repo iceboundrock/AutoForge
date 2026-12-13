@@ -224,11 +224,11 @@ Then, in order, all from one persisted plan:
    none is never adopted, ADR 0004 K3) blocks with nothing planned or
    sent. Otherwise the `push` record (the candidate, compare-and-swap
    against the recorded head) and the `implementation_pr` record (onto the
-   default branch the entry read; the agent's title, its body followed by
-   the controller's verification section, `Closes #n` and the marker) or
-   the `adopt_pr` record (the PR the entry
-   recorded; its current body followed by the same two lines, against its
-   digest) are saved with the completion context in one save. The load
+   default branch the entry read; the agent's title, the controller's
+   verification section, then the agent's body, `Closes #n` and the marker)
+   or the `adopt_pr` record (the PR the entry
+   recorded; its current body followed by the verification section and the
+   same two lines, against its digest) are saved with the completion context in one save. The load
    refuses a plan whose PR the observation does not explain: a create
    beside an observed PR or onto another base, an adoption of another PR.
 2. Before anything of the plan is sent, and again at every later entry
@@ -1913,20 +1913,30 @@ it, when it contains:
 `published_payload_problem` applies the credential rule to a whole payload,
 so a credential split across fields is refused too.
 
-The PR verification section K2 writes (#624, ADR 0016 D6;
-`change_brief.pr_body_with_verification`) is the controller's own text: the
-candidate and base SHAs, the changed-lines count, the path contract, each
-validation record's line (the definition's argv as the record holds it,
-redacted and bounded) and the agent's `tests` field compared with the
-records by count only. No agent text is quoted into it, so a mention or a
-closing keyword in `tests` never reaches GitHub. It sits in the part of the
-body a state load holds to the parser's `pr_body` rules again (K2's cross
-check), so it is added only when the text with it passes them, the bound
-of `MAX_PR_BODY_CHARS` included; otherwise a one-line note stands in its
-place, or nothing when even the note does not pass. Its
-heading is plain Markdown, which an agent's own text could imitate; it
-names the commit it describes, and REVIEW's brief tells the reviewer which
-facts are the controller's.
+The PR verification section (#624, ADR 0016 D6;
+`change_brief.pr_body_with_verification`, `adoption_block`) is the
+controller's own text: the candidate and base SHAs, the changed-lines count,
+the path contract, each validation record's line (the definition's argv as
+the record holds it, redacted and bounded) and the agent's `tests` field
+compared with the records entry by entry (`check_claims`: the command line
+each entry names and the outcome its words state; a disagreement or an
+ambiguity is named by entry number and record, never by quoting the entry).
+No agent text is quoted into it, so a mention or a closing keyword in
+`tests` never reaches GitHub. It is one paragraph run under a fixed heading
+(`effects.verification_block_problem`: no blank line, publishable, at most
+`MAX_VERIFICATION_CHARS`), placed where no agent text precedes it (PR #655
+R1-F3): it opens K2's body, opens the block K3 appends after an adopted
+body, and K12 keeps it right after its protected block
+(`effects.kept_verification`; a replacement text that opens with the heading
+is refused). So an unclosed fence, comment or tag in the agent's text runs
+only forward, past it, and an imitation of the heading comes after it. Its
+budget is its own: each load check splits it off and holds the agent's text
+alone to `MAX_PR_BODY_CHARS`, so a long agent text never displaces it; when
+the full form does not fit GitHub's limit, a short form without paths or
+command lines stands in (R1-F4). Nothing records the body the controller
+published, so the brief never presents the description, this section
+included, as evidence: REVIEW and FIX are told it is a claim, and the
+controller's facts are the brief's own lines and the validation section.
 `published_markdown_problem` applies the mention rule to Markdown the
 controller composes from several fields (the review comment before its
 marker): a fence one field leaves open and a later field closes, or raw

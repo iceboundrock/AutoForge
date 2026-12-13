@@ -19,13 +19,17 @@ from dataclasses import dataclass
 
 from .claims import IMPLEMENTATION
 from .effects import (
+    APPEND_SEPARATOR,
     AUTHORIZATION_OPERATOR,
     AUTHORIZATION_POLICY,
     MAX_BODY_CHARS,
+    VERIFICATION_HEADING,
     EffectKind,
     EffectOwner,
     EffectRecord,
     Stage,
+    kept_verification,
+    opens_like_verification,
     pr_body_action_id,
     pr_body_update_body,
     pr_update_body_sha256,
@@ -65,15 +69,33 @@ def plan_pr_description_update(
     refuse to publish is refused here, before the record is validated. The
     body must qualify even when only the title is replaced: its marker is the
     record's identity, and it is the description the title was written over.
+
+    The controller's verification block ``body`` holds where the controller
+    writes one (:func:`~autoforge.effects.kept_verification`, #624) is kept
+    byte for byte between the protected block and the text, so a replacement
+    never drops it; it is derived from ``body``, which the record is bound
+    to, so the plan at the result's check and the one at its apply agree. A
+    text that opens with the verification heading is refused: right after the
+    protected block, it would stand where the controller's own section stands.
     """
     issue = parse_issue_url(issue_url).canonical
     pr_url = parse_pr_url(owner.pr_url).canonical
     block, problem = protected_pr_body_block(body, issue, run_id)
     if problem:
         return f"the body of PR {pr_url} may not be replaced: {problem}"
+    marker = IMPLEMENTATION.pattern.search(body)
+    assert marker is not None  # protected_pr_body_block found exactly one
     payload: dict[str, str] = {}
     if text:
-        composed = pr_body_update_body(text, block)
+        if opens_like_verification(text):
+            return (
+                f"the replacement PR description opens with the heading "
+                f"{VERIFICATION_HEADING!r}, which is the controller's own section; "
+                "rename or move that heading and re-emit the CONTROL_RESULT"
+            )
+        number = parse_issue_url(issue).number
+        closing = f"Closes #{number}{APPEND_SEPARATOR}{marker.group(0)}"
+        composed = pr_body_update_body(text, block, kept_verification(body, block, closing))
         problem = published_payload_problem("replacement PR description", composed) or ""
         if problem:
             return problem
@@ -89,8 +111,6 @@ def plan_pr_description_update(
         if problem:
             return problem
         payload["title"] = title
-    marker = IMPLEMENTATION.pattern.search(body)
-    assert marker is not None  # protected_pr_body_block found exactly one
     identity = {"pr_url": pr_url, "marker": marker.group(0)}
     target = {"pr_url": pr_url}
     head, base_ref, merge_base = reviewed

@@ -143,6 +143,7 @@ from tests.conftest import (
     review_result,
     reviewed_head_in,
     scripted,
+    without_adopted_verification,
     without_verification,
 )
 
@@ -373,6 +374,11 @@ def test_initializing_does_not_hold_the_first_issue_to_the_sub_issue_rule(
 # -- ANALYZE_EXECUTE ---------------------------------------------------------------
 # Any implementation marker, whatever run it names (#414).
 MARKER = "<!-- ai-implementation"
+
+
+def _adopted(gh) -> str:
+    """PR41's body without the verification section K3 appends before its closing block."""
+    return without_adopted_verification(gh.prs[PR41].body)
 
 
 def closing(run_id: str) -> str:
@@ -634,7 +640,7 @@ def test_analyze_adopts_the_open_unmarked_pr_on_its_branch(tmp_state_dir, fake_g
     head = _worktree_head(req)
     s = load_state(eng.paths.state_file)
     assert (s.current_pr_url, s.current_head_sha, s.current_branch) == (PR41, head, "autoforge/2")
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert _adopted(fake_github) == f"Started by hand.\n\n{closing(eng.state.run_id)}"
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
     assert PR not in fake_github.prs
     assert f"adopted PR {PR41}" in out.message
@@ -709,7 +715,7 @@ def test_analyze_adoption_continues_once_github_shows_the_pushed_head(tmp_state_
     assert [line for line in lines if "waiting up to" in line] == [waiting]
     s = load_state(eng.paths.state_file)
     assert (s.current_pr_url, s.current_head_sha) == (PR41, candidate)
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert _adopted(fake_github) == f"Started by hand.\n\n{closing(eng.state.run_id)}"
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
 
 
@@ -834,7 +840,7 @@ def test_analyze_adoption_after_the_default_branch_changed_during_the_wait_block
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert f"adopted PR {PR41}" in out.message and len(eng.provider.calls) == 1
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert _adopted(fake_github) == f"Started by hand.\n\n{closing(eng.state.run_id)}"
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
 
 
@@ -1161,7 +1167,7 @@ def test_analyze_unmarked_pr_opened_on_the_branch_during_the_run_is_not_adopted(
     assert out.next_phase == "REVIEW", out.message
     candidate = _worktree_head(eng.provider.calls[1])
     assert eng.state.current_pr_url == PR41 and eng.state.current_head_sha == candidate
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert _adopted(fake_github) == f"Started by hand.\n\n{closing(eng.state.run_id)}"
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
 
 
@@ -1326,7 +1332,7 @@ def _adopted_once(eng2, out, fake_github, candidate: str) -> None:
         "autoforge/2",
     )
     assert s.effect_records == []
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng2.state.run_id)}"
+    assert _adopted(fake_github) == f"Started by hand.\n\n{closing(eng2.state.run_id)}"
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
     assert PR not in fake_github.prs
 
@@ -1391,7 +1397,7 @@ def test_analyze_adoption_rebases_onto_an_edit_its_own_claimant_listing_saw(
     fake_github.list_open_prs = edited_then_listed  # type: ignore[method-assign]
     out = eng2.step()
     assert out.next_phase == "REVIEW", out.message
-    assert fake_github.prs[PR41].body == f"{edited}\n\n{closing(eng2.state.run_id)}"
+    assert _adopted(fake_github) == f"{edited}\n\n{closing(eng2.state.run_id)}"
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
 
 
@@ -1413,7 +1419,7 @@ def test_analyze_adoption_crash_after_the_write_before_its_save_is_reconciled_wi
         ("push", "observed", 1),
         ("adopt_pr", "attempted", 1),
     ]
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert _adopted(fake_github) == f"Started by hand.\n\n{closing(eng.state.run_id)}"
     assert _pushes(pushes) == [f"refs/heads/autoforge/2 {candidate}"]
 
     eng2 = _resumed(eng, tmp_state_dir, fake_github, "never")
@@ -1712,8 +1718,10 @@ def test_analyze_adoption_keeps_the_prs_body_byte_for_byte_whatever_gh_prints(
     out = _analyzed(eng)
     assert out.next_phase == "REVIEW", out.message
     expected = f"{body}\n\n{closing(eng.state.run_id)}"
-    assert fake_github.prs[PR41].body == expected
-    assert fake_github.effect_writes == [("write_pr_body", PR41, expected)]
+    written = fake_github.prs[PR41].body
+    assert without_adopted_verification(written) == expected
+    assert written.startswith(f"{body}\n\n## Verification by the controller\n")
+    assert fake_github.effect_writes == [("write_pr_body", PR41, written)]
     exact = [c for c in fake_github.calls if c[0].endswith("_exact")]
     assert exact == ([] if body == "Started by hand." else [("get_pr_exact", PR41)] * 3)
 

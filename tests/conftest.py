@@ -2451,8 +2451,9 @@ def analyze_payload(head_sha: str, **overrides) -> dict:
     }
 
 
-# #624: K2's body is the agent's text, the controller's verification section of
-# the candidate, then the closing block; and each producer gate writes one
+# #624: K2's body is the controller's verification section of the candidate,
+# the agent's text, then the closing block (R1-F3 of PR #655: the section
+# first, where no agent text precedes it); and each producer gate writes one
 # ``<phase>-slice-facts`` bookkeeping line to the run log beside the launches.
 VERIFICATION_HEADING = "## Verification by the controller"
 SLICE_FACTS_SUFFIX = "-slice-facts"
@@ -2461,14 +2462,28 @@ SLICE_FACTS_SUFFIX = "-slice-facts"
 def without_verification(body: str) -> str:
     """``body`` with its controller verification section taken out (#624).
 
-    The section must be there exactly once, between the agent's text and the
+    The section must open the body, exactly once, so a test comparing the
+    rest compares what it did before.
+    """
+    section, sep, rest = body.partition("\n\n")
+    assert sep and section.startswith(VERIFICATION_HEADING + "\n"), body
+    assert VERIFICATION_HEADING not in rest, body
+    return rest
+
+
+def without_adopted_verification(body: str) -> str:
+    """An adopted PR's body with the verification section K3 appends taken out (#624).
+
+    K3's block is the controller's verification section, then the closing
+    block, after the adopted body; the section must be right before the
     closing block, so a test comparing the rest compares what it did before.
     """
-    text, sep, rest = body.partition(f"\n\n{VERIFICATION_HEADING}\n")
-    assert sep and VERIFICATION_HEADING not in rest, body
-    _, sep, closing_block = rest.rpartition("\n\nCloses #")
+    head, sep, closing_block = body.rpartition("\n\nCloses #")
     assert sep, body
-    return f"{text}\n\nCloses #{closing_block}"
+    base, sep, section = head.rpartition("\n\n")
+    assert sep and section.startswith(VERIFICATION_HEADING + "\n"), body
+    assert VERIFICATION_HEADING not in base, body
+    return f"{base}\n\nCloses #{closing_block}"
 
 
 def launch_dirs(run_dir) -> list[Path]:

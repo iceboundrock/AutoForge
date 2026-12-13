@@ -107,6 +107,7 @@ from .result_parser import (
     operator_markup_problem,
     published_markdown_problem,
     published_payload_problem,
+    published_text_problem,
     validate_acceptance_body,
     validate_follow_up_body,
     validate_follow_up_title,
@@ -399,7 +400,7 @@ def protected_pr_body_block(body: str, issue_url: str, run_id: str) -> tuple[str
     return APPEND_SEPARATOR.join((closing, marker.group(0), *kept)), ""
 
 
-def pr_body_update_body(text: str, block: str) -> str:
+def pr_body_update_body(text: str, block: str, verification: str = "") -> str:
     """K12's body: the block :func:`protected_pr_body_block` derived, then the agent's text.
 
     The block comes first because Markdown is read forward (PR #467 R1-F3): an
@@ -408,8 +409,93 @@ def pr_body_update_body(text: str, block: str) -> str:
     the text would be at the mercy of the text. Above it, each is a block already
     closed when the text begins, and nothing the text holds can reach back. That
     takes no judgement of the agent's Markdown, and leaves it nothing to get past.
+    The controller's verification block the replaced body held
+    (:func:`kept_verification`, #624) comes between them, for the same reason.
     """
+    if verification:
+        return f"{block}{APPEND_SEPARATOR}{verification}{APPEND_SEPARATOR}{text}"
     return f"{block}{APPEND_SEPARATOR}{text}"
+
+
+# -- the controller's verification block (#624, ADR 0016 D6) --------------------------
+#
+# The section the controller renders of its own records for a PR body
+# (``change_brief``), placed where no agent text can precede it (R1-F3 and
+# R1-F4 of PR #655): it opens a body K2 creates, follows the protected block
+# of a body K12 writes, and opens the block K3 appends to an adopted body. It
+# is one paragraph run (no blank line) under a fixed heading, so a load can
+# tell it from the agent's text that follows and hold that text to the
+# parser's rules alone: the block has a budget of its own, outside
+# ``MAX_PR_BODY_CHARS``, and the two together fit ``MAX_BODY_CHARS``.
+
+VERIFICATION_HEADING = "## Verification by the controller"
+# A block's bound: with an agent's text at ``MAX_PR_BODY_CHARS``, the two
+# separators and the closing block, a K2 body stays within ``MAX_BODY_CHARS``.
+MAX_VERIFICATION_CHARS = 4000
+_VERIFICATION_CONTROL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+# The heading's words, however an agent's text would spell the heading.
+_VERIFICATION_TITLE = VERIFICATION_HEADING.lstrip("# ").casefold()
+
+
+def verification_block_problem(text: str) -> str:
+    """Why ``text`` is not a verification block the controller writes, or "".
+
+    It opens with the heading line, is at most :data:`MAX_VERIFICATION_CHARS`,
+    holds no blank line, no trailing whitespace and no control character but
+    the newline, and is publishable as it is (no marker, no credential, no
+    closing reference, no mention outside code).
+    """
+    if not text.startswith(VERIFICATION_HEADING + "\n"):
+        return "it does not open with the verification heading"
+    if len(text) > MAX_VERIFICATION_CHARS:
+        return f"it holds {len(text)} characters, over {MAX_VERIFICATION_CHARS}"
+    if APPEND_SEPARATOR in text or text != text.rstrip():
+        return "it holds a blank line or trailing whitespace"
+    if _VERIFICATION_CONTROL_RE.search(text):
+        return "it holds a control character"
+    return published_text_problem("the verification block", text) or ""
+
+
+def opens_like_verification(text: str) -> bool:
+    """Whether ``text``'s first line reads as the verification heading, at any level."""
+    first = text.lstrip().split("\n", 1)[0]
+    return first.strip().lstrip("#").strip().casefold() == _VERIFICATION_TITLE
+
+
+def split_verification(text: str) -> tuple[str, str]:
+    """``text`` as its leading verification block and the rest, or ("", ``text``).
+
+    The block is ``text``'s first paragraph when that is one
+    (:func:`verification_block_problem`) and something follows it.
+    """
+    head, separator, rest = text.partition(APPEND_SEPARATOR)
+    if not separator or not rest or verification_block_problem(head):
+        return "", text
+    return head, rest
+
+
+def kept_verification(body: str, block: str, closing: str) -> str:
+    """The verification block ``body`` holds where the controller writes one, or "".
+
+    ``block`` is the protected block :func:`protected_pr_body_block` derived
+    from ``body`` and ``closing`` its first part, ``Closes #n`` and the
+    implementation marker. The places are K2's (the body's first paragraph),
+    K12's (right after ``block``) and K3's (the paragraph right before
+    ``closing`` at the body's end). Text elsewhere is never taken for one.
+    """
+    found, _ = split_verification(body)
+    if found:
+        return found
+    if body.startswith(block + APPEND_SEPARATOR):
+        found, _ = split_verification(body[len(block) + len(APPEND_SEPARATOR) :])
+        if found:
+            return found
+    tail = APPEND_SEPARATOR + closing
+    if body.endswith(tail):
+        paragraph = body[: -len(tail)].rpartition(APPEND_SEPARATOR)[2]
+        if not verification_block_problem(paragraph):
+            return paragraph
+    return ""
 
 
 def follow_up_reference(pr_url: str, finding_id: str) -> str:
@@ -1717,6 +1803,9 @@ def _cross_implementation_pr(record: EffectRecord, what: str) -> None:
             "of its owner's issue",
         )
     text = record.body[: len(record.body) - len(tail)]
+    # The controller's verification block opens the body (#624); the agent's
+    # text after it is held to the parser's rules alone.
+    _, text = split_verification(text)
     for key, value, validate in (
         ("title", str(record.payload["title"]), validate_pr_title),
         ("body", text, validate_pr_body),
@@ -1735,9 +1824,12 @@ def _cross_adopt_pr(record: EffectRecord, what: str) -> None:
     _check_append(record, (record.identity["marker"],), what)
     # The base is the adopted PR's own body, a human's text the controller
     # keeps as it is; only the block is the controller's, and it is exactly
-    # the closing block of the owner's issue.
+    # the closing block of the owner's issue, after the controller's
+    # verification block when it carries one (#624).
     repository = parse_pr_url(record.target["pr_url"]).repository
-    if record.payload["block"] not in _owner_closing_blocks(record, repository, what):
+    closing = _owner_closing_blocks(record, repository, what)
+    _, block = split_verification(record.payload["block"])
+    if block not in closing:
         _fail(what, "has a block that is not the closing block of its owner's issue")
     if record.observed is not None and record.observed["url"] != record.target["pr_url"]:
         _fail(what, "is observed on another PR than its target")
@@ -1848,7 +1940,8 @@ def _cross_pr_body_text(record: EffectRecord, claim: Any, number: int, what: str
         rest = rest[end + len("-->") :]
     if not rest.startswith(APPEND_SEPARATOR):
         _fail(what, "has a payload body with no replacement text after the controller's block")
-    text = rest[len(APPEND_SEPARATOR) :]
+    # The verification block the replaced body held, kept (#624).
+    _, text = split_verification(rest[len(APPEND_SEPARATOR) :])
     try:
         if validate_pr_body_update(text) != text:
             _fail(what, "has a replacement text that is not in the parser's stored form")
@@ -1990,6 +2083,9 @@ def _cross_replacement_pr(record: EffectRecord, what: str) -> None:
             "and its transaction marker",
         )
     text = record.body[: len(record.body) - len(tail)]
+    # The controller's verification block opens the body (#624); the agent's
+    # text after it is held to the parser's rules alone.
+    _, text = split_verification(text)
     for key, value, validate in (
         ("title", str(record.payload["title"]), validate_pr_title),
         ("body", text, validate_pr_body),

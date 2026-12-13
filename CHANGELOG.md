@@ -23,14 +23,22 @@ Each gate also counts the slice's changed lines (`git diff-tree --numstat
 count to the run log as a `<phase>-slice-facts` bookkeeping line. It is a
 shadow measure: no budget is enforced.
 
-The PR the controller opens now carries a "Verification by the controller"
-section between the agent's description and `Closes #n`: the commit it
+The PR the controller opens now starts with a "Verification by the
+controller" section, before the agent's description: the commit it
 describes, the count, the contract, each validation command's outcome, and
-how many of the agent's `tests` entries name a command the controller ran.
-A later push is not covered by it, and a description a FIX replaces no
-longer holds it. `ANALYZE_EXECUTE`, `REVIEW` and `FIX` prompts gain a
+the agent's `tests` entries compared with those outcomes (by the command
+each names and the outcome it states; a disagreement is named by entry
+number, never quoted). A PR the controller adopts gets the section before
+`Closes #n`, and a FIX that replaces the description keeps it. It has a
+budget of its own beside the agent's text, with a short form when the
+full one does not fit. A later push is not covered by it. `ANALYZE_EXECUTE`, `REVIEW` and `FIX` prompts gain a
 change brief with the same facts for the revision they work on, each line
-labelled as controller-observed or as an agent's claim. The prompt label
+labelled as controller-observed or as an agent's claim; REVIEW and FIX are
+told the PR description, the verification section included, is a claim.
+`autoforge:tests-only` also excludes conventional plugin and hook paths
+(`pytest_*.py`, `plugin(s).py` under a test directory, `sitecustomize.py`,
+...), `autoforge:docs-only` accepts only documentation files and their
+images and diagrams, and the run scorecard reports each slice's count. The prompt label
 moves from `v24` to `v25`; the state protocol is unchanged.
 
 ### A fix may replace the PR's title with its description; protocol 25 (#643)
