@@ -45,6 +45,7 @@ from autoforge.path_contract import (
     contract_kinds,
     is_checker_config,
     is_docs,
+    is_runner_plugin,
     is_test_file,
 )
 from autoforge.result_parser import MAX_PR_BODY_CHARS, validate_pr_body
@@ -193,6 +194,44 @@ def test_runner_configuration_plugins_and_hooks_are_outside_tests_only(path):
     assert "runner configuration, plugin or hook" in violation.why
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/pytest_plugin.py",
+        "tests/pytest_plugins.py",
+        "pytest_custom.py",
+        "src/pkg/pytest_myplugin.py",
+        "tests/helpers/plugin.py",
+        "tests/support/fixtures_plugin.py",
+        "tests/plugins/timing.py",
+        "tests/unit/hooks/collect.py",
+        "tests/pytest_plugins/__init__.py",
+        "sitecustomize.py",
+        "tests/usercustomize.py",
+        "tests/extra.pth",
+        "web/src/setupTests.ts",
+        "jest.setup.js",
+        "vitest.setup.ts",
+        "e2e/global-setup.ts",
+    ],
+)
+def test_conventional_plugin_and_hook_paths_are_outside_tests_only(path):
+    """R1-F1 of PR #655: a module a runner loads as a plugin or hook by convention."""
+    assert is_runner_plugin(path) and is_checker_config(path)
+    (violation,) = check_contracts([ContractKind.TESTS_ONLY], [path])
+    assert "runner configuration, plugin or hook" in violation.why
+    (refactor,) = check_contracts([ContractKind.REFACTOR], [path])
+    assert refactor.path == path
+
+
+@pytest.mark.parametrize(
+    "path", ["src/plugin.py", "src/app/hooks/use_thing.py", "tests/test_plugin.py", "lib/plugins.py"]
+)
+def test_plugin_names_outside_a_test_directory_are_not_runner_plugins(path):
+    """The plugin-module and directory rules hold under a test directory only."""
+    assert not is_runner_plugin(path)
+
+
 def test_tests_only_refuses_production_code():
     (violation,) = check_contracts([ContractKind.TESTS_ONLY], ["tests/test_a.py", "src/a.py"])
     assert violation.path == "src/a.py" and violation.why == "not a test file or test double"
@@ -221,6 +260,52 @@ def test_docs_only_is_documentation_only():
     assert not is_docs("docs")
     found = check_contracts([ContractKind.DOCS_ONLY], ["README.md", "src/a.py"])
     assert [v.path for v in found] == ["src/a.py"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/run.py",
+        "docs/conf.py",
+        "docs/tools/build.sh",
+        "docs/_static/site.js",
+        "docs/theme.css",
+        "doc/page.html",
+        "docs/notebook.ipynb",
+        "documentation/page.mdx",
+        "docs/Makefile",
+        "docs/conftest.py",
+        "docs/requirements.txt",
+        "docs/package.json",
+        "LICENSE.py",
+        "tests/conftest.md.py",
+    ],
+)
+def test_executable_source_and_checker_inputs_under_docs_are_not_documentation(path):
+    """R1-F2 of PR #655: a documentation directory does not make its files documentation."""
+    assert not is_docs(path)
+    (violation,) = check_contracts([ContractKind.DOCS_ONLY], [path])
+    assert violation.why == "not documentation"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/guide.md",
+        "docs/img/flow.svg",
+        "docs/diagram.drawio",
+        "docs/spec.pdf",
+        "docs/notes.txt",
+        "doc/a/b/c.rst",
+        "CHANGELOG.md",
+        "src/pkg/README.rst",
+        "NOTICE",
+        "LICENSE.txt",
+    ],
+)
+def test_documentation_files_and_their_assets_are_documentation(path):
+    assert is_docs(path)
+    assert check_contracts([ContractKind.DOCS_ONLY], [path]) == []
 
 
 def test_every_label_on_the_issue_holds():

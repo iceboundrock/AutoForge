@@ -719,15 +719,20 @@ included, changes what a run does.
 
 | Label | The candidate may change |
 |---|---|
-| `autoforge:tests-only` | test files and test doubles only: no runner configuration, plugin or hook file (`conftest.py`, `pytest.ini`, `pyproject.toml`, `jest.config.*`, `.github/`, a `Makefile`, ...) |
+| `autoforge:tests-only` | test files and test doubles only: no runner configuration, plugin or hook file (`conftest.py`, `pytest.ini`, `pyproject.toml`, `jest.config.*`, `.github/`, a `Makefile`, a pytest plugin module `pytest_*.py`, `plugin(s).py` or `*_plugin(s).py` under a test directory, a `plugins/` or `hooks/` directory under one, `sitecustomize.py`, `*.pth`, `setupTests.*`, ...) |
 | `autoforge:refactor` | anything but a test file or a checker configuration |
 | `autoforge:dependency-upgrade` | dependency manifests, lockfiles and the code that adapts to them, at least one manifest or lockfile, and no test file or other checker configuration |
-| `autoforge:docs-only` | documentation only (`docs/`, `doc/`, `*.md`, `*.rst`, `LICENSE`, ...) |
+| `autoforge:docs-only` | documentation only: `*.md`, `*.rst`, `*.adoc`, `LICENSE`, ... anywhere, and images, diagrams, PDFs and plain text under `docs/`, `doc/` or `documentation/`; never another file there (`docs/conf.py`, a script, a stylesheet), a checker input or a dependency manifest |
 
 The controller reads the issue's labels and the candidate's changed paths
 at the producer gate of `ANALYZE_EXECUTE` and `FIX`, from the slice's base
 (for `FIX`, the reviewed merge base: the whole PR), before it validates
-anything. Paths are classified by their directories and names alone. A
+anything. Paths are classified by their directories and names alone, so
+what they cannot show is not checked: a module a runner loads by a name
+no rule knows (named by `-p` or `addopts`, by `pytest_plugins`, by an
+installed distribution's entry point, or imported by a test) passes
+`tests-only` when it is an existing file the contract has no name for,
+and a Markdown file a doctest glob reads is still documentation. A
 candidate outside its contract blocks with `path-contract`, naming each
 path and why; so does a contract it cannot check (labels it could not
 read, or changed paths it could not read under a contract). Nothing was

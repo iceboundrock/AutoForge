@@ -12,21 +12,42 @@ The kinds, each opted into by one exact label on the issue
 
 - ``autoforge:tests-only``: test files and test doubles only, never a
   runner configuration, plugin or hook file that changes how checks are
-  discovered or run (:func:`is_checker_config`);
+  discovered or run (:func:`is_checker_config`), conventional runner
+  plugin and hook paths included (:func:`is_runner_plugin`);
 - ``autoforge:refactor``: no checker input changed, added or removed, so
   no test file and no checker configuration (ADR 0015 D7.5's
   ``checker-altered`` would follow from one);
 - ``autoforge:dependency-upgrade``: manifests, lockfiles and the code that
   adapts to them: at least one manifest or lockfile, and no test file or
   checker configuration other than a manifest;
-- ``autoforge:docs-only``: documentation only (:func:`is_docs`).
+- ``autoforge:docs-only``: documentation only (:func:`is_docs`): a
+  documentation file by its suffix or name, or an image or diagram under a
+  documentation directory, and never a file of another suffix there (a
+  ``docs/conf.py`` runs when the documentation is built), a checker input
+  or a dependency manifest.
 
 An issue with several kind labels is held to every one of them. Both ends
 of a move are changed paths. Paths are classified by fixed, language-neutral
 rules on the path alone (its directories and file name), never by what the
-candidate's files say, so the candidate cannot reclassify itself. What the
-rules cannot see (a test file a runner loads as a plugin by name, say) is a
-limit of this first contract, not a guarantee. Pure: no I/O.
+candidate's files say, so the candidate cannot reclassify itself.
+
+**What paths alone cannot establish** (R1-F1 of PR #655). The rules name
+the conventional places a runner takes its configuration, plugins and hooks
+from: the configuration files, ``conftest.py``, a module named as a pytest
+plugin (``pytest_*.py``, or ``plugin(s).py`` / ``*_plugin(s).py`` under a
+test directory), a ``plugins`` or ``hooks`` directory under a test
+directory, Python's start-up hooks (``sitecustomize.py``,
+``usercustomize.py``, ``*.pth``) and the conventional setup files of the
+JavaScript runners. A runner can also load a module by a name no rule
+sees: one named by ``-p`` or ``addopts`` in a configuration file (which
+the contract excludes), by ``pytest_plugins`` in a ``conftest.py`` (also
+excluded) or in a test module, by an installed distribution's entry point,
+or by an environment variable; and a test file can import any module. So a
+change to an existing module that something already loads that way passes
+the tests-only contract. Telling it apart needs what the files say and
+what the checks load, which this contract does not read; it is a limit,
+not a guarantee. Likewise a documentation file a check reads (a doctest
+glob over ``*.md``, say) is documentation by its path. Pure: no I/O.
 """
 
 from __future__ import annotations
@@ -122,6 +143,26 @@ CHECKER_CONFIG_PATTERNS = (
 )
 # Directories whose files run or wire checks: CI and git hooks.
 CHECKER_DIRECTORIES = (".github/", ".githooks/", ".husky/", ".circleci/", ".gitlab-ci")
+# Runner plugins and hooks, by their conventional names (R1-F1 of PR #655):
+# wherever they lie, Python's start-up hooks, a module named as a pytest
+# plugin and the JavaScript runners' setup files.
+RUNNER_PLUGIN_NAMES = frozenset({"sitecustomize.py", "usercustomize.py"})
+RUNNER_PLUGIN_PATTERNS = (
+    "pytest_*.py",
+    "*.pth",
+    "setupTests.*",
+    "setup-tests.*",
+    "jest.setup.*",
+    "vitest.setup.*",
+    "globalSetup.*",
+    "global-setup.*",
+    "globalTeardown.*",
+    "global-teardown.*",
+)
+# Under a test directory only, where the names are a plugin's by convention
+# and not production code's: a plugin module, and a plugins or hooks directory.
+TEST_PLUGIN_PATTERNS = ("plugin.py", "plugins.py", "*_plugin.py", "*_plugins.py")
+TEST_PLUGIN_DIRECTORIES = frozenset({"plugins", "pytest_plugins", "hooks"})
 # Dependency manifests, by file name or pattern.
 MANIFEST_NAMES = frozenset(
     {
@@ -144,10 +185,17 @@ MANIFEST_NAMES = frozenset(
     }
 )
 MANIFEST_PATTERNS = ("requirements*.txt", "requirements*.in", "constraints*.txt", "*.csproj")
-# Documentation: a top-level documentation directory, or a documentation file.
+# Documentation: a documentation file anywhere, by its suffix or name, and
+# under a top-level documentation directory also the images and diagrams it
+# shows. No other file there is documentation (R1-F2 of PR #655): a script, a
+# Sphinx ``conf.py`` or a stylesheet is code or configuration, whatever its
+# directory.
 DOCS_DIRECTORIES = frozenset({"docs", "doc", "documentation"})
 DOCS_SUFFIXES = frozenset({".md", ".markdown", ".rst", ".adoc", ".asciidoc"})
 DOCS_NAMES = frozenset({"LICENSE", "LICENCE", "COPYING", "NOTICE", "AUTHORS", "CONTRIBUTORS"})
+DOCS_ASSET_SUFFIXES = frozenset(
+    {".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".drawio", ".dot"}
+)
 
 
 def _named(path: str, names: frozenset[str], patterns: Sequence[str]) -> bool:
@@ -155,19 +203,47 @@ def _named(path: str, names: frozenset[str], patterns: Sequence[str]) -> bool:
     return name in names or any(fnmatchcase(name, p) for p in patterns)
 
 
+def _test_directories(path: str) -> list[str]:
+    """The directories of ``path`` at and below its first test directory, or []."""
+    directories = path.split("/")[:-1]
+    first = next((i for i, d in enumerate(directories) if d in TEST_DIRECTORIES), None)
+    return [] if first is None else directories[first:]
+
+
+def is_runner_plugin(path: str) -> bool:
+    """A runner plugin or hook by its conventional path (R1-F1 of PR #655).
+
+    Wherever it lies: Python's start-up hooks, a module named as a pytest
+    plugin (``pytest_*.py``) and the JavaScript runners' setup files. Under a
+    test directory also a plugin module (``plugin(s).py``, ``*_plugin(s).py``)
+    and every file of a ``plugins``, ``pytest_plugins`` or ``hooks``
+    directory. A module loaded by a name no rule sees is not one (the module
+    docstring says what paths cannot establish).
+    """
+    if _named(path, RUNNER_PLUGIN_NAMES, RUNNER_PLUGIN_PATTERNS):
+        return True
+    below = _test_directories(path)
+    if not below:
+        return False
+    if any(d in TEST_PLUGIN_DIRECTORIES for d in below[1:]):
+        return True
+    # A test module named for what it tests (``test_plugin.py``) is a test.
+    named_as_test = _named(path, frozenset(), TEST_FILE_PATTERNS)
+    return _named(path, frozenset(), TEST_PLUGIN_PATTERNS) and not named_as_test
+
+
 def is_checker_config(path: str) -> bool:
     """A runner configuration, plugin or hook file: it changes how checks are found or run."""
-    return _named(path, CHECKER_CONFIG_NAMES, CHECKER_CONFIG_PATTERNS) or path.startswith(
-        CHECKER_DIRECTORIES
+    return (
+        _named(path, CHECKER_CONFIG_NAMES, CHECKER_CONFIG_PATTERNS)
+        or path.startswith(CHECKER_DIRECTORIES)
+        or is_runner_plugin(path)
     )
 
 
 def is_test_file(path: str) -> bool:
     """A test file or test double: under a test directory, or named as a test."""
-    directories = path.split("/")[:-1]
-    return any(d in TEST_DIRECTORIES for d in directories) or _named(
-        path, frozenset(), TEST_FILE_PATTERNS
-    )
+    return bool(_test_directories(path)) or _named(path, frozenset(), TEST_FILE_PATTERNS)
 
 
 def is_manifest(path: str) -> bool:
@@ -179,10 +255,21 @@ def is_lockfile(path: str) -> bool:
 
 
 def is_docs(path: str) -> bool:
-    if path.split("/", 1)[0] in DOCS_DIRECTORIES and "/" in path:
-        return True
+    """Documentation (R1-F2 of PR #655): its suffix or name says so, and it is no checker input.
+
+    A documentation suffix or name anywhere; under a top-level documentation
+    directory also an image, a diagram or a plain-text file. Never a checker
+    configuration, plugin or hook, a dependency manifest or a lockfile, whatever
+    its suffix (a ``docs/requirements.txt`` is a manifest), and never another
+    file in a documentation directory: a ``docs/run.py`` is code.
+    """
+    if is_checker_config(path) or is_manifest(path) or is_lockfile(path):
+        return False
     stem, suffix = splitext(basename(path))
-    return suffix.lower() in DOCS_SUFFIXES or stem in DOCS_NAMES
+    if suffix.lower() in DOCS_SUFFIXES or (stem in DOCS_NAMES and suffix.lower() in ("", ".txt")):
+        return True
+    in_docs = "/" in path and path.split("/", 1)[0] in DOCS_DIRECTORIES
+    return in_docs and suffix.lower() in DOCS_ASSET_SUFFIXES
 
 
 @dataclass(frozen=True)
