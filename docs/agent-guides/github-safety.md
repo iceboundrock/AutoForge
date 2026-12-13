@@ -195,6 +195,24 @@ failure in its prompt; the third failure of the phase entry blocks, naming
 the candidate, the definition and the record, with nothing pushed or
 created ([workflow.md](workflow.md), "Candidate validation gates").
 
+Before that validation, the producer gate (ANALYZE_EXECUTE's and FIX's
+alike) reads the slice (#624, ADR 0016 D4, D5;
+`src/autoforge/change_brief.py`): the issue's labels, through the client
+(`get_issue_labels`), and the changed lines from the slice's base (the
+entry's base, or the reviewed merge base for FIX) to the candidate,
+through `materialize.diff_numstat`, which reads the shared store in a git
+directory of the controller's own and never fetches a missing object
+(#505). Their facts go to the run log as one bookkeeping line
+(`<phase>-slice-facts`, `(slice facts at the producer gate; no agent)`).
+An `autoforge:` kind label (`tests-only`, `refactor`,
+`dependency-upgrade`, `docs-only`) puts the candidate under that kind's
+path contract (`src/autoforge/path_contract.py`); a candidate outside it
+blocks with `path-contract` before anything is validated, read for,
+planned or sent, and so does a contract that cannot be checked: labels a
+conclusive read could not return, or changed paths unread under a
+contract. A transient label read raises, for `resume`. The count is a
+shadow fact: no budget is enforced, and nothing stops on it.
+
 Then, in order, all from one persisted plan:
 
 1. The precondition read: the default branch is read again, the open PRs
@@ -207,7 +225,8 @@ Then, in order, all from one persisted plan:
    sent. Otherwise the `push` record (the candidate, compare-and-swap
    against the recorded head) and the `implementation_pr` record (onto the
    default branch the entry read; the agent's title, its body followed by
-   `Closes #n` and the marker) or the `adopt_pr` record (the PR the entry
+   the controller's verification section, `Closes #n` and the marker) or
+   the `adopt_pr` record (the PR the entry
    recorded; its current body followed by the same two lines, against its
    digest) are saved with the completion context in one save. The load
    refuses a plan whose PR the observation does not explain: a create
@@ -295,6 +314,16 @@ Then, before each launch (a correction relaunch too), the credential
 preflight runs and the phase's read context is written ("Agents hold no
 GitHub credential" below): a refusal stops the step before anything is
 charged or saved.
+
+An ANALYZE_EXECUTE, REVIEW or FIX launch also gets the change brief
+(`{{CHANGE_BRIEF}}`, #624, ADR 0016 D6; `change_brief.launch_brief`), read
+after the read context: the issue's labels and the contract they name,
+and for REVIEW and FIX the changed lines from the reviewed merge base to
+the reviewed HEAD, the diff the reviewer reads. FIX's brief adds the
+records the round's validation binding names. Every line says whether it
+is controller-observed or an agent's claim. It is information, never a
+decision: a read that fails is shown as failed and the launch goes ahead,
+a transient one included, and nothing of it is saved.
 
 ### Before REVIEW
 
@@ -1883,6 +1912,21 @@ it, when it contains:
 
 `published_payload_problem` applies the credential rule to a whole payload,
 so a credential split across fields is refused too.
+
+The PR verification section K2 writes (#624, ADR 0016 D6;
+`change_brief.pr_body_with_verification`) is the controller's own text: the
+candidate and base SHAs, the changed-lines count, the path contract, each
+validation record's line (the definition's argv as the record holds it,
+redacted and bounded) and the agent's `tests` field compared with the
+records by count only. No agent text is quoted into it, so a mention or a
+closing keyword in `tests` never reaches GitHub. It sits in the part of the
+body a state load holds to the parser's `pr_body` rules again (K2's cross
+check), so it is added only when the text with it passes them, the bound
+of `MAX_PR_BODY_CHARS` included; otherwise a one-line note stands in its
+place, or nothing when even the note does not pass. Its
+heading is plain Markdown, which an agent's own text could imitate; it
+names the commit it describes, and REVIEW's brief tells the reviewer which
+facts are the controller's.
 `published_markdown_problem` applies the mention rule to Markdown the
 controller composes from several fields (the review comment before its
 marker): a fence one field leaves open and a later field closes, or raw

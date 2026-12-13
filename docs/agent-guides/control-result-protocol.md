@@ -318,6 +318,25 @@ agent's account, and the controller validates the exact candidate the
 result names before anything is published. A failure there is not a
 correction of the result; see the workflow guide.
 
+### The change brief (#624)
+
+ADR 0016 D6. `analyze_execute.md`, `review.md` and `fix.md` require
+`{{CHANGE_BRIEF}}`, rendered from `prompts/change_brief.md` by
+`change_brief.launch_brief` immediately before the launch (a placeholder,
+`CHANGE_BRIEF_PENDING`, in a plan or a dry run). Each line is labelled
+**controller-observed** or **agent claim**: the issue's labels and the
+path contract they name; for REVIEW and FIX the changed lines from the
+reviewed merge base to the reviewed HEAD, counted with lockfiles,
+generated files and moves apart (a shadow measure that decides nothing);
+for REVIEW a pointer to the evidence section and to the PR body's
+verification section, which describes only the commit it names; for FIX
+the records the round's validation binding names; and the earlier findings
+and resolutions as the claims they are. No schema has a field for it, and
+nothing in a result is compared with it. The `tests` field of
+ANALYZE_EXECUTE is compared with the gate's validation records by count in
+the PR's verification section ([github-safety.md](github-safety.md),
+"Published content"); its entries are not quoted there.
+
 ### Review payload bounds
 
 Review output is untrusted project data, and every accepted finding is

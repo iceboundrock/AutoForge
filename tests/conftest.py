@@ -673,6 +673,13 @@ class FakeGitHub:
         self.get_issue_error: GitHubError | None = None  # every get_issue call raises this
         # get_issue calls for these URLs (canonical) raise; others answer.
         self.get_issue_errors: dict[str, GitHubError] = {}
+        # #624: the labels each issue carries (canonical URL -> names), read by
+        # the producer gate's path contract and the change brief; an error in
+        # `issue_labels_error` is raised instead. Not recorded in `calls`, so the
+        # call sequences existing tests pin are unchanged.
+        self.issue_labels: dict[str, tuple[str, ...]] = {}
+        self.issue_labels_error: Exception | None = None
+        self.issue_label_reads: list[str] = []
         # Each issue's native parent, as GitHub's ``parent_issue_url`` names it
         # (#287), by the canonical URL ``add_issue`` registered: an issue a test
         # adds is a sub-issue of EPIC unless ``parent`` says otherwise; the EPIC
@@ -922,6 +929,13 @@ class FakeGitHub:
 
     def get_issue_state(self, url: str) -> str:
         return self.get_issue(url).state
+
+    def get_issue_labels(self, url: str) -> tuple[str, ...]:
+        canonical = parse_issue_url(url).canonical
+        self.issue_label_reads.append(canonical)
+        if self.issue_labels_error is not None:
+            raise self.issue_labels_error
+        return tuple(sorted(self.issue_labels.get(canonical, ())))
 
     def get_issue_node(self, url: str) -> IssueNode:
         self.calls.append(("get_issue_node", url))
@@ -2435,6 +2449,40 @@ def analyze_payload(head_sha: str, **overrides) -> dict:
         "tests": ["pytest: passed"],
         **overrides,
     }
+
+
+# #624: K2's body is the agent's text, the controller's verification section of
+# the candidate, then the closing block; and each producer gate writes one
+# ``<phase>-slice-facts`` bookkeeping line to the run log beside the launches.
+VERIFICATION_HEADING = "## Verification by the controller"
+SLICE_FACTS_SUFFIX = "-slice-facts"
+
+
+def without_verification(body: str) -> str:
+    """``body`` with its controller verification section taken out (#624).
+
+    The section must be there exactly once, between the agent's text and the
+    closing block, so a test comparing the rest compares what it did before.
+    """
+    text, sep, rest = body.partition(f"\n\n{VERIFICATION_HEADING}\n")
+    assert sep and VERIFICATION_HEADING not in rest, body
+    _, sep, closing_block = rest.rpartition("\n\nCloses #")
+    assert sep, body
+    return f"{text}\n\nCloses #{closing_block}"
+
+
+def launch_dirs(run_dir) -> list[Path]:
+    """The run log's step directories, sorted, without the slice-facts lines (#624)."""
+    return sorted(
+        p for p in Path(run_dir).iterdir() if p.is_dir() and SLICE_FACTS_SUFFIX not in p.name
+    )
+
+
+def launch_events(run_dir) -> list[dict]:
+    """The run log's journal lines, in order, without the slice-facts lines (#624)."""
+    lines = (Path(run_dir) / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [json.loads(line) for line in lines]
+    return [e for e in events if not str(e.get("phase", "")).endswith(SLICE_FACTS_SUFFIX)]
 
 
 def implement(req, **overrides) -> str:

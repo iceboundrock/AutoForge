@@ -710,6 +710,41 @@ pushed HEAD; so does a PR retargeted to another base, or a base rewritten
 under its name, at any point of the phase. The decision table is in
 [Workflow: leaving BLOCKED](agent-guides/workflow.md#leaving-blocked-the-operators-unblock).
 
+### BLOCKED on a path contract
+
+An issue labelled with one of the kind labels below is held to that
+kind's contract on the paths its candidate may change (ADR 0016 D4). Only
+these exact labels count; no other label, `refactor` or `documentation`
+included, changes what a run does.
+
+| Label | The candidate may change |
+|---|---|
+| `autoforge:tests-only` | test files and test doubles only: no runner configuration, plugin or hook file (`conftest.py`, `pytest.ini`, `pyproject.toml`, `jest.config.*`, `.github/`, a `Makefile`, ...) |
+| `autoforge:refactor` | anything but a test file or a checker configuration |
+| `autoforge:dependency-upgrade` | dependency manifests, lockfiles and the code that adapts to them, at least one manifest or lockfile, and no test file or other checker configuration |
+| `autoforge:docs-only` | documentation only (`docs/`, `doc/`, `*.md`, `*.rst`, `LICENSE`, ...) |
+
+The controller reads the issue's labels and the candidate's changed paths
+at the producer gate of `ANALYZE_EXECUTE` and `FIX`, from the slice's base
+(for `FIX`, the reviewed merge base: the whole PR), before it validates
+anything. Paths are classified by their directories and names alone. A
+candidate outside its contract blocks with `path-contract`, naming each
+path and why; so does a contract it cannot check (labels it could not
+read, or changed paths it could not read under a contract). Nothing was
+validated, pushed or published. If the issue's kind is wrong, change its
+labels; otherwise rework the candidate in the agent worktree so it stays
+inside the contract. Then `unblock`: the gate reads the labels and checks
+again. The implementer and the fixer are told their contract in their
+prompt's change brief.
+
+Every gate also counts the slice's changed lines (lockfiles, generated
+files and moves apart) and records the count in the run log as a
+`<phase>-slice-facts` line, for the run scorecard. It is a shadow measure:
+no budget is enforced. The PR the controller opens carries a
+"Verification by the controller" section with the count, the contract and
+each validation command's outcome on the published commit, and REVIEW and
+FIX launches get a brief with the same facts for the reviewed revision.
+
 ### A finding the fixer cannot resolve
 
 Some findings ask for something no commit can carry, such as a PR

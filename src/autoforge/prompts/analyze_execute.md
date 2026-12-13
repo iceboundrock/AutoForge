@@ -42,6 +42,8 @@ the object store this worktree shares. A branch or a marker-bearing PR for this
 issue that the controller did not journal stops the run: it is never adopted
 silently.
 
+{{CHANGE_BRIEF}}
+
 {{WORKTREE_STATE}}
 
 {{VALIDATION_FAILURE}}

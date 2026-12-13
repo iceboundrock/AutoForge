@@ -2664,6 +2664,32 @@ class GitHubClient:
     def get_issue_state(self, url: str) -> str:
         return self.get_issue(url).state
 
+    def get_issue_labels(self, url: str) -> tuple[str, ...]:
+        """The names of the labels the issue carries now, sorted (#624).
+
+        What a per-kind path contract is read from (ADR 0016 D4). The answer
+        must name the issue asked about, and every label must have a name: a
+        reply that does not is a conclusive GitHubError, never an empty set,
+        so a contract is never dropped for a malformed reply.
+        """
+        ref = parse_issue_url(url)
+        what = f"labels of issue {ref.canonical}"
+        data = self._api_json(["issue", "view", ref.canonical, "--json", "url,labels"])
+        answered = data.get("url")
+        try:
+            same = isinstance(answered, str) and parse_issue_url(answered).same_target(ref)
+        except ConfigurationError:
+            same = False
+        if not same:
+            raise GitHubWrongTargetError(f"{what}: `gh` answered for {answered!r}", str(answered))
+        rows = data.get("labels")
+        if not isinstance(rows, list):
+            raise GitHubError(f"{what}: 'labels' is not a list")
+        names = [row.get("name") if isinstance(row, dict) else None for row in rows]
+        if not all(isinstance(name, str) and name for name in names):
+            raise GitHubError(f"{what}: a label has no name")
+        return tuple(sorted(str(name) for name in names))
+
     def edit_issue_body(self, url: str, body: str) -> None:
         """Replace the whole body of an issue (``gh issue edit --body-file``).
 

@@ -36,6 +36,7 @@ from autoforge.state import load_state
 from tests import claude_fake
 from tests.conftest import (
     PR,
+    SLICE_FACTS_SUFFIX,
     analyze_payload,
     block,
     commit_in,
@@ -734,6 +735,7 @@ def test_a_stopped_cli_whose_reply_the_engine_refuses_is_corrected(
         (
             json.loads(path.read_text(encoding="utf-8"))
             for path in state_dir.rglob("execution.json")
+            if SLICE_FACTS_SUFFIX not in path.parent.name
         ),
         key=lambda execution: execution["started_at"],
     )

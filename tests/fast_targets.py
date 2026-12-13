@@ -113,6 +113,11 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/effects.py": LOOP,
     # #423, #643: K12's plan, receipt, outcome and operator text.
     "src/autoforge/pr_description.py": (*LOOP, "test_pr_body_update", "test_unblock"),
+    # #624: the slice's facts, the path contracts, the PR verification section,
+    # the change brief and the validation sections moved beside them.
+    "src/autoforge/change_brief.py": (*LOOP, "test_change_brief", "test_validation_gates"),
+    "src/autoforge/change_size.py": ("test_change_brief",),
+    "src/autoforge/path_contract.py": ("test_change_brief",),
     # #651: a REVIEW round's inline review and thread resolutions.
     "src/autoforge/inline_review.py": (*LOOP, "test_inline_review"),
     "src/autoforge/inline_publication.py": (*LOOP, "test_inline_review"),

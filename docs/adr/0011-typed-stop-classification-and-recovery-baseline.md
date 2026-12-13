@@ -234,6 +234,7 @@ exhaustive by `test_every_error_class_is_mapped_explicitly`.
 | bounds | step entry (`_step_once`) | `blocked` | `step-budget`, `review-round-cap`, `producer-validation-bound` |
 | bounds | REVIEW's apply (round with findings) | `blocked` | `review-round-cap`, `review-stagnation`, `review-failure-class-recurring` (#454), `replan-refused` |
 | bounds | candidate validation (ADR 0006) | `blocked` | `validation-interrupted`, `validation-inconclusive`, `producer-validation-bound` |
+| bounds | the producer gate's path contract, before validation (#624, ADR 0016 D4) | `blocked` | `path-contract`: a candidate outside the per-kind path contract its issue's `autoforge:` label names, or a contract that could not be checked (the labels, or the changed paths under a contract, unread) |
 | bounds | REPLAN_REEXECUTE's reducer | `blocked` | `replan-refused` |
 | bounds | UPDATE_EPIC's re-selection | `blocked` | `selection-rejected` |
 | K9 / K10 | FIX's prefix pass and drive | `blocked` | `acceptance-action`, `operator-actions` |

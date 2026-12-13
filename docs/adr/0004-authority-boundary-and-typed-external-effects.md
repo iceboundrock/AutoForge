@@ -1064,7 +1064,13 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
   - K1 is `observed`.
 - **Payload:** a title and body. The body is the agent's validated text
   followed by a controller-rendered `Closes #n` line and the implementation
-  marker, which names the record's run as the PR's owner (D9.4a).
+  marker, which names the record's run as the PR's owner (D9.4a). *Amended
+  by #624:* between the two, the controller's verification section of the
+  candidate (ADR 0016 D6), rendered from its own gate facts and validation
+  records when the record is planned and saved in this payload, so a
+  recovery sends the same bytes and the completion read-back compares them
+  as before. K3 appends no section, and K12 keeps none: the section is part
+  of the base a K12 record binds to, and a replacement leaves it out.
 - **Completion read-back:** the all-states listing filtered by head branch
   shows exactly one PR, and it is:
   - open;

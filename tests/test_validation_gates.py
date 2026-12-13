@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from autoforge import cli
+from autoforge import engine as engine_module
 from autoforge.config import _claude_profile, _opencode_profile, default_config
 from autoforge.errors import ControlResultValidationError
 from autoforge.evidence import (
@@ -241,15 +242,16 @@ def test_a_crash_between_failures_keeps_the_count(tmp_state_dir):
     assert saved(eng2).producer_validation_failure["count"] == 2
 
 
-def test_a_crash_at_the_bound_blocks_without_relaunching(tmp_state_dir):
+def test_a_crash_at_the_bound_blocks_without_relaunching(tmp_state_dir, monkeypatch):
     """The save that reached the bound, then a crash before the BLOCKED write."""
     gh = FakeGitHub()
     eng = producing(tmp_state_dir, gh, scripted(implement, implement, implement), FAILS)
     eng.step()
     eng.step()
-    eng._producer_bound_text = crashing
-    with pytest.raises(KeyboardInterrupt):
-        eng.step()
+    with monkeypatch.context() as patched:
+        patched.setattr(engine_module, "producer_bound_text", crashing)
+        with pytest.raises(KeyboardInterrupt):
+            eng.step()
     s = saved(eng)
     assert s.phase == Phase.ANALYZE_EXECUTE
     assert s.producer_validation_failure["count"] == MAX_FAILURE_COUNT

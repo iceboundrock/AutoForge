@@ -144,6 +144,18 @@ claims.py           durable GitHub claims: marker schemas, renderers, scan, card
 pr_description.py   K12 (#423, #643), pure: the record replacing the run's own PR's
                     description, title or both, its receipt and outcome, and the
                     words an operator reads for it
+change_size.py      a candidate's changed-lines count from `git diff-tree --numstat -M`
+                    (#624, ADR 0016 D5): lockfiles, generated files and moves counted
+                    apart; the shadow budget's measure, no threshold; pure
+path_contract.py    per-kind path contracts (#624, ADR 0016 D4): the `autoforge:` kind
+                    labels, path classes (tests, checker configuration, manifests,
+                    lockfiles, docs) by path alone, the violations; pure
+change_brief.py     what the controller renders of its own records (#624, ADR 0016 D6):
+                    the validation sections and producer bound text (from the
+                    engine), the producer gate's slice facts (labels, contract, count;
+                    the `path-contract` stop text, the run log's bookkeeping line), the
+                    PR verification section K2 writes, the ANALYZE/REVIEW/FIX change
+                    brief; reads through the client and materialize, persists nothing
 inline_review.py    a REVIEW round's inline comments (#651), pure: the reviewed diff's
                     commentable lines from GitHub's patches, the anchor check, the
                     K14 bodies and markers, which threads K15 may resolve
@@ -404,6 +416,11 @@ agent_worktree.py, git_workspace.py, engine.py
                                                      and state-and-recovery.md + ADR 0005
                                                      D6
 result_parser.py, prompts/*.md                    -> docs/agent-guides/control-result-protocol.md
+change_brief.py, change_size.py, path_contract.py -> docs/agent-guides/github-safety.md ("After
+                                                     ANALYZE_EXECUTE", "Published content") +
+                                                     docs/adr/0016-positioning-small-slices-
+                                                     unforgeable-evidence-and-human-decision-
+                                                     points.md (D4 to D6) + ADR 0011 for the stop
 pr_description.py                                 -> docs/adr/0004-authority-boundary-and-
                                                      typed-external-effects.md (K12) + docs/
                                                      agent-guides/github-safety.md

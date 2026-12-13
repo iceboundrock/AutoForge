@@ -620,6 +620,15 @@ DIAGNOSES: dict[StopReasonCode, Diagnosis] = {
         "nothing was pushed or published",
         f"fix what kept the validation from running (the reason names it), {_UNBLOCK_AFTER}",
     ),
+    StopReasonCode.PATH_CONTRACT: Diagnosis(
+        "the candidate changes a path its issue's per-kind path contract excludes (a "
+        "`autoforge:` kind label: tests-only, refactor, dependency-upgrade or docs-only), or "
+        "the contract could not be checked; nothing was validated, pushed or published "
+        "(ADR 0016 D4)",
+        "if the issue's kind is wrong, change its labels; otherwise rework the candidate in "
+        f"the agent worktree so it stays inside the contract, {_UNBLOCK_AFTER}: the next "
+        "producer gate reads the labels and checks the contract again",
+    ),
     StopReasonCode.SELECTION_REJECTED: Diagnosis(
         "UPDATE_EPIC selected an unusable next issue as often as it may; the run stays on "
         "its issue and nothing was switched",

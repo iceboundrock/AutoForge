@@ -53,6 +53,7 @@ from .conftest import (
     bind_unix,
     certify_review,
     git_repo,
+    launch_dirs,
     real_sandbox_backend,
     watched_fifo,
 )
@@ -1074,7 +1075,7 @@ def test_an_all_pi_run_is_sandboxed_in_every_child(
     run_dir = eng.paths.logs_dir / eng.state.run_id
     executions = [
         json.loads((p / "execution.json").read_text(encoding="utf-8"))
-        for p in sorted(run_dir.iterdir())
+        for p in launch_dirs(run_dir)
         if (p / "execution.json").exists()
     ]
     assert executions and all(e["sandbox"]["enforced"] for e in executions)

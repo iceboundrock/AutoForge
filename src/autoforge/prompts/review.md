@@ -37,6 +37,8 @@ already fetched the reviewed HEAD `{{REVIEWED_HEAD_SHA}}` and the merge base
 comment carrying this round's marker that the controller did not post stops
 the run: it is never adopted.
 
+{{CHANGE_BRIEF}}
+
 {{VALIDATION_EVIDENCE}}
 
 ## Steps

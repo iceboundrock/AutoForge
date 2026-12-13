@@ -8,7 +8,6 @@ persistence.
 """
 
 import dataclasses
-import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,11 +42,14 @@ from tests.conftest import (
     fix_commit,
     fixer,
     implement,
+    launch_dirs,
     launch_environment,
+    launch_events,
     make_engine,
     pollute_operator_environment,
     read_context_of,
     review_result,
+    without_verification,
 )
 
 
@@ -127,11 +129,20 @@ def test_full_loop_to_ready_for_merge(tmp_state_dir, sandbox_mode):
     assert s.step_count == 5
     # log dirs: one per agent invocation
     run_dir = eng.paths.logs_dir / s.run_id
-    dirs = sorted(p.name for p in run_dir.iterdir() if p.is_dir())
+    dirs = [p.name for p in launch_dirs(run_dir)]
     assert len(dirs) == 4
-    assert [
-        json.loads(line)["phase"] for line in (run_dir / "events.jsonl").read_text().splitlines()
-    ] == ["ANALYZE_EXECUTE", "REVIEW", "FIX", "REVIEW"]
+    assert [e["phase"] for e in launch_events(run_dir)] == [
+        "ANALYZE_EXECUTE",
+        "REVIEW",
+        "FIX",
+        "REVIEW",
+    ]
+    # #624: each producer gate wrote one bookkeeping line of the slice's facts.
+    slices = [p.name for p in run_dir.iterdir() if p.is_dir() and p.name not in dirs]
+    assert sorted(name.split("-", 1)[1] for name in slices) == [
+        "analyze_execute-slice-facts-1",
+        "fix-slice-facts-1",
+    ]
     _sandboxed_as_configured(eng, sandbox_mode)
 
 
@@ -571,8 +582,10 @@ def test_an_all_pi_run_routes_every_launch_through_its_profile(tmp_state_dir, tm
     closing = f"Closes #2\n\n{render_implementation_marker(ISSUE, eng.state.run_id)}"
     marker = render_progress_marker(ISSUE, PR)
     reviews = [controller_review_comment(eng, n).body for n in range(1, 7)]
-    assert gh.effect_writes == [
-        ("create_pull_request", "owner/repo", f"{pr_body}\n\n{closing}"),
+    created = gh.effect_writes[0]
+    assert created[:2] == ("create_pull_request", "owner/repo")
+    assert without_verification(created[2]) == f"{pr_body}\n\n{closing}"
+    assert gh.effect_writes[1:] == [
         *(("create_pr_comment", PR, body) for body in reviews),
         ("create_issue_comment", EPIC, f"Issue done; the PR is merged.\n\n{marker}"),
     ]
@@ -731,8 +744,7 @@ def test_every_remote_launch_gets_no_credential_route_and_its_read_context(
     assert "previous-review-comment.md" in seen[3][1]
     # Each launch's record names what the controller set, by name only.
     run_dir = eng.paths.logs_dir / eng.state.run_id
-    for line in (run_dir / "events.jsonl").read_text().splitlines():
-        event = json.loads(line)
+    for event in launch_events(run_dir):
         if "metadata" in event:
             assert "GH_TOKEN" in event["metadata"]["env_set"]
 

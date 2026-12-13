@@ -5,6 +5,34 @@ so.
 
 ## Unreleased
 
+### Path contracts by issue kind, a shadow changed-lines count, and the controller's verification section (#624)
+
+An issue labelled `autoforge:tests-only`, `autoforge:refactor`,
+`autoforge:dependency-upgrade` or `autoforge:docs-only` is now held to that
+kind's contract on the paths its candidate may change. The producer gate
+of `ANALYZE_EXECUTE` and `FIX` checks it before validating anything; a
+candidate outside it, or a contract that cannot be checked, blocks with the
+new stop code `path-contract`, naming each path
+([usage](docs/usage.md#blocked-on-a-path-contract)). No other label changes
+anything, so a run on an issue without these labels behaves as before,
+except that the gate now reads the issue's labels: a transient failure of
+that read is retried by `resume`, and a conclusive one blocks.
+
+Each gate also counts the slice's changed lines (`git diff-tree --numstat
+-M`, lockfiles, generated files and moves counted apart) and writes the
+count to the run log as a `<phase>-slice-facts` bookkeeping line. It is a
+shadow measure: no budget is enforced.
+
+The PR the controller opens now carries a "Verification by the controller"
+section between the agent's description and `Closes #n`: the commit it
+describes, the count, the contract, each validation command's outcome, and
+how many of the agent's `tests` entries name a command the controller ran.
+A later push is not covered by it, and a description a FIX replaces no
+longer holds it. `ANALYZE_EXECUTE`, `REVIEW` and `FIX` prompts gain a
+change brief with the same facts for the revision they work on, each line
+labelled as controller-observed or as an agent's claim. The prompt label
+moves from `v24` to `v25`; the state protocol is unchanged.
+
 ### A fix may replace the PR's title with its description; protocol 25 (#643)
 
 A FIX that resolves a finding by replacing the run's own PR description

@@ -373,6 +373,30 @@ def holds_commit(runner: Runner, repo: str, commit: str) -> bool:
     return len(fields) == 3 and fields[:2] == [commit, "commit"]
 
 
+def diff_numstat(runner: Runner, repo: str, base: str, commit: str) -> str:
+    """``git diff-tree --numstat -z -M`` from ``base`` to ``commit`` in ``repo``'s shared store.
+
+    The changed-lines facts of a candidate (#624, ADR 0016 D5): read as
+    :func:`materialize` reads the store, through a git directory of the
+    controller's own, so a blob a partial clone lacks is missing (a
+    :class:`~autoforge.errors.MaterializationError`), never fetched (#505).
+    Plumbing reads no diff driver, ``textconv`` or external diff, and the
+    private directory has no attributes, so the numbers are git's own count
+    of the committed bytes. Renames are detected (``-M``) so a moved file's
+    unchanged lines are not counted. Both ids must be full commit ids of the
+    store's object format; the raw ``-z`` output is returned for
+    :func:`autoforge.change_size.parse_numstat`.
+    """
+    object_format = read_object_format(runner, repo)
+    for oid in (base, commit):
+        if not _is_oid(oid.encode("ascii", "replace"), object_format):
+            raise CandidateNotMaterializableError(
+                f"{oid!r} is not a full {object_format} commit id of {repo}"
+            )
+    with _store(runner, repo, commit, object_format) as store:
+        return _git(runner, store, ["diff-tree", "-r", "-z", "--numstat", "-M", base, commit])
+
+
 def _is_oid(value: bytes, object_format: str) -> bool:
     return len(value) == _HEX_LENGTH[object_format] and _HEX_RE.fullmatch(value) is not None
 

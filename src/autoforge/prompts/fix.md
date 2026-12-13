@@ -136,6 +136,8 @@ reason or a URL in prose is a claim, not evidence. Request
 `operator_acceptance` instead; the operator can post your text or bind an
 existing comment.
 
+{{CHANGE_BRIEF}}
+
 {{WORKTREE_STATE}}
 
 {{VALIDATION_FAILURE}}

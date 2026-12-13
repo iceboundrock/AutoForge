@@ -63,6 +63,9 @@ TEMPLATE_FILES = (
     # common.md's {{PROVIDER_SECTION}} for the provider that names it
     # (``AgentProvider.prompt_section``).
     "claude_background_work.md",
+    # The change brief (#624, ADR 0016 D6), rendered into analyze_execute.md's,
+    # review.md's and fix.md's {{CHANGE_BRIEF}} immediately before the launch.
+    "change_brief.md",
 )
 
 # The trusted header prepended to every phase template.

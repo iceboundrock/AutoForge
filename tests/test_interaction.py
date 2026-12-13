@@ -78,7 +78,7 @@ from autoforge.sdk_policy import (
 from autoforge.state import load_state
 from autoforge.transitions import Phase
 
-from .conftest import implement, make_engine
+from .conftest import implement, launch_dirs, make_engine
 
 TOKEN = "ghp_" + "a1B2" * 9
 DIGEST = input_digest({"command": "make test"}, "a test input")
@@ -1825,7 +1825,7 @@ def _install(eng, provider):
 
 def _last_execution(eng) -> dict:
     run_dir = eng.paths.logs_dir / eng.state.run_id
-    step = sorted(p for p in run_dir.iterdir() if p.is_dir())[-1]
+    step = launch_dirs(run_dir)[-1]
     return json.loads((step / "execution.json").read_text(encoding="utf-8"))
 
 
