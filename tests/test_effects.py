@@ -109,6 +109,7 @@ from autoforge.effects import (
     take_over_body,
 )
 from autoforge.errors import (
+    ControlResultValidationError,
     EffectConflictError,
     GitHubError,
     GitHubNotFoundError,
@@ -1505,6 +1506,58 @@ def test_a_corrupt_record_fails_loudly(base, mutate, match):
     with pytest.raises(StateError, match=match) as info:
         EffectRecord.from_dict(raw)
     assert SECRET not in str(info.value)
+
+
+# -- records journaled before the verification section existed (PR #656 R1-F1) ----------
+
+LEGACY_HEADING = "## Verification by the AutoForge controller"
+LEGACY_TEXTS = [
+    pytest.param(f"{LEGACY_HEADING}\n\nThe agent's own account of its testing.", id="opens-with"),
+    pytest.param(f"Implements it.\n\n{LEGACY_HEADING}\n\npytest passed.", id="holds"),
+    pytest.param(f"{LEGACY_HEADING}\nNo blank line after the heading.", id="opens-tight"),
+]
+
+
+@pytest.mark.parametrize("text", LEGACY_TEXTS)
+def test_a_k2_or_k7_journaled_before_the_section_existed_still_loads(text):
+    """Protocol 25 planned agent text holding the section's heading before #624 made
+    the parser refuse it; the journal's rules leave the heading rule out, so such a
+    pending create loads and is completed exactly as it was planned."""
+    from autoforge.result_parser import journaled_pr_body, validate_pr_body
+
+    with pytest.raises(ControlResultValidationError, match="only the controller writes"):
+        validate_pr_body(text)
+    assert journaled_pr_body(text) == text
+    for record in (
+        impl_record(body=f"{text}\n\n{CLOSING}"),
+        replacement_record(summary=text),
+    ):
+        loaded = EffectRecord.from_dict(json.loads(json.dumps(record.to_dict())))
+        assert loaded == record and loaded.body.startswith(text)
+
+
+def test_a_journaled_section_and_the_text_beside_it_load_and_policy_still_applies():
+    """A record planned with the section reads as the section and the agent's text;
+    a heading-led text that is no section is read whole, and neither reading lets
+    through what the published-content policy refuses."""
+    from autoforge.change_brief import verification_section
+    from autoforge.effects import verified_text
+
+    section = verification_section(SHA_B, [], context="x", claims=None)
+    record = impl_record(body=f"{verified_text(section, 'Implements it.')}\n\n{CLOSING}")
+    assert EffectRecord.from_dict(record.to_dict()) == record
+    record = replacement_record(summary=verified_text(section, f"{LEGACY_HEADING}\n\nOld."))
+    assert EffectRecord.from_dict(record.to_dict()) == record
+    for body in (
+        f"{LEGACY_HEADING}\n\n{CREDENTIAL_TEXT}\n\n{CLOSING}",
+        f"{verified_text(section, CREDENTIAL_TEXT)}\n\n{CLOSING}",
+    ):
+        with pytest.raises(StateError, match="redaction-invariant|invalid PR body"):
+            EffectRecord.from_dict(impl_record(body=body).to_dict())
+    with pytest.raises(StateError, match="invalid PR body: .*a control character"):
+        EffectRecord.from_dict(
+            impl_record(body=f"{LEGACY_HEADING}\n\nA\x0bB\n\n{CLOSING}").to_dict()
+        )
 
 
 @pytest.mark.parametrize("raw", [None, [], "record", 3])

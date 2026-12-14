@@ -358,7 +358,12 @@ contain it, compared without regard to case or spacing
 correction. The rule keeps a plain imitation out of text published beside
 the section. It proves nothing about authorship: other characters pass it,
 and whoever can edit a description on GitHub can write the heading there.
-The section itself says that it is not signed.
+The section itself says that it is not signed. The rule is the parser's, for
+a result it accepts now; a journaled K2, K7 or K12 record is re-validated
+without it (`result_parser.journaled_pr_body`, `journaled_pr_body_update`),
+because protocol 25 planned agent text holding the heading before #624 and
+such a pending write still completes as it was planned (PR #656 R1-F1; ADR
+0004 D13.15).
 
 ### Review payload bounds
 

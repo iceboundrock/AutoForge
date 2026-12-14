@@ -52,7 +52,9 @@ What changes for an existing setup:
 
 The state protocol stays 25: nothing new is persisted, and a run in
 progress continues. An effect planned before the upgrade completes as it
-was planned, without the section. The prompt version is `v25`. The label
+was planned, without the section, even when the agent's text in it holds
+the section's heading: the heading rule applies to results accepted after
+the upgrade, not to records already journaled. The prompt version is `v25`. The label
 read and the description writes have not been run against the real GitHub
 API.
 

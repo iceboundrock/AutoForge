@@ -1668,7 +1668,10 @@ Further rules:
   text bound (`MAX_PR_BODY_CHARS`) plus the section, the closing block and
   the transaction marker stay under GitHub's body limit
   (`test_the_section_is_bounded_at_the_most_the_controller_accepts_and_never_left_out`).
-  A record planned before #624 holds none and completes as planned.
+  A record planned before #624 holds none and completes as planned, even
+  when its agent text holds the heading, at its start or elsewhere: a
+  journaled record is re-validated without the heading rule, which is the
+  parser's for a result it accepts now (ADR 0004 D13.15, PR #656 R1-F1).
 - **Record text is published defensively.** A command line is shown in a
   code span, bounded; one that the published-content rules would refuse (a
   credential shape, a closing reference, a mention that escapes the span)

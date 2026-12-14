@@ -1149,14 +1149,28 @@ def validate_pr_body(text: str, *, phase: str = "ANALYZE_EXECUTE") -> str:
     Non-blank, at most :data:`MAX_PR_BODY_CHARS`, multi-line text with no
     other control character, and publishable (:func:`published_text_problem`):
     the agent's part of the PR body, before the controller's ``Closes #n``
-    and markers. The checks :meth:`AnalyzeExecuteResult.from_payload` and
-    :meth:`ReplanReexecuteResult.from_payload` apply, with the same messages,
-    so the agent's part of a persisted K2 or K7 body can be re-validated
-    under the parser's rules.
+    and markers, which may not name the heading of the controller's section.
+    The checks :meth:`AnalyzeExecuteResult.from_payload` and
+    :meth:`ReplanReexecuteResult.from_payload` apply, with the same messages.
+    The agent's part of a persisted K2 or K7 body is re-validated by
+    :func:`journaled_pr_body`, which leaves the heading rule out.
     """
-    return _not_controller_section(
-        _pr_text(text, "pr_body", MAX_PR_BODY_CHARS, _multi_line, phase), "pr_body", phase
-    )
+    return _not_controller_section(journaled_pr_body(text, phase=phase), "pr_body", phase)
+
+
+def journaled_pr_body(text: str, *, phase: str = "ANALYZE_EXECUTE") -> str:
+    """``text`` as the agent's part of a journaled K2 or K7 body, or a rejection.
+
+    :func:`validate_pr_body` without the rule on the controller's section
+    heading (#624, PR #656 R1-F1). That rule is the parser's, for a result it
+    accepts now; a record already in a journal was planned under the rules of
+    its protocol, and protocol 25 planned agent text that held the heading
+    before the rule existed. Re-validating a journaled record under the
+    stricter rule would leave a pending write that loads nowhere, so the
+    loader holds it to these rules: the bounds and the published-content
+    policy, which still apply to everything a resumed write publishes.
+    """
+    return _pr_text(text, "pr_body", MAX_PR_BODY_CHARS, _multi_line, phase)
 
 
 def validate_pr_body_update(text: object, subject: str = "pr_body_update") -> str:
@@ -1164,16 +1178,26 @@ def validate_pr_body_update(text: object, subject: str = "pr_body_update") -> st
 
     A ``pr_body``'s rules with the subject in the message: the text the
     controller puts before ``Closes #n`` and the markers it keeps. The checks
-    :meth:`FindingResolution.from_payload` applies, so the agent's part of a
-    persisted K12 body can be re-validated. Surrounding whitespace is not part
-    of the stored form: it would make equal descriptions differ by bytes.
+    :meth:`FindingResolution.from_payload` applies; the agent's part of a
+    persisted K12 body is re-validated by :func:`journaled_pr_body_update`,
+    which leaves the heading rule out. Surrounding whitespace is not part of
+    the stored form: it would make equal descriptions differ by bytes.
+    """
+    key = f"body of {subject}"
+    return _not_controller_section(journaled_pr_body_update(text, subject), key, "FIX")
+
+
+def journaled_pr_body_update(text: object, subject: str = "pr_body_update") -> str:
+    """``text`` as the agent's part of a journaled K12 body, or a rejection.
+
+    :func:`validate_pr_body_update` without the rule on the controller's
+    section heading, for the reason :func:`journaled_pr_body` gives: a K12
+    record planned before #624 may hold the heading and still loads.
     """
     if not isinstance(text, str):
         raise ControlResultValidationError(f"FIX: {subject} field 'body' must be a string")
     key = f"body of {subject}"
-    return _not_controller_section(
-        _pr_text(text.strip(), key, MAX_PR_BODY_CHARS, _multi_line, "FIX"), key, "FIX"
-    )
+    return _pr_text(text.strip(), key, MAX_PR_BODY_CHARS, _multi_line, "FIX")
 
 
 def validate_pr_title_update(text: object, subject: str = "pr_body_update") -> str:

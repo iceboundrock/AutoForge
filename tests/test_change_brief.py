@@ -1163,3 +1163,104 @@ def test_an_adoption_is_not_rebased_onto_an_edit_that_would_hide_the_section(
     )
     assert "the fenced code block opened at line 3 is never closed" in state.block_reason
     assert gh.prs[PR41].body == edited and gh.effect_writes == []
+
+
+# -- an upgrade with a write journaled before the section existed (PR #656 R1-F1) -----------
+
+# Agent text protocol 25 accepted before #624: it holds the section's heading, at its start.
+LEGACY_TEXT = (
+    f"## {CONTROLLER_SECTION_HEADING}\n\nThe agent's own account: pytest passed.\n\n"
+    "The corrected description."
+)
+
+
+def before_the_section(monkeypatch) -> None:
+    """The controller as it was before #624: no heading rule and no section composed."""
+    from autoforge import engine as engine_module
+    from autoforge import result_parser
+
+    monkeypatch.setattr(result_parser, "_not_controller_section", lambda text, key, ph: text)
+    monkeypatch.setattr(engine_module, "reviewed_text", lambda state, text: text)
+    monkeypatch.setattr(engine_module, "candidate_text", lambda phase, result, records, text: text)
+
+
+def dies_before_attempting(eng, kind) -> None:
+    """The process dies once a ``kind`` record is journaled, before it is attempted."""
+    from autoforge.effects import Stage
+
+    persist = eng._persist_effect
+
+    def dying(record):
+        if record.kind is kind and record.stage is Stage.ATTEMPTED:
+            raise KeyboardInterrupt
+        persist(record)
+
+    eng._persist_effect = dying
+
+
+def upgraded(eng, gh, tmp_state_dir):
+    """A new controller process, of this version, on the same state, remote and GitHub."""
+    eng.close()
+    eng2 = make_engine(tmp_state_dir, "never", github=gh)
+    connect_origin(eng2, eng.origin)
+    eng2.origin = eng.origin
+    eng2.load()
+    return eng2
+
+
+def test_a_k12_journaled_before_the_section_existed_completes_after_the_upgrade(
+    tmp_state_dir, monkeypatch
+):
+    from autoforge.effects import EffectKind
+
+    eng, gh, _ = at_fix(
+        tmp_state_dir,
+        lambda run: f"Old.\n\n{implementation_closing_block(ISSUE, run)}\n",
+        fixer(pr_body_update("R1-F1", LEGACY_TEXT), commit=False),
+    )
+    run = eng.state.run_id
+    before_the_section(monkeypatch)
+    dies_before_attempting(eng, EffectKind.PR_BODY_UPDATE)
+    with pytest.raises(KeyboardInterrupt):
+        eng.step()
+    monkeypatch.undo()
+    with pytest.raises(ControlResultValidationError, match="only the controller writes"):
+        validate_pr_body_update(LEGACY_TEXT)
+    assert gh.prs[PR].body.startswith("Old.") and gh.effect_writes == []
+    eng2 = upgraded(eng, gh, tmp_state_dir)
+    out = eng2.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert eng2.provider.calls == []
+    # Completed exactly as it was planned: the plan had no section, so none is added.
+    assert gh.prs[PR].body == f"{implementation_closing_block(ISSUE, run)}\n\n{LEGACY_TEXT}"
+    assert load_state(eng2.paths.state_file).effect_records == []
+
+
+def test_a_k2_journaled_before_the_section_existed_completes_after_the_upgrade(
+    tmp_state_dir, monkeypatch
+):
+    from autoforge.effects import EffectKind
+
+    gh = FakeGitHub()
+    gh.add_issue(ISSUE, "Ship the feature")
+    eng = make_engine(
+        tmp_state_dir,
+        lambda req: implement(req, pr_body=LEGACY_TEXT),
+        github=gh,
+        origin=True,
+    )
+    before_the_section(monkeypatch)
+    dies_before_attempting(eng, EffectKind.IMPLEMENTATION_PR)
+    assert eng.step().next_phase == "ANALYZE_EXECUTE"
+    with pytest.raises(KeyboardInterrupt):
+        eng.step()
+    monkeypatch.undo()
+    with pytest.raises(ControlResultValidationError, match="only the controller writes"):
+        validate_pr_body(LEGACY_TEXT)
+    assert gh.prs == {}
+    eng2 = upgraded(eng, gh, tmp_state_dir)
+    out = eng2.step()
+    assert out.next_phase == "REVIEW", out.message
+    assert eng2.provider.calls == []
+    [pr] = gh.prs.values()
+    assert pr.body == f"{LEGACY_TEXT}\n\n{implementation_closing_block(ISSUE, eng.state.run_id)}"

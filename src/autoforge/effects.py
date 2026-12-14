@@ -105,6 +105,8 @@ from .result_parser import (
     check_published_finding,
     closes_other_issue,
     controller_section_problem,
+    journaled_pr_body,
+    journaled_pr_body_update,
     markdown_code_span,
     markdown_hides_what_follows,
     operator_markup_problem,
@@ -115,8 +117,6 @@ from .result_parser import (
     validate_follow_up_body,
     validate_follow_up_title,
     validate_operator_comment_body,
-    validate_pr_body,
-    validate_pr_body_update,
     validate_pr_title,
     validate_pr_title_update,
     validate_progress_text,
@@ -1746,12 +1746,74 @@ def _check_append(record: EffectRecord, markers: Sequence[str], what: str) -> No
             _fail(what, "has a block that does not carry its identity's marker")
 
 
-def _beside_verification(text: str, what: str) -> str:
-    """What follows the controller's verification section in ``text``, or ``text`` (#624).
+def _journaled_agent_text(text: str, what: str, check: Callable[[str], str | None]) -> None:
+    """Hold the agent's part of a journaled PR text to its rules, or fail (#624).
 
-    A record planned before the section existed opens with none and still
-    loads. A section is held to the published-content policy again, as the
-    text beside it is: a resumed write publishes both with no result between.
+    ``text`` is what the controller composed: the agent's text, behind the
+    controller's verification section when the plan rendered one.
+    ``check`` names why a reading of the agent's text is refused, or
+    ``None``. Two readings, tried in order, and the record loads when one
+    passes:
+
+    - the section and the text beside it (:func:`split_verified_text`), when
+      ``text`` opens with a section that is well formed and publishable;
+    - ``text`` whole, as the agent's, when it opens with the section's
+      heading: a record of protocol 25 planned before #624 (PR #656 R1-F1),
+      whose agent text could hold the heading, even at its start.
+
+    The protocol did not change, so nothing in a record says which it is.
+    Either way, every byte a resumed write publishes is held to the
+    published-content policy: the section by itself, or as part of the text
+    ``check`` judges whole. ``check`` applies the journal's rules
+    (:func:`~autoforge.result_parser.journaled_pr_body`), which leave out the
+    heading rule a result accepted now is held to.
+    """
+    readings: list[str] = []
+    split = split_verified_text(text)
+    if split is not None and (
+        not split[0] or published_text_problem("verification section", split[0]) is None
+    ):
+        readings.append(split[1])
+    if not readings or readings[0] != text:
+        readings.append(text)
+    problems = [check(reading) for reading in readings]
+    if None not in problems:
+        _fail(what, str(problems[0]))
+
+
+def _pr_body_problem(phase: str) -> Callable[[str], str | None]:
+    """K2's and K7's ``check`` for :func:`_journaled_agent_text`: the parser's stored form."""
+
+    def problem(text: str) -> str | None:
+        if text != text.strip():
+            return "has a PR body that is not in the parser's stored form"
+        try:
+            journaled_pr_body(text, phase=phase)
+        except ControlResultValidationError as exc:
+            return f"has an invalid PR body: {exc}"
+        return None
+
+    return problem
+
+
+def _pr_body_update_problem(text: str) -> str | None:
+    """K12's ``check`` for :func:`_journaled_agent_text`: the parser's stored form."""
+    try:
+        if journaled_pr_body_update(text) != text:
+            return "has a replacement text that is not in the parser's stored form"
+    except ControlResultValidationError as exc:
+        return f"has an invalid replacement text: {exc}"
+    return None
+
+
+def _beside_verification(text: str, what: str) -> str:
+    """What follows the controller's verification section in K3's ``text`` (#624).
+
+    K3's block is the controller's alone, so it has one reading: a record
+    planned before the section existed opens with none and still loads, and
+    a block that opens with the heading is a section that must be the
+    controller's rendering. A section is held to the published-content
+    policy again: a resumed write publishes it with no result between.
     """
     split = split_verified_text(text)
     if split is None:
@@ -1809,8 +1871,9 @@ def _cross_implementation_pr(record: EffectRecord, what: str) -> None:
     _check_body_ends_with_marker(record, record.identity["marker"], what)
     # The payload is the title and body the parser accepted, the body then
     # followed by a blank line and the controller's closing block; both texts
-    # get the parser's rules again, because a resumed create publishes them
-    # with no agent result in between. The credential rule over the whole
+    # get the parser's rules again, the body the journal's
+    # (:func:`_journaled_agent_text`), because a resumed create publishes
+    # them with no agent result in between. The credential rule over the whole
     # body is the record's redaction invariance.
     tails = [
         APPEND_SEPARATOR + block
@@ -1823,17 +1886,18 @@ def _cross_implementation_pr(record: EffectRecord, what: str) -> None:
             "has a payload body that is not its text, a blank line and the closing block "
             "of its owner's issue",
         )
-    text = _beside_verification(record.body[: len(record.body) - len(tail)], what)
-    for key, value, validate in (
-        ("title", str(record.payload["title"]), validate_pr_title),
-        ("body", text, validate_pr_body),
-    ):
-        if value != value.strip():
-            _fail(what, f"has a PR {key} that is not in the parser's stored form")
-        try:
-            validate(value)
-        except ControlResultValidationError as exc:
-            _fail(what, f"has an invalid PR {key}: {exc}")
+    title = str(record.payload["title"])
+    if title != title.strip():
+        _fail(what, "has a PR title that is not in the parser's stored form")
+    try:
+        validate_pr_title(title)
+    except ControlResultValidationError as exc:
+        _fail(what, f"has an invalid PR title: {exc}")
+    _journaled_agent_text(
+        record.body[: len(record.body) - len(tail)],
+        what,
+        _pr_body_problem(Phase.ANALYZE_EXECUTE.value),
+    )
 
 
 def _cross_adopt_pr(record: EffectRecord, what: str) -> None:
@@ -1957,12 +2021,7 @@ def _cross_pr_body_text(record: EffectRecord, claim: Any, number: int, what: str
         rest = rest[end + len("-->") :]
     if not rest.startswith(APPEND_SEPARATOR):
         _fail(what, "has a payload body with no replacement text after the controller's block")
-    text = _beside_verification(rest[len(APPEND_SEPARATOR) :], what)
-    try:
-        if validate_pr_body_update(text) != text:
-            _fail(what, "has a replacement text that is not in the parser's stored form")
-    except ControlResultValidationError as exc:
-        _fail(what, f"has an invalid replacement text: {exc}")
+    _journaled_agent_text(rest[len(APPEND_SEPARATOR) :], what, _pr_body_update_problem)
     found = scan(IMPLEMENTATION, record.body)
     if found.defects or found.claims != (claim,):
         _fail(what, "has a payload that does not carry exactly its identity's marker")
@@ -2085,8 +2144,9 @@ def _cross_replacement_pr(record: EffectRecord, what: str) -> None:
     _check_body_ends_with_marker(record, record.identity["transaction_marker"], what)
     # The payload is the title and body the parser accepted, the body then
     # followed by the controller's closing block and transaction marker
-    # (#164); both texts get the parser's rules again, because a resumed
-    # create publishes them with no agent result in between.
+    # (#164); both texts get the parser's rules again, the body the
+    # journal's (:func:`_journaled_agent_text`), because a resumed create
+    # publishes them with no agent result in between.
     tails = [
         APPEND_SEPARATOR + block + APPEND_SEPARATOR + record.identity["transaction_marker"]
         for block in _owner_closing_blocks(record, record.target["repository"], what)
@@ -2098,17 +2158,18 @@ def _cross_replacement_pr(record: EffectRecord, what: str) -> None:
             "has a payload body that is not its text, the closing block of its owner's issue "
             "and its transaction marker",
         )
-    text = _beside_verification(record.body[: len(record.body) - len(tail)], what)
-    for key, value, validate in (
-        ("title", str(record.payload["title"]), validate_pr_title),
-        ("body", text, validate_pr_body),
-    ):
-        if value != value.strip():
-            _fail(what, f"has a PR {key} that is not in the parser's stored form")
-        try:
-            validate(value, phase=Phase.REPLAN_REEXECUTE.value)
-        except ControlResultValidationError as exc:
-            _fail(what, f"has an invalid PR {key}: {exc}")
+    title = str(record.payload["title"])
+    if title != title.strip():
+        _fail(what, "has a PR title that is not in the parser's stored form")
+    try:
+        validate_pr_title(title, phase=Phase.REPLAN_REEXECUTE.value)
+    except ControlResultValidationError as exc:
+        _fail(what, f"has an invalid PR title: {exc}")
+    _journaled_agent_text(
+        record.body[: len(record.body) - len(tail)],
+        what,
+        _pr_body_problem(Phase.REPLAN_REEXECUTE.value),
+    )
     if record.observed is not None and not parse_pr_url(record.observed["url"]).same_repository(
         record.target["repository"]
     ):
