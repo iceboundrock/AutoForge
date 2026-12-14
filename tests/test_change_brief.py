@@ -10,6 +10,7 @@ every write-phase launch is handed its brief.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import subprocess
 import sys
@@ -68,6 +69,11 @@ from autoforge.evidence import Outcome, PrHeadProvenance
 from autoforge.executor import execute
 from autoforge.materialize import diff_numstat
 from autoforge.path_contract import (
+    RUNNER_PLUGIN_NAMES,
+    RUNNER_PLUGIN_PATTERNS,
+    TEST_FILE_PATTERNS,
+    TEST_PLUGIN_DIRECTORIES,
+    TEST_PLUGIN_PATTERNS,
     ContractKind,
     check_contracts,
     contract_kinds,
@@ -256,11 +262,68 @@ def test_conventional_plugin_and_hook_paths_are_outside_tests_only(path):
 
 @pytest.mark.parametrize(
     "path",
-    ["src/plugin.py", "src/app/hooks/use_thing.py", "tests/test_plugin.py", "lib/plugins.py"],
+    ["src/plugin.py", "src/app/hooks/use_thing.py", "lib/test_plugin.py", "lib/plugins.py"],
 )
 def test_plugin_names_outside_a_test_directory_are_not_runner_plugins(path):
     """The plugin-module and directory rules hold under a test directory only."""
     assert not is_runner_plugin(path)
+
+
+def _filled(pattern: str) -> set[str]:
+    """``pattern`` with its wildcard filled, whole and without its suffix."""
+    whole = pattern.replace("*", "x")
+    return {whole, Path(whole).stem}
+
+
+def _plugin_named(name: str) -> bool:
+    patterns = (*RUNNER_PLUGIN_PATTERNS, *TEST_PLUGIN_PATTERNS)
+    return name in RUNNER_PLUGIN_NAMES or any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
+def _test_named(name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, p) for p in TEST_FILE_PATTERNS)
+
+
+def _overlapping_paths() -> list[str]:
+    """Every path the plugin rules name that is also named as a test (R3-F2 of PR #655).
+
+    Enumerated from the rules themselves, not from a list: each plugin
+    pattern filled with each test name and each test pattern filled with
+    each plugin name, kept where the name matches both, under a test
+    directory; and a test-named file in each plugin directory under one.
+    """
+    plugins = (*RUNNER_PLUGIN_PATTERNS, *TEST_PLUGIN_PATTERNS, *RUNNER_PLUGIN_NAMES)
+    names = {p.replace("*", f) for p in plugins for t in TEST_FILE_PATTERNS for f in _filled(t)}
+    names |= {t.replace("*", f) for t in TEST_FILE_PATTERNS for p in plugins for f in _filled(p)}
+    paths = {f"tests/{n}" for n in names if _plugin_named(n) and _test_named(n)}
+    # The rules that hold anywhere hold outside a test directory too.
+    anywhere = (*RUNNER_PLUGIN_PATTERNS,)
+    paths |= {
+        f"pkg/{n}"
+        for n in names
+        if _test_named(n)
+        and (n in RUNNER_PLUGIN_NAMES or any(fnmatch.fnmatchcase(n, p) for p in anywhere))
+    }
+    tests = [t.replace("*", "x") for t in TEST_FILE_PATTERNS]
+    paths |= {f"tests/{d}/{t}" for d in TEST_PLUGIN_DIRECTORIES for t in tests}
+    return sorted(paths)
+
+
+def test_the_overlap_of_plugin_and_test_names_is_not_empty():
+    """The enumeration below is meaningful: the rules do overlap."""
+    paths = _overlapping_paths()
+    assert "tests/test_x_plugin.py" in paths and "tests/hooks/test_x.py" in paths
+    assert "pkg/pytest_x_test.py" in paths
+    assert len(paths) > len(TEST_PLUGIN_DIRECTORIES) * len(TEST_FILE_PATTERNS)
+
+
+@pytest.mark.parametrize("path", [*_overlapping_paths(), "tests/test_custom_plugin.py"])
+def test_a_plugin_path_named_as_a_test_is_still_outside_tests_only(path):
+    """R3-F2 of PR #655: where a plugin or hook rule and a test name overlap, the exclusion wins."""
+    assert is_test_file(path), "the path is named or placed as a test too"
+    assert is_runner_plugin(path) and is_checker_config(path)
+    (violation,) = check_contracts([ContractKind.TESTS_ONLY], [path])
+    assert "runner configuration, plugin or hook" in violation.why
 
 
 def test_tests_only_refuses_production_code():
@@ -947,6 +1010,26 @@ def test_a_candidate_outside_its_contract_blocks_before_any_validation(tmp_state
     assert line["phase"] == "ANALYZE_EXECUTE-slice-facts"
     assert line["metadata"]["contract"] == ["tests-only"]
     assert line["metadata"]["violations"] == [{"kind": "tests-only", "path": "src/x.py"}]
+
+
+def test_a_plugin_module_named_as_a_test_blocks_tests_only_at_the_gate(tmp_state_dir):
+    """R3-F2 of PR #655: the gate holds the overlap as the contract does."""
+    gh = FakeGitHub()
+    gh.issue_labels[ISSUE] = (TESTS_ONLY,)
+    eng = _producing(
+        tmp_state_dir,
+        gh,
+        scripted(_implement_files("tests/test_x.py", "tests/test_custom_plugin.py")),
+        PASSES,
+    )
+    assert eng.step().next_phase == "BLOCKED"
+    s = load_state(eng.paths.state_file)
+    assert s.stop_code == StopReasonCode.PATH_CONTRACT.value
+    assert "`tests/test_custom_plugin.py`: a runner configuration, plugin or hook" in (
+        s.block_reason
+    )
+    assert "`tests/test_x.py`" not in s.block_reason
+    assert s.validation_records == [] and gh.effect_writes == [] and gh.prs == {}
 
 
 def test_a_candidate_inside_its_contract_goes_on_to_validation(tmp_state_dir):

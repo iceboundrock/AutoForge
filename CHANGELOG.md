@@ -43,8 +43,9 @@ labelled as controller-observed or as an agent's claim; REVIEW and FIX are
 told the PR description, the verification section included, is a claim.
 `autoforge:tests-only` also excludes conventional plugin and hook paths
 (`pytest_*.py`, `plugin(s).py` under a test directory, `sitecustomize.py`,
-...), `autoforge:docs-only` accepts only documentation files and their
-images and diagrams, and the run scorecard reports each slice's count. The prompt label
+..., also when named like a test, as `tests/test_custom_plugin.py` is),
+`autoforge:docs-only` accepts only documentation files and their images and
+diagrams, and the run scorecard reports each slice's count. The prompt label
 moves from `v24` to `v25`; the state protocol is unchanged.
 
 ### A fix may replace the PR's title with its description; protocol 25 (#643)

@@ -38,16 +38,19 @@ plugin (``pytest_*.py``, or ``plugin(s).py`` / ``*_plugin(s).py`` under a
 test directory), a ``plugins`` or ``hooks`` directory under a test
 directory, Python's start-up hooks (``sitecustomize.py``,
 ``usercustomize.py``, ``*.pth``) and the conventional setup files of the
-JavaScript runners. A runner can also load a module by a name no rule
-sees: one named by ``-p`` or ``addopts`` in a configuration file (which
-the contract excludes), by ``pytest_plugins`` in a ``conftest.py`` (also
-excluded) or in a test module, by an installed distribution's entry point,
-or by an environment variable; and a test file can import any module. So a
-change to an existing module that something already loads that way passes
-the tests-only contract. Telling it apart needs what the files say and
-what the checks load, which this contract does not read; it is a limit,
-not a guarantee. Likewise a documentation file a check reads (a doctest
-glob over ``*.md``, say) is documentation by its path. Pure: no I/O.
+JavaScript runners. Such a path is excluded whatever else its name says:
+one also named as a test (``tests/test_custom_plugin.py``) is a plugin
+path, never a test file, for tests-only (R3-F2 of PR #655). A runner
+can also load a module by a name no rule sees: one named by ``-p`` or
+``addopts`` in a configuration file (which the contract excludes), by
+``pytest_plugins`` in a ``conftest.py`` (also excluded) or in a test
+module, by an installed distribution's entry point, or by an environment
+variable; and a test file can import any module. So a change to an
+existing module that something already loads that way passes the
+tests-only contract. Telling it apart needs what the files say and what
+the checks load, which this contract does not read; it is a limit, not a
+guarantee. Likewise a documentation file a check reads (a doctest glob
+over ``*.md``, say) is documentation by its path. Pure: no I/O.
 """
 
 from __future__ import annotations
@@ -219,6 +222,13 @@ def is_runner_plugin(path: str) -> bool:
     and every file of a ``plugins``, ``pytest_plugins`` or ``hooks``
     directory. A module loaded by a name no rule sees is not one (the module
     docstring says what paths cannot establish).
+
+    No rule here has an exception for a test-like name (R3-F2 of PR #655):
+    a path a plugin or hook rule names stays one when it is also named as a
+    test (``tests/test_custom_plugin.py``, ``tests/hooks/test_x.py``), and
+    :func:`_outside` checks this exclusion before the test rule, so where
+    the two overlap the exclusion wins. A test module named for the plugin
+    it tests is excluded with it: that is the price of a bound on paths.
     """
     if _named(path, RUNNER_PLUGIN_NAMES, RUNNER_PLUGIN_PATTERNS):
         return True
@@ -227,9 +237,7 @@ def is_runner_plugin(path: str) -> bool:
         return False
     if any(d in TEST_PLUGIN_DIRECTORIES for d in below[1:]):
         return True
-    # A test module named for what it tests (``test_plugin.py``) is a test.
-    named_as_test = _named(path, frozenset(), TEST_FILE_PATTERNS)
-    return _named(path, frozenset(), TEST_PLUGIN_PATTERNS) and not named_as_test
+    return _named(path, frozenset(), TEST_PLUGIN_PATTERNS)
 
 
 def is_checker_config(path: str) -> bool:
