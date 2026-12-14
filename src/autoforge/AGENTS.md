@@ -144,6 +144,15 @@ claims.py           durable GitHub claims: marker schemas, renderers, scan, card
 pr_description.py   K12 (#423, #643), pure: the record replacing the run's own PR's
                     description, title or both, its receipt and outcome, and the
                     words an operator reads for it
+change_size.py      the shadow changed-lines measure (#624), pure: one `git diff-tree`
+                    answer read into files, with lockfiles, generated files, moves
+                    and binary files counted apart; nothing stops on it
+path_contract.py    the per-kind path contracts (#624), pure: an issue's kind from its
+                    labels, and every changed path outside that kind's contract
+change_brief.py     what the controller says of a change (#624): a producer gate's
+                    slice facts and stop, the REVIEW and FIX brief, and the
+                    verification section of a PR description; reads labels and the
+                    diff through the seams it is handed, persists nothing
 inline_review.py    a REVIEW round's inline comments (#651), pure: the reviewed diff's
                     commentable lines from GitHub's patches, the anchor check, the
                     K14 bodies and markers, which threads K15 may resolve
@@ -407,6 +416,13 @@ result_parser.py, prompts/*.md                    -> docs/agent-guides/control-r
 pr_description.py                                 -> docs/adr/0004-authority-boundary-and-
                                                      typed-external-effects.md (K12) + docs/
                                                      agent-guides/github-safety.md
+change_size.py, path_contract.py, change_brief.py -> docs/usage.md ("An issue's kind and its
+                                                     path contract", "What the controller adds
+                                                     to a pull request description") + docs/
+                                                     agent-guides/workflow.md ("Candidate
+                                                     validation gates"), control-result-
+                                                     protocol.md and github-safety.md ("The
+                                                     controller's verification section")
 inline_review.py, inline_publication.py           -> docs/agent-guides/github-safety.md ("A
                                                      round's inline review and its threads")
 auto_recovery.py, engine.py (run's recovery path,

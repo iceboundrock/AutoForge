@@ -501,6 +501,96 @@ for human intervention. This retains failure knowledge while intentionally
 discarding implementation anchoring; it does not guarantee convergence. The
 exact triggers are in [Workflow: loop bounds](agent-guides/workflow.md#loop-bounds).
 
+### An issue's kind and its path contract
+
+An issue may carry one label that names its kind. The controller reads the
+issue's labels after each producing phase (`ANALYZE_EXECUTE`, `FIX`,
+`REPLAN_REEXECUTE`) accepted its result, and checks the paths the candidate
+changes before it validates, pushes or publishes anything (#624, ADR 0016
+D4). The rules read path names only, never file content
+(`src/autoforge/path_contract.py` holds the exact lists):
+
+| Label | What the candidate may change |
+|---|---|
+| `autoforge:tests-only` | Test paths only: files below `tests/`, `test/`, `__tests__/`, `spec/`, `specs/` or `testing/`, and files named like a test (`test_*.py`, `*_test.go`, `*.test.ts`, `*_spec.rb`). Runner configuration, plugins and hooks are outside the contract even below a test directory: `conftest.py`, `pytest.ini` and `.pytest.ini`, `pytest.toml`, `tox.ini`, `tox.toml`, `pyproject.toml`, `package.json`, pytest plugin module names (`plugin.py`, `pytest_*.py`, `*_plugin.py`), `plugins/` and `hooks/` directories below a test directory, `sitecustomize.py`, `usercustomize.py`, `*.pth`, the JavaScript runners' configuration and setup files (`jest.config.*`, `setupTests.*`, and `setup.*` or `teardown.*` scripts below a test directory), `.github/` and git-hook directories. So are dependency manifests and lockfiles. |
+| `autoforge:refactor` | Anything but a checker input: no test path, no runner path, no dependency manifest, no lockfile. |
+| `autoforge:dependency-upgrade` | Anything, as long as at least one dependency manifest or lockfile is among the changed paths. |
+| `autoforge:docs-only` | Documentation only: `.md`, `.markdown`, `.rst` and `.adoc` files below `docs/`, `doc/` or `documentation/` or at the repository root; `README`, `CHANGELOG`, `LICENSE`, `AGENTS.md` and similar files anywhere; text files and images below a documentation directory. Code and configuration below `docs/` (`docs/conf.py`, `docs/Makefile`, `docs/requirements.txt`) are outside the contract. |
+
+An issue with none of these labels has no contract, and a repository's own
+`refactor` or `documentation` label switches nothing on. The labels are
+compared without regard to case. Both sides of a rename count as changed
+paths. For a `FIX`, the paths are those of the whole pull request (from the
+reviewed merge base), not of the fix alone.
+
+A candidate outside its contract stops the run `BLOCKED` with the code
+`path-contract`: the reason names the first paths and why each is outside,
+and nothing was validated, pushed or published. The same stop is used when
+the contract cannot be decided: two of the labels on one issue, or a diff
+the controller could not read while a label applies. Change the label if
+the issue's kind was wrong, or have the change kept inside the contract,
+then `unblock`: the next gate reads the labels and the candidate again. A
+replacement produced by `REPLAN_REEXECUTE` is held to the same contract, and
+one outside it is rejected like any other refused replacement
+([A replan](troubleshooting.md#a-replan)). Labels GitHub refuses to show
+stop the run with `github-read-failed`; a transient failure leaves the
+state unchanged for `resume`.
+
+The check is a bound on paths, not on behaviour. A module that a test
+runner loads by a route no path shows (a name in `pytest_plugins`, an entry
+point, an environment variable, a plain import) is not detected, and a file
+that is generated or executable but not named like one is judged by its
+name.
+
+At the same gate the controller measures the change (`git diff --numstat`
+from the slice's base to the candidate, renames detected): authored lines,
+with lockfiles, generated files, files moved without a content change and
+binary files counted apart. The measure is a shadow: it is written to the
+run log (`<PHASE>-slice-facts`), shown to the reviewer and read by
+`tests/run_scorecard.py`, and no run stops on it.
+
+### What the controller adds to a pull request description
+
+Every description the controller composes carries a section headed
+`## Verification by the AutoForge controller`, rendered from the
+controller's own validation records: the commit it describes, each
+`validation.commands` entry that ran on that commit with its outcome, exit
+status and record number, or a sentence saying that no record exists. For
+a new PR and a replacement PR it comes first, before the agent's text; for
+a PR the controller adopts it is appended after the existing description,
+before `Closes #n`; when a fix replaces the description
+([When a fix replaces the PR description](#when-a-fix-replaces-the-pr-description))
+it is rendered again for the reviewed HEAD, and nothing of the old
+description's section is kept.
+
+The section also says how the agent's own `tests` entries compare with
+those records, by entry number and without quoting them: an entry agrees
+with a record, disagrees with one, names a command the controller ran
+without an outcome that can be compared, or names no command the controller
+ran. The comparison reads the entry's words; an entry stays the agent's
+claim whichever way it comes out.
+
+What the section is not:
+
+- It is not signed. Anyone who can edit the description on GitHub can
+  change it, and the controller does not check it again. The run log holds
+  the records.
+- It describes one commit, named in its first sentence, and no later one.
+  After a fix pushes new commits the section still describes the older
+  commit until a description update renders it again.
+- A long list of commands is shortened to counts so that the section stays
+  under 3000 characters; it is never left out.
+
+An agent's description text that contains the section's heading is refused
+and the agent is asked again. A PR the controller would adopt is not
+adopted, and the run stops with nothing pushed or written, when its
+existing description holds that heading, or ends in Markdown that may hide
+an appended block: a code fence that is never closed or is nested in a list
+or quote, raw HTML outside code (an unclosed `<details>`, for example), or
+`$$`. The check errs on the side of refusing: a description whose HTML is
+in fact closed is refused too. Remove or close the construct the reason
+names, then `unblock`.
+
 ## Where a run stops
 
 `run` and `resume` loop one step at a time until a stop phase:

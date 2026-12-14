@@ -2644,6 +2644,38 @@ class GitHubClient:
             )
         return issue
 
+    def get_issue_labels(self, url: str) -> tuple[str, ...]:
+        """The names of the labels the issue carries now, in GitHub's order (#624).
+
+        Read by itself, so that :class:`IssueInfo` and every reader of it
+        stay as they are. An answer for another object (a pull request of
+        that number, an issue transferred away) or one whose labels are not
+        a list of named objects is a conclusive GitHubError: a label that
+        cannot be read is never read as no label.
+        """
+        ref = parse_issue_url(url)
+        what = f"labels of issue {ref.canonical}"
+        data = _row_object(
+            self._api_json(["issue", "view", ref.canonical, "--json", "url,labels"]), what
+        )
+        answered = _text_field(data, "url", what)
+        try:
+            same = parse_issue_url(answered).same_target(ref)
+        except ConfigurationError:
+            same = False
+        if not same:
+            raise GitHubWrongTargetError(f"{what}: `gh` answered with {answered!r:.200}", answered)
+        labels = data.get("labels")
+        if not isinstance(labels, list):
+            raise GitHubError(f"{what}: 'labels' is not a list")
+        names: list[str] = []
+        for row in labels:
+            name = row.get("name") if isinstance(row, dict) else None
+            if not isinstance(name, str) or not name:
+                raise GitHubError(f"{what}: a label has no name")
+            names.append(name)
+        return tuple(names)
+
     def get_issue_exact(self, url: str) -> IssueInfo:
         """The issue as GitHub holds it, its title and body byte for byte (the exact read).
 

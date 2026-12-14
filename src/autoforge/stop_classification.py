@@ -160,6 +160,8 @@ class StopReasonCode(Enum):
     VALIDATION_INTERRUPTED = "validation-interrupted"
     VALIDATION_INCONCLUSIVE = "validation-inconclusive"
     SELECTION_REJECTED = "selection-rejected"
+    # A candidate outside its issue's per-kind path contract (#624, ADR 0016 D4).
+    PATH_CONTRACT = "path-contract"
     # K9 / K10: the run waits for the operator (BLOCKED).
     ACCEPTANCE_ACTION = "acceptance-action"
     OPERATOR_ACTIONS = "operator-actions"
@@ -243,6 +245,7 @@ REASON_FAMILY: dict[StopReasonCode, ReasonFamily] = {
     _C.VALIDATION_INTERRUPTED: _F.BOUND,
     _C.VALIDATION_INCONCLUSIVE: _F.BOUND,
     _C.SELECTION_REJECTED: _F.BOUND,
+    _C.PATH_CONTRACT: _F.BOUND,
     _C.ACCEPTANCE_ACTION: _F.OPERATOR_WAIT,
     _C.OPERATOR_ACTIONS: _F.OPERATOR_WAIT,
     _C.UNJOURNALED_WRITE: _F.IDENTITY,

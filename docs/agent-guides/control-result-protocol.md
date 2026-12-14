@@ -318,6 +318,48 @@ agent's account, and the controller validates the exact candidate the
 result names before anything is published. A failure there is not a
 correction of the result; see the workflow guide.
 
+### The change brief and the controller's verification section (#624)
+
+`REVIEW` and `FIX` prompts hold `{{CHANGE_BRIEF}}`
+(`change_brief.render_brief`), rendered when the launch is prepared from a
+fresh read of the issue's labels, the diff of the reviewed merge base to
+the reviewed HEAD, and the validation records the round's `review_evidence`
+binding names. Every line opens with its source. `**controller-observed**`
+lines give the diff's size (the shadow measure, which no budget enforces),
+the issue's path contract and whether the changed paths are inside it, and
+each bound record's outcome. `**agent claim**` lines name what the reader
+must not take as verified: the PR's title and description, including any
+section in it that looks like the controller's, and the earlier findings
+and FIX resolutions. A plan or dry run renders a placeholder and reads
+nothing. What could not be read is stated as unknown, never as zero or as
+no contract.
+
+A description the controller composes carries its own section, headed
+`## Verification by the AutoForge controller`
+(`change_brief.verification_section`, `effects.verified_text`): the commit
+it describes, one line per validation record of that commit, and the
+agent's `tests` entries (`verification.tests_run` for a replan) compared
+with those records. Each entry gets one of four verdicts
+(`change_brief.compare_claim`): it agrees with a record, disagrees with
+one, names a command the controller ran with no outcome that can be
+compared, or names no command the controller ran. An entry names a record
+when the record's command line is part of it; its outcome is read from the
+words around the command: a failure word or a negated pass (`did not pass`)
+states a failure, a pass word a pass, and a negated failure (`0 failed`,
+`no errors`) states no failure and, alone, no pass. Both or neither is no
+outcome that can be compared. Entries are cited by number and never quoted.
+The comparison is published only there: it is not persisted, and a later
+`REVIEW` brief does not repeat it (the maintainer's decision on #624).
+
+Because that heading is the controller's, `pr_body` (`ANALYZE_EXECUTE`,
+`REPLAN_REEXECUTE`) and a `pr_body_update`'s `body` are refused when they
+contain it, compared without regard to case or spacing
+(`result_parser.controller_section_problem`); the refusal is an ordinary
+correction. The rule keeps a plain imitation out of text published beside
+the section. It proves nothing about authorship: other characters pass it,
+and whoever can edit a description on GitHub can write the heading there.
+The section itself says that it is not signed.
+
 ### Review payload bounds
 
 Review output is untrusted project data, and every accepted finding is
@@ -551,8 +593,8 @@ and `branch` are not keys of this phase any more.
 | `issue_url` | required issue URL, bounded by `MAX_URL_CHARS`; the engine compares it with the run's issue by identity (repository and number), never as a string |
 | `head_sha` | required SHA ("SHA fields" above); a cross-check only: the engine reads the worktree's `HEAD` itself and refuses a value that differs from it |
 | `pr_title` | required, one line (no control character), at most `MAX_PR_TITLE_CHARS` (256) |
-| `pr_body` | required, multi-line (newline and tab only), at most `MAX_PR_BODY_CHARS` (60000), leaving room for the two lines the controller appends under GitHub's body limit |
-| `tests` | optional list of one-line strings, at most `MAX_TESTS_REPORTED` (50) entries of `MAX_TEST_CHARS` (500); recorded, never published |
+| `pr_body` | required, multi-line (newline and tab only), at most `MAX_PR_BODY_CHARS` (60000), leaving room under GitHub's body limit for the verification section the controller puts before it (at most `MAX_VERIFICATION_CHARS`, 3000) and the two lines it appends; it may not contain the section's heading ("The change brief and the controller's verification section" above) |
+| `tests` | optional list of one-line strings, at most `MAX_TESTS_REPORTED` (50) entries of `MAX_TEST_CHARS` (500); recorded, and never published as text: the verification section publishes only how each entry, by number, compares with the controller's records |
 
 Every bound rejects, never clips, and the message states the size and the
 limit, never the text. `pr_title` and `pr_body` pass the published-content

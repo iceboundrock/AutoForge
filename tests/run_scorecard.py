@@ -64,7 +64,15 @@ historical structural baseline stays #574's audit at ``fdee87e``.
   ``unblock`` exits (each ended a BLOCKED stop that needed a human);
 - **duration and cost** where the artifacts record them, with how many
   launches reported each: a launch's ``started_at`` to ``finished_at``, and
-  the ``cost_micro_usd`` a provider's summary carries.
+  the ``cost_micro_usd`` a provider's summary carries;
+- **slices** (#624): what each producer gate recorded of its candidate in
+  its ``<phase>-slice-facts`` line: the shadow changed-lines measure
+  (authored lines; lockfiles, generated files, moves and binary files
+  counted apart; a budget nothing enforces) and the outcome of the issue's
+  path contract. The last gate's facts and the largest measure are shown; a
+  gate that could not read its diff has a size of ``unknown``, and a run
+  whose log holds no such line (no producer gate ran, or an engine before
+  #624 wrote it) has no size at all, which is ``unknown`` too.
 
 **Never zero, never a pass.** What the artifacts cannot show is reported
 ``unknown``, what they contradict ``inconsistent`` or ``invalid``, each
@@ -80,6 +88,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections import Counter
 from collections.abc import Sequence
@@ -89,6 +98,7 @@ from pathlib import Path
 from autoforge.certificate import _binding_problem
 from autoforge.errors import StateError, StateProtocolError
 from autoforge.loop_guard import RESULT_NEEDS_FIX
+from autoforge.path_contract import KINDS
 from autoforge.redaction import redact
 from autoforge.runlog import RUN_ID_RE
 from autoforge.safefs import SafeRoot, UnsafePathError, entry_kind
@@ -108,7 +118,7 @@ from tests.stop_corpus import (
     well_typed,
 )
 
-SCHEMA = "autoforge.run-scorecard/1"
+SCHEMA = "autoforge.run-scorecard/2"
 PROTOCOL = "25"
 BASELINE_SHA = "69bafe059201e718e251d3971888f105d626ce52"
 UNKNOWN = "unknown"
@@ -124,6 +134,69 @@ _EXTRA_TYPES: dict[str, tuple[type, ...]] = {
     "provider_summary": (dict,),
     "seq": (int,),
 }
+
+
+# What a ``<phase>-slice-facts`` line's metadata holds (#624,
+# ``autoforge.change_brief.SliceFacts.to_metadata``): the counts of
+# ``autoforge.change_size.ChangeSize.to_dict``, each a non-negative integer.
+_SIZE_KEYS = frozenset(
+    {"files", "budget_lines", "moved_files", "binary_files"}
+    | {
+        f"{category}_{count}"
+        for category in ("authored", "lockfiles", "generated")
+        for count in ("files", "added", "deleted")
+    }
+)
+_OID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_SLICE_SUFFIX = "-slice-facts"
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def slice_facts(record: dict) -> dict | None:
+    """A producer gate's slice facts as the controller writes them, or ``None``.
+
+    ``None`` for a line whose metadata is not what the controller writes: a
+    count that is no non-negative integer, a size with other keys, a
+    candidate that is no commit id, a contract that is no kind. Such a line
+    is counted as malformed and none of it is reported: a size is never
+    made up from part of one.
+    """
+    meta = record.get("metadata") or {}
+    base, candidate, size = meta.get("base"), meta.get("candidate"), meta.get("size")
+    contract = meta.get("contract")
+    outside, paths = meta.get("paths_outside_contract"), meta.get("changed_paths")
+    problems = (meta.get("size_problem"), meta.get("contract_problem"))
+    if not (
+        isinstance(candidate, str)
+        and _OID_RE.fullmatch(candidate)
+        and isinstance(base, str)
+        and (not base or _OID_RE.fullmatch(base))
+        and meta.get("budget") == "shadow"
+        and isinstance(contract, str)
+        and contract in ("", *KINDS)
+        and _count(outside)
+        and _count(paths)
+        and all(isinstance(problem, str) for problem in problems)
+    ):
+        return None
+    if size is not None and not (
+        isinstance(size, dict) and set(size) == _SIZE_KEYS and all(map(_count, size.values()))
+    ):
+        return None
+    return {
+        "phase": record.get("phase", "").removesuffix(_SLICE_SUFFIX),
+        "base": base,
+        "candidate": candidate,
+        "size": dict(sorted(size.items())) if size is not None else UNKNOWN,
+        "size_problem": problems[0],
+        "contract": contract or "none",
+        "contract_problem": problems[1],
+        "changed_paths": paths if size is not None else UNKNOWN,
+        "paths_outside_contract": outside if size is not None else UNKNOWN,
+    }
 
 
 def _run_id(value: object) -> bool:
@@ -381,6 +454,8 @@ class _Launches:
         self.cost = 0
         self.costed = 0
         self.repeated = 0
+        self.slices: list[dict] = []
+        self.malformed_slices = 0
         self._seqs: set[int] = set()
 
     def count(self, data: bytes, run_id: str) -> None:
@@ -434,6 +509,12 @@ class _Launches:
             if kept := bookkeeping_kind(record):
                 if kept == "auto-recovery":
                     self.auto_recovery += 1
+                elif kept == "slice-facts":
+                    facts = slice_facts(record)
+                    if facts is None:
+                        self.malformed_slices += 1
+                    else:
+                        self.slices.append(facts)
                 continue
             self._launch(record)
 
@@ -476,8 +557,55 @@ def _worse(status: str, other: str) -> str:
     return max(status, other, key=_STATUS_RANK.__getitem__)
 
 
-def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
-    """The run log's launches, duration and cost, each with what it cannot show."""
+def slices(counted: _Launches, log_status: str) -> dict:
+    """The producer gates' slice facts (#624): the last gate's and the largest measure.
+
+    ``unknown`` when the run log holds no slice line that reads; ``partial``
+    when the run log is not whole, a slice line is malformed or a gate could
+    not read its diff: the largest measure is then of the gates that did.
+    """
+    found = counted.slices
+    measured = [facts["size"]["budget_lines"] for facts in found if facts["size"] != UNKNOWN]
+    reasons: list[str] = []
+    if counted.malformed_slices:
+        reasons.append(
+            f"{counted.malformed_slices} slice line(s) whose metadata is not what the "
+            "controller writes, not counted"
+        )
+    if len(measured) < len(found):
+        reasons.append(
+            f"{len(found) - len(measured)} producer gate(s) could not read the candidate's "
+            "diff: their size is unknown"
+        )
+    if not found:
+        reasons.append(
+            "the run log holds no slice line that reads: no producer gate ran, or the engine "
+            "that wrote it is from before #624"
+        )
+        status = UNKNOWN
+    elif reasons or log_status != "complete":
+        if log_status != "complete":
+            reasons.append(f"the run log is {log_status}: a producer gate's line may be missing")
+        status = "partial"
+    else:
+        status = "complete"
+    return {
+        "status": status,
+        "budget": "shadow: reported, never enforced",
+        "gates": len(found),
+        "measured": len(measured),
+        "malformed": counted.malformed_slices,
+        "outside_contract": sum(
+            1 for facts in found if facts["paths_outside_contract"] not in (0, UNKNOWN)
+        ),
+        "max_budget_lines": max(measured) if measured else UNKNOWN,
+        "last": found[-1] if found else UNKNOWN,
+        "reasons": reasons,
+    }
+
+
+def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict, dict]:
+    """The run log's launches, duration, cost and slices, each with what it cannot show."""
     relpath = f"{LOGS_DIRNAME}/{state.run_id}/{JOURNAL_NAME}"
     try:
         status, data = _journal_bytes(root, relpath)
@@ -492,7 +620,7 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
             "reasons": [reason],
         }
         none = {"status": UNKNOWN, "reasons": [reason]}
-        return launches, dict(none), dict(none)
+        return launches, dict(none), dict(none), dict(none)
     counted = _Launches()
     counted.count(data, state.run_id)
     reasons: list[str] = []
@@ -567,6 +695,7 @@ def read_log(root: SafeRoot, state: AutoForgeState) -> tuple[dict, dict, dict]:
         launches,
         measure("agent_seconds", counted.seconds, counted.timed),
         measure("micro_usd", counted.cost, counted.costed),
+        slices(counted, status),
     )
 
 
@@ -617,7 +746,9 @@ def score(state_dir: Path) -> dict:
                 card["verified_outcome"] = verified_outcome(state)
                 card["rounds"] = rounds(state)
                 card["stops"] = stops(state)
-                card["launches"], card["duration"], card["cost"] = read_log(root, state)
+                card["launches"], card["duration"], card["cost"], card["slices"] = read_log(
+                    root, state
+                )
                 return card
             why = "the state was not read"
     except FileNotFoundError:
@@ -630,7 +761,7 @@ def score(state_dir: Path) -> dict:
     card["run_id"] = state_status.get("run_id", "") or UNKNOWN
     for key in ("controller_outcome", "verified_outcome", "rounds", "stops"):
         card[key] = {"value": UNKNOWN, "reasons": [why]}
-    for key in ("launches", "duration", "cost"):
+    for key in ("launches", "duration", "cost", "slices"):
         card[key] = {"status": UNKNOWN, "reasons": [why]}
     return card
 
@@ -677,6 +808,7 @@ def render(document: dict) -> str:
             "launches",
             "duration",
             "cost",
+            "slices",
         ):
             lines.append(_line(key, card[key]))
     return "\n".join(lines) + "\n"

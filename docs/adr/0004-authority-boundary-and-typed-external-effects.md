@@ -3320,6 +3320,24 @@ migrated: a protocol-24 file is refused as older, and an older controller
 refuses a protocol-25 file by its label. The number is announced on #23
 before the change merges.
 
+**D13.15 (#624).** **The controller's verification section changes no stored
+shape.** The section is part of a field a record already holds, and no key
+is added: in K2's and K7's `body` it comes first, before the agent's text;
+in K3's `block` it comes before the closing block, so it is appended after
+the adopted description; in K12's `body` it follows the protected block and
+precedes the replacement text. The loader judges each of those fields by
+one rule (`effects.split_verified_text`): the section's heading appears
+nowhere outside a section, and a section, where there is one, is whole,
+opens the text and is at most `MAX_VERIFICATION_CHARS` long. A record with
+no section is therefore still valid, so a plan saved before #624 completes
+as it was planned. K12's section is rendered from the state alone (the
+round's `review_evidence` binding), so the record planned when the result
+is checked and the one planned when it is applied have the same bytes and
+the same action id. A K3 rebase (D5.5) onto a later edit is refused when
+that edit would hide the appended section (`effects.adoption_problem`).
+The protocol stays 25; the prompt label moves from `v24` to `v25` for the
+template changes.
+
 ## 3. What does not change
 
 - **`CONTROL_RESULT` stays untrusted, and read-back stays authoritative.** The

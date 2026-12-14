@@ -847,6 +847,7 @@ def _client_calls(gh: GitHubClient) -> None:
         gh.auth_status,
         lambda: gh.get_repo("o/r"),
         lambda: gh.get_issue(issue),
+        lambda: gh.get_issue_labels(issue),
         lambda: gh.get_pr(pr),
         lambda: gh.get_branch_ref("o/r", _CHECKOUT_BRANCH),
         lambda: gh.list_open_prs("o/r"),
@@ -4716,3 +4717,58 @@ def test_the_transport_verifies_github_s_certificate_and_writes_no_key_log(monke
     assert context.keylog_filename is None and not keylog.exists()
     monkeypatch.setenv("SSLKEYLOGFILE", str(tmp_path / "missing" / "keys.log"))
     assert make().keylog_filename is None  # an unwritable path changes nothing
+
+
+# -- the issue's labels (#624) ------------------------------------------------------------
+
+_LABELLED = "https://github.com/o/r/issues/2"
+
+
+def test_get_issue_labels_reads_the_names_in_githubs_order():
+    seen: list[list[str]] = []
+
+    def handler(req):
+        seen.append(list(req.command))
+        row = {
+            "url": "https://github.com/O/R/issues/2",
+            "labels": [{"name": "bug", "color": "d73a4a"}, {"name": "autoforge:tests-only"}],
+        }
+        return _res(row)
+
+    assert _client(handler).get_issue_labels(_LABELLED) == ("bug", "autoforge:tests-only")
+    (command,) = seen
+    assert command[-5:] == ["issue", "view", _LABELLED, "--json", "url,labels"]
+    assert (
+        _client(lambda req: _res({"url": _LABELLED, "labels": []})).get_issue_labels(_LABELLED)
+        == ()
+    )
+
+
+@pytest.mark.parametrize(
+    "answered",
+    ["https://github.com/o/r/pull/2", "https://github.com/o/moved/issues/2", "not a url"],
+)
+def test_get_issue_labels_refuses_an_answer_for_another_object(answered):
+    """A pull request of that number, or an issue transferred away: never its labels."""
+    gh = _client(lambda req: _res({"url": answered, "labels": [{"name": "autoforge:docs-only"}]}))
+    with pytest.raises(GitHubWrongTargetError):
+        gh.get_issue_labels(_LABELLED)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"url": _LABELLED},
+        {"url": _LABELLED, "labels": None},
+        {"url": _LABELLED, "labels": {"name": "bug"}},
+        {"url": _LABELLED, "labels": ["bug"]},
+        {"url": _LABELLED, "labels": [{"name": ""}]},
+        {"url": _LABELLED, "labels": [{"name": 7}]},
+        {"labels": []},
+        [],
+    ],
+)
+def test_get_issue_labels_never_reads_a_malformed_answer_as_no_label(row):
+    with pytest.raises(GitHubError) as info:
+        _client(lambda req: _res(row)).get_issue_labels(_LABELLED)
+    assert not isinstance(info.value, GitHubUnavailableError)

@@ -373,6 +373,30 @@ def holds_commit(runner: Runner, repo: str, commit: str) -> bool:
     return len(fields) == 3 and fields[:2] == [commit, "commit"]
 
 
+def read_diff(runner: Runner, repo: str, base: str, commit: str) -> str:
+    """What ``commit`` changes against ``base``, as git prints it for a count (#624).
+
+    The answer of ``git diff-tree -r -z -M --raw --numstat``, which
+    :func:`autoforge.change_size.parse_diff` reads: each file's object ids
+    and status, then its line counts, with renames detected. Read as
+    :func:`materialize` reads the store, through a git directory of the
+    controller's own, so no attribute, ``textconv`` driver or configuration
+    of the repository takes part, a commit the store lacks is missing and
+    never fetched (#505), and nothing is written. ``--no-ext-diff`` and
+    ``--no-textconv`` say so again. Both ids must be full commit ids of the
+    store's object format; anything git does not answer whole is a
+    :class:`~autoforge.errors.MaterializationError`.
+    """
+    object_format = read_object_format(runner, repo)
+    if not _is_oid(base.encode("ascii", "replace"), object_format):
+        raise CandidateNotMaterializableError(
+            f"{base!r} is not a full {object_format} commit id of {repo}"
+        )
+    args = ["diff-tree", "-r", "-z", "-M", "--raw", "--numstat", "--no-ext-diff", "--no-textconv"]
+    with _store(runner, repo, commit, object_format) as store:
+        return _git(runner, store, [*args, base, commit])
+
+
 def _is_oid(value: bytes, object_format: str) -> bool:
     return len(value) == _HEX_LENGTH[object_format] and _HEX_RE.fullmatch(value) is not None
 

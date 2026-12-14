@@ -235,6 +235,7 @@ exhaustive by `test_every_error_class_is_mapped_explicitly`.
 | bounds | REVIEW's apply (round with findings) | `blocked` | `review-round-cap`, `review-stagnation`, `review-failure-class-recurring` (#454), `replan-refused` |
 | bounds | candidate validation (ADR 0006) | `blocked` | `validation-interrupted`, `validation-inconclusive`, `producer-validation-bound` |
 | bounds | REPLAN_REEXECUTE's reducer | `blocked` | `replan-refused` |
+| bounds | a producer gate's first check, the issue's path contract (#624, ADR 0016 D4) | `blocked` | `path-contract` for a candidate outside the contract its issue's kind label names, or one whose contract cannot be decided (two kind labels, an unreadable diff); `github-read-failed` when the issue's labels cannot be read |
 | bounds | UPDATE_EPIC's re-selection | `blocked` | `selection-rejected` |
 | K9 / K10 | FIX's prefix pass and drive | `blocked` | `acceptance-action`, `operator-actions` |
 | K12 (#423) | FIX's drive, and its reads of a body it verified | `blocked` | `acceptance-action` while it awaits the operator, `effect-conflict` on a body or binding off the plan, `github-read-failed` when a verified body cannot be read again |

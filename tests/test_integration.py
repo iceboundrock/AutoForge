@@ -8,7 +8,6 @@ persistence.
 """
 
 import dataclasses
-import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,7 +43,10 @@ from tests.conftest import (
     fixer,
     implement,
     launch_environment,
+    launch_events,
+    launch_steps,
     make_engine,
+    plain_writes,
     pollute_operator_environment,
     read_context_of,
     review_result,
@@ -126,12 +128,13 @@ def test_full_loop_to_ready_for_merge(tmp_state_dir, sandbox_mode):
     assert phases_seen[2][1] == "fable"
     assert s.step_count == 5
     # log dirs: one per agent invocation
-    run_dir = eng.paths.logs_dir / s.run_id
-    dirs = sorted(p.name for p in run_dir.iterdir() if p.is_dir())
-    assert len(dirs) == 4
-    assert [
-        json.loads(line)["phase"] for line in (run_dir / "events.jsonl").read_text().splitlines()
-    ] == ["ANALYZE_EXECUTE", "REVIEW", "FIX", "REVIEW"]
+    assert len(launch_steps(eng)) == 4
+    assert [event["phase"] for event in launch_events(eng)] == [
+        "ANALYZE_EXECUTE",
+        "REVIEW",
+        "FIX",
+        "REVIEW",
+    ]
     _sandboxed_as_configured(eng, sandbox_mode)
 
 
@@ -571,7 +574,7 @@ def test_an_all_pi_run_routes_every_launch_through_its_profile(tmp_state_dir, tm
     closing = f"Closes #2\n\n{render_implementation_marker(ISSUE, eng.state.run_id)}"
     marker = render_progress_marker(ISSUE, PR)
     reviews = [controller_review_comment(eng, n).body for n in range(1, 7)]
-    assert gh.effect_writes == [
+    assert plain_writes(gh.effect_writes) == [
         ("create_pull_request", "owner/repo", f"{pr_body}\n\n{closing}"),
         *(("create_pr_comment", PR, body) for body in reviews),
         ("create_issue_comment", EPIC, f"Issue done; the PR is merged.\n\n{marker}"),
@@ -730,9 +733,7 @@ def test_every_remote_launch_gets_no_credential_route_and_its_read_context(
     # Round 2 also reads round 1's comment.
     assert "previous-review-comment.md" in seen[3][1]
     # Each launch's record names what the controller set, by name only.
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    for line in (run_dir / "events.jsonl").read_text().splitlines():
-        event = json.loads(line)
+    for event in launch_events(eng):
         if "metadata" in event:
             assert "GH_TOKEN" in event["metadata"]["env_set"]
 

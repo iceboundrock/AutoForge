@@ -206,6 +206,14 @@ from .certificate import (
     configuration_drift,
     remote_certificate,
 )
+from .change_brief import (
+    SliceReads,
+    SliceStop,
+    candidate_text,
+    change_brief,
+    gate_slice,
+    reviewed_text,
+)
 from .child_env import (
     describe_overrides,
     isolated_overrides,
@@ -313,10 +321,12 @@ from .effects import (
     acceptance_action_id,
     acceptance_comment_body,
     acceptance_comment_problem,
+    adoption_problem,
     bounded_reason,
     compose_append,
     follow_up_issue_body,
     implementation_closing_block,
+    implementation_pr_body,
     launch_label_for,
     load_phase_effects,
     operator_comment_body,
@@ -2038,6 +2048,38 @@ def _review_revision_check(github: GitHubClient, pr_url: str, *revision: str) ->
     return recheck
 
 
+def _slice_stop_code(stop: SliceStop) -> StopReasonCode:
+    """The code of a producer gate's slice stop (#624, ADR 0011): the sink names it here."""
+    if stop.labels_unread:
+        return StopReasonCode.GITHUB_READ_FAILED
+    return StopReasonCode.PATH_CONTRACT
+
+
+def _replan_claim_mismatch(res: ReplanReexecuteResult, txn: ReplanTransaction) -> str:
+    """Why the result describes another world than the checkpoint, or ``""``."""
+    if not same_issue_url(res.issue_url, txn.issue_url):
+        return f"issue_url {res.issue_url!r} does not match the replan issue"
+    if not same_pr_url(res.previous_pr_url, txn.source_pr_url):
+        return f"previous_pr_url {res.previous_pr_url!r} does not match the checkpoint"
+    if res.previous_branch != txn.source_branch:
+        return f"previous_branch {res.previous_branch!r} does not match the checkpoint"
+    if res.previous_head_sha != txn.source_head_sha:
+        return f"previous_head_sha {res.previous_head_sha!r} does not match the checkpoint"
+    if res.execution_attempt != txn.expected_execution_attempt:
+        return (
+            f"execution_attempt must be {txn.expected_execution_attempt}, "
+            f"got {res.execution_attempt}"
+        )
+    if not res.tests_passed:
+        return "the replacement reports tests_passed=false"
+    if res.historical_findings_considered < txn.evidence_finding_count:
+        return (
+            f"the replacement considered {res.historical_findings_considered} of the "
+            f"{txn.evidence_finding_count} historical finding(s) the controller preserved"
+        )
+    return ""
+
+
 class ControllerEngine:
     def __init__(
         self,
@@ -2141,6 +2183,8 @@ class ControllerEngine:
         # (ADR 0006 D5.5, D5.7, D9.1); reset at every REVIEW entry, so a plan
         # or a dry run renders a placeholder instead.
         self._evidence_bound = False
+        # The records the last producer gate's candidate passed with (#624).
+        self._gate_evidence: tuple[RecordView, ...] = ()
         # Likewise for the FIX entry: the open follow-up issues it found
         # already carrying a marker for one of the open findings (rendered
         # into ``FOLLOW_UP_ISSUES``), and the candidate its result check
@@ -4995,6 +5039,10 @@ class ControllerEngine:
             ),
             "VALIDATION_EVIDENCE": self._format_validation_evidence(),
             "VALIDATION_FAILURE": self._format_validation_failure(),
+            "CHANGE_BRIEF": change_brief(
+                SliceReads(self.github, self._runner or execute, str(self.workdir), s),
+                launching=self._read_context_dir is not None,
+            ),
             **REVIEW_BOUND_VARIABLES,
             **FIX_BOUND_VARIABLES,
         }
@@ -7678,6 +7726,7 @@ class ControllerEngine:
         written but the records it made.
         """
         state = self._require_state()
+        self._gate_evidence = ()
         if not self.config.validation.commands:
             return None
         provenance = WorktreeProvenance(
@@ -7696,6 +7745,7 @@ class ControllerEngine:
         run = self.validate_remote_candidate(
             commit, provenance, reuse=True, on_record=appended_failure
         )
+        self._gate_evidence = run.evidence().records
         failure = run.evidence().failed
         if failure is not None and failure.seq not in applied:
             on_failure(failure)
@@ -7713,8 +7763,14 @@ class ControllerEngine:
 
         A failure below the bound raises :class:`_ProducerValidationFailed`
         (the step ends without a transition); at the bound it returns the
-        ``BLOCKED`` reason. An inconclusive run returns one too (D10.5).
+        ``BLOCKED`` reason. An inconclusive run returns one too (D10.5), and
+        so do the slice's facts, read first (``gate_slice``, #624).
         """
+        state = self._require_state()
+        reads = SliceReads(self.github, self._runner or execute, str(self.workdir), state)
+        stop = gate_slice(reads, self._logger(), phase, commit, base_revision)
+        if stop is not None:
+            return CodedReason(_slice_stop_code(stop), stop)
         try:
             failure = self._producer_gate(
                 phase, commit, base_revision, partial(self._count_producer_failure, phase)
@@ -8392,7 +8448,9 @@ class ControllerEngine:
                     Phase.ANALYZE_EXECUTE, plan, refusal, code=StopReasonCode.PR_OWNER
                 )
             return self._recover_pr(pr, plan)
-        classes = credential_classes(self._analyze_closing_block())
+        classes = credential_classes(
+            implementation_closing_block(state.current_issue_url, state.run_id)
+        )
         if classes:
             return self._block(
                 Phase.ANALYZE_EXECUTE,
@@ -8681,18 +8739,6 @@ class ControllerEngine:
         )
         return variables
 
-    def _analyze_pr_body(self, body: str) -> str:
-        """K2's body: the agent's text, then the controller's ``Closes #n`` and marker."""
-        return compose_append(body.rstrip(), self._analyze_closing_block())
-
-    def _analyze_closing_block(self) -> str:
-        """``Closes #n`` and the issue's implementation marker, as the controller writes them.
-
-        The marker names this run as the PR's owner (#414, ADR 0004 D9.4a).
-        """
-        state = self._require_state()
-        return implementation_closing_block(state.current_issue_url, state.run_id)
-
     def _check_analyze_result(self, payload: dict, cwd: str) -> AnalyzeExecuteResult:
         """The controller's half of the ANALYZE_EXECUTE schema: the candidate (#161).
 
@@ -8721,7 +8767,8 @@ class ControllerEngine:
                 f"ANALYZE_EXECUTE: field 'issue_url' names {res.issue_url}, but this run "
                 f"implements {issue.canonical}; report the run's issue"
             )
-        problem = published_payload_problem("PR body", self._analyze_pr_body(res.pr_body))
+        composed = implementation_pr_body(res.pr_body.rstrip(), res.issue_url, state.run_id)
+        problem = published_payload_problem("PR body", composed)
         if problem:
             raise ControlResultValidationError(f"ANALYZE_EXECUTE: {problem}")
         candidate = self._read_candidate(cwd)
@@ -9209,7 +9256,7 @@ class ControllerEngine:
         return plan_pr_description_update(
             position,
             owner,
-            text=text,
+            text=reviewed_text(state, text) if text else "",
             title=title,
             body=held.body,
             current_title=held.title,
@@ -18360,6 +18407,9 @@ class ControllerEngine:
             transaction_id="",
         )
         marker = render_implementation_marker(state.current_issue_url, state.run_id)
+        # #624: the controller's account of the candidate, before the text it publishes.
+        verified = partial(candidate_text, Phase.ANALYZE_EXECUTE, res, self._gate_evidence)
+        closing = implementation_closing_block(state.current_issue_url, state.run_id)
         push = EffectRecord.plan(
             0,
             EffectKind.PUSH,
@@ -18381,13 +18431,18 @@ class ControllerEngine:
                     "head": branch,
                 },
                 precondition={"absent": True},
-                payload={"title": res.pr_title, "body": self._analyze_pr_body(res.pr_body)},
+                payload={
+                    "title": res.pr_title,
+                    "body": compose_append(verified(res.pr_body.rstrip()), closing),
+                },
             )
         else:
             url = adopt_url
-            block = self._analyze_closing_block()
+            block = verified(closing)
             body = compose_append(adopt_body, block)
-            problem = append_problem(f"PR {url}", IMPLEMENTATION, body)
+            problem = append_problem(f"PR {url}", IMPLEMENTATION, body) or adoption_problem(
+                adopt_body, block
+            )
             if problem:
                 return _blocked(
                     StopReasonCode.UNJOURNALED_WRITE,
@@ -21412,7 +21467,7 @@ class ControllerEngine:
         if entry is None or entry.transaction_id != txn.transaction_id:
             raise StateError("a REPLAN_REEXECUTE result was checked without the entry's reads")
         self._replan_candidate = ""
-        self._replan_rejection = self._replan_claim_mismatch(res, txn)
+        self._replan_rejection = _replan_claim_mismatch(res, txn)
         if self._replan_rejection:
             return res
         marker = txn.rendered_marker(
@@ -21484,6 +21539,10 @@ class ControllerEngine:
         rejection reason, which the caller persists and blocks on.
         """
         state = self._require_state()
+        reads = SliceReads(self.github, self._runner or execute, str(self.workdir), state)
+        stop = gate_slice(reads, self._logger(), Phase.REPLAN_REEXECUTE, commit, base_revision)
+        if stop is not None:
+            return f"REPLAN_REEXECUTE result rejected: {stop}"
 
         def reason_for(view: RecordView) -> str:
             return (
@@ -21505,31 +21564,6 @@ class ControllerEngine:
                 f"publishing it: {exc}; nothing was pushed or created"
             )
         return "" if failure is None else reason_for(failure)
-
-    @staticmethod
-    def _replan_claim_mismatch(res: ReplanReexecuteResult, txn: ReplanTransaction) -> str:
-        """Why the result describes another world than the checkpoint, or ``""``."""
-        if not same_issue_url(res.issue_url, txn.issue_url):
-            return f"issue_url {res.issue_url!r} does not match the replan issue"
-        if not same_pr_url(res.previous_pr_url, txn.source_pr_url):
-            return f"previous_pr_url {res.previous_pr_url!r} does not match the checkpoint"
-        if res.previous_branch != txn.source_branch:
-            return f"previous_branch {res.previous_branch!r} does not match the checkpoint"
-        if res.previous_head_sha != txn.source_head_sha:
-            return f"previous_head_sha {res.previous_head_sha!r} does not match the checkpoint"
-        if res.execution_attempt != txn.expected_execution_attempt:
-            return (
-                f"execution_attempt must be {txn.expected_execution_attempt}, "
-                f"got {res.execution_attempt}"
-            )
-        if not res.tests_passed:
-            return "the replacement reports tests_passed=false"
-        if res.historical_findings_considered < txn.evidence_finding_count:
-            return (
-                f"the replacement considered {res.historical_findings_considered} of the "
-                f"{txn.evidence_finding_count} historical finding(s) the controller preserved"
-            )
-        return ""
 
     def _apply_replan(self, res: ReplanReexecuteResult) -> tuple[Phase, str]:
         """Plan, publish and bind the replacement from the accepted candidate (#164).
@@ -21620,6 +21654,7 @@ class ControllerEngine:
             transaction_id=txn.transaction_id,
         )
         ref = f"refs/heads/{entry.branch}"
+        verified = candidate_text(Phase.REPLAN_REEXECUTE, res, self._gate_evidence, res.pr_body)
         push = EffectRecord.plan(
             0,
             EffectKind.PUSH,
@@ -21642,7 +21677,7 @@ class ControllerEngine:
             precondition={"absent": True, "watermark": txn.pr_number_watermark},
             payload={
                 "title": res.pr_title,
-                "body": replacement_pr_body(res.pr_body, txn.issue_url, marker, state.run_id),
+                "body": replacement_pr_body(verified, txn.issue_url, marker, state.run_id),
             },
         )
         state.effect_records = [push.to_dict(), create.to_dict()]

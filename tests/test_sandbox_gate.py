@@ -21,7 +21,7 @@ from autoforge.errors import ConfigurationError, SandboxCapabilityError, Sandbox
 from autoforge.sandbox_bwrap import Capability
 from autoforge.state import load_state
 from autoforge.transitions import Phase
-from tests.conftest import implement, make_engine
+from tests.conftest import implement, launch_steps, make_engine
 
 # The real probe, taken before the conftest's stand-in replaces it for each test.
 REAL_PROBE_SANDBOX = engine_module.probe_sandbox
@@ -47,9 +47,8 @@ def _snapshot(eng) -> dict[str, bytes]:
 
 
 def _executions(eng) -> list[dict]:
-    run_dir = Path(eng.paths.logs_dir) / eng.state.run_id
     found = []
-    for step in sorted(p for p in run_dir.iterdir() if (p / "execution.json").exists()):
+    for step in launch_steps(eng):
         request = json.loads((step / "request.json").read_text(encoding="utf-8"))
         execution = json.loads((step / "execution.json").read_text(encoding="utf-8"))
         found.append({**request, "execution": execution})

@@ -129,9 +129,12 @@ from tests.conftest import (
     implement,
     implementation_pr_body,
     is_shell_probe,
+    launch_events,
+    launch_steps,
     make_engine,
     new_follow_up,
     no_change,
+    plain_writes,
     post_progress_comment,
     progress_comment_body,
     publish_pr_head,
@@ -141,6 +144,7 @@ from tests.conftest import (
     review_result,
     reviewed_head_in,
     scripted,
+    without_verification,
 )
 
 PR41 = "https://github.com/owner/repo/pull/41"
@@ -460,7 +464,10 @@ def test_analyze_the_controller_pushes_the_agents_commit_and_opens_the_pr(
         "main",
         head,
     )
-    assert pr.body == f"Adds the feature.\n\nTested with `pytest`.\n\n{closing(eng.state.run_id)}"
+    assert (
+        without_verification(pr.body)
+        == f"Adds the feature.\n\nTested with `pytest`.\n\n{closing(eng.state.run_id)}"
+    )
     assert pr.linked_issue_numbers == [2]
     assert [w[0] for w in fake_github.effect_writes] == ["create_pull_request"]
     assert f"pushed {head[:12]} to autoforge/2 and opened PR {PR}" in out.message
@@ -626,7 +633,10 @@ def test_analyze_adopts_the_open_unmarked_pr_on_its_branch(tmp_state_dir, fake_g
     head = _worktree_head(req)
     s = load_state(eng.paths.state_file)
     assert (s.current_pr_url, s.current_head_sha, s.current_branch) == (PR41, head, "autoforge/2")
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert (
+        without_verification(fake_github.prs[PR41].body)
+        == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    )
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
     assert PR not in fake_github.prs
     assert f"adopted PR {PR41}" in out.message
@@ -701,7 +711,10 @@ def test_analyze_adoption_continues_once_github_shows_the_pushed_head(tmp_state_
     assert [line for line in lines if "waiting up to" in line] == [waiting]
     s = load_state(eng.paths.state_file)
     assert (s.current_pr_url, s.current_head_sha) == (PR41, candidate)
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert (
+        without_verification(fake_github.prs[PR41].body)
+        == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    )
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
 
 
@@ -826,7 +839,10 @@ def test_analyze_adoption_after_the_default_branch_changed_during_the_wait_block
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert f"adopted PR {PR41}" in out.message and len(eng.provider.calls) == 1
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert (
+        without_verification(fake_github.prs[PR41].body)
+        == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    )
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
 
 
@@ -1153,7 +1169,10 @@ def test_analyze_unmarked_pr_opened_on_the_branch_during_the_run_is_not_adopted(
     assert out.next_phase == "REVIEW", out.message
     candidate = _worktree_head(eng.provider.calls[1])
     assert eng.state.current_pr_url == PR41 and eng.state.current_head_sha == candidate
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert (
+        without_verification(fake_github.prs[PR41].body)
+        == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    )
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
 
 
@@ -1261,7 +1280,7 @@ def test_analyze_crash_after_the_plan_save_completes_from_the_journal(
     assert eng2.provider.calls == []
     assert eng.origin.head("autoforge/2") == candidate == eng2.state.current_head_sha
     assert (
-        fake_github.prs[PR].body
+        without_verification(fake_github.prs[PR].body)
         == f"Adds the feature.\n\nTested with `pytest`.\n\n{closing(eng2.state.run_id)}"
     )
 
@@ -1318,7 +1337,10 @@ def _adopted_once(eng2, out, fake_github, candidate: str) -> None:
         "autoforge/2",
     )
     assert s.effect_records == []
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng2.state.run_id)}"
+    assert (
+        without_verification(fake_github.prs[PR41].body)
+        == f"Started by hand.\n\n{closing(eng2.state.run_id)}"
+    )
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
     assert PR not in fake_github.prs
 
@@ -1383,7 +1405,10 @@ def test_analyze_adoption_rebases_onto_an_edit_its_own_claimant_listing_saw(
     fake_github.list_open_prs = edited_then_listed  # type: ignore[method-assign]
     out = eng2.step()
     assert out.next_phase == "REVIEW", out.message
-    assert fake_github.prs[PR41].body == f"{edited}\n\n{closing(eng2.state.run_id)}"
+    assert (
+        without_verification(fake_github.prs[PR41].body)
+        == f"{edited}\n\n{closing(eng2.state.run_id)}"
+    )
     assert [w[0] for w in fake_github.effect_writes] == ["write_pr_body"]
 
 
@@ -1405,7 +1430,10 @@ def test_analyze_adoption_crash_after_the_write_before_its_save_is_reconciled_wi
         ("push", "observed", 1),
         ("adopt_pr", "attempted", 1),
     ]
-    assert fake_github.prs[PR41].body == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    assert (
+        without_verification(fake_github.prs[PR41].body)
+        == f"Started by hand.\n\n{closing(eng.state.run_id)}"
+    )
     assert _pushes(pushes) == [f"refs/heads/autoforge/2 {candidate}"]
 
     eng2 = _resumed(eng, tmp_state_dir, fake_github, "never")
@@ -1457,7 +1485,7 @@ def test_analyze_a_journaled_pr_text_the_parser_refuses_is_never_published_on_re
     monkeypatch.undo()
     data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
     payload = data["effect_records"][1]["payload"]
-    assert payload == {
+    assert {**payload, "body": without_verification(payload["body"])} == {
         "title": "Add the feature",
         "body": f"Adds the feature.\n\nTested with `pytest`.\n\n{closing(eng.state.run_id)}",
     }
@@ -1553,7 +1581,10 @@ def test_analyze_a_pr_body_gh_prints_otherwise_is_bound_on_its_exact_read(
     assert out.next_phase == "REVIEW", out.message
     assert eng.state.current_pr_url == PR
     assert [w[0] for w in fake_github.effect_writes] == ["create_pull_request"]
-    assert fake_github.prs[PR].body == f"{ESCAPE_BODY}\n\n{closing(eng.state.run_id)}"
+    assert (
+        without_verification(fake_github.prs[PR].body)
+        == f"{ESCAPE_BODY}\n\n{closing(eng.state.run_id)}"
+    )
     assert ("get_pr_exact", PR) in fake_github.calls
 
 
@@ -1641,7 +1672,9 @@ def test_analyze_a_conflict_from_gh_s_rewritten_body_unblocks_into_review_withou
     assert [w[0] for w in fake_github.effect_writes] == ["create_pull_request"]
     assert _pushes(pushes) == [f"refs/heads/autoforge/2 {candidate}"]
     assert (
-        fake_github.prs[PR].body == journal_body == f"{ESCAPE_BODY}\n\n{closing(eng2.state.run_id)}"
+        without_verification(fake_github.prs[PR].body)
+        == without_verification(journal_body)
+        == f"{ESCAPE_BODY}\n\n{closing(eng2.state.run_id)}"
     )
     data = json.loads(eng2.paths.state_file.read_text(encoding="utf-8"))
     assert data["phase"] == "REVIEW"
@@ -1700,8 +1733,8 @@ def test_analyze_adoption_keeps_the_prs_body_byte_for_byte_whatever_gh_prints(
     out = _analyzed(eng)
     assert out.next_phase == "REVIEW", out.message
     expected = f"{body}\n\n{closing(eng.state.run_id)}"
-    assert fake_github.prs[PR41].body == expected
-    assert fake_github.effect_writes == [("write_pr_body", PR41, expected)]
+    assert without_verification(fake_github.prs[PR41].body) == expected
+    assert plain_writes(fake_github.effect_writes) == [("write_pr_body", PR41, expected)]
     exact = [c for c in fake_github.calls if c[0].endswith("_exact")]
     assert exact == ([] if body == "Started by hand." else [("get_pr_exact", PR41)] * 3)
 
@@ -5858,7 +5891,7 @@ def test_malformed_result_triggers_one_correction(tmp_state_dir, fake_github):
     assert eng.state.attempt == 0  # reset after success
     # both attempts logged
     run_dir = eng.paths.logs_dir / eng.state.run_id
-    dirs = sorted(p.name for p in run_dir.iterdir() if p.is_dir())
+    dirs = [p.name for p in launch_steps(eng)]
     assert len(dirs) == 2 and dirs[0].endswith("-1") and dirs[1].endswith("-2")
     assert (run_dir / dirs[0] / "error.txt").exists()
     assert (run_dir / dirs[1] / "control-result.json").exists()
@@ -6734,7 +6767,7 @@ def test_run_logs_are_redacted_and_structured(tmp_state_dir, fake_github):
     eng.state.phase = Phase.ANALYZE_EXECUTE
     eng.step()
     run_dir = eng.paths.logs_dir / eng.state.run_id
-    step_dirs = [p for p in run_dir.iterdir() if p.is_dir()]
+    step_dirs = launch_steps(eng)
     assert len(step_dirs) == 1
     d = step_dirs[0]
     for name in (
@@ -7399,7 +7432,7 @@ def test_verification_command_leftover_is_killed_and_its_result_kept(
     assert execution["descendants_killed"] is True
     assert execution["group_survived_kill"] is False
     assert execution["capture_abandoned"] is False
-    event = json.loads((run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    event = launch_events(eng)[-1]
     assert event["descendants_killed"] is True and event["timed_out"] is False
     assert not (step / "error.txt").exists()
 
@@ -7437,7 +7470,7 @@ def test_verification_command_detached_leftover_is_killed_and_journaled(
     assert execution["exit_code"] == 0 and execution["orphans_killed"] is True
     assert execution["descendants_killed"] is False
     assert execution["orphan_survived_kill"] is False and execution["orphans_unchecked"] is False
-    event = json.loads((run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    event = launch_events(eng)[-1]
     assert event["orphans_killed"] is True
 
 
@@ -11771,12 +11804,11 @@ def test_truncated_stdout_accepts_a_block_that_lies_in_the_tail(tmp_state_dir, f
     eng.state.phase = Phase.ANALYZE_EXECUTE
     out = eng.step()
     assert out.next_phase == "REVIEW" and len(provider.calls) == 1
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    step = next(p for p in run_dir.iterdir() if p.is_dir())
+    step = launch_steps(eng)[0]
     assert "bytes of stdout omitted" in (step / "stdout.log").read_text(encoding="utf-8")
     execution = json.loads((step / "execution.json").read_text(encoding="utf-8"))
     assert execution["stdout_truncated"] is True and execution["stderr_truncated"] is False
-    event = json.loads((run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    event = launch_events(eng)[-1]
     assert event["stdout_truncated"] is True
 
 
@@ -11815,14 +11847,13 @@ def test_descendants_killed_after_a_clean_exit_keeps_the_result_and_is_journaled
     eng.state.phase = Phase.ANALYZE_EXECUTE
     out = eng.step()
     assert out.next_phase == "REVIEW" and len(provider.calls) == 1
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    step = next(p for p in run_dir.iterdir() if p.is_dir())
+    step = launch_steps(eng)[0]
     execution = json.loads((step / "execution.json").read_text(encoding="utf-8"))
     assert execution["descendants_killed"] is True
     assert execution["group_survived_kill"] is False
     assert execution["capture_abandoned"] is False
     assert execution["error"] == "" and not (step / "error.txt").exists()
-    event = json.loads((run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    event = launch_events(eng)[-1]
     assert event["descendants_killed"] is True and event["group_survived_kill"] is False
 
 
@@ -11837,13 +11868,12 @@ def test_agent_orphan_facts_are_journaled_and_named(tmp_state_dir, fake_github):
     eng.state.phase = Phase.ANALYZE_EXECUTE
     with pytest.raises(ExecutionError, match="still alive after SIGKILL"):
         eng.step()
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    step = next(p for p in run_dir.iterdir() if p.is_dir())
+    step = launch_steps(eng)[0]
     execution = json.loads((step / "execution.json").read_text(encoding="utf-8"))
     assert execution["orphans_killed"] is True and execution["orphan_survived_kill"] is True
     assert execution["orphans_unchecked"] is False
     assert "outside its process group" in execution["error"]
-    event = json.loads((run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    event = launch_events(eng)[-1]
     assert event["orphans_killed"] is True and event["orphan_survived_kill"] is True
 
 
@@ -11861,13 +11891,12 @@ def test_timeout_names_a_group_member_that_survived_the_kill(tmp_state_dir, fake
     assert "was killed (its process group still had a member after SIGKILL" in message
     assert "\nState unchanged.\n" in message and "\n  resume:    autoforge resume\n" in message
     assert eng.state.phase == Phase.ANALYZE_EXECUTE
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    step = next(p for p in run_dir.iterdir() if p.is_dir())
+    step = launch_steps(eng)[0]
     execution = json.loads((step / "execution.json").read_text(encoding="utf-8"))
     assert execution["timed_out"] is True and execution["group_survived_kill"] is True
     assert "still had a member after SIGKILL" in execution["error"]
     assert "still had a member after SIGKILL" in (step / "error.txt").read_text(encoding="utf-8")
-    event = json.loads((run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    event = launch_events(eng)[-1]
     assert event["group_survived_kill"] is True
 
 
@@ -11988,8 +12017,7 @@ def test_failed_exit_names_what_the_agent_left_behind(tmp_state_dir, fake_github
     )
     assert "may still be running). stderr tail: boom\nState unchanged.\n" in message
     assert eng.state.phase == Phase.ANALYZE_EXECUTE
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    step = next(p for p in run_dir.iterdir() if p.is_dir())
+    step = launch_steps(eng)[0]
     execution = json.loads((step / "execution.json").read_text(encoding="utf-8"))
     assert execution["exit_code"] == 2 and execution["capture_abandoned"] is True
     assert execution["error"] == (
@@ -11997,13 +12025,13 @@ def test_failed_exit_names_what_the_agent_left_behind(tmp_state_dir, fake_github
         "(one that called setsid) still holds them and may still be running)"
     )
     assert "never reached EOF" in (step / "error.txt").read_text(encoding="utf-8")
-    event = json.loads((run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    event = launch_events(eng)[-1]
     assert event["capture_abandoned"] is True
 
 
 def _step_dir(eng):
     run_dir = eng.paths.logs_dir / eng.state.run_id
-    return run_dir, next(p for p in run_dir.iterdir() if p.is_dir())
+    return run_dir, launch_steps(eng)[0]
 
 
 def test_a_provider_failure_raises_before_the_parser_and_is_journaled(tmp_state_dir, fake_github):
@@ -12032,7 +12060,7 @@ def test_a_provider_failure_raises_before_the_parser_and_is_journaled(tmp_state_
     assert reason in (step / "error.txt").read_text(encoding="utf-8")
     assert (step / "stderr.log").read_text(encoding="utf-8") == "boom"
     assert not (step / "control-result.json").exists()
-    event = json.loads((run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    event = launch_events(eng)[-1]
     assert event["provider_summary"] == summary
 
 
@@ -12196,8 +12224,7 @@ STATUS_READ = ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
 
 def _launch_requests(eng) -> list[dict]:
     """Each launch's ``request.json``, in launch order."""
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    steps = sorted(p for p in run_dir.iterdir() if p.is_dir())
+    steps = launch_steps(eng)
     return [json.loads((p / "request.json").read_text(encoding="utf-8")) for p in steps]
 
 
@@ -12466,7 +12493,7 @@ def test_a_transient_openai_failure_is_relaunched_after_reconciling(
     assert reconciliations == [Phase.REVIEW, Phase.REVIEW, Phase.REVIEW]
     assert relaunches == [False, True, True]
     run_dir, _ = _step_dir(eng)
-    steps = sorted(p for p in run_dir.iterdir() if p.is_dir())
+    steps = launch_steps(eng)
     assert len(steps) == 3
     executions = [json.loads((p / "execution.json").read_text(encoding="utf-8")) for p in steps]
     assert [e["exit_code"] for e in executions] == [1, 1, 0]
@@ -12499,7 +12526,7 @@ def test_openai_websocket_disconnect_is_relaunched_at_most_twice_per_step(
     assert state.step_count == 1 + MAX_TRANSIENT_RETRIES
     assert len(calls) == 1 + MAX_TRANSIENT_RETRIES
     run_dir, _ = _step_dir(eng)
-    steps = sorted(p for p in run_dir.iterdir() if p.is_dir())
+    steps = launch_steps(eng)
     assert len(steps) == 3
     assert all("code 1000" in (p / "error.txt").read_text() for p in steps)
     assert all(not (p / "control-result.json").exists() for p in steps)
@@ -12522,7 +12549,7 @@ def test_openai_websocket_retry_does_not_consume_control_result_correction(
     assert eng.step().next_phase == "READY_FOR_MERGE"
     assert len(calls) == 3
     run_dir, _ = _step_dir(eng)
-    steps = sorted(p for p in run_dir.iterdir() if p.is_dir())
+    steps = launch_steps(eng)
     requests = [json.loads((p / "request.json").read_text()) for p in steps]
     assert [request["correction"] for request in requests] == [False, False, True]
 
@@ -12549,7 +12576,7 @@ def test_transient_retries_are_bounded_per_step_across_corrections(tmp_state_dir
     assert len(calls) == 4 == 1 + 1 + MAX_TRANSIENT_RETRIES
     # The relaunch of a correction is still that correction.
     run_dir, _ = _step_dir(eng)
-    steps = sorted(p for p in run_dir.iterdir() if p.is_dir())
+    steps = launch_steps(eng)
     requests = [json.loads((p / "request.json").read_text()) for p in steps]
     assert [request["correction"] for request in requests] == [False, False, True, True]
     assert load_state(eng.paths.state_file).phase == Phase.REVIEW
@@ -12647,7 +12674,7 @@ def test_a_claude_turn_a_server_error_ended_is_relaunched_after_reconciling(
     assert reconciliations == [Phase.REVIEW, Phase.REVIEW, Phase.REVIEW]
     assert relaunches == [False, True, True]
     run_dir, _ = _step_dir(eng)
-    steps = sorted(p for p in run_dir.iterdir() if p.is_dir())
+    steps = launch_steps(eng)
     executions = [json.loads((p / "execution.json").read_text(encoding="utf-8")) for p in steps]
     assert [e["exit_code"] for e in executions] == [1, 1, 0]
     # Where no subreaper can look for an orphan (#501), each error says that too.
@@ -12724,8 +12751,7 @@ def _diagnosis(prompt: str) -> str:
 
 
 def _step_logs(eng) -> list[Path]:
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    return sorted(p for p in run_dir.iterdir() if p.is_dir())
+    return launch_steps(eng)
 
 
 def _request(step: Path) -> dict:
@@ -13155,7 +13181,7 @@ def test_a_transient_failure_after_a_refused_request_is_still_relaunched(
     assert eng.step().next_phase == "READY_FOR_MERGE"
     assert len(calls) == 2
     run_dir, _ = _step_dir(eng)
-    first, second = sorted(p for p in run_dir.iterdir() if p.is_dir())
+    first, second = launch_steps(eng)
     assert (first / "error.txt").read_text(encoding="utf-8").strip() == (
         "opencode: exited 1; during the run the agent asked for permission (read: .env), "
         f"which OpenCode refused ({REFUSAL_GUIDE}) (transient: {TRANSIENT})"
@@ -13427,8 +13453,7 @@ def test_truncated_stdout_never_accepts_a_block_from_the_head(tmp_state_dir, fak
         eng.step()
     assert "no CONTROL_RESULT block found" in str(exc.value)
     assert eng.state.phase == Phase.ANALYZE_EXECUTE and len(provider.calls) == 1
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    step = next(p for p in run_dir.iterdir() if p.is_dir())
+    step = launch_steps(eng)[0]
     assert "capture bound" in (step / "error.txt").read_text(encoding="utf-8")
 
 
@@ -14839,8 +14864,7 @@ def test_agent_launch_carries_the_configured_environment_allowlist(tmp_state_dir
     req = eng.provider.calls[0]
     assert req.env_allowlist == cfg.execution.environment_names()
     assert "MY_TOOL_*" in req.env_allowlist and "PATH" in req.env_allowlist
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    step_dir = max(p for p in run_dir.iterdir() if p.is_dir())
+    step_dir = launch_steps(eng)[-1]
     recorded = json.loads((step_dir / "request.json").read_text())
     assert recorded["metadata"]["env_allowlist"] == list(req.env_allowlist)
     assert "environ" not in recorded
@@ -14896,8 +14920,7 @@ def test_a_name_listed_for_one_class_reaches_an_agent_launch_only_if_it_is_the_a
     eng.provider._handler = agent
     assert eng.step().next_phase == "REVIEW"
     assert seen["AF_FOR_AGENTS"] == "agents" and "AF_FOR_COMMANDS" not in seen
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    step_dir = max(p for p in run_dir.iterdir() if p.is_dir())
+    step_dir = launch_steps(eng)[-1]
     recorded = json.loads((step_dir / "request.json").read_text())["metadata"]["env_allowlist"]
     assert "AF_FOR_AGENTS" in recorded and "AF_FOR_COMMANDS" not in recorded
 
@@ -15263,8 +15286,7 @@ def test_a_pi_correction_is_a_second_separate_pi_process(
     assert [req.correction for req in eng.pi.calls] == [False, True]
     s = load_state(eng.paths.state_file)
     assert s.current_pr_url == PR and s.attempt == 0
-    run_dir = eng.paths.logs_dir / eng.state.run_id
-    dirs = sorted(p for p in run_dir.iterdir() if p.is_dir())
+    dirs = launch_steps(eng)
     assert [d.name[-2:] for d in dirs] == ["-1", "-2"]
     assert (dirs[0] / "error.txt").exists() and (dirs[1] / "control-result.json").exists()
 

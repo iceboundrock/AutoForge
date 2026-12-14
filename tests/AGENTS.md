@@ -130,6 +130,15 @@ read it before adding tests for a listed area.
   real `GitHubClient` takes its HTTPS transport as `https=`; the autouse
   `_no_network_exact_read` fixture fails a test whose client would reach
   `api.github.com`, so give it `https=...` or use the fake.
+- `FakeGitHub.issue_labels` maps an issue URL to the labels
+  `get_issue_labels` returns (#624; none by default, so no path contract
+  applies), `issue_labels_error` makes that read raise, and `label_reads`
+  lists the reads. Every producer gate writes a `<PHASE>-slice-facts` step
+  to the run log and puts the controller's verification section into the
+  PR body it composes. A test about something else reads the launches with
+  `launch_steps(eng)` and `launch_events(eng)`, and compares a body with
+  `without_verification(body)` or `plain_writes(gh.effect_writes)`;
+  `tests/test_change_brief.py` covers the section, the brief and the gate.
 - `FakeGitHub` answers the native graph reads `UPDATE_EPIC` makes (#287):
   `get_issue_node`, `list_sub_issues` and `list_titled_sub_issues`, from
   `parents`, each issue's parent. An issue a test adds is a sub-issue of
@@ -287,11 +296,13 @@ read it before adding tests for a listed area.
 - `tests/run_scorecard.py` is no test either: the first slice of the run
   scorecard (#617, Q13 on #184), which a maintainer runs by hand
   (`uv run python -m tests.run_scorecard [--json] STATE_DIR...`) over the
-  state directories named, nothing searched for: a protocol-23 state only,
+  state directories named, nothing searched for: a protocol-25 state only,
   read by the controller's loader, and its run log by the stop corpus's
   readers. It reports the controller outcome apart from the verified one,
   round churn by #617's 2026-11-30 definition, launches never attributed to
-  a round, stops, duration and cost; what the artifacts cannot show is
+  a round, stops, duration and cost, and the producer gates' slice facts
+  (#624: the shadow changed-lines measure and the path contract's outcome);
+  what the artifacts cannot show is
   `unknown`, `incomplete`, `inconsistent`, `invalid` or `unsupported` with
   its reasons, never zero. `tests/test_run_scorecard.py` runs it on
   synthetic runs and proves it writes nothing.
@@ -582,6 +593,13 @@ ADR 0011)                             class mapped, routes from the outcome alon
                                       importer and nothing persisted; the fixtures: real stops with
                                       their outcome, code, source and routes), test_cli.py (the
                                       stop lines), test_stop_corpus.py (the corpus tool)
+path contracts, the shadow change     test_change_brief.py (the diff's count: lockfiles, generated
+size and the controller's account     files, moves and binary files apart; each contract and the
+of a change (#624)                    plugin names that are also test names; the stop before any
+                                      validation; the brief's labels; the section's forms, bound
+                                      and claim comparison; adoption refused over Markdown that
+                                      hides it; K12 rendering it again), test_replan.py (a
+                                      replacement held to the contract), test_run_scorecard.py
 the run scorecard's first slice       test_run_scorecard.py (protocol 23 only, an older one
 (#617)                                unsupported; outcomes apart; round churn and the run's
                                       total; launches, stops, duration and cost; a missing,

@@ -389,6 +389,55 @@ def implementation_pr_body(issue_url: str = ISSUE, owner_run_id: str | None = No
     return f"Closes {issue_url}\n\n{render_implementation_marker(issue_url, owner_run_id)}\n"
 
 
+def without_verification(body: str) -> str:
+    """``body`` without the controller's verification section (#624), wherever it stands.
+
+    The section is the same text in every description the controller
+    composes, so a test of something else names the rest: the agent's text,
+    the closing block and the bytes an adopted description already had.
+    ``tests/test_change_brief.py`` covers the section itself.
+    """
+    from autoforge.effects import VERIFICATION_END, VERIFICATION_HEADING
+
+    start = body.find(VERIFICATION_HEADING)
+    if start < 0:
+        return body
+    end = body.index(VERIFICATION_END, start) + len(VERIFICATION_END)
+    return body[:start] + body[end:].removeprefix("\n\n")
+
+
+def plain_writes(writes: list[tuple]) -> list[tuple]:
+    """``FakeGitHub.effect_writes`` with the verification section taken out of each text."""
+    return [
+        tuple(without_verification(item) if isinstance(item, str) else item for item in write)
+        for write in writes
+    ]
+
+
+def launch_steps(eng: ControllerEngine) -> list[Path]:
+    """The run's step directories that record an invocation, in order.
+
+    The slice facts a producer gate writes (#624) are a line of the
+    controller's own with no launch behind it; a test of a launch's record
+    reads the launches.
+    """
+    from autoforge.change_brief import LOG_PHASE_SUFFIX
+
+    run_dir = eng.paths.logs_dir / eng.state.run_id
+    return sorted(
+        p for p in run_dir.iterdir() if p.is_dir() and f"{LOG_PHASE_SUFFIX}-" not in p.name
+    )
+
+
+def launch_events(eng: ControllerEngine) -> list[dict]:
+    """The run journal's lines that record an invocation, in order (see :func:`launch_steps`)."""
+    from autoforge.change_brief import LOG_PHASE_SUFFIX
+
+    journal = eng.paths.logs_dir / eng.state.run_id / "events.jsonl"
+    events = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+    return [event for event in events if not event["phase"].endswith(LOG_PHASE_SUFFIX)]
+
+
 def follow_up_issue_body(finding_id: str, pr_url: str = PR) -> str:
     """A follow-up issue body carrying the (PR, finding) marker."""
     from autoforge.engine import render_follow_up_marker
@@ -673,6 +722,11 @@ class FakeGitHub:
         self.get_issue_error: GitHubError | None = None  # every get_issue call raises this
         # get_issue calls for these URLs (canonical) raise; others answer.
         self.get_issue_errors: dict[str, GitHubError] = {}
+        # #624: the labels ``get_issue_labels`` answers with, by canonical issue
+        # URL; the error every such read raises; and the reads made.
+        self.issue_labels: dict[str, tuple[str, ...]] = {}
+        self.issue_labels_error: GitHubError | None = None
+        self.label_reads: list[str] = []
         # Each issue's native parent, as GitHub's ``parent_issue_url`` names it
         # (#287), by the canonical URL ``add_issue`` registered: an issue a test
         # adds is a sub-issue of EPIC unless ``parent`` says otherwise; the EPIC
@@ -919,6 +973,19 @@ class FakeGitHub:
             if parse_issue_url(known).same_target(ref):
                 return self._gh_prints(info)
         raise GitHubNotFoundError(f"issue not found: {url}")
+
+    def get_issue_labels(self, url: str) -> tuple[str, ...]:
+        """The issue's labels (#624): ``issue_labels`` by canonical URL, none by default.
+
+        Counted in ``label_reads``, not in ``calls``: every producer gate and
+        every REVIEW or FIX prompt reads them, beside whatever a test's own
+        subject reads.
+        """
+        canonical = parse_issue_url(url).canonical
+        self.label_reads.append(canonical)
+        if self.issue_labels_error is not None:
+            raise self.issue_labels_error
+        return tuple(self.issue_labels.get(canonical, ()))
 
     def get_issue_state(self, url: str) -> str:
         return self.get_issue(url).state

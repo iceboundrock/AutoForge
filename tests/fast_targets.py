@@ -126,6 +126,11 @@ COVERAGE: Mapping[str, Entry] = {
         "test_auto_recovery",
         "test_state",
     ),
+    # #624: every producer gate's slice facts, the REVIEW and FIX brief and the
+    # verification section of each description the controller composes.
+    "src/autoforge/change_brief.py": (*LOOP, "test_replan", "test_pr_body_update"),
+    "src/autoforge/change_size.py": LOOP,
+    "src/autoforge/path_contract.py": LOOP,
     "src/autoforge/evidence.py": (*LOOP, "test_unblock"),
     "src/autoforge/git_input.py": ("test_sandbox_lifecycle", "test_candidate_source"),
     "src/autoforge/git_transport.py": (*LOOP, "test_replan", "test_validation_gates"),

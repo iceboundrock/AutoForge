@@ -59,6 +59,7 @@ from tests.conftest import (
     make_engine,
     publish_pr_head,
     review_result,
+    without_verification,
 )
 
 # =============================================================================
@@ -364,7 +365,7 @@ def test_k3_adoption_of_an_unmarked_pr_records_the_adopting_run_as_owner(tmp_pat
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     body = _stored_pr(gh, PR41).body
-    assert body.startswith("Started by hand.\n\nCloses #2\n\n")
+    assert without_verification(body).startswith("Started by hand.\n\nCloses #2\n\n")
     assert marker_owner(body) == eng.state.run_id
     assert [w[0] for w in gh.effect_writes] == ["write_pr_body"]
 

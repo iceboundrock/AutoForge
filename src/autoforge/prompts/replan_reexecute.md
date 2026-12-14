@@ -737,6 +737,10 @@ is rejected, and you are asked to correct it, when it contains:
   `<!-- autoforge-`, in any spacing or case);
 - anything shaped like a credential (a token, a key, an authorization
   header, a URL with a password);
+- in `pr_body`, the words `Verification by the AutoForge controller`: that
+  is the heading of the section the controller renders from its own
+  validation records and puts before your text. Say how you tested in your
+  own words; what the controller ran, it states itself;
 - a closing keyword followed by an issue reference (`Closes #12`,
   `fixes owner/repo#3`, `Resolves GH-4`), even inside code: GitHub would
   act on it, and the controller links this issue itself;

@@ -77,6 +77,7 @@ from .claims import (
     scan,
 )
 from .effects import (
+    APPEND_SEPARATOR,
     MAX_BODY_CHARS,
     Action,
     Decision,
@@ -85,6 +86,7 @@ from .effects import (
     Found,
     Listed,
     Stage,
+    adoption_problem,
     decide_acceptance,
     decide_append,
     decide_create,
@@ -775,7 +777,15 @@ class AdoptPrOp:
             carries_block_marker=(
                 record.marker in pr.body or any(c.key == claim.key for c in found.claims)
             ),
-            rebase_problem=lambda payload: append_problem(pr_url, IMPLEMENTATION, payload),
+            # #624: an edit made since the plan is held to what the plan was,
+            # so the verification section is never appended where it is hidden.
+            rebase_problem=lambda payload: (
+                append_problem(pr_url, IMPLEMENTATION, payload)
+                or adoption_problem(
+                    payload.removesuffix(APPEND_SEPARATOR + record.payload["block"]),
+                    record.payload["block"],
+                )
+            ),
         )
 
     def issue(self, record: EffectRecord) -> None:

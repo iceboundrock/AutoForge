@@ -80,7 +80,9 @@ silently.
 8. Write the PR title (one line, at most {{MAX_PR_TITLE_CHARS}} characters)
    and the PR body (Markdown, at most {{MAX_PR_BODY_CHARS}} characters) that
    summarise the change and say how it was tested. Do not write
-   `Closes #{{ISSUE_NUMBER}}` or any marker: the controller adds both.
+   `Closes #{{ISSUE_NUMBER}}` or any marker: the controller adds both. It
+   also puts a verification section before your text, rendered from its own
+   validation records, with your `tests` entries compared against them.
 9. Do not merge anything, do not close the issue, and do not enable
    auto-merge.
 
@@ -93,6 +95,10 @@ is rejected, and you are asked to correct it, when it contains:
   `<!-- autoforge-`, in any spacing or case);
 - anything shaped like a credential (a token, a key, an authorization
   header, a URL with a password);
+- in `pr_body`, the words `Verification by the AutoForge controller`: that
+  is the heading of the section the controller renders from its own
+  validation records and puts before your text. Say how you tested in your
+  own words; what the controller ran, it states itself;
 - a closing keyword followed by an issue reference (`Closes #12`,
   `fixes owner/repo#3`, `Resolves GH-4`), even inside code: GitHub would
   act on it, and the controller links this issue itself;

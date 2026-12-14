@@ -53,6 +53,7 @@ from .conftest import (
     bind_unix,
     certify_review,
     git_repo,
+    launch_steps,
     real_sandbox_backend,
     watched_fifo,
 )
@@ -1071,10 +1072,7 @@ def test_an_all_pi_run_is_sandboxed_in_every_child(
     assert all(req.sandbox is not None for req in eng.pi.calls)
     # Inside, the controller's isolation still holds (#165).
     assert all(e["isolation"]["gh_config_dir_empty"] for e in launches)
-    run_dir = eng.paths.logs_dir / eng.state.run_id
     executions = [
-        json.loads((p / "execution.json").read_text(encoding="utf-8"))
-        for p in sorted(run_dir.iterdir())
-        if (p / "execution.json").exists()
+        json.loads((p / "execution.json").read_text(encoding="utf-8")) for p in launch_steps(eng)
     ]
     assert executions and all(e["sandbox"]["enforced"] for e in executions)
