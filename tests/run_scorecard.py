@@ -69,10 +69,12 @@ historical structural baseline stays #574's audit at ``fdee87e``.
   its ``<phase>-slice-facts`` line: the shadow changed-lines measure
   (authored lines; lockfiles, generated files, moves and binary files
   counted apart; a budget nothing enforces) and the outcome of the issue's
-  path contract. The last gate's facts and the largest measure are shown; a
-  gate that could not read its diff has a size of ``unknown``, and a run
-  whose log holds no such line (no producer gate ran, or an engine before
-  #624 wrote it) has no size at all, which is ``unknown`` too.
+  path contract, ``unknown`` when the gate could not decide which contract
+  applies (labels it could not read, or two kinds). The last gate's facts
+  and the largest measure are shown; a gate that could not read its diff
+  has a size of ``unknown``, and a run whose log holds no such line (no
+  producer gate ran, or an engine before #624 wrote it) has no size at all,
+  which is ``unknown`` too.
 
 **Never zero, never a pass.** What the artifacts cannot show is reported
 ``unknown``, what they contradict ``inconsistent`` or ``invalid``, each
@@ -186,16 +188,24 @@ def slice_facts(record: dict) -> dict | None:
         isinstance(size, dict) and set(size) == _SIZE_KEYS and all(map(_count, size.values()))
     ):
         return None
+    # The controller judges no path under a contract it could not decide (labels
+    # unread, or two kinds) nor under none: a kind there, or a path outside, is
+    # not its line.
+    if (problems[1] or not contract) and (contract or outside):
+        return None
+    # A contract problem is a contract nobody could decide: its outcome is
+    # unknown, never "none" and never zero paths outside it.
+    undecided = bool(problems[1])
     return {
         "phase": record.get("phase", "").removesuffix(_SLICE_SUFFIX),
         "base": base,
         "candidate": candidate,
         "size": dict(sorted(size.items())) if size is not None else UNKNOWN,
         "size_problem": problems[0],
-        "contract": contract or "none",
+        "contract": UNKNOWN if undecided else contract or "none",
         "contract_problem": problems[1],
         "changed_paths": paths if size is not None else UNKNOWN,
-        "paths_outside_contract": outside if size is not None else UNKNOWN,
+        "paths_outside_contract": outside if size is not None and not undecided else UNKNOWN,
     }
 
 
@@ -561,8 +571,11 @@ def slices(counted: _Launches, log_status: str) -> dict:
     """The producer gates' slice facts (#624): the last gate's and the largest measure.
 
     ``unknown`` when the run log holds no slice line that reads; ``partial``
-    when the run log is not whole, a slice line is malformed or a gate could
-    not read its diff: the largest measure is then of the gates that did.
+    when the run log is not whole, a slice line is malformed, a gate could
+    not read its diff (the largest measure is then of the gates that did) or
+    could not decide the issue's path contract (``contract_unknown`` gates,
+    whose contract and paths outside it are ``unknown``; ``outside_contract``
+    counts only the gates that judged their paths).
     """
     found = counted.slices
     measured = [facts["size"]["budget_lines"] for facts in found if facts["size"] != UNKNOWN]
@@ -576,6 +589,13 @@ def slices(counted: _Launches, log_status: str) -> dict:
         reasons.append(
             f"{len(found) - len(measured)} producer gate(s) could not read the candidate's "
             "diff: their size is unknown"
+        )
+    undecided = sum(1 for facts in found if facts["contract"] == UNKNOWN)
+    if undecided:
+        reasons.append(
+            f"{undecided} producer gate(s) could not decide the issue's path contract (its "
+            "labels were not read, or name two kinds): their contract and paths outside it "
+            "are unknown"
         )
     if not found:
         reasons.append(
@@ -598,6 +618,7 @@ def slices(counted: _Launches, log_status: str) -> dict:
         "outside_contract": sum(
             1 for facts in found if facts["paths_outside_contract"] not in (0, UNKNOWN)
         ),
+        "contract_unknown": undecided,
         "max_budget_lines": max(measured) if measured else UNKNOWN,
         "last": found[-1] if found else UNKNOWN,
         "reasons": reasons,

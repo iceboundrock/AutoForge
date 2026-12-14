@@ -11,12 +11,13 @@ inputs give the same output.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from autoforge.change_brief import SliceFacts, slice_log_record
 from autoforge.change_size import ChangedFile, measure
 from autoforge.loop_guard import review_record, with_fix_resolutions
+from autoforge.path_contract import contract_kind
 from autoforge.runlog import ExecutionRecord
 from autoforge.state import AutoForgeState, save_state
 from autoforge.transitions import Phase
@@ -614,10 +615,22 @@ def test_a_hand_off_phase_in_an_unknown_view_is_unknown(tmp_path):
 # -- slices: the producer gates' slice facts (#624) -----------------------------------------
 
 
-def _slice(seq: int, phase: str = "ANALYZE_EXECUTE", *, lines: int | None = 12, **meta) -> dict:
-    """A ``<phase>-slice-facts`` line as the controller writes one (``slice_log_record``)."""
+def _slice(
+    seq: int,
+    phase: str = "ANALYZE_EXECUTE",
+    *,
+    lines: int | None = 12,
+    facts: dict | None = None,
+    **meta,
+) -> dict:
+    """A ``<phase>-slice-facts`` line as the controller writes one (``slice_log_record``).
+
+    ``facts`` replaces fields of the :class:`SliceFacts` the line is written
+    from; ``meta`` overwrites the written metadata (a line the controller
+    would not write).
+    """
     files = [ChangedFile("src/app.py", "", "M", lines, 0, False)] if lines is not None else None
-    facts = SliceFacts(
+    read = SliceFacts(
         base=SHA_A,
         commit=SHA_B,
         labels_problem="",
@@ -628,7 +641,8 @@ def _slice(seq: int, phase: str = "ANALYZE_EXECUTE", *, lines: int | None = 12, 
         changed_paths=1 if files is not None else 0,
         violations=(),
     )
-    record = asdict(slice_log_record(facts, _state(), phase, "2026-12-07T00:00:00+00:00"))
+    read = replace(read, **(facts or {}))
+    record = asdict(slice_log_record(read, _state(), phase, "2026-12-07T00:00:00+00:00"))
     record["seq"] = seq
     record["metadata"].update(meta)
     return record
@@ -706,6 +720,60 @@ def test_a_slice_line_that_is_not_the_controllers_is_malformed_and_not_counted(t
         f"{len(malformed)} slice line(s) whose metadata is not what the controller"
         in (found["reasons"][0])
     )
+
+
+def test_a_contract_the_gate_could_not_decide_is_unknown_never_none(tmp_path):
+    """Unread or conflicting labels: the contract and the paths outside it are unknown (R2-F1)."""
+    kind, conflict = contract_kind(["autoforge:tests-only", "autoforge:docs-only"])
+    assert (kind, bool(conflict)) == ("", True)
+    undecided = {
+        "unread": {"labels_problem": "HTTP 404: Not Found"},
+        "conflicting": {"kind_problem": conflict},
+    }
+    for name, fields in undecided.items():
+        records = [_agent(1, "ANALYZE_EXECUTE"), _slice(2, lines=9, facts=fields)]
+        state_dir = _run(tmp_path / name, _state(launch_seq=1), records)
+        found = _card(state_dir)["slices"]
+        last = found["last"]
+        assert (last["contract"], last["paths_outside_contract"]) == ("unknown", "unknown"), name
+        assert last["contract_problem"] == next(iter(fields.values()))
+        # The diff was read: its size and changed paths are known all the same.
+        assert (last["size"]["budget_lines"], last["changed_paths"]) == (9, 1)
+        assert found["max_budget_lines"] == 9
+        # The summary says the contract was not assessed: never complete, never 0 outside.
+        assert found["status"] == "partial", name
+        assert (found["contract_unknown"], found["outside_contract"]) == (1, 0)
+        assert found["reasons"] == [
+            "1 producer gate(s) could not decide the issue's path contract (its labels were "
+            "not read, or name two kinds): their contract and paths outside it are unknown"
+        ]
+        assert "contract_unknown=1" in run_scorecard.render(run_scorecard.scorecard([state_dir]))
+    # A decided contract keeps its outcome, and no gate is counted unknown.
+    decided = _card(
+        _run(
+            tmp_path / "decided",
+            _state(launch_seq=1),
+            [_agent(1), _slice(2, facts={"kind": "refactor"})],
+        )
+    )["slices"]
+    assert (decided["status"], decided["contract_unknown"]) == ("complete", 0)
+    assert (decided["last"]["contract"], decided["last"]["paths_outside_contract"]) == (
+        "refactor",
+        0,
+    )
+
+
+def test_a_contract_line_the_controller_would_not_write_is_malformed(tmp_path):
+    """A kind beside a contract problem, or paths outside no contract, is not the controller's."""
+    malformed = [
+        _slice(2, facts={"labels_problem": "HTTP 404"}, contract="tests-only"),
+        _slice(3, facts={"kind_problem": "two kinds"}, paths_outside_contract=1),
+        _slice(4, paths_outside_contract=2),
+    ]
+    records = [_agent(1, "ANALYZE_EXECUTE"), *malformed, _slice(5)]
+    found = _card(_run(tmp_path, _state(launch_seq=1), records))["slices"]
+    assert (found["gates"], found["malformed"], found["contract_unknown"]) == (1, 3, 0)
+    assert found["last"]["contract"] == "none"
 
 
 def test_slices_of_an_incomplete_run_log_are_partial(tmp_path):
