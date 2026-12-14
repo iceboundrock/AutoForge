@@ -2271,7 +2271,7 @@ sections. The tests named in the header check this.
 | D10.1, D10.2 | **preserved** | the read context is delivered at a container path the prompt names, read-only where bound; the controller never reads it back (D2, D12) |
 | D11.1 | **preserved** | the container's own threat model is D18, beside it |
 | D12.1, D12.2, D12.3, D12.4, D12.5, D12.6, D12.7 | **preserved** | module ownership is unchanged |
-| D13.1, D13.2, D13.3, D13.4, D13.5, D13.6, D13.7, D13.8, D13.9, D13.10, D13.11, D13.12, D13.13, D13.14 | **preserved** | no protocol number is claimed (D19) |
+| D13.1, D13.2, D13.3, D13.4, D13.5, D13.6, D13.7, D13.8, D13.9, D13.10, D13.11, D13.12, D13.13, D13.14, D13.15 | **preserved** | no protocol number is claimed (D19) |
 
 ### 5.3 ADR 0005
 

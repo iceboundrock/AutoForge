@@ -39,6 +39,7 @@ from tests.conftest import (
     analyze_payload,
     block,
     commit_in,
+    launch_steps,
     make_engine,
 )
 
@@ -730,12 +731,9 @@ def test_a_stopped_cli_whose_reply_the_engine_refuses_is_corrected(
     ends = [line.split("] ", 1)[1] for line in lines if "progress events" in line]
     assert ends[0].startswith("agent replied and was stopped while still running")
     assert ends[1].startswith("agent exited 0")
-    first, second = sorted(
-        (
-            json.loads(path.read_text(encoding="utf-8"))
-            for path in state_dir.rglob("execution.json")
-        ),
-        key=lambda execution: execution["started_at"],
+    first, second = (
+        json.loads((step / "execution.json").read_text(encoding="utf-8"))
+        for step in launch_steps(eng)
     )
     assert first["ended_by"] == "reply" and "phase mismatch" in first["error"]
     assert second["ended_by"] == "exit" and second["error"] == ""

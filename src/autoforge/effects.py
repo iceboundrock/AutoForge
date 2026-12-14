@@ -85,6 +85,7 @@ from .replan_txn import MARKER_RE as REPLAN_MARKER_RE
 from .replan_txn import TRANSACTION_ID_RE, scan_replan_markers
 from .result_parser import (
     AGENT_MARKER_OPEN_RE,
+    CONTROLLER_SECTION_HEADING,
     FINDING_ID_RE,
     FIX_RESOLUTIONS,
     MAX_ACCEPTANCE_ACTIONS_PER_FIX,
@@ -103,16 +104,19 @@ from .result_parser import (
     ReviewResult,
     check_published_finding,
     closes_other_issue,
+    controller_section_problem,
+    journaled_pr_body,
+    journaled_pr_body_update,
     markdown_code_span,
+    markdown_hides_what_follows,
     operator_markup_problem,
     published_markdown_problem,
     published_payload_problem,
+    published_text_problem,
     validate_acceptance_body,
     validate_follow_up_body,
     validate_follow_up_title,
     validate_operator_comment_body,
-    validate_pr_body,
-    validate_pr_body_update,
     validate_pr_title,
     validate_pr_title_update,
     validate_progress_text,
@@ -410,6 +414,93 @@ def pr_body_update_body(text: str, block: str) -> str:
     takes no judgement of the agent's Markdown, and leaves it nothing to get past.
     """
     return f"{block}{APPEND_SEPARATOR}{text}"
+
+
+# -- the controller's verification section in a PR description (#624) --------------
+#
+# The section is rendered from the controller's validation records
+# (:mod:`autoforge.change_brief`); this is its envelope: where it sits in a
+# body, how a record's body is split again on load, and when a body the
+# controller appends to could hide it.
+
+VERIFICATION_HEADING = f"## {CONTROLLER_SECTION_HEADING}"
+# The section's last paragraph, fixed text: it says what the rest of the
+# description is, and it is where a body is split from the text beside it.
+VERIFICATION_END = (
+    "Only this section is the controller's. The rest of this description is its author's "
+    "text: a claim, which the controller did not verify. This section is not signed, and "
+    "whoever can edit the description can change it; the controller's run log holds the "
+    "records."
+)
+# Small enough that a section, an agent's text at the parser's bound, the
+# closing block and a transaction marker fit GitHub's limit together.
+MAX_VERIFICATION_CHARS = 3000
+
+
+def verified_text(section: str, text: str) -> str:
+    """The controller's section, a blank line, then the text it stands before.
+
+    The section comes first for the reason :func:`pr_body_update_body` puts
+    the controller's block first: Markdown is read forward, so nothing the
+    text holds (an unclosed fence, raw HTML) can reach back and hide it.
+    """
+    return f"{section}{APPEND_SEPARATOR}{text}"
+
+
+def split_verified_text(text: str) -> tuple[str, str] | None:
+    """``(section, rest)`` of a text that may open with the controller's section.
+
+    ``("", text)`` when it does not open with the section's heading. A text
+    that opens with the heading and never reaches the section's fixed last
+    paragraph, or whose section is over :data:`MAX_VERIFICATION_CHARS`, is
+    ``None``. Used on what the controller composed and journaled, never on
+    a description read from GitHub: nothing is attributed to the controller
+    because of how it looks.
+    """
+    if not text.startswith(VERIFICATION_HEADING + "\n"):
+        return "", text
+    tail = f"\n{VERIFICATION_END}{APPEND_SEPARATOR}"
+    end = text.find(tail)
+    if end < 0 or end + len(tail) - len(APPEND_SEPARATOR) > MAX_VERIFICATION_CHARS:
+        return None
+    return text[: end + len(tail) - len(APPEND_SEPARATOR)], text[end + len(tail) :]
+
+
+def implementation_pr_body(text: str, issue_url: str, owner_run_id: str) -> str:
+    """K2's body: ``text``, then the controller's ``Closes #n`` and marker (#161).
+
+    ``text`` is the agent's, behind the controller's verification section
+    when the controller rendered one (:func:`verified_text`, #624).
+    """
+    return compose_append(text, implementation_closing_block(issue_url, owner_run_id))
+
+
+def adoption_problem(base: str, block: str) -> str:
+    """K3 (#624): why ``block`` may not be appended to the description ``base``, or "".
+
+    Only a block that opens with the controller's verification section is
+    judged. The base is a person's text the controller keeps byte for byte,
+    so the section has to follow it, and two things would defeat it there:
+    a base that already holds the section's heading, which a reader could
+    take for the controller's, and Markdown that runs on into what follows
+    it (:func:`~autoforge.result_parser.markdown_hides_what_follows`). The
+    controller refuses rather than publish a section nobody is shown; the
+    answer names a rule and a line, never the text.
+    """
+    if not block.startswith(VERIFICATION_HEADING + "\n"):
+        return ""
+    if controller_section_problem("description", base) is not None:
+        return (
+            f"its description already holds the heading {CONTROLLER_SECTION_HEADING!r}, which "
+            "only the controller writes; remove that section from the description"
+        )
+    hidden = markdown_hides_what_follows(base)
+    if hidden is not None:
+        return (
+            "the controller's verification section would be appended where GitHub may not "
+            f"show it: {hidden}. Close or remove that construct in the description"
+        )
+    return ""
 
 
 def follow_up_reference(pr_url: str, finding_id: str) -> str:
@@ -1655,6 +1746,84 @@ def _check_append(record: EffectRecord, markers: Sequence[str], what: str) -> No
             _fail(what, "has a block that does not carry its identity's marker")
 
 
+def _journaled_agent_text(text: str, what: str, check: Callable[[str], str | None]) -> None:
+    """Hold the agent's part of a journaled PR text to its rules, or fail (#624).
+
+    ``text`` is what the controller composed: the agent's text, behind the
+    controller's verification section when the plan rendered one.
+    ``check`` names why a reading of the agent's text is refused, or
+    ``None``. Two readings, tried in order, and the record loads when one
+    passes:
+
+    - the section and the text beside it (:func:`split_verified_text`), when
+      ``text`` opens with a section that is well formed and publishable;
+    - ``text`` whole, as the agent's, when it opens with the section's
+      heading: a record of protocol 25 planned before #624 (PR #656 R1-F1),
+      whose agent text could hold the heading, even at its start.
+
+    The protocol did not change, so nothing in a record says which it is.
+    Either way, every byte a resumed write publishes is held to the
+    published-content policy: the section by itself, or as part of the text
+    ``check`` judges whole. ``check`` applies the journal's rules
+    (:func:`~autoforge.result_parser.journaled_pr_body`), which leave out the
+    heading rule a result accepted now is held to.
+    """
+    readings: list[str] = []
+    split = split_verified_text(text)
+    if split is not None and (
+        not split[0] or published_text_problem("verification section", split[0]) is None
+    ):
+        readings.append(split[1])
+    if not readings or readings[0] != text:
+        readings.append(text)
+    problems = [check(reading) for reading in readings]
+    if None not in problems:
+        _fail(what, str(problems[0]))
+
+
+def _pr_body_problem(phase: str) -> Callable[[str], str | None]:
+    """K2's and K7's ``check`` for :func:`_journaled_agent_text`: the parser's stored form."""
+
+    def problem(text: str) -> str | None:
+        if text != text.strip():
+            return "has a PR body that is not in the parser's stored form"
+        try:
+            journaled_pr_body(text, phase=phase)
+        except ControlResultValidationError as exc:
+            return f"has an invalid PR body: {exc}"
+        return None
+
+    return problem
+
+
+def _pr_body_update_problem(text: str) -> str | None:
+    """K12's ``check`` for :func:`_journaled_agent_text`: the parser's stored form."""
+    try:
+        if journaled_pr_body_update(text) != text:
+            return "has a replacement text that is not in the parser's stored form"
+    except ControlResultValidationError as exc:
+        return f"has an invalid replacement text: {exc}"
+    return None
+
+
+def _beside_verification(text: str, what: str) -> str:
+    """What follows the controller's verification section in K3's ``text`` (#624).
+
+    K3's block is the controller's alone, so it has one reading: a record
+    planned before the section existed opens with none and still loads, and
+    a block that opens with the heading is a section that must be the
+    controller's rendering. A section is held to the published-content
+    policy again: a resumed write publishes it with no result between.
+    """
+    split = split_verified_text(text)
+    if split is None:
+        _fail(what, "opens with a verification section that is not the controller's rendering")
+    section, rest = split
+    if section and published_text_problem("verification section", section) is not None:
+        _fail(what, "carries a verification section the published-content policy refuses")
+    return rest
+
+
 def _cross_push(record: EffectRecord, what: str) -> None:
     _same(
         record,
@@ -1702,8 +1871,9 @@ def _cross_implementation_pr(record: EffectRecord, what: str) -> None:
     _check_body_ends_with_marker(record, record.identity["marker"], what)
     # The payload is the title and body the parser accepted, the body then
     # followed by a blank line and the controller's closing block; both texts
-    # get the parser's rules again, because a resumed create publishes them
-    # with no agent result in between. The credential rule over the whole
+    # get the parser's rules again, the body the journal's
+    # (:func:`_journaled_agent_text`), because a resumed create publishes
+    # them with no agent result in between. The credential rule over the whole
     # body is the record's redaction invariance.
     tails = [
         APPEND_SEPARATOR + block
@@ -1716,17 +1886,18 @@ def _cross_implementation_pr(record: EffectRecord, what: str) -> None:
             "has a payload body that is not its text, a blank line and the closing block "
             "of its owner's issue",
         )
-    text = record.body[: len(record.body) - len(tail)]
-    for key, value, validate in (
-        ("title", str(record.payload["title"]), validate_pr_title),
-        ("body", text, validate_pr_body),
-    ):
-        if value != value.strip():
-            _fail(what, f"has a PR {key} that is not in the parser's stored form")
-        try:
-            validate(value)
-        except ControlResultValidationError as exc:
-            _fail(what, f"has an invalid PR {key}: {exc}")
+    title = str(record.payload["title"])
+    if title != title.strip():
+        _fail(what, "has a PR title that is not in the parser's stored form")
+    try:
+        validate_pr_title(title)
+    except ControlResultValidationError as exc:
+        _fail(what, f"has an invalid PR title: {exc}")
+    _journaled_agent_text(
+        record.body[: len(record.body) - len(tail)],
+        what,
+        _pr_body_problem(Phase.ANALYZE_EXECUTE.value),
+    )
 
 
 def _cross_adopt_pr(record: EffectRecord, what: str) -> None:
@@ -1734,10 +1905,12 @@ def _cross_adopt_pr(record: EffectRecord, what: str) -> None:
     _check_owner_issue_marker(record, IMPLEMENTATION, what)
     _check_append(record, (record.identity["marker"],), what)
     # The base is the adopted PR's own body, a human's text the controller
-    # keeps as it is; only the block is the controller's, and it is exactly
-    # the closing block of the owner's issue.
+    # keeps as it is; only the block is the controller's: its
+    # verification section, when the plan has one (#624), then exactly the
+    # closing block of the owner's issue.
     repository = parse_pr_url(record.target["pr_url"]).repository
-    if record.payload["block"] not in _owner_closing_blocks(record, repository, what):
+    closing = _beside_verification(record.payload["block"], what)
+    if closing not in _owner_closing_blocks(record, repository, what):
         _fail(what, "has a block that is not the closing block of its owner's issue")
     if record.observed is not None and record.observed["url"] != record.target["pr_url"]:
         _fail(what, "is observed on another PR than its target")
@@ -1848,12 +2021,7 @@ def _cross_pr_body_text(record: EffectRecord, claim: Any, number: int, what: str
         rest = rest[end + len("-->") :]
     if not rest.startswith(APPEND_SEPARATOR):
         _fail(what, "has a payload body with no replacement text after the controller's block")
-    text = rest[len(APPEND_SEPARATOR) :]
-    try:
-        if validate_pr_body_update(text) != text:
-            _fail(what, "has a replacement text that is not in the parser's stored form")
-    except ControlResultValidationError as exc:
-        _fail(what, f"has an invalid replacement text: {exc}")
+    _journaled_agent_text(rest[len(APPEND_SEPARATOR) :], what, _pr_body_update_problem)
     found = scan(IMPLEMENTATION, record.body)
     if found.defects or found.claims != (claim,):
         _fail(what, "has a payload that does not carry exactly its identity's marker")
@@ -1976,8 +2144,9 @@ def _cross_replacement_pr(record: EffectRecord, what: str) -> None:
     _check_body_ends_with_marker(record, record.identity["transaction_marker"], what)
     # The payload is the title and body the parser accepted, the body then
     # followed by the controller's closing block and transaction marker
-    # (#164); both texts get the parser's rules again, because a resumed
-    # create publishes them with no agent result in between.
+    # (#164); both texts get the parser's rules again, the body the
+    # journal's (:func:`_journaled_agent_text`), because a resumed create
+    # publishes them with no agent result in between.
     tails = [
         APPEND_SEPARATOR + block + APPEND_SEPARATOR + record.identity["transaction_marker"]
         for block in _owner_closing_blocks(record, record.target["repository"], what)
@@ -1989,17 +2158,18 @@ def _cross_replacement_pr(record: EffectRecord, what: str) -> None:
             "has a payload body that is not its text, the closing block of its owner's issue "
             "and its transaction marker",
         )
-    text = record.body[: len(record.body) - len(tail)]
-    for key, value, validate in (
-        ("title", str(record.payload["title"]), validate_pr_title),
-        ("body", text, validate_pr_body),
-    ):
-        if value != value.strip():
-            _fail(what, f"has a PR {key} that is not in the parser's stored form")
-        try:
-            validate(value, phase=Phase.REPLAN_REEXECUTE.value)
-        except ControlResultValidationError as exc:
-            _fail(what, f"has an invalid PR {key}: {exc}")
+    title = str(record.payload["title"])
+    if title != title.strip():
+        _fail(what, "has a PR title that is not in the parser's stored form")
+    try:
+        validate_pr_title(title, phase=Phase.REPLAN_REEXECUTE.value)
+    except ControlResultValidationError as exc:
+        _fail(what, f"has an invalid PR title: {exc}")
+    _journaled_agent_text(
+        record.body[: len(record.body) - len(tail)],
+        what,
+        _pr_body_problem(Phase.REPLAN_REEXECUTE.value),
+    )
     if record.observed is not None and not parse_pr_url(record.observed["url"]).same_repository(
         record.target["repository"]
     ):

@@ -282,6 +282,21 @@ stops at its first non-`PASS`.
   ([replan-transaction.md](replan-transaction.md)). A run that cannot
   conclude (a setup failure the bound did not absorb, a refused launch)
   blocks with nothing published.
+- **The slice's facts come first** (#624, ADR 0016 D4, D5;
+  `change_brief.gate_slice`). Before any definition runs at a producer
+  gate, the controller reads the issue's labels and the candidate's diff
+  from the slice's base (the reviewed merge base for a `FIX`), writes them
+  to the run log as a `<PHASE>-slice-facts` line (the shadow changed-lines
+  measure of `change_size`, the contract's kind and how many paths are
+  outside it) and checks the issue's path contract (`path_contract`). A
+  candidate outside its contract, or a contract that cannot be decided,
+  blocks with `path-contract` in `ANALYZE_EXECUTE` and `FIX` and rejects
+  the transaction in `REPLAN_REEXECUTE`, with no validation record, no
+  counter and nothing published. Labels that a conclusive GitHub error
+  hides block with `github-read-failed`; a transient one raises, so the
+  step is retried by `resume`. With no contract label nothing stops here:
+  an unreadable diff is recorded as a size of unknown. The measure never
+  stops a run. Nothing of this is persisted in the state.
 - **REMOTE `REVIEW` entry.** After the head is bound and fetched, and before
   the reviewer launches, the PR head's evidence is reused from the records
   (the normal path: the producer just validated and published that commit)

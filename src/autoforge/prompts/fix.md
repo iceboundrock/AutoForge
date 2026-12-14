@@ -136,6 +136,8 @@ reason or a URL in prose is a claim, not evidence. Request
 `operator_acceptance` instead; the operator can post your text or bind an
 existing comment.
 
+{{CHANGE_BRIEF}}
+
 {{WORKTREE_STATE}}
 
 {{VALIDATION_FAILURE}}
@@ -212,6 +214,10 @@ correct it, when it contains:
   `<!-- autoforge-`, in any spacing or case);
 - anything shaped like a credential (a token, a key, an authorization
   header, a URL with a password);
+- in a replacement PR description's `body`, the words
+  `Verification by the AutoForge controller`: that is the heading of the
+  section the controller renders from its own validation records. Leave the
+  section out of your text: the controller renders it again before it;
 - a closing keyword followed by an issue reference (`Closes #12`,
   `fixes owner/repo#3`, `Resolves GH-4`), even inside code: GitHub would
   act on it;

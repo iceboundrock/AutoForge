@@ -6,12 +6,13 @@ import json
 import re
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
 from autoforge.claims import render_implementation_marker
 from autoforge.config import ReplanConfig
-from autoforge.effects import replacement_pr_body
+from autoforge.effects import replacement_pr_body, split_verified_text
 from autoforge.errors import (
     ControlResultValidationError,
     ExactReadCredentialError,
@@ -82,6 +83,7 @@ from tests.conftest import (
     make_engine,
     publish_pr_head,
     review_result,
+    without_verification,
 )
 
 REPLACEMENT_PR = "https://github.com/owner/repo/pull/43"
@@ -620,7 +622,9 @@ def test_hard_threshold_replaces_pr_and_starts_fresh_review(tmp_state_dir, sandb
         "main",
     )
     assert replacement.title == REPLAN_TITLE
-    assert replacement.body == _controller_body(eng, _published_marker(eng, txn_id))
+    assert without_verification(replacement.body) == _controller_body(
+        eng, _published_marker(eng, txn_id)
+    )
     assert replacement.linked_issue_numbers == [2]
     creates = [w for w in gh.effect_writes if w[0] == "create_pull_request"]
     assert len(creates) == 1 and creates[0][2] == replacement.body
@@ -979,7 +983,9 @@ def test_a_marker_the_agent_writes_is_corrected_and_only_the_controllers_is_publ
     assert [c.phase for c in eng.provider.calls][-2:] == ["REPLAN_REEXECUTE"] * 2
     txn_id = eng.state.superseded_prs[0]["transaction_id"]
     replacement = gh.prs[REPLACEMENT_PR]
-    assert replacement.body == _controller_body(eng, _published_marker(eng, txn_id))
+    assert without_verification(replacement.body) == _controller_body(
+        eng, _published_marker(eng, txn_id)
+    )
     assert replacement.body.count("<!-- autoforge-replan-transaction:") == 1
     creates = [w for w in gh.effect_writes if w[0] == "create_pull_request"]
     assert [w[2] for w in creates] == [replacement.body]
@@ -2303,7 +2309,7 @@ def test_the_published_marker_attests_exactly_the_results_counts(tmp_state_dir, 
         marker = _ours_marker(99, 2, txn_id)
     else:
         marker = _published_marker(eng, txn_id, unique=0)
-    assert gh.prs[REPLACEMENT_PR].body == _controller_body(eng, marker)
+    assert without_verification(gh.prs[REPLACEMENT_PR].body) == _controller_body(eng, marker)
 
 
 @pytest.mark.parametrize(
@@ -2457,7 +2463,9 @@ def test_t1_prepared_survives_a_restart_and_invokes_the_agent_once(tmp_state_dir
     assert eng.provider.calls == []  # the crashed process never ran it
     assert eng2.state.current_pr_url == REPLACEMENT_PR
     assert eng2.state.current_branch == _derived_branch(TXN_ID)
-    assert gh.prs[REPLACEMENT_PR].body == _controller_body(eng2, _ours_marker(3, 2))
+    assert without_verification(gh.prs[REPLACEMENT_PR].body) == _controller_body(
+        eng2, _ours_marker(3, 2)
+    )
     assert len(eng2.state.superseded_prs) == 1
     assert len(gh.closed_prs) == 1
 
@@ -7137,7 +7145,7 @@ def test_a_pi_replan_runs_the_same_transaction(tmp_state_dir, tmp_path_factory):
     assert gh.closed_prs and REPLACEMENT_PR in gh.closed_prs[0][1]
     head = eng.origin.head(branch)
     assert gh.prs[REPLACEMENT_PR].head_sha == head and head != eng.merge_base
-    assert gh.prs[REPLACEMENT_PR].body == _controller_body(
+    assert without_verification(gh.prs[REPLACEMENT_PR].body) == _controller_body(
         eng, _published_marker(eng, txn_id, calls=eng.pi.calls)
     )
     assert state.current_pr_url == REPLACEMENT_PR
@@ -7294,7 +7302,9 @@ def _assert_replacement_active(eng, gh, txn_id: str) -> str:
     assert eng.origin.is_ancestor(eng.merge_base, head)
     replacement = gh.prs[REPLACEMENT_PR]
     assert (replacement.head_ref, replacement.head_sha) == (branch, head)
-    assert replacement.body == _controller_body(eng, _published_marker(eng, txn_id))
+    assert without_verification(replacement.body) == _controller_body(
+        eng, _published_marker(eng, txn_id)
+    )
     state = load_state(eng.paths.state_file)
     assert state.phase is Phase.REVIEW and state.current_pr_url == REPLACEMENT_PR
     assert (state.current_branch, state.current_head_sha) == (branch, head)
@@ -7426,7 +7436,7 @@ def test_k7_exact_read_failure_after_create_preserves_or_rejects_the_journal(
     assert eng2.provider.calls == [] and len(_creates(gh)) == 1
     state = load_state(eng2.paths.state_file)
     assert state.current_pr_url == REPLACEMENT_PR and not state.replan_transaction
-    assert gh.prs[REPLACEMENT_PR].body == _controller_body(
+    assert without_verification(gh.prs[REPLACEMENT_PR].body) == _controller_body(
         eng, _published_marker(eng, txn.transaction_id), body
     )
     assert gh.prs[PR].state == "CLOSED" and len(gh.closed_prs) == 1
@@ -7822,3 +7832,123 @@ def test_a_takeover_after_a_lost_create_reply_names_the_replacement_it_rejects(t
     assert txn["stage"] == "rejected" and txn["rejected_pr_url"] == REPLACEMENT_PR
     assert len([w for w in gh.effect_writes if w[0] == "create_pull_request"]) == creates
     assert gh.prs[PR].state == "OPEN" and gh.closed_prs == []
+
+
+# =============================================================================
+# #624: a replacement is held to its issue's path contract
+#
+# The replacement is a second candidate for the same issue (PR #655 R3-F1):
+# its gate reads the same labels and the same diff as the first producer
+# gate's, before its validation and before anything is pushed or created.
+# =============================================================================
+
+
+def _replan_agent_writing(*paths: str):
+    """REVIEW at the hard threshold, then a replacement that commits ``paths``."""
+
+    def agent(req):
+        if req.phase == "REVIEW":
+            return block(_trigger_review_payload(_reviewed_head(req)))
+        assert req.phase == "REPLAN_REEXECUTE", req.phase
+        git_out("-C", str(req.cwd), "checkout", "-q", "--detach", _base_in(req.prompt))
+        for path in paths:
+            target = Path(req.cwd) / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("content\n", encoding="utf-8")
+        git_out("-C", str(req.cwd), "add", "-A")
+        return _replan_result(req, commit_in(req.cwd, "Reimplement the feature (#2)"))
+
+    return agent
+
+
+def _slice_lines(eng) -> list[dict]:
+    journal = eng.paths.logs_dir / eng.state.run_id / "events.jsonl"
+    events = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+    return [event for event in events if event["phase"].endswith("-slice-facts")]
+
+
+def test_a_replacement_outside_the_path_contract_is_rejected_before_anything_is_published(
+    tmp_state_dir,
+):
+    gh = FakeGitHub()
+    gh.issue_labels[ISSUE] = ("autoforge:tests-only",)
+    agent = _replan_agent_writing("tests/test_feature.py", "src/feature.py")
+    eng = _park_at_hard_threshold(tmp_state_dir, gh, agent)
+    eng.config.validation.commands = [[sys.executable, "-c", "pass"]]
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    out = eng.step()
+    assert out.next_phase == "BLOCKED", out.message
+    state = load_state(eng.paths.state_file)
+    txn = ReplanTransaction.from_dict(state.replan_transaction)
+    txn_id = txn.transaction_id
+    assert txn.stage is ReplanStage.REJECTED
+    assert txn.rejection_reason.startswith("REPLAN_REEXECUTE result rejected: the candidate "), (
+        txn.rejection_reason
+    )
+    assert "`autoforge:tests-only` contract is not met: `src/feature.py` (not a test path)" in (
+        txn.rejection_reason
+    )
+    assert "Nothing was validated, pushed or published" in txn.rejection_reason
+    # A rejection is final for the transaction: the reason offers no 'unblock' of the gate.
+    assert "the labels and the candidate are read again" not in txn.rejection_reason
+    candidate = git_out("-C", str(eng.provider.calls[-1].cwd), "rev-parse", "HEAD")
+    assert candidate != eng.source
+    assert all(r["candidate"]["commit"] != candidate for r in state.validation_records)
+    assert eng.origin.head(_derived_branch(txn_id)) is None
+    assert REPLACEMENT_PR not in gh.prs and _creates(gh) == []
+    assert gh.prs[PR].state == "OPEN" and gh.closed_prs == []
+    (line,) = _slice_lines(eng)
+    assert line["phase"] == "REPLAN_REEXECUTE-slice-facts"
+    assert line["metadata"]["base"] == eng.merge_base
+    assert (line["metadata"]["contract"], line["metadata"]["paths_outside_contract"]) == (
+        "tests-only",
+        1,
+    )
+
+
+def test_a_replacement_inside_the_path_contract_is_published_with_the_controllers_section(
+    tmp_state_dir,
+):
+    gh = FakeGitHub()
+    gh.issue_labels[ISSUE] = ("autoforge:tests-only",)
+    eng = _park_at_hard_threshold(tmp_state_dir, gh, _replan_agent_writing("tests/test_feature.py"))
+    eng.config.validation.commands = [[sys.executable, "-c", "pass"]]
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    out = eng.step()
+    assert out.next_phase == "REVIEW", out.message
+    txn_id = eng.state.superseded_prs[0]["transaction_id"]
+    head = eng.origin.head(_derived_branch(txn_id))
+    body = gh.prs[REPLACEMENT_PR].body
+    split = split_verified_text(body)
+    assert split is not None and split[0], "the body opens with the controller's section"
+    section, rest = split
+    assert rest == _controller_body(eng, _published_marker(eng, txn_id))
+    assert f"It describes commit `{head}` (the candidate REPLAN_REEXECUTE produced)" in section
+    (record,) = [r for r in eng.state.validation_records if r["candidate"]["commit"] == head]
+    assert f"**PASS** (exit 0), validation record #{record['seq']}" in section
+    assert "`verification.tests_run`" in section
+    (line,) = _slice_lines(eng)
+    assert line["metadata"]["paths_outside_contract"] == 0
+
+
+def test_a_replacement_whose_issue_labels_cannot_be_read_is_rejected_or_left_to_resume(
+    tmp_state_dir,
+):
+    gh = FakeGitHub()
+    eng = _park_at_hard_threshold(tmp_state_dir, gh, _replan_agent(gh))
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    gh.issue_labels_error = GitHubUnavailableError("connection reset")
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    assert _txn(eng).stage is ReplanStage.PREPARED
+    txn_id = _txn(eng).transaction_id
+    assert eng.origin.head(_derived_branch(txn_id)) is None and _creates(gh) == []
+
+    gh.issue_labels_error = GitHubError("HTTP 403: Resource not accessible")
+    out = eng.step()
+    assert out.next_phase == "BLOCKED", out.message
+    txn = _txn(eng)
+    assert txn.stage is ReplanStage.REJECTED
+    assert "cannot tell whether a path contract applies" in txn.rejection_reason
+    assert eng.origin.head(_derived_branch(txn_id)) is None and _creates(gh) == []
+    assert gh.prs[PR].state == "OPEN"

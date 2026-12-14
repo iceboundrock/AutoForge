@@ -16,11 +16,14 @@ from dataclasses import replace
 import pytest
 
 from autoforge import cli
+from autoforge.change_brief import verification_section
 from autoforge.claims import IMPLEMENTATION
 from autoforge.config import ConfigurationError, default_config, load_config_file
 from autoforge.effect_ops import PrBodyUpdateOp
 from autoforge.effects import (
     MAX_EFFECT_ATTEMPTS,
+    VERIFICATION_END,
+    VERIFICATION_HEADING,
     Action,
     EffectKind,
     EffectRecord,
@@ -31,6 +34,7 @@ from autoforge.effects import (
     pr_body_update_body,
     protected_pr_body_block,
     sha256_text,
+    verified_text,
 )
 from autoforge.engine import render_follow_up_marker, render_implementation_marker
 from autoforge.errors import (
@@ -70,6 +74,7 @@ from tests.conftest import (
     record_fix_round,
     review_result,
     scripted,
+    without_verification,
 )
 
 REASON = "the operator read the action"
@@ -94,9 +99,20 @@ def _base(run_id: str, preface: str = PREFACE) -> str:
     return f"{preface}\n\n{implementation_closing_block(ISSUE, run_id)}\n"
 
 
-def _payload(run_id: str, text: str = PR_BODY_TEXT) -> str:
-    """The exact bytes the controller composes for ``text``: its block, then the text."""
-    return f"{implementation_closing_block(ISSUE, run_id)}\n\n{text}"
+# The reviewed HEAD of each run :func:`_updating` built, by run id.
+_REVIEWED: dict[str, str] = {}
+
+
+def _payload(run_id: str, text: str = PR_BODY_TEXT, round_: int = 1) -> str:
+    """The exact bytes the controller composes for ``text``.
+
+    Its block, then its verification section about the reviewed HEAD (#624),
+    which holds no validation record in these runs, then the text.
+    """
+    section = verification_section(
+        _REVIEWED[run_id], [], context=f"the head review round {round_} reviewed", claims=None
+    )
+    return f"{implementation_closing_block(ISSUE, run_id)}\n\n{verified_text(section, text)}"
 
 
 def _updating(
@@ -118,6 +134,7 @@ def _updating(
     eng = make_engine(tmp_state_dir, script, github=gh, cfg=cfg, origin=True)
     head = publish_pr_head(eng)
     run = eng.state.run_id
+    _REVIEWED[run] = head
     gh.add_pr(head_sha=head, body=(body or _base)(run))
     eng.state.phase = Phase.FIX
     eng.state.current_pr_url = PR
@@ -221,6 +238,7 @@ def test_a_stale_description_reaches_ready_for_merge_with_no_commit_push_or_bloc
     eng = make_engine(tmp_state_dir, script, github=gh, origin=True)
     head = publish_pr_head(eng)
     run = eng.state.run_id
+    _REVIEWED[run] = head
     gh.add_pr(head_sha=head, body=_base(run))
     eng.state.phase = Phase.REVIEW
     eng.state.current_pr_url = PR
@@ -1594,7 +1612,9 @@ def test_markdown_the_text_leaves_open_cannot_reach_the_controllers_block(tmp_st
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     block_ = implementation_closing_block(ISSUE, run)
-    assert gh.prs[PR].body == f"{block_}\n\n{text}"
+    assert gh.prs[PR].body == _payload(run, text)
+    assert gh.prs[PR].body.startswith(f"{block_}\n\n{VERIFICATION_HEADING}\n")
+    assert gh.prs[PR].body.endswith(f"{VERIFICATION_END}\n\n{text}")
     assert block_ == f"Closes #2\n\n{_marker(run)}"
     assert _body_writes(gh) == [gh.prs[PR].body]
     assert protected_pr_body_block(gh.prs[PR].body, ISSUE, run) == (block_, "")
@@ -1613,7 +1633,10 @@ def test_a_later_marker_stays_in_the_block_above_text_left_open(tmp_state_dir):
     )
     run = eng.state.run_id
     assert eng.step().next_phase == "REVIEW"
-    assert gh.prs[PR].body == f"Closes #2\n\n{_marker(run)}\n\n{other}\n\n{text}"
+    assert without_verification(gh.prs[PR].body) == (
+        f"Closes #2\n\n{_marker(run)}\n\n{other}\n\n{text}"
+    )
+    assert gh.prs[PR].body.endswith(f"{VERIFICATION_END}\n\n{text}")
 
 
 def test_a_body_whose_old_text_swallowed_the_block_can_be_replaced_and_the_next_round_too(
@@ -1644,8 +1667,8 @@ def test_a_body_whose_old_text_swallowed_the_block_can_be_replaced_and_the_next_
     record_fix_round(eng.state)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
-    assert gh.prs[PR].body == _payload(run)
-    assert _body_writes(gh) == [_payload(run, "```\nopen"), _payload(run)]
+    assert gh.prs[PR].body == _payload(run, round_=2)
+    assert _body_writes(gh) == [_payload(run, "```\nopen"), _payload(run, round_=2)]
 
 
 # -- policy and approval ------------------------------------------------------------------------

@@ -206,10 +206,14 @@ Then, in order, all from one persisted plan:
    none is never adopted, ADR 0004 K3) blocks with nothing planned or
    sent. Otherwise the `push` record (the candidate, compare-and-swap
    against the recorded head) and the `implementation_pr` record (onto the
-   default branch the entry read; the agent's title, its body followed by
-   `Closes #n` and the marker) or the `adopt_pr` record (the PR the entry
-   recorded; its current body followed by the same two lines, against its
-   digest) are saved with the completion context in one save. The load
+   default branch the entry read; the agent's title, the controller's
+   verification section, the agent's body, then `Closes #n` and the marker)
+   or the `adopt_pr` record (the PR the entry recorded; its current body
+   followed by the verification section and the same two lines, against its
+   digest) are saved with the completion context in one save. An adoption
+   whose current body would hide the appended section, or already holds its
+   heading, blocks here with nothing planned ("The controller's
+   verification section" below). The load
    refuses a plan whose PR the observation does not explain: a create
    beside an observed PR or onto another base, an adoption of another PR.
 2. Before anything of the plan is sent, and again at every later entry
@@ -1636,6 +1640,58 @@ the marker first and launches no agent.
   of which starts a hook, the monitor or a filter, plus the launch
   preflight's `git config --list`, which goes through the hardened local
   request like every controller git process (#165).
+
+### The controller's verification section (#624)
+
+Each description the controller composes holds one section of its own
+(`effects.VERIFICATION_HEADING` to `effects.VERIFICATION_END`, rendered by
+`change_brief.verification_section` from validation records; ADR 0004
+D13.15). What keeps it from being taken for, hidden by or replaced with an
+agent's or a person's text is decided by where it stands and by what the
+controller refuses, never by reading a body back and trusting its shape:
+
+| Write | Where the section stands | What is refused |
+|---|---|---|
+| K2 `implementation_pr`, K7 `replacement_pr` | first in the body: nothing an agent wrote precedes it, so nothing can leave Markdown open over it | an agent `pr_body` that contains the section's heading (a correction, before anything is planned) |
+| K3 `adopt_pr` | appended after the adopted description, which is kept byte for byte, and before `Closes #n` | an adopted description that holds the heading, or that `result_parser.markdown_hides_what_follows` cannot show to end closed: blocked with nothing pushed or written; on a rebase (D5.5) onto a later edit, a conflict |
+| K12 `pr_body_update` | after the protected block, before the replacement text | a replacement text that contains the heading (a correction) |
+
+Further rules:
+
+- **A section is never copied.** K12 replaces the description's text and
+  renders the section again from the state (the round's `review_evidence`
+  binding, the reviewed HEAD). Whatever section the old description held,
+  the controller's own or one someone wrote, is dropped with the old text.
+- **A section is never missing from a new plan.** With no validation
+  record the section says so. When the full form would exceed
+  `MAX_VERIFICATION_CHARS` (3000) the short form gives counts. The agent's
+  text bound (`MAX_PR_BODY_CHARS`) plus the section, the closing block and
+  the transaction marker stay under GitHub's body limit
+  (`test_the_section_is_bounded_at_the_most_the_controller_accepts_and_never_left_out`).
+  A record planned before #624 holds none and completes as planned, even
+  when its agent text holds the heading, at its start or elsewhere: a
+  journaled record is re-validated without the heading rule, which is the
+  parser's for a result it accepts now (ADR 0004 D13.15, PR #656 R1-F1).
+- **Record text is published defensively.** A command line is shown in a
+  code span, bounded; one that the published-content rules would refuse (a
+  credential shape, a closing reference, a mention that escapes the span)
+  is replaced by a fixed phrase. An agent's `tests` entries are cited by
+  number, never quoted.
+- **`markdown_hides_what_follows` fails closed.** It refuses an unclosed or
+  nested code fence, any raw HTML outside a code span except a URI autolink
+  and a column-0 comment that holds no `<` or `>`, and `$$`. It is not a
+  CommonMark parser, so it refuses descriptions GitHub would in fact render
+  with the section visible; the operator edits the description and
+  unblocks.
+
+**Limits.** The section is not signed and is not read back for meaning: a
+person who can edit the description can alter or forge it afterwards, and
+the heading rule stops only a plain imitation in agent text. A reader who
+needs the facts reads the run log's records; the `REVIEW` and `FIX` brief
+labels the whole description, section included, as a claim. The section
+describes the one commit it names: K2, K3 and K7 describe the candidate the
+gate validated, K12 the reviewed HEAD, and no write refreshes it when later
+commits are pushed.
 
 ### `gh`'s sanitizer and the exact read (#327)
 

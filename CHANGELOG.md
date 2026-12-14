@@ -5,6 +5,59 @@ so.
 
 ## Unreleased
 
+### Path contracts per issue kind, a controller-rendered verification section, and a shadow change size (#624)
+
+Three things the controller now does at the point where a producing phase
+hands over its commit, before anything is validated, pushed or published.
+
+**An issue's kind label restricts the paths its change may touch.** One of
+`autoforge:tests-only`, `autoforge:refactor`, `autoforge:dependency-upgrade`
+or `autoforge:docs-only` on the issue gives the candidate a path contract;
+a candidate outside it stops the run with the new stop code `path-contract`,
+and a replacement from `REPLAN_REEXECUTE` outside it is rejected. An issue
+with none of the labels behaves as before. The rules, their bound (path
+names only; a runner plugin loaded by a route no path shows is not
+detected) and the way out are in
+[An issue's kind and its path contract](docs/usage.md#an-issues-kind-and-its-path-contract).
+
+**Every PR description the controller composes carries a verification
+section** headed `## Verification by the AutoForge controller`: the commit,
+the `validation.commands` that ran on it with their outcomes, and how the
+agent's `tests` entries compare with those records. It is not signed and
+describes only the commit it names
+([What the controller adds to a pull request description](docs/usage.md#what-the-controller-adds-to-a-pull-request-description)).
+`REVIEW` and `FIX` prompts gain a change brief in which each line is
+labelled as observed by the controller or as an agent's claim.
+
+**The size of each change is measured and never enforced.** Authored
+lines, with lockfiles, generated files, moves and binary files counted
+apart, are written to the run log and reported by `tests/run_scorecard.py`
+(schema `autoforge.run-scorecard/2`). No run stops on the measure.
+
+What changes for an existing setup:
+
+- Each producer gate makes one more GitHub read (the issue's labels) and
+  one local `git diff-tree`. Labels GitHub refuses to show stop the run
+  (`github-read-failed`); a transient failure leaves the state for `resume`.
+- The run log gains a `<PHASE>-slice-facts` step per producer gate, a line
+  of the controller's own with no agent and no command. A tool that treats
+  every step directory as an agent launch needs to skip it.
+- A PR that the controller would adopt is refused, with nothing pushed or
+  written, when its description ends in Markdown that may hide an appended
+  block (an unclosed code fence, raw HTML outside code, `$$`) or already
+  holds the section's heading. The check refuses in doubt, so a description
+  with correctly closed raw HTML is refused too; edit it, then `unblock`.
+- An agent's PR description that contains the section's heading is refused
+  and the agent is asked again.
+
+The state protocol stays 25: nothing new is persisted, and a run in
+progress continues. An effect planned before the upgrade completes as it
+was planned, without the section, even when the agent's text in it holds
+the section's heading: the heading rule applies to results accepted after
+the upgrade, not to records already journaled. The prompt version is `v25`. The label
+read and the description writes have not been run against the real GitHub
+API.
+
 ### A fix may replace the PR's title with its description; protocol 25 (#643)
 
 A FIX that resolves a finding by replacing the run's own PR description
@@ -31,8 +84,8 @@ to be changed, not the description.
 **Breaking change for a run in progress:** the state protocol is 25, and a
 protocol-24 state is refused as written by an older AutoForge. Finish or
 retire such a run with the version that wrote it
-([upgrading](docs/usage.md#upgrading-to-protocol-25)). The prompt version is
-`v24`. The title write has not been run against the real GitHub API.
+([upgrading](docs/usage.md#upgrading-to-protocol-25)). The prompt version was
+`v24` with this change. The title write has not been run against the real GitHub API.
 
 ### REVIEW findings are shown as inline review comments, and their threads resolved once fixed; protocol 24 (#651)
 

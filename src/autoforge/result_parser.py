@@ -333,6 +333,12 @@ _CONTROLLER_MARKER_PREFIX = "<!-- ai-"
 # Possessive like it, for the same reason.
 AGENT_MARKER_OPEN_RE = re.compile(r"<!--\s*+(?:ai|autoforge)-", re.IGNORECASE)
 
+# The heading of the verification section the controller renders into a PR
+# description from its own validation records (#624, ADR 0016 D6). Like a
+# marker, it is the controller's: text an agent writes for a PR description
+# may not carry it (:func:`controller_section_problem`).
+CONTROLLER_SECTION_HEADING = "Verification by the AutoForge controller"
+
 
 def extract_last_block(stdout: str) -> str:
     """Return the raw JSON text of the last complete CONTROL_RESULT block."""
@@ -867,6 +873,114 @@ def published_markdown_problem(subject: str, markdown: str) -> str | None:
     )
 
 
+def controller_section_problem(subject: str, text: str) -> str | None:
+    """Why ``text`` may not be published as part of a PR description, or ``None`` (#624).
+
+    It names the heading of the controller's verification section
+    (:data:`CONTROLLER_SECTION_HEADING`), compared without regard to case or
+    to how its words are spaced. The rule keeps a plain imitation out of
+    text the controller publishes beside its own section. It is no proof of
+    authorship: the same words in other characters pass, and anyone who can
+    edit a description on GitHub can write them there.
+    """
+    if " ".join(CONTROLLER_SECTION_HEADING.casefold().split()) not in " ".join(
+        text.casefold().split()
+    ):
+        return None
+    return (
+        f"{subject!r} contains the heading of the controller's verification section "
+        f"({CONTROLLER_SECTION_HEADING!r}); only the controller writes that section, from "
+        "its own validation records. Describe your testing in other words and re-emit the "
+        "CONTROL_RESULT."
+    )
+
+
+# A fence run that is not at column 0: inside a list item or block quote, or
+# indented. Whether such a fence is open at the end depends on its container.
+_NESTED_FENCE_RE = re.compile(r"[ \t>*+\-0-9.)]+(?:`{3,}|~{3,})")
+# A URI autolink. Its scheme is followed by ``:``, which no HTML tag name
+# holds, so CommonMark never reads it as a tag or as the start of an HTML block.
+_URI_AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>")
+_COMMENT_OPEN = "<!--"
+_COMMENT_CLOSE = "-->"
+
+
+def markdown_hides_what_follows(markdown: str) -> str | None:
+    """Why a block appended to ``markdown`` after a blank line may not be shown, or ``None``.
+
+    For text the controller keeps byte for byte and appends to (an adopted
+    PR's description, #624): GitHub reads Markdown forward, so a construct
+    the text leaves open runs on into whatever follows it. ``None`` means
+    that a block starting at column 0 after a blank line is certainly read
+    as a block of its own. The judgement fails closed; it names a line and
+    a construct, never the text. Refused:
+
+    - a fenced code block opened at column 0 and never closed;
+    - a fence that is not at column 0 (in a list item or block quote, or
+      indented), because whether it is still open at the end depends on its
+      container, which is not parsed here;
+    - raw HTML outside a code span (``<`` before a letter, ``/``, ``!`` or
+      ``?``): an unclosed ``<details>``, ``<pre>`` or comment hides or
+      rewrites what follows. Two forms are known to be closed and pass: a
+      URI autolink, and an HTML comment that starts at column 0, holds no
+      ``<`` or ``>``, and is followed by nothing on the line that closes it;
+    - ``$$`` outside a code span, which opens a math block.
+
+    A paragraph, list, block quote, table or indented code block ends at a
+    blank line followed by a line at column 0, and an inline construct ends
+    with its paragraph, so none of those can hold the appended block.
+    """
+    fence: tuple[str, int, int] | None = None
+    comment = 0
+    carried = False
+    for number, (_, line) in enumerate(_lines(markdown), 1):
+        if fence is not None:
+            m = _FENCE_CLOSE_RE.match(line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
+                fence = None
+            continue
+        if comment or line.startswith(_COMMENT_OPEN):
+            inner, closed, rest = (line if comment else line[len(_COMMENT_OPEN) :]).partition(
+                _COMMENT_CLOSE
+            )
+            if "<" in inner or ">" in inner or rest.strip(" \t"):
+                return (
+                    f"line {number} is in an HTML comment that holds '<' or '>', or that text "
+                    "follows on its closing line"
+                )
+            comment = 0 if closed else comment or number
+            carried = False
+            continue
+        m = _FENCE_OPEN_RE.match(line)
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = (m.group(1)[0], len(m.group(1)), number)
+            carried = False
+            continue
+        if not line.strip(" \t"):
+            carried = False
+            continue
+        if _NESTED_FENCE_RE.match(line):
+            return (
+                f"line {number} holds a code fence that is not at column 0 (in a list item "
+                "or block quote, or indented)"
+            )
+        spans, balanced, trusted = _line_code_spans(line)
+        code = spans if trusted and not carried else []
+        carried = carried or not balanced
+        autolinks = [(m.start(), m.end()) for m in _URI_AUTOLINK_RE.finditer(line)]
+        html = [m.start() for m in _RAW_HTML_RE.finditer(line)]
+        if next(_outside(sorted(code + autolinks), html), None) is not None:
+            return f"line {number} holds raw HTML outside a code span"
+        math = [m.start() for m in re.finditer(r"\$\$", line)]
+        if next(_outside(code, math), None) is not None:
+            return f"line {number} holds '$$' outside a code span, which opens a math block"
+    if fence is not None:
+        return f"the fenced code block opened at line {fence[2]} is never closed"
+    if comment:
+        return f"the HTML comment opened at line {comment} is never closed"
+    return None
+
+
 def markdown_code_span(text: str) -> str:
     """``text`` as one Markdown code span, whatever backticks it holds.
 
@@ -1006,6 +1120,14 @@ def _pr_text(
     return _published_field(lines(text, ph, "result", key), key, ph)
 
 
+def _not_controller_section(text: str, key: str, ph: str) -> str:
+    """Refuse a PR description text that names the controller's section heading (#624)."""
+    problem = controller_section_problem(key, text)
+    if problem is not None:
+        raise ControlResultValidationError(f"{ph}: field {problem}")
+    return text
+
+
 def validate_pr_title(text: str, *, phase: str = "ANALYZE_EXECUTE") -> str:
     """``text`` as a ``pr_title`` of ``phase``, or a rejection.
 
@@ -1027,10 +1149,26 @@ def validate_pr_body(text: str, *, phase: str = "ANALYZE_EXECUTE") -> str:
     Non-blank, at most :data:`MAX_PR_BODY_CHARS`, multi-line text with no
     other control character, and publishable (:func:`published_text_problem`):
     the agent's part of the PR body, before the controller's ``Closes #n``
-    and markers. The checks :meth:`AnalyzeExecuteResult.from_payload` and
-    :meth:`ReplanReexecuteResult.from_payload` apply, with the same messages,
-    so the agent's part of a persisted K2 or K7 body can be re-validated
-    under the parser's rules.
+    and markers, which may not name the heading of the controller's section.
+    The checks :meth:`AnalyzeExecuteResult.from_payload` and
+    :meth:`ReplanReexecuteResult.from_payload` apply, with the same messages.
+    The agent's part of a persisted K2 or K7 body is re-validated by
+    :func:`journaled_pr_body`, which leaves the heading rule out.
+    """
+    return _not_controller_section(journaled_pr_body(text, phase=phase), "pr_body", phase)
+
+
+def journaled_pr_body(text: str, *, phase: str = "ANALYZE_EXECUTE") -> str:
+    """``text`` as the agent's part of a journaled K2 or K7 body, or a rejection.
+
+    :func:`validate_pr_body` without the rule on the controller's section
+    heading (#624, PR #656 R1-F1). That rule is the parser's, for a result it
+    accepts now; a record already in a journal was planned under the rules of
+    its protocol, and protocol 25 planned agent text that held the heading
+    before the rule existed. Re-validating a journaled record under the
+    stricter rule would leave a pending write that loads nowhere, so the
+    loader holds it to these rules: the bounds and the published-content
+    policy, which still apply to everything a resumed write publishes.
     """
     return _pr_text(text, "pr_body", MAX_PR_BODY_CHARS, _multi_line, phase)
 
@@ -1040,13 +1178,26 @@ def validate_pr_body_update(text: object, subject: str = "pr_body_update") -> st
 
     A ``pr_body``'s rules with the subject in the message: the text the
     controller puts before ``Closes #n`` and the markers it keeps. The checks
-    :meth:`FindingResolution.from_payload` applies, so the agent's part of a
-    persisted K12 body can be re-validated. Surrounding whitespace is not part
-    of the stored form: it would make equal descriptions differ by bytes.
+    :meth:`FindingResolution.from_payload` applies; the agent's part of a
+    persisted K12 body is re-validated by :func:`journaled_pr_body_update`,
+    which leaves the heading rule out. Surrounding whitespace is not part of
+    the stored form: it would make equal descriptions differ by bytes.
+    """
+    key = f"body of {subject}"
+    return _not_controller_section(journaled_pr_body_update(text, subject), key, "FIX")
+
+
+def journaled_pr_body_update(text: object, subject: str = "pr_body_update") -> str:
+    """``text`` as the agent's part of a journaled K12 body, or a rejection.
+
+    :func:`validate_pr_body_update` without the rule on the controller's
+    section heading, for the reason :func:`journaled_pr_body` gives: a K12
+    record planned before #624 may hold the heading and still loads.
     """
     if not isinstance(text, str):
         raise ControlResultValidationError(f"FIX: {subject} field 'body' must be a string")
-    return _pr_text(text.strip(), f"body of {subject}", MAX_PR_BODY_CHARS, _multi_line, "FIX")
+    key = f"body of {subject}"
+    return _pr_text(text.strip(), key, MAX_PR_BODY_CHARS, _multi_line, "FIX")
 
 
 def validate_pr_title_update(text: object, subject: str = "pr_body_update") -> str:
