@@ -415,14 +415,22 @@ def slice_stop(phase: Phase, issue_url: str, facts: SliceFacts) -> str:
     A contract that cannot be checked stops as one that does not hold: the
     labels unread (the issue may carry a contract), or the changed paths
     unread under a contract. With no contract label nothing stops, whatever
-    the size read found.
+    the size read found. For ``REPLAN_REEXECUTE`` it is the reason the
+    replacement is rejected (R3-F1 of PR #655): a replan's rejection is
+    final, so the text offers no 'unblock'.
     """
-    tail = (
-        "Nothing was validated, pushed or published, and no review started. Change the "
-        "issue's labels if its kind is wrong, or rework the candidate in the agent worktree "
-        "so it stays inside the contract, then 'unblock': the next producer gate checks it "
-        "again"
-    )
+    if phase is Phase.REPLAN_REEXECUTE:
+        tail = (
+            "Nothing was validated, pushed or created: the replacement is rejected. Change the "
+            "issue's labels if its kind is wrong, then start a new run"
+        )
+    else:
+        tail = (
+            "Nothing was validated, pushed or published, and no review started. Change the "
+            "issue's labels if its kind is wrong, or rework the candidate in the agent "
+            "worktree so it stays inside the contract, then 'unblock': the next producer gate "
+            "checks it again"
+        )
     head = f"{phase.value}: candidate {facts.commit[:12]}"
     if facts.labels is None:
         return (
@@ -446,6 +454,23 @@ def slice_stop(phase: Phase, issue_url: str, facts: SliceFacts) -> str:
         f"{head} changes what the path contract of the issue's label(s) {kinds_text(kinds)} "
         f"(ADR 0016 D4) excludes, from {facts.base[:12]}: {listed}. {tail}"
     )
+
+
+def replan_contract_rejection(
+    github: LabelReader, runner: Runner, repo: str | Path, issue_url: str, base: str, commit: str
+) -> tuple[SliceFacts, str]:
+    """A replan replacement's slice facts, and why its path contract rejects it, or "".
+
+    The replacement is held to its issue's contract (ADR 0016 D4) as a
+    producer's candidate is (R3-F1 of PR #655), before its validation: the
+    facts are read strictly, so a transient label read raises and 'resume'
+    reads it again, and a replacement outside the contract, or one whose
+    labels or changed paths could not be read, is rejected.
+    """
+    facts = observe_slice(github, runner, repo, issue_url, base, commit, strict=True)
+    stop = slice_stop(Phase.REPLAN_REEXECUTE, issue_url, facts)
+    reason = f"REPLAN_REEXECUTE result rejected: the path contract does not hold: {stop}"
+    return facts, reason if stop else ""
 
 
 def slice_log_record(state: AutoForgeState, phase: Phase, facts: SliceFacts) -> ExecutionRecord:

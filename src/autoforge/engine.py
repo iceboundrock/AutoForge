@@ -220,6 +220,7 @@ from .change_brief import (
     producer_bound_text,
     render_validation_evidence,
     replacement_body,
+    replan_contract_rejection,
     shown_argv,
     slice_log_record,
     slice_stop,
@@ -21328,18 +21329,18 @@ class ControllerEngine:
         return res
 
     def _gate_replan(self, txn: ReplanTransaction, commit: str, base_revision: str) -> str:
-        """ADR 0006 D5.1, D5.3: the replacement's validation; "" when it passed.
+        """ADR 0006 D5.1, D5.3, ADR 0016 D4: "" when the replacement passed, else why not.
 
-        A replacement that does not pass takes the rejection path a
-        ``tests_passed=false`` result takes, with no counter: the rejection
-        is written into the transaction in the save that appends the
-        failing record (a reused one is the caller's next save), so a crash
-        after it replays the rejection and never publishes. Returns the
-        rejection reason, which the caller persists and blocks on.
+        First its path contract (:func:`replan_contract_rejection`, R3-F1 of PR #655), then its
+        validation: a failure is rejected as ``tests_passed=false`` is, with no counter, in the
+        save that appends the failing record (or the caller's next), so a crash after it replays
+        the rejection and never publishes. The caller persists the reason and blocks on it.
         """
-        self._slice = observe_slice(  # #624: the replacement PR's section; never a stop
+        self._slice, refused = replan_contract_rejection(
             self.github, self._runner or execute, self.workdir, txn.issue_url, base_revision, commit
         )
+        if refused:
+            return refused
         state = self._require_state()
 
         def reason_for(view: RecordView) -> str:

@@ -13,7 +13,9 @@ kind's contract on the paths its candidate may change. The producer gate
 of `ANALYZE_EXECUTE` and `FIX` checks it before validating anything; a
 candidate outside it, or a contract that cannot be checked, blocks with the
 new stop code `path-contract`, naming each path
-([usage](docs/usage.md#blocked-on-a-path-contract)). No other label changes
+([usage](docs/usage.md#blocked-on-a-path-contract)). A replan's
+replacement is checked the same way before its validation, and one outside
+the contract is rejected as a replan refusal. No other label changes
 anything, so a run on an issue without these labels behaves as before,
 except that the gate now reads the issue's labels: a transient failure of
 that read is retried by `resume`, and a conclusive one blocks.

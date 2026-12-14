@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -332,13 +333,19 @@ def _park_at_hard_threshold(tmp_state_dir, gh, agent):
     return eng
 
 
-def _reimplement(req, message: str = "Reimplement the feature (#2)") -> str:
+def _reimplement(req, message: str = "Reimplement the feature (#2)", files=()) -> str:
     """The replan agent's work (#164): one commit on the base its prompt names.
 
     The base was fetched by the controller before the launch; the commit is
-    made on the worktree's detached HEAD and nothing is pushed.
+    made on the worktree's detached HEAD and nothing is pushed. ``files``
+    are written (one line each) and committed; none makes an empty commit.
     """
     git_out("-C", str(req.cwd), "checkout", "-q", "--detach", _base_in(req.prompt))
+    for path in files:
+        target = Path(req.cwd) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"{path}\n", encoding="utf-8")
+        git_out("-C", str(req.cwd), "add", "--", path)
     return commit_in(req.cwd, message)
 
 
@@ -356,7 +363,7 @@ def _replan_result(req, head: str, **override) -> str:
     return block(payload)
 
 
-def _replan_agent(gh, *, payload_over=None, commit=True, during=None):
+def _replan_agent(gh, *, payload_over=None, commit=True, during=None, files=()):
     """REVIEW at the hard threshold, then a replacement committed locally (#164).
 
     The agent commits on the base its prompt names (none with ``commit``
@@ -371,7 +378,7 @@ def _replan_agent(gh, *, payload_over=None, commit=True, during=None):
             return block(_trigger_review_payload(_reviewed_head(req)))
         assert req.phase == "REPLAN_REEXECUTE", req.phase
         if commit:
-            head = _reimplement(req)
+            head = _reimplement(req, files=files)
         else:
             head = _base_in(req.prompt)
             git_out("-C", str(req.cwd), "checkout", "-q", "--detach", head)
@@ -2410,6 +2417,107 @@ def test_a_crash_after_a_failed_replacement_validation_replays_the_rejection(tmp
     assert "validation of the replacement did not pass" in eng2.state.block_reason
     assert len(load_state(eng2.paths.state_file).validation_records) == 2
     _assert_nothing_published(eng2, gh)
+
+
+# -- the issue's path contract (ADR 0016 D4; R3-F1 of PR #655) -------------------------
+
+TESTS_ONLY = "autoforge:tests-only"
+
+
+def test_a_replacement_outside_its_path_contract_is_rejected_before_validation(tmp_state_dir):
+    """A replacement for a tests-only issue that changes production code is
+    rejected as any replacement is, before its validation, pushing and
+    creating nothing: the contract binds REPLAN_REEXECUTE as it binds the
+    producer gate."""
+    gh = FakeGitHub()
+    gh.issue_labels[ISSUE] = (TESTS_ONLY, "bug")
+    eng = _park_at_hard_threshold(
+        tmp_state_dir, gh, _replan_agent(gh, files=("tests/test_x.py", "src/x.py"))
+    )
+    eng.config.validation.commands = [[sys.executable, "-c", "pass"]]
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    assert eng.step().next_phase == "BLOCKED"
+    s = load_state(eng.paths.state_file)
+    assert s.stop_code == StopReasonCode.REPLAN_REFUSED.value
+    assert "the path contract does not hold" in s.block_reason
+    assert "`src/x.py`: not a test file or test double" in s.block_reason
+    assert "tests/test_x.py" not in s.block_reason
+    assert "'unblock'" not in s.block_reason
+    txn = ReplanTransaction.from_dict(s.replan_transaction)
+    assert txn.stage is ReplanStage.REJECTED and "src/x.py" in txn.rejection_reason
+    # Only the source PR's head was validated: the contract runs first.
+    (source,) = s.validation_records
+    assert source["candidate"]["commit"] == eng.source
+    assert [c.phase for c in eng.provider.calls].count("REPLAN_REEXECUTE") == 1
+    _assert_nothing_published(eng, gh)
+    _assert_source_untouched(eng, gh)
+
+
+def test_a_replacement_inside_its_path_contract_is_validated_and_published(tmp_state_dir):
+    gh = FakeGitHub()
+    gh.issue_labels[ISSUE] = (TESTS_ONLY,)
+    eng = _park_at_hard_threshold(tmp_state_dir, gh, _replan_agent(gh, files=("tests/test_x.py",)))
+    eng.config.validation.commands = [[sys.executable, "-c", "pass"]]
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    assert eng.step().next_phase == "REVIEW"
+    s = load_state(eng.paths.state_file)
+    assert [r["outcome"] for r in s.validation_records] == ["PASS", "PASS"]
+    assert ISSUE in gh.issue_label_reads
+    body = gh.prs[REPLACEMENT_PR].body
+    assert f"`{TESTS_ONLY}`" in body and "every changed path is inside" in body
+
+
+def test_a_replacement_whose_labels_cannot_be_read_is_rejected(tmp_state_dir):
+    """A conclusive label failure: the issue may carry a contract, so the
+    replacement cannot be shown to keep it and is rejected."""
+    gh = FakeGitHub()
+    eng = _park_at_hard_threshold(tmp_state_dir, gh, _replan_agent(gh, files=("src/x.py",)))
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    gh.issue_labels_error = GitHubError("forbidden")
+    assert eng.step().next_phase == "BLOCKED"
+    s = load_state(eng.paths.state_file)
+    assert s.stop_code == StopReasonCode.REPLAN_REFUSED.value
+    assert "could not be read, so its path contract" in s.block_reason
+    assert ReplanTransaction.from_dict(s.replan_transaction).stage is ReplanStage.REJECTED
+    _assert_nothing_published(eng, gh)
+    _assert_source_untouched(eng, gh)
+
+
+def test_a_replacement_whose_paths_cannot_be_read_under_a_contract_is_rejected(
+    tmp_state_dir, monkeypatch
+):
+    from autoforge import change_brief
+    from autoforge.errors import MaterializationError
+
+    def unreadable(*args, **kwargs):
+        raise MaterializationError("the store has no such commit")
+
+    gh = FakeGitHub()
+    gh.issue_labels[ISSUE] = (TESTS_ONLY,)
+    eng = _park_at_hard_threshold(tmp_state_dir, gh, _replan_agent(gh, files=("tests/test_x.py",)))
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    monkeypatch.setattr(change_brief, "diff_numstat", unreadable)
+    assert eng.step().next_phase == "BLOCKED"
+    s = load_state(eng.paths.state_file)
+    assert s.stop_code == StopReasonCode.REPLAN_REFUSED.value
+    assert "could not be read, so the path contract" in s.block_reason
+    assert "the store has no such commit" in s.block_reason
+    assert ReplanTransaction.from_dict(s.replan_transaction).stage is ReplanStage.REJECTED
+    _assert_nothing_published(eng, gh)
+
+
+def test_a_transient_label_failure_at_the_replan_gate_decides_nothing(tmp_state_dir):
+    """A transient read is no verdict: the step ends, the transaction stays
+    open and nothing is published; 'resume' reads the labels again."""
+    gh = FakeGitHub()
+    eng = _park_at_hard_threshold(tmp_state_dir, gh, _replan_agent(gh, files=("src/x.py",)))
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    gh.issue_labels_error = GitHubUnavailableError("503")
+    with pytest.raises(GitHubUnavailableError):
+        eng.step()
+    s = load_state(eng.paths.state_file)
+    assert ReplanTransaction.from_dict(s.replan_transaction).stage is ReplanStage.PREPARED
+    _assert_nothing_published(eng, gh)
 
 
 # =============================================================================

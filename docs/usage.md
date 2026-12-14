@@ -727,7 +727,11 @@ included, changes what a run does.
 The controller reads the issue's labels and the candidate's changed paths
 at the producer gate of `ANALYZE_EXECUTE` and `FIX`, from the slice's base
 (for `FIX`, the reviewed merge base: the whole PR), before it validates
-anything. Paths are classified by their directories and names
+anything. It checks a replan's replacement (`REPLAN_REEXECUTE`) the same
+way, from the default branch head it was built on, before validating it: a
+replacement outside its contract, or one whose contract cannot be checked,
+is rejected like any other replacement (`replan-refused`), and nothing is
+pushed or created. Paths are classified by their directories and names
 alone, so what they cannot show is not checked: a module a runner loads by a name
 no rule knows (named by `-p` or `addopts`, by `pytest_plugins`, by an
 installed distribution's entry point, or imported by a test) passes
