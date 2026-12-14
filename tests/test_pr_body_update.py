@@ -16,11 +16,13 @@ from dataclasses import replace
 import pytest
 
 from autoforge import cli
+from autoforge.change_brief import Placement, replacement_facts, verification_block
 from autoforge.claims import IMPLEMENTATION
 from autoforge.config import ConfigurationError, default_config, load_config_file
 from autoforge.effect_ops import PrBodyUpdateOp
 from autoforge.effects import (
     MAX_EFFECT_ATTEMPTS,
+    MAX_VERIFICATION_CHARS,
     Action,
     EffectKind,
     EffectRecord,
@@ -40,6 +42,7 @@ from autoforge.errors import (
     StateError,
     VerificationError,
 )
+from autoforge.executor import execute
 from autoforge.github import MAX_BODY_CHARS
 from autoforge.read_context import MAX_BODY_CHARS as MAX_QUOTED_BODY_CHARS
 from autoforge.read_context import pr_title_view_problem
@@ -94,9 +97,23 @@ def _base(run_id: str, preface: str = PREFACE) -> str:
     return f"{preface}\n\n{implementation_closing_block(ISSUE, run_id)}\n"
 
 
+# The verification section each run's K12 renders (#624, PR #655 R2-F1), by run id:
+# rendered from the FIX state, as the controller renders it, by :func:`_render_section`.
+_SECTIONS: dict[str, str] = {}
+
+
+def _render_section(eng) -> str:
+    """The section K12 renders for ``eng``'s round, from its state and the store."""
+    facts = replacement_facts(eng._runner or execute, str(eng.workdir), eng.state)
+    section = verification_block(facts, None, MAX_VERIFICATION_CHARS, placement=Placement.REPLACED)
+    _SECTIONS[eng.state.run_id] = section
+    return section
+
+
 def _payload(run_id: str, text: str = PR_BODY_TEXT) -> str:
-    """The exact bytes the controller composes for ``text``: its block, then the text."""
-    return f"{implementation_closing_block(ISSUE, run_id)}\n\n{text}"
+    """The exact bytes the controller composes for ``text``: its block, its verification
+    section rendered again from the round's records, then the text."""
+    return f"{implementation_closing_block(ISSUE, run_id)}\n\n{_SECTIONS[run_id]}\n\n{text}"
 
 
 def _updating(
@@ -118,7 +135,6 @@ def _updating(
     eng = make_engine(tmp_state_dir, script, github=gh, cfg=cfg, origin=True)
     head = publish_pr_head(eng)
     run = eng.state.run_id
-    gh.add_pr(head_sha=head, body=(body or _base)(run))
     eng.state.phase = Phase.FIX
     eng.state.current_pr_url = PR
     eng.state.current_branch = BRANCH
@@ -132,6 +148,8 @@ def _updating(
     eng.state.last_review_result = "needs_fix"
     eng.state.open_findings = [_finding(n) for n in range(1, findings + 1)]
     record_fix_round(eng.state)
+    _render_section(eng)
+    gh.add_pr(head_sha=head, body=(body or _base)(run))
     return eng
 
 
@@ -230,6 +248,7 @@ def test_a_stale_description_reaches_ready_for_merge_with_no_commit_push_or_bloc
     eng.state.current_merge_base_sha = eng.origin.merge_base("main", head)
 
     assert eng.step().next_phase == "FIX"
+    _render_section(eng)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert "PR description verified byte for byte" in out.message
@@ -265,7 +284,7 @@ def test_a_stale_description_reaches_ready_for_merge_with_no_commit_push_or_bloc
     assert load_state(eng.paths.state_file).block_reason == ""
 
 
-# #624 (PR #655 R1-F4): the verification section a body opened by K2 carries.
+# #624: a section such as K2 opens a body with, or as anyone could write in its place.
 SECTION = (
     "## Verification by the controller\n"
     "Rendered by the AutoForge controller from its own records.\n"
@@ -273,9 +292,10 @@ SECTION = (
 )
 
 
-def test_a_replacement_keeps_the_controllers_verification_section(tmp_state_dir):
-    """The section K2 opened the body with stays, between the protected block and the
-    fixer's text, byte for byte (a text opening with its heading: test_change_brief)."""
+def test_a_replacement_renders_the_section_again_and_keeps_none_of_the_bodys(tmp_state_dir):
+    """PR #655 R2-F1: the section the body opens with, the controller's or a copy edited
+    on GitHub, is not kept; K12 renders its own from the round's records, between the
+    protected block and the fixer's text (the text's rules: test_change_brief)."""
     gh = FakeGitHub()
     gh.add_issue(ISSUE, "Ship the feature")
 
@@ -295,10 +315,14 @@ def test_a_replacement_keeps_the_controllers_verification_section(tmp_state_dir)
     eng.state.current_merge_base_sha = eng.origin.merge_base("main", head)
 
     assert eng.step().next_phase == "FIX"
+    rendered = _render_section(eng)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
-    expected = f"{implementation_closing_block(ISSUE, run)}\n\n{SECTION}\n\n{PR_BODY_TEXT}"
+    expected = f"{implementation_closing_block(ISSUE, run)}\n\n{rendered}\n\n{PR_BODY_TEXT}"
     assert gh.prs[PR].body == expected and _body_writes(gh) == [expected]
+    assert SECTION not in expected and expected.count("Verification by the controller") == 1
+    assert f"describes commit `{head}` only" in rendered
+    assert "when a FIX round replaced this description" in rendered
 
 
 def test_the_fixer_reads_the_current_description_and_is_told_what_it_may_do(tmp_state_dir):
@@ -1630,7 +1654,7 @@ def test_markdown_the_text_leaves_open_cannot_reach_the_controllers_block(tmp_st
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     block_ = implementation_closing_block(ISSUE, run)
-    assert gh.prs[PR].body == f"{block_}\n\n{text}"
+    assert gh.prs[PR].body == f"{block_}\n\n{_SECTIONS[run]}\n\n{text}"
     assert block_ == f"Closes #2\n\n{_marker(run)}"
     assert _body_writes(gh) == [gh.prs[PR].body]
     assert protected_pr_body_block(gh.prs[PR].body, ISSUE, run) == (block_, "")
@@ -1649,7 +1673,9 @@ def test_a_later_marker_stays_in_the_block_above_text_left_open(tmp_state_dir):
     )
     run = eng.state.run_id
     assert eng.step().next_phase == "REVIEW"
-    assert gh.prs[PR].body == f"Closes #2\n\n{_marker(run)}\n\n{other}\n\n{text}"
+    assert gh.prs[PR].body == (
+        f"Closes #2\n\n{_marker(run)}\n\n{other}\n\n{_SECTIONS[run]}\n\n{text}"
+    )
 
 
 def test_a_body_whose_old_text_swallowed_the_block_can_be_replaced_and_the_next_round_too(

@@ -154,7 +154,7 @@ change_brief.py     what the controller renders of its own records (#624, ADR 00
                     the validation sections and producer bound text (from the
                     engine), the producer gate's slice facts (labels, contract, count;
                     the `path-contract` stop text, the run log's bookkeeping line), the
-                    PR verification block K2, K3 and K12 carry, the ANALYZE/REVIEW/FIX change
+                    PR verification block K2, K3, K7 and K12 render, the ANALYZE/REVIEW/FIX change
                     brief; reads through the client and materialize, persists nothing
 inline_review.py    a REVIEW round's inline comments (#651), pure: the reviewed diff's
                     commentable lines from GitHub's patches, the anchor check, the

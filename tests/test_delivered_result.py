@@ -1538,12 +1538,14 @@ def test_a_reply_the_producer_gate_refuses_below_its_bound_is_dropped_and_relaun
 
     eng, provider = _analyzing(tmp_state_dir, fake_github, (implement, IDLE), (implement, {}))
     calls = []
+    real_gate = eng._gate_producer
 
-    def gate(*_):
+    def gate(*args):
         calls.append(1)
         if len(calls) == 1:
             raise engine_module._ProducerValidationFailed("validation failed: 1 of 1")
-        return ""
+        # The real gate, whose facts the PR's verification section renders (#624).
+        return real_gate(*args)
 
     monkeypatch.setattr(eng, "_gate_producer", gate)
     first = eng.step()

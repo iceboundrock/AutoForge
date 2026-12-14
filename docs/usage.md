@@ -746,14 +746,31 @@ Every gate also counts the slice's changed lines (lockfiles, generated
 files and moves apart) and records the count in the run log as a
 `<phase>-slice-facts` line, which the run scorecard reports per slice
 (`tests/run_scorecard.py`'s `slices`). It is a shadow measure:
-no budget is enforced. The PR the controller opens or adopts carries a
-"Verification by the controller" section with the count, the contract,
-each validation command's outcome on the published commit and the agent's
-`tests` entries compared with those outcomes. It opens a description the
-controller opens, precedes `Closes #n` in one it adopts, and a FIX that
-replaces the description keeps it; a section of that name anywhere else is
-not the controller's. REVIEW and FIX launches get a brief with the same
-facts for the reviewed revision, and are told the description is a claim.
+no budget is enforced.
+
+Every PR description the controller writes carries a "Verification by the
+controller" section: the count, the contract, each validation command's
+outcome on the commit it names, and the agent's `tests` entries compared
+with those outcomes. The controller renders it from its own records each
+time it writes the description: when it opens the PR or a replan's
+replacement, when it adopts a PR, and when a FIX replaces the description,
+where it renders it again rather than keep what stood there. When the
+facts do not fit, shorter forms stand in, down to counts only; the section
+is never left out. An agent's text may not contain a line that reads as the
+section's heading. The text on GitHub is not signed, though: anyone who
+can edit the description can change or copy it, so treat it as a summary,
+not proof. The controller never reads it back; its facts are in the run log
+and in the brief REVIEW and FIX launches get, which also tells them the
+description is a claim.
+
+A PR the controller adopts (an open PR on its branch without its marker)
+gets the section after the description a person wrote. If that description
+could hide what follows it (a code fence or `$$` block left open, a fence
+inside a list item or quote, raw HTML other than a one-line comment or an
+autolink), or is too long to leave room for the section within GitHub's
+limit, the step blocks with `cannot be adopted` and names the line or the
+length to fix. Nothing is pushed or written. Edit the PR's description,
+then `unblock`.
 
 ### A finding the fixer cannot resolve
 

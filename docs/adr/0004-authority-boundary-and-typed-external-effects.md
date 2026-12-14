@@ -1073,8 +1073,13 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
   compares them as before. It is one paragraph run under a fixed heading
   with a budget of its own (`MAX_VERIFICATION_CHARS`), and the load check
   splits it off (`split_verification`) and holds the agent's text alone to
-  the parser's `pr_body` rules. K3 puts it before its closing block, and K12
-  keeps it (PR #655 R1-F4).
+  the parser's `pr_body` rules. Its minimal form, counts only, always fits
+  that budget, so the body never goes out without it (PR #655 R2-F2). The
+  agent's text may hold no line whose words are the section's heading
+  (`verification_title_problem`), at the result's check and at the load
+  (R2-F1). K7's body opens with the same section, rendered from the
+  replacement's facts and records. K3 appends it, and K12 renders it again
+  from its records (PR #655 R1-F4, R2-F1).
 - **Completion read-back:** the all-states listing filtered by head branch
   shows exactly one PR, and it is:
   - open;
@@ -1110,10 +1115,16 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
     for the issue (D5.5).
 - **Payload:** a body append (D5.5). The block is `Closes #n` and the
   implementation marker naming the record's run as the owner (D9.4a), and
-  the base is the PR body. *Amended by #624 (PR #655 R1-F4):* the block
-  opens with the controller's verification section, as K2's body does,
-  when it fits GitHub's limit after the base; the base is a human's text,
-  so a fence it leaves open runs over the section as over `Closes #n`. D5.5's credential
+  the base is the PR body. *Amended by #624 (PR #655 R1-F4, R2-F2):* the
+  block opens with the controller's verification section, as K2's body
+  does, which says how many lines of the base read as its heading. The base
+  is a person's text, appended after and kept byte for byte, so the PR is
+  not adopted, and the step blocks with the line to fix, when the base
+  could hide the section (`result_parser.appended_block_problem`: a fence
+  or `$$` block left open, a fence in a list item or quote, raw HTML outside
+  code but a comment closed on its line and an autolink) or leaves no room
+  within GitHub's limit for even its minimal form; the load check refuses
+  such a plan too. D5.5's credential
   check judges the whole payload, base included.
 - **Completion read-back:**
   - the body equals the payload, byte for byte;
@@ -1560,10 +1571,16 @@ recovery journal instead (`auto_recovery`, ADR 0012 D11 as amended), and
   and merge base; the authorization, below.
 - **Payload:** `Closes #n`, the marker and every other controller marker the base
   holds, each byte for byte and in its order (`protected_pr_body_block`), then
-  the agent's text. *Amended by #624 (PR #655 R1-F4):* between the two, the
-  controller's verification section the base holds where K2, K3 or K12 put
-  one (`kept_verification`), byte for byte; a text that opens with its
-  heading is refused, since it would stand where the section stands. The base qualifies only with exactly one readable
+  the agent's text. *Amended by #624 (PR #655 R1-F4, R2-F1):* between the
+  two, the controller's verification section, rendered again from its
+  records when the record is planned (`change_brief.k12_section`: the
+  reviewed HEAD, its changed lines from the reviewed merge base read from
+  the store, and the records the round's validation binding names), never
+  copied from the base, whose bytes anyone who can edit the description
+  could have written. It is derived from state and the store only, so the
+  plan at the result's check and at its apply render the same bytes. A text
+  with a line whose words are the section's heading is refused, and so is
+  one too long to leave the section's minimal form room. The base qualifies only with exactly one readable
   implementation marker, for this issue and naming this run; the `Closes #n`
   line; no closing reference to another issue, which a replacement would drop;
   and no controller marker that never closes. A base that does not qualify is

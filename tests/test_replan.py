@@ -82,6 +82,7 @@ from tests.conftest import (
     make_engine,
     publish_pr_head,
     review_result,
+    without_verification,
 )
 
 REPLACEMENT_PR = "https://github.com/owner/repo/pull/43"
@@ -620,7 +621,9 @@ def test_hard_threshold_replaces_pr_and_starts_fresh_review(tmp_state_dir, sandb
         "main",
     )
     assert replacement.title == REPLAN_TITLE
-    assert replacement.body == _controller_body(eng, _published_marker(eng, txn_id))
+    assert without_verification(replacement.body) == _controller_body(
+        eng, _published_marker(eng, txn_id)
+    )
     assert replacement.linked_issue_numbers == [2]
     creates = [w for w in gh.effect_writes if w[0] == "create_pull_request"]
     assert len(creates) == 1 and creates[0][2] == replacement.body
@@ -979,7 +982,9 @@ def test_a_marker_the_agent_writes_is_corrected_and_only_the_controllers_is_publ
     assert [c.phase for c in eng.provider.calls][-2:] == ["REPLAN_REEXECUTE"] * 2
     txn_id = eng.state.superseded_prs[0]["transaction_id"]
     replacement = gh.prs[REPLACEMENT_PR]
-    assert replacement.body == _controller_body(eng, _published_marker(eng, txn_id))
+    assert without_verification(replacement.body) == _controller_body(
+        eng, _published_marker(eng, txn_id)
+    )
     assert replacement.body.count("<!-- autoforge-replan-transaction:") == 1
     creates = [w for w in gh.effect_writes if w[0] == "create_pull_request"]
     assert [w[2] for w in creates] == [replacement.body]
@@ -2303,7 +2308,7 @@ def test_the_published_marker_attests_exactly_the_results_counts(tmp_state_dir, 
         marker = _ours_marker(99, 2, txn_id)
     else:
         marker = _published_marker(eng, txn_id, unique=0)
-    assert gh.prs[REPLACEMENT_PR].body == _controller_body(eng, marker)
+    assert without_verification(gh.prs[REPLACEMENT_PR].body) == _controller_body(eng, marker)
 
 
 @pytest.mark.parametrize(
@@ -2457,7 +2462,9 @@ def test_t1_prepared_survives_a_restart_and_invokes_the_agent_once(tmp_state_dir
     assert eng.provider.calls == []  # the crashed process never ran it
     assert eng2.state.current_pr_url == REPLACEMENT_PR
     assert eng2.state.current_branch == _derived_branch(TXN_ID)
-    assert gh.prs[REPLACEMENT_PR].body == _controller_body(eng2, _ours_marker(3, 2))
+    assert without_verification(gh.prs[REPLACEMENT_PR].body) == _controller_body(
+        eng2, _ours_marker(3, 2)
+    )
     assert len(eng2.state.superseded_prs) == 1
     assert len(gh.closed_prs) == 1
 
@@ -7137,7 +7144,7 @@ def test_a_pi_replan_runs_the_same_transaction(tmp_state_dir, tmp_path_factory):
     assert gh.closed_prs and REPLACEMENT_PR in gh.closed_prs[0][1]
     head = eng.origin.head(branch)
     assert gh.prs[REPLACEMENT_PR].head_sha == head and head != eng.merge_base
-    assert gh.prs[REPLACEMENT_PR].body == _controller_body(
+    assert without_verification(gh.prs[REPLACEMENT_PR].body) == _controller_body(
         eng, _published_marker(eng, txn_id, calls=eng.pi.calls)
     )
     assert state.current_pr_url == REPLACEMENT_PR
@@ -7294,7 +7301,15 @@ def _assert_replacement_active(eng, gh, txn_id: str) -> str:
     assert eng.origin.is_ancestor(eng.merge_base, head)
     replacement = gh.prs[REPLACEMENT_PR]
     assert (replacement.head_ref, replacement.head_sha) == (branch, head)
-    assert replacement.body == _controller_body(eng, _published_marker(eng, txn_id))
+    assert without_verification(replacement.body) == _controller_body(
+        eng, _published_marker(eng, txn_id)
+    )
+    # #624 (PR #655 R2-F2): the replacement PR opens with the controller's verification
+    # section of the candidate it publishes, as an implementation PR does.
+    section = replacement.body.partition("\n\n")[0]
+    assert "when it opened this pull request" in section
+    assert f"describes commit `{head}` only" in section
+    assert f"from `{eng.merge_base}` to the candidate `{head}`" in section
     state = load_state(eng.paths.state_file)
     assert state.phase is Phase.REVIEW and state.current_pr_url == REPLACEMENT_PR
     assert (state.current_branch, state.current_head_sha) == (branch, head)
@@ -7426,7 +7441,7 @@ def test_k7_exact_read_failure_after_create_preserves_or_rejects_the_journal(
     assert eng2.provider.calls == [] and len(_creates(gh)) == 1
     state = load_state(eng2.paths.state_file)
     assert state.current_pr_url == REPLACEMENT_PR and not state.replan_transaction
-    assert gh.prs[REPLACEMENT_PR].body == _controller_body(
+    assert without_verification(gh.prs[REPLACEMENT_PR].body) == _controller_body(
         eng, _published_marker(eng, txn.transaction_id), body
     )
     assert gh.prs[PR].state == "CLOSED" and len(gh.closed_prs) == 1

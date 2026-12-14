@@ -228,7 +228,9 @@ Then, in order, all from one persisted plan:
    verification section, then the agent's body, `Closes #n` and the marker)
    or the `adopt_pr` record (the PR the entry
    recorded; its current body followed by the verification section and the
-   same two lines, against its digest) are saved with the completion context in one save. The load
+   same two lines, against its digest; a body that could hide the section,
+   or leaves it no room, is not adopted and the step blocks naming the line
+   to fix) are saved with the completion context in one save. The load
    refuses a plan whose PR the observation does not explain: a create
    beside an observed PR or onto another base, an adoption of another PR.
 2. Before anything of the plan is sent, and again at every later entry
@@ -1914,29 +1916,50 @@ it, when it contains:
 so a credential split across fields is refused too.
 
 The PR verification section (#624, ADR 0016 D6;
-`change_brief.pr_body_with_verification`, `adoption_block`) is the
-controller's own text: the candidate and base SHAs, the changed-lines count,
-the path contract, each validation record's line (the definition's argv as
-the record holds it, redacted and bounded) and the agent's `tests` field
-compared with the records entry by entry (`check_claims`: the command line
-each entry names and the outcome its words state; a disagreement or an
-ambiguity is named by entry number and record, never by quoting the entry).
-No agent text is quoted into it, so a mention or a closing keyword in
-`tests` never reaches GitHub. It is one paragraph run under a fixed heading
+`change_brief.pr_body_with_verification`, `adoption_block`,
+`replacement_body`, `k12_section`) is the controller's own text: the
+candidate and base SHAs, the changed-lines count, the path contract, each
+validation record's line (the definition's argv as the record holds it,
+redacted and bounded) and the agent's `tests` field compared with the
+records entry by entry (`check_claims`: the command line each entry names
+and the outcome its words state; a disagreement or an ambiguity is named by
+entry number and record, never by quoting the entry). No agent text is
+quoted into it, so a mention or a closing keyword in `tests` never reaches
+GitHub. It is one paragraph run under a fixed heading
 (`effects.verification_block_problem`: no blank line, publishable, at most
-`MAX_VERIFICATION_CHARS`), placed where no agent text precedes it (PR #655
-R1-F3): it opens K2's body, opens the block K3 appends after an adopted
-body, and K12 keeps it right after its protected block
-(`effects.kept_verification`; a replacement text that opens with the heading
-is refused). So an unclosed fence, comment or tag in the agent's text runs
-only forward, past it, and an imitation of the heading comes after it. Its
-budget is its own: each load check splits it off and holds the agent's text
-alone to `MAX_PR_BODY_CHARS`, so a long agent text never displaces it; when
-the full form does not fit GitHub's limit, a short form without paths or
-command lines stands in (R1-F4). Nothing records the body the controller
-published, so the brief never presents the description, this section
-included, as evidence: REVIEW and FIX are told it is a claim, and the
-controller's facts are the brief's own lines and the validation section.
+`MAX_VERIFICATION_CHARS`).
+
+It is always rendered from the controller's records and never copied from
+a body (PR #655 R2-F1). K2 and K7 open their body with it, where no agent
+text precedes it, so an unclosed fence, comment or tag in the agent's text
+runs only forward, past it. K3 appends it after an adopted body, a
+person's text kept byte for byte, so it adopts only a body that cannot hide
+what follows (`result_parser.appended_block_problem`, which fails closed:
+no fence or `$$` block left open, no fence in a list item or quote, no raw
+HTML outside code but a comment closed on its line and an autolink), and
+the section says how many lines of that body read as its heading. K12
+renders it again from the round's records and puts it right after its
+protected block, whatever the replaced body held where the controller puts
+one: its own section, a copy edited on GitHub or an imitation. An agent's
+text in K2, K7 or K12 may hold no line whose words are the heading,
+however marked up (`effects.verification_title_problem`; a homoglyph is not
+caught), at the result's check and at the load.
+
+Its budget is its own: each load check splits it off and holds the agent's
+text alone to `MAX_PR_BODY_CHARS`, so a long agent text never displaces it.
+When the full form does not fit, a short form without paths or command
+lines stands in, then a minimal form with counts only, whose size depends
+on no number of records, entries or paths (R1-F4, R2-F2). K2 and K7 always
+have room for the minimal form; K3 refuses to adopt a body that leaves it
+none, and K12 refuses a text too long for it, as a correction. The section
+is never left out of a body the controller writes.
+
+The text on GitHub is not signed, and says so: anyone who can edit the
+description can change or copy it. Nothing records the body the controller
+published, nothing reads the section back, and the brief never presents the
+description, this section included, as evidence: REVIEW and FIX are told
+it is a claim, and the controller's facts are the brief's own lines and the
+validation section.
 `published_markdown_problem` applies the mention rule to Markdown the
 controller composes from several fields (the review comment before its
 marker): a fence one field leaves open and a later field closes, or raw

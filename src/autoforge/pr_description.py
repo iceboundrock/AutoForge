@@ -14,7 +14,7 @@ alone is not looked at.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from .claims import IMPLEMENTATION
@@ -23,18 +23,16 @@ from .effects import (
     AUTHORIZATION_OPERATOR,
     AUTHORIZATION_POLICY,
     MAX_BODY_CHARS,
-    VERIFICATION_HEADING,
     EffectKind,
     EffectOwner,
     EffectRecord,
     Stage,
-    kept_verification,
-    opens_like_verification,
     pr_body_action_id,
     pr_body_update_body,
     pr_update_body_sha256,
     protected_pr_body_block,
     sha256_text,
+    verification_title_problem,
 )
 from .result_parser import published_payload_problem
 from .validation import parse_issue_url, parse_pr_url
@@ -52,6 +50,7 @@ def plan_pr_description_update(
     run_id: str,
     reviewed: tuple[str, str, str],
     by_policy: bool,
+    verification: Callable[[int], str],
 ) -> EffectRecord | str:
     """The K12 record replacing ``body`` by ``text`` and the title by ``title``, or why not.
 
@@ -70,13 +69,14 @@ def plan_pr_description_update(
     body must qualify even when only the title is replaced: its marker is the
     record's identity, and it is the description the title was written over.
 
-    The controller's verification block ``body`` holds where the controller
-    writes one (:func:`~autoforge.effects.kept_verification`, #624) is kept
-    byte for byte between the protected block and the text, so a replacement
-    never drops it; it is derived from ``body``, which the record is bound
-    to, so the plan at the result's check and the one at its apply agree. A
-    text that opens with the verification heading is refused: right after the
-    protected block, it would stand where the controller's own section stands.
+    A replaced body carries the controller's verification block between the
+    protected block and the text (#624): ``verification`` renders it from
+    the controller's records, given the characters GitHub's limit leaves it,
+    and returns "" when even its smallest form does not fit, which refuses
+    the text as too long. Nothing of the block ``body`` may hold is kept:
+    anyone who can edit the description could have written those bytes (PR
+    #655 R2-F1). A text with a line that reads as the block's heading is
+    refused (:func:`~autoforge.effects.verification_title_problem`).
     """
     issue = parse_issue_url(issue_url).canonical
     pr_url = parse_pr_url(owner.pr_url).canonical
@@ -87,15 +87,18 @@ def plan_pr_description_update(
     assert marker is not None  # protected_pr_body_block found exactly one
     payload: dict[str, str] = {}
     if text:
-        if opens_like_verification(text):
+        problem = verification_title_problem("replacement PR description", text)
+        if problem:
+            return problem
+        room = MAX_BODY_CHARS - len(block) - 2 * len(APPEND_SEPARATOR) - len(text)
+        section = verification(room)
+        if not section:
             return (
-                f"the replacement PR description opens with the heading "
-                f"{VERIFICATION_HEADING!r}, which is the controller's own section; "
-                "rename or move that heading and re-emit the CONTROL_RESULT"
+                f"the replacement PR description holds {len(text)} characters, which with "
+                "the controller's markers and its verification section is over GitHub's "
+                f"limit of {MAX_BODY_CHARS}; shorten it and re-emit the CONTROL_RESULT"
             )
-        number = parse_issue_url(issue).number
-        closing = f"Closes #{number}{APPEND_SEPARATOR}{marker.group(0)}"
-        composed = pr_body_update_body(text, block, kept_verification(body, block, closing))
+        composed = pr_body_update_body(text, block, section)
         problem = published_payload_problem("replacement PR description", composed) or ""
         if problem:
             return problem

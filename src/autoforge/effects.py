@@ -49,8 +49,10 @@ repaired from GitHub.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -101,6 +103,7 @@ from .result_parser import (
     REVIEW_PROSE_SECTIONS,
     Finding,
     ReviewResult,
+    appended_block_problem,
     check_published_finding,
     closes_other_issue,
     markdown_code_span,
@@ -409,8 +412,8 @@ def pr_body_update_body(text: str, block: str, verification: str = "") -> str:
     the text would be at the mercy of the text. Above it, each is a block already
     closed when the text begins, and nothing the text holds can reach back. That
     takes no judgement of the agent's Markdown, and leaves it nothing to get past.
-    The controller's verification block the replaced body held
-    (:func:`kept_verification`, #624) comes between them, for the same reason.
+    The controller's verification block, rendered again from its records
+    (#624, PR #655 R2-F1), comes between them, for the same reason.
     """
     if verification:
         return f"{block}{APPEND_SEPARATOR}{verification}{APPEND_SEPARATOR}{text}"
@@ -420,21 +423,32 @@ def pr_body_update_body(text: str, block: str, verification: str = "") -> str:
 # -- the controller's verification block (#624, ADR 0016 D6) --------------------------
 #
 # The section the controller renders of its own records for a PR body
-# (``change_brief``), placed where no agent text can precede it (R1-F3 and
-# R1-F4 of PR #655): it opens a body K2 creates, follows the protected block
-# of a body K12 writes, and opens the block K3 appends to an adopted body. It
-# is one paragraph run (no blank line) under a fixed heading, so a load can
-# tell it from the agent's text that follows and hold that text to the
-# parser's rules alone: the block has a budget of its own, outside
-# ``MAX_PR_BODY_CHARS``, and the two together fit ``MAX_BODY_CHARS``.
+# (``change_brief``), never copied from a body: K2 and K7 render it from the
+# producer gate's facts, K3 from the same facts for the block it appends to
+# an adopted body, and K12 renders it again from the round's records rather
+# than keeping the bytes the body it replaces holds (PR #655 R2-F1), which
+# anyone who can edit the description could have written. It stands where no
+# agent text precedes it: it opens a body K2 or K7 creates and follows the
+# protected block of a body K12 writes; K3 appends it after a human's body
+# only when nothing in that body can hide it
+# (:func:`~autoforge.result_parser.appended_block_problem`). It is one
+# paragraph run (no blank line) under a fixed heading, so a load can tell it
+# from the agent's text that follows and hold that text to the parser's
+# rules alone: the block has a budget of its own, outside
+# ``MAX_PR_BODY_CHARS``, and the two together fit ``MAX_BODY_CHARS``. An
+# agent's text may hold no line that reads as the heading
+# (:func:`verification_title_problem`), so in a body the controller writes
+# the section is the only one.
 
 VERIFICATION_HEADING = "## Verification by the controller"
 # A block's bound: with an agent's text at ``MAX_PR_BODY_CHARS``, the two
 # separators and the closing block, a K2 body stays within ``MAX_BODY_CHARS``.
 MAX_VERIFICATION_CHARS = 4000
 _VERIFICATION_CONTROL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]")
-# The heading's words, however an agent's text would spell the heading.
-_VERIFICATION_TITLE = VERIFICATION_HEADING.lstrip("# ").casefold()
+# The heading's words, however a text would mark them up.
+_VERIFICATION_TITLE_WORDS = VERIFICATION_HEADING.lstrip("# ").casefold().split()
+_MARKUP_TAG_RE = re.compile(r"<[^<>]*>")
+_NOT_A_WORD_RE = re.compile(r"[^0-9a-z]+")
 
 
 def verification_block_problem(text: str) -> str:
@@ -456,10 +470,44 @@ def verification_block_problem(text: str) -> str:
     return published_text_problem("the verification block", text) or ""
 
 
-def opens_like_verification(text: str) -> bool:
-    """Whether ``text``'s first line reads as the verification heading, at any level."""
-    first = text.lstrip().split("\n", 1)[0]
-    return first.strip().lstrip("#").strip().casefold() == _VERIFICATION_TITLE
+def verification_title_lines(text: str) -> list[int]:
+    """The 1-based lines of ``text`` whose words are the verification heading's words.
+
+    However the line marks them up: an ATX or setext heading at any level,
+    emphasis, an HTML heading tag, a block quote or list marker, character
+    references, invisible format characters, any case. Only the words
+    count; a line with other words too is not one. A look-alike spelled with
+    other letters (a homoglyph) is not caught: this keeps the plain
+    imitation out of a body the controller writes, and nothing treats the
+    section's text as evidence, so none relies on it.
+    """
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        shown = "".join(
+            c
+            for c in html.unescape(_MARKUP_TAG_RE.sub(" ", line))
+            if unicodedata.category(c) != "Cf"
+        )
+        words = _NOT_A_WORD_RE.sub(" ", shown.casefold()).split()
+        if words == _VERIFICATION_TITLE_WORDS:
+            found.append(number)
+    return found
+
+
+def verification_title_problem(subject: str, text: str) -> str:
+    """Why an agent's ``text`` may not stand in a body with the controller's section, or "".
+
+    A line that reads as the section's heading would let the text pass for
+    the controller's section, wherever it stands (PR #655 R2-F1).
+    """
+    lines = verification_title_lines(text)
+    if not lines:
+        return ""
+    return (
+        f"the {subject} has a line that reads as the heading {VERIFICATION_HEADING!r} "
+        f"(line {', '.join(map(str, lines))}), which only the controller's own section "
+        "carries; reword or drop that line and re-emit the CONTROL_RESULT"
+    )
 
 
 def split_verification(text: str) -> tuple[str, str]:
@@ -472,30 +520,6 @@ def split_verification(text: str) -> tuple[str, str]:
     if not separator or not rest or verification_block_problem(head):
         return "", text
     return head, rest
-
-
-def kept_verification(body: str, block: str, closing: str) -> str:
-    """The verification block ``body`` holds where the controller writes one, or "".
-
-    ``block`` is the protected block :func:`protected_pr_body_block` derived
-    from ``body`` and ``closing`` its first part, ``Closes #n`` and the
-    implementation marker. The places are K2's (the body's first paragraph),
-    K12's (right after ``block``) and K3's (the paragraph right before
-    ``closing`` at the body's end). Text elsewhere is never taken for one.
-    """
-    found, _ = split_verification(body)
-    if found:
-        return found
-    if body.startswith(block + APPEND_SEPARATOR):
-        found, _ = split_verification(body[len(block) + len(APPEND_SEPARATOR) :])
-        if found:
-            return found
-    tail = APPEND_SEPARATOR + closing
-    if body.endswith(tail):
-        paragraph = body[: -len(tail)].rpartition(APPEND_SEPARATOR)[2]
-        if not verification_block_problem(paragraph):
-            return paragraph
-    return ""
 
 
 def follow_up_reference(pr_url: str, finding_id: str) -> str:
@@ -1804,7 +1828,8 @@ def _cross_implementation_pr(record: EffectRecord, what: str) -> None:
         )
     text = record.body[: len(record.body) - len(tail)]
     # The controller's verification block opens the body (#624); the agent's
-    # text after it is held to the parser's rules alone.
+    # text after it is held to the parser's rules alone, and carries no line
+    # that reads as the block's heading (PR #655 R2-F1).
     _, text = split_verification(text)
     for key, value, validate in (
         ("title", str(record.payload["title"]), validate_pr_title),
@@ -1816,6 +1841,8 @@ def _cross_implementation_pr(record: EffectRecord, what: str) -> None:
             validate(value)
         except ControlResultValidationError as exc:
             _fail(what, f"has an invalid PR {key}: {exc}")
+    if verification_title_lines(text):
+        _fail(what, "has an agent text with a line that reads as the verification heading")
 
 
 def _cross_adopt_pr(record: EffectRecord, what: str) -> None:
@@ -1828,9 +1855,14 @@ def _cross_adopt_pr(record: EffectRecord, what: str) -> None:
     # verification block when it carries one (#624).
     repository = parse_pr_url(record.target["pr_url"]).repository
     closing = _owner_closing_blocks(record, repository, what)
-    _, block = split_verification(record.payload["block"])
+    section, block = split_verification(record.payload["block"])
     if block not in closing:
         _fail(what, "has a block that is not the closing block of its owner's issue")
+    # The block opens with the verification block only after a base that
+    # cannot hide it (PR #655 R2-F2).
+    base = record.body[: len(record.body) - len(APPEND_SEPARATOR + record.payload["block"])]
+    if section and appended_block_problem(base):
+        _fail(what, "appends the verification block after a base that can hide it")
     if record.observed is not None and record.observed["url"] != record.target["pr_url"]:
         _fail(what, "is observed on another PR than its target")
 
@@ -1940,13 +1972,17 @@ def _cross_pr_body_text(record: EffectRecord, claim: Any, number: int, what: str
         rest = rest[end + len("-->") :]
     if not rest.startswith(APPEND_SEPARATOR):
         _fail(what, "has a payload body with no replacement text after the controller's block")
-    # The verification block the replaced body held, kept (#624).
+    # The verification block the controller rendered from its records (#624,
+    # PR #655 R2-F1), then the agent's text, with no line that reads as its
+    # heading.
     _, text = split_verification(rest[len(APPEND_SEPARATOR) :])
     try:
         if validate_pr_body_update(text) != text:
             _fail(what, "has a replacement text that is not in the parser's stored form")
     except ControlResultValidationError as exc:
         _fail(what, f"has an invalid replacement text: {exc}")
+    if verification_title_lines(text):
+        _fail(what, "has a replacement text with a line that reads as the verification heading")
     found = scan(IMPLEMENTATION, record.body)
     if found.defects or found.claims != (claim,):
         _fail(what, "has a payload that does not carry exactly its identity's marker")
@@ -2084,7 +2120,8 @@ def _cross_replacement_pr(record: EffectRecord, what: str) -> None:
         )
     text = record.body[: len(record.body) - len(tail)]
     # The controller's verification block opens the body (#624); the agent's
-    # text after it is held to the parser's rules alone.
+    # text after it is held to the parser's rules alone, and carries no line
+    # that reads as the block's heading (PR #655 R2-F1).
     _, text = split_verification(text)
     for key, value, validate in (
         ("title", str(record.payload["title"]), validate_pr_title),
@@ -2096,6 +2133,8 @@ def _cross_replacement_pr(record: EffectRecord, what: str) -> None:
             validate(value, phase=Phase.REPLAN_REEXECUTE.value)
         except ControlResultValidationError as exc:
             _fail(what, f"has an invalid PR {key}: {exc}")
+    if verification_title_lines(text):
+        _fail(what, "has an agent text with a line that reads as the verification heading")
     if record.observed is not None and not parse_pr_url(record.observed["url"]).same_repository(
         record.target["repository"]
     ):

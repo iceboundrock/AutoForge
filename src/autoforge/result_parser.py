@@ -836,6 +836,84 @@ def published_payload_problem(subject: str, payload: str) -> str | None:
     )
 
 
+# What may stand before a block the controller appends (#624, PR #655 R2-F2).
+# A fence that opens with up to three spaces of indent: at the top level it
+# is one, so a scan that must not miss one counts it.
+_INDENTED_FENCE_OPEN_RE = re.compile(r" {0,3}(`{3,}+|~{3,}+)(.*)")
+# A fence after a list marker or a block quote's ``>``: its end depends on
+# the container's, which a line scan cannot follow.
+_CONTAINED_FENCE_RE = re.compile(r"[ \t]*+(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*+)+(?:`{3,}|~{3,})")
+# GitHub's display math, opened and closed by a line of ``$$``.
+_MATH_FENCE_RE = re.compile(r" {0,3}\$\$[ \t]*+\Z")
+# The raw HTML that closes where it opens: a comment ending on its own line,
+# and CommonMark's URI and e-mail autolinks.
+_CLOSED_HTML_RE = re.compile(
+    r"<!--.*?-->"
+    r"|<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*>"
+    r"|<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~\-]+@[A-Za-z0-9](?:[A-Za-z0-9.\-]*[A-Za-z0-9])?>"
+)
+
+
+def appended_block_problem(text: str) -> str:
+    """Why a block appended after ``text`` may not show as a section of its own, or "".
+
+    The block follows ``text`` after a blank line and opens with an ATX
+    heading at column 0, which ends any paragraph, list or block quote
+    ``text`` leaves open. What it does not end is refused, failing closed (a
+    construct the scan cannot follow is refused, not guessed at): a code
+    fence or a ``$$`` math block left open, a fence inside a list item or a
+    block quote, and raw HTML outside a code span or fenced block (a
+    ``<details>`` left open folds everything after it away, a ``<!--`` hides
+    it, a ``<pre>`` runs on), except a comment closed on its own line and an
+    autolink. Names a line, never quotes the text.
+    """
+    fence: tuple[str, int, int] | None = None
+    math = 0
+    carried = False
+    for number, (_, line) in enumerate(_lines(text), start=1):
+        if fence is not None:
+            m = _FENCE_CLOSE_RE.match(line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
+                fence = None
+            continue
+        m = _INDENTED_FENCE_OPEN_RE.match(line)
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = (m.group(1)[0], len(m.group(1)), number)
+            carried = False
+            continue
+        if _CONTAINED_FENCE_RE.match(line):
+            return (
+                f"line {number} opens a code fence inside a list item or a block quote, "
+                "where the controller cannot tell where it ends; start the fence at column 0"
+            )
+        if _MATH_FENCE_RE.match(line):
+            math = 0 if math else number
+            carried = False
+            continue
+        if not line.strip(" \t"):
+            carried = False
+            continue
+        spans, balanced, trusted = _line_code_spans(line)
+        code = spans if trusted and not carried else []
+        carried = carried or not balanced
+        for raw in _RAW_HTML_RE.finditer(line):
+            at = raw.start()
+            if any(start <= at < end for start, end in code):
+                continue
+            if _CLOSED_HTML_RE.match(line, at):
+                continue
+            return (
+                f"line {number} holds raw HTML outside code (a tag, a comment not closed on "
+                "its line, a declaration), which can hide or fold away what follows it; "
+                "remove it or put it in a code span"
+            )
+    if fence is not None:
+        return f"the code fence opened on line {fence[2]} is not closed"
+    if math:
+        return f"the `$$` math block opened on line {math} is not closed"
+    return ""
+
+
 def published_markdown_problem(subject: str, markdown: str) -> str | None:
     """Why the Markdown ``subject`` composed of several fields may not be published, or ``None``.
 

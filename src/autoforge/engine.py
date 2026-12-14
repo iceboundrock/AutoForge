@@ -211,12 +211,15 @@ from .change_brief import (
     VALIDATION_EVIDENCE_PENDING,
     SliceFacts,
     adoption_block,
+    k12_section,
     launch_brief,
     observe_slice,
     outcome_detail,
     pr_body_with_verification,
+    pr_text_problem,
     producer_bound_text,
     render_validation_evidence,
+    replacement_body,
     shown_argv,
     slice_log_record,
     slice_stop,
@@ -2047,8 +2050,7 @@ class ControllerEngine:
         # could not be read, set only while `_invoke_phase` renders that
         # launch's prompt.
         self._worktree_state: str | None = None
-        # #624: the producer gate's slice facts, and a launch's change brief.
-        self._slice: SliceFacts | None = None
+        self._slice: SliceFacts | None = None  # #624: the gate's facts; a launch's brief
         self._change_brief: str | None = None
         self.state: AutoForgeState | None = None
         # Set by locked(): the controller lock held for a whole command.
@@ -7571,9 +7573,7 @@ class ControllerEngine:
         A failure below the bound raises :class:`_ProducerValidationFailed`
         (the step ends without a transition); at the bound it returns the
         ``BLOCKED`` reason. An inconclusive run returns one too (D10.5).
-        First, the slice from its base (the merge base, for FIX): its facts
-        go to the run log, and the issue's path contract stops it before any
-        validation (#624, ADR 0016 D4, D5; :mod:`autoforge.change_brief`).
+        First the slice's facts and path contract, before validation (#624, change_brief).
         """
         state = self._require_state()
         base = state.reviewed_merge_base_sha if phase == Phase.FIX else base_revision
@@ -8566,7 +8566,7 @@ class ControllerEngine:
                 f"ANALYZE_EXECUTE: field 'issue_url' names {res.issue_url}, but this run "
                 f"implements {issue.canonical}; report the run's issue"
             )
-        problem = published_payload_problem("PR body", self._analyze_pr_body(res.pr_body))
+        problem = pr_text_problem(res.pr_body, self._analyze_pr_body(res.pr_body))
         if problem:
             raise ControlResultValidationError(f"ANALYZE_EXECUTE: {problem}")
         candidate = self._read_candidate(cwd)
@@ -9066,6 +9066,7 @@ class ControllerEngine:
                 state.reviewed_merge_base_sha,
             ),
             by_policy=self.config.safety.pr_body_updates == PR_BODY_UPDATES_AUTO,
+            verification=k12_section(self._runner or execute, str(self.workdir), state),
         )
 
     def _check_operator_acceptance(self, r: FindingResolution) -> int:
@@ -17029,8 +17030,7 @@ class ControllerEngine:
             worktree_note: str | None = None
             if phase in WORKTREE_STATE_PHASES:
                 self._worktree_state, worktree_note = self._read_worktree_state(cwd)
-            # The change brief (#624): what the controller reads of the change now.
-            self._change_brief = launch_brief(
+            self._change_brief = launch_brief(  # #624
                 phase, state, self.github, self._runner or execute, str(self.workdir)
             )
             # ADR 0004 D9.4a: the last read of the bound PR before the launch
@@ -18239,9 +18239,9 @@ class ControllerEngine:
             )
         else:
             url, closing = adopt_url, self._analyze_closing_block()
-            block = adoption_block(adopt_body, closing, self._slice, res.tests)  # #624
+            block, problem = adoption_block(adopt_body, closing, self._slice, res.tests)  # #624
             body = compose_append(adopt_body, block)
-            problem = append_problem(f"PR {url}", IMPLEMENTATION, body)
+            problem = problem or append_problem(f"PR {url}", IMPLEMENTATION, body)
             if problem:
                 return _blocked(
                     StopReasonCode.UNJOURNALED_WRITE,
@@ -21272,8 +21272,8 @@ class ControllerEngine:
         marker = txn.rendered_marker(
             res.historical_findings_considered, res.unique_failure_constraints
         )
-        problem = published_payload_problem(
-            "PR body", replacement_pr_body(res.pr_body, txn.issue_url, marker, state.run_id)
+        problem = pr_text_problem(
+            res.pr_body, replacement_pr_body(res.pr_body, txn.issue_url, marker, state.run_id)
         )
         if problem:
             raise ControlResultValidationError(f"REPLAN_REEXECUTE: {problem}")
@@ -21337,6 +21337,9 @@ class ControllerEngine:
         after it replays the rejection and never publishes. Returns the
         rejection reason, which the caller persists and blocks on.
         """
+        self._slice = observe_slice(  # #624: the replacement PR's section; never a stop
+            self.github, self._runner or execute, self.workdir, txn.issue_url, base_revision, commit
+        )
         state = self._require_state()
 
         def reason_for(view: RecordView) -> str:
@@ -21496,7 +21499,7 @@ class ControllerEngine:
             precondition={"absent": True, "watermark": txn.pr_number_watermark},
             payload={
                 "title": res.pr_title,
-                "body": replacement_pr_body(res.pr_body, txn.issue_url, marker, state.run_id),
+                "body": replacement_body(res, txn.issue_url, marker, state.run_id, self._slice),
             },
         )
         state.effect_records = [push.to_dict(), create.to_dict()]

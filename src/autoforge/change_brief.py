@@ -20,38 +20,45 @@ only, and never quotes an agent's text as a fact:
   validation; the count is a shadow fact, recorded in the run log for #617
   (:func:`slice_log_record`) and never a stop (ADR 0016 D5).
 - **The PR verification section** (:func:`pr_body_with_verification`,
-  :func:`adoption_block`): a block rendered from the gate's facts and
-  validation records, with the agent's ``tests`` field compared with them
-  entry by entry (:func:`check_claims`: the command line each names and the
-  outcome it states; an entry is never quoted). It stands where no agent
-  text precedes it (R1-F3 of PR #655): it opens K2's body, and opens the
-  block K3 appends to an adopted PR's body. It is written once, in the
-  write that opens or adopts the PR, so it is part of the base any later K12
-  record binds to and no write lands between a FIX entry and a K12 (#643);
-  a K12 replacement keeps it byte for byte after its protected block
-  (:func:`autoforge.effects.kept_verification`, R1-F4). It has a budget of
-  its own (``effects.MAX_VERIFICATION_CHARS``) outside the agent's
-  ``MAX_PR_BODY_CHARS``, with a short form that stands in when the full one
-  does not fit. It names the candidate it describes; a later push is not
-  covered by it, and a later round's facts are in that round's brief.
-  Nothing records the body the controller published, so no brief presents
-  the description, this section included, as evidence: REVIEW and FIX are
-  told it is a claim, and the facts are the brief's own lines.
+  :func:`adoption_block`, :func:`replacement_body`, :func:`k12_section`): a
+  block rendered from the controller's own records, never copied from a
+  body (PR #655 R2-F1). K2 and K7 render it from the producer gate's facts
+  and validation records, with the agent's ``tests`` field compared with
+  them entry by entry (:func:`check_claims`: the command line each names
+  and the outcome it states; an entry is never quoted), and open their body
+  with it, where no agent text precedes it. K3 renders it from the same
+  facts and appends it after an adopted PR's body, and refuses the adoption
+  instead when that body could hide it or leaves it no room (R2-F2). K12
+  renders it again from the round's records (:func:`replacement_facts`:
+  the reviewed HEAD, the count from the store, the records the round's
+  binding names) and puts it after its protected block, whatever the
+  replaced body held. An agent's text may hold no line that reads as its
+  heading (:func:`~autoforge.effects.verification_title_problem`). It has a
+  budget of its own (``effects.MAX_VERIFICATION_CHARS``) outside the
+  agent's ``MAX_PR_BODY_CHARS``, and a short and a minimal form stand in
+  when the full one does not fit; the minimal one shows counts only, so it
+  always fits (:func:`verification_block`). It names the commit it
+  describes; a later push is not covered by it. Its text on GitHub is not
+  signed, and says so: nothing reads it back, and no brief presents the
+  description, this section included, as evidence. REVIEW and FIX are told
+  it is a claim, and the facts are the brief's own lines.
 - **The change brief** (:func:`launch_brief`): ``{{CHANGE_BRIEF}}`` of an
   ANALYZE_EXECUTE, REVIEW or FIX launch, read immediately before the launch.
   It is information, never a decision: a read that fails is said to have
   failed, and the launch goes ahead.
 
-Nothing here persists anything: the facts live in the run log, the PR body
-K2 writes (an existing effect payload) and the prompt.
+Nothing here persists anything: the facts live in the run log, the PR bodies
+K2, K3, K7 and K12 write (existing effect payloads) and the prompt.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import partial
+from pathlib import Path
 from typing import Protocol
 
 from .change_size import ChangeSize, parse_numstat
@@ -60,7 +67,11 @@ from .effects import (
     MAX_BODY_CHARS,
     MAX_VERIFICATION_CHARS,
     VERIFICATION_HEADING,
+    compose_append,
+    implementation_closing_block,
     verification_block_problem,
+    verification_title_lines,
+    verification_title_problem,
 )
 from .errors import (
     AutoForgeError,
@@ -87,7 +98,12 @@ from .path_contract import (
     violations_text,
 )
 from .prompts import escape_inline, fenced_untrusted_block, load_template, render
-from .result_parser import markdown_code_span
+from .result_parser import (
+    ReplanReexecuteResult,
+    appended_block_problem,
+    markdown_code_span,
+    published_payload_problem,
+)
 from .runlog import ExecutionRecord
 from .state import AutoForgeState, utcnow_iso
 from .transitions import Phase
@@ -326,6 +342,8 @@ class SliceFacts:
     size: ChangeSize | None
     size_problem: str
     records: tuple[RecordView, ...] = field(default=())
+    # Why ``records`` could not be read, when they could not (a K12 rendering).
+    records_problem: str = ""
 
     @property
     def kinds(self) -> tuple[ContractKind, ...]:
@@ -355,12 +373,12 @@ class SliceFacts:
 def observe_slice(
     github: LabelReader,
     runner: Runner,
-    repo: str,
+    repo: str | Path,
     issue_url: str,
     base: str,
     commit: str,
     *,
-    strict: bool,
+    strict: bool = False,
 ) -> SliceFacts:
     """Read the issue's labels and the slice's changed lines from ``base`` to ``commit``.
 
@@ -385,7 +403,7 @@ def observe_slice(
         size_problem = "no base revision is recorded for the slice"
     else:
         try:
-            size = ChangeSize(parse_numstat(diff_numstat(runner, repo, base, commit)))
+            size = ChangeSize(parse_numstat(diff_numstat(runner, str(repo), base, commit)))
         except (AutoForgeError, OSError, ValueError) as exc:
             size_problem = _problem(exc)
     return SliceFacts(base, commit, labels, labels_problem, size, size_problem)
@@ -507,19 +525,51 @@ def _contract_line(facts: SliceFacts) -> str:
 # -- the PR verification section (ADR 0016 D6) -----------------------------------------
 
 PR_VERIFICATION_HEADING = VERIFICATION_HEADING
+
+
+class Placement(Enum):
+    """Which write renders the block, and so what its introduction says of the body."""
+
+    OPENED = "when it opened this pull request"  # K2, K7
+    ADOPTED = "when it adopted this pull request, below the description a person wrote"  # K3
+    REPLACED = "when a FIX round replaced this description"  # K12
+
+
+# R2-F1 of PR #655: the introduction claims nothing for a position. The text
+# on GitHub is a copy anyone who can edit the description can change, so it
+# says so, and says that the controller never takes it back as evidence.
 _PR_VERIFICATION_INTRO = (
-    "Rendered by the AutoForge controller from its own records when it published this pull "
-    "request; the agent did not write it. It opens a description the controller opens, "
-    "follows `Closes #n` in one a FIX replaced, and precedes `Closes #n` in one it adopted: "
-    "a section of this name anywhere else is not the controller's. "
+    "Rendered by the AutoForge controller from its own records {when}; the agent did not "
+    "write it. It describes commit `{commit}` only: a later push is not covered here. "
     f"{OBSERVED} marks what the controller ran or read itself; {CLAIM} marks what the agent "
-    "reported, which is recorded and never evidence on its own. It describes commit "
-    "`{commit}` only: a later push is not covered here."
+    "reported, which is recorded and never evidence on its own. This text is not signed: "
+    "anyone who can edit the description can change or copy it. The controller never reads "
+    "it back as evidence, and when a FIX round replaces the description it renders this "
+    "section again from its records instead of keeping what stands here."
 )
 _PR_VERIFICATION_SHORT = (
     "The full section did not fit the description, so this is its short form: the paths "
     "and command lines are in the run log."
 )
+_PR_VERIFICATION_MINIMAL = (
+    "Neither the full nor the short section fit, so this is its minimal form, counts only: "
+    "each record, path, command line and compared entry is left out, and the records are "
+    "in the run log."
+)
+# The labels a K12 rendering does not read: a replacement's plan is derived
+# from the state and the store alone, so its check and its apply agree.
+LABELS_NOT_READ = "not read again when a FIX round replaces the description"
+# Why a K12 rendering has no count: a fixed text, for the same reason.
+SIZE_NOT_READ = "the shared store could not be read for it"
+
+
+class Form(Enum):
+    """How much of the facts a block shows; each smaller one stands in for the last."""
+
+    FULL = "full"
+    SHORT = "short"  # no path, command line or read error
+    MINIMAL = "minimal"  # counts only: its size depends on no number of anything
+
 
 # -- the agent's ``tests`` field against the records (R1-F6 of PR #655) ----------------
 #
@@ -607,12 +657,21 @@ def _record_names(views: Sequence[RecordView]) -> str:
     return ", ".join(f"`[{v.index}]` {v.outcome.value}" for v in views)
 
 
-def claims_lines(claims: Sequence[str], records: Sequence[RecordView]) -> list[str]:
+def claims_lines(
+    claims: Sequence[str] | None, records: Sequence[RecordView], *, counts_only: bool = False
+) -> list[str]:
     """The agent's ``tests`` field against the records: counts, then each disagreement.
 
     Never quotes an entry: a disagreement names the entry by its number, the
     outcome it states and the record it names, with that record's outcome.
+    ``counts_only`` leaves the disagreements out; ``claims`` is ``None`` for a
+    rendering that has no agent result to compare (a K12 replacement).
     """
+    if claims is None:
+        return [
+            "- Not compared: a FIX round's replacement of the description carries no agent "
+            "`tests` field of the commit it describes."
+        ]
     if not claims:
         return [f"- {CLAIM}: the agent's `tests` field lists nothing it ran."]
     checks = check_claims(claims, records)
@@ -627,6 +686,8 @@ def claims_lines(claims: Sequence[str], records: Sequence[RecordView]) -> list[s
         f"it states: {counts}. The entries are not quoted here; an outcome is read from "
         "their words, so a comparison is a check of a claim, not a fact."
     ]
+    if counts_only:
+        return lines
     for c in checks:
         if c.match is ClaimMatch.DISAGREES:
             lines.append(
@@ -641,14 +702,25 @@ def claims_lines(claims: Sequence[str], records: Sequence[RecordView]) -> list[s
     return lines
 
 
-def _validation_lines(records: Sequence[RecordView], short: bool) -> list[str]:
+def _validation_lines(facts: SliceFacts, records: Sequence[RecordView], form: Form) -> list[str]:
+    if facts.records_problem:
+        return [
+            f"- {OBSERVED} (validation): the records could not be read ({facts.records_problem})."
+        ]
     if not records:
         return [
             f"- {OBSERVED} (`validation.commands`): no controller validation is configured, so "
             "the controller ran no command against this candidate."
         ]
     head = f"- {OBSERVED} (`validation.commands`, run by the controller on the exact candidate):"
-    if short:
+    if form is Form.MINIMAL:
+        outcomes = ", ".join(
+            f"{sum(1 for v in records if v.outcome is outcome)} {outcome.value}"
+            for outcome in Outcome
+            if any(v.outcome is outcome for v in records)
+        )
+        return [f"{head} {len(records)} record(s): {outcomes}."]
+    if form is Form.SHORT:
         return [
             f"{head} "
             + "; ".join(
@@ -660,6 +732,13 @@ def _validation_lines(records: Sequence[RecordView], short: bool) -> list[str]:
     return [head, *("  " + _record_line(v) for v in records)]
 
 
+def _not_read_contract_line() -> str:
+    return (
+        f"- Not read: the issue's labels and their path contract, {LABELS_NOT_READ}; the "
+        "change brief of each REVIEW reads them."
+    )
+
+
 def _short_size_line(facts: SliceFacts) -> str:
     span = f"`git diff-tree --numstat -M` from `{facts.base}` to the candidate `{facts.commit}`"
     if facts.size is None:
@@ -668,6 +747,8 @@ def _short_size_line(facts: SliceFacts) -> str:
 
 
 def _short_contract_line(facts: SliceFacts) -> str:
+    if facts.labels is None and facts.labels_problem == LABELS_NOT_READ:
+        return _not_read_contract_line()
     source = f"- {OBSERVED} (the issue's labels, read from GitHub)"
     if facts.labels is None:
         return f"{source}: they could not be read."
@@ -682,37 +763,68 @@ def _short_contract_line(facts: SliceFacts) -> str:
 
 
 def pr_verification_section(
-    facts: SliceFacts, claims: Sequence[str], *, short: bool = False
+    facts: SliceFacts,
+    claims: Sequence[str] | None,
+    *,
+    form: Form = Form.FULL,
+    placement: Placement = Placement.OPENED,
+    adopted_titles: int = 0,
 ) -> str:
     """The controller's verification block for ``facts``' candidate (one paragraph run).
 
-    ``short`` leaves out every path, command line and read error, so its size
-    is bounded by the number of records alone: the form that stands in when
-    the full one is not a block that fits (:func:`verification_block`).
+    ``form`` is how much it shows (:class:`Form`): the short one leaves out
+    every path, command line and read error, the minimal one shows counts
+    only, so its size depends on no number of records, entries or paths
+    and it always fits a block (:func:`verification_block`). ``placement``
+    names the write; for an adopted PR, ``adopted_titles`` is how many lines
+    of the person's description read as this block's heading.
     """
     records = [v for v in facts.records if v.candidate.commit == facts.commit]
-    lines = [VERIFICATION_HEADING, _PR_VERIFICATION_INTRO.format(commit=facts.commit)]
-    if short:
-        lines += [_short_size_line(facts), _short_contract_line(facts)]
+    intro = _PR_VERIFICATION_INTRO.format(when=placement.value, commit=facts.commit)
+    if adopted_titles:
+        intro += (
+            f" The adopted description above holds {adopted_titles} line(s) that read as this "
+            "section's heading: the controller did not write them."
+        )
+    lines = [VERIFICATION_HEADING, intro]
+    if form is Form.FULL:
+        contract = (
+            _not_read_contract_line()
+            if facts.labels is None and facts.labels_problem == LABELS_NOT_READ
+            else _contract_line(facts)
+        )
+        lines += [_size_line(facts, "the candidate"), contract]
     else:
-        lines += [_size_line(facts, "the candidate"), _contract_line(facts)]
-    lines += _validation_lines(records, short)
-    lines += claims_lines(claims, records)
-    if short:
+        lines += [_short_size_line(facts), _short_contract_line(facts)]
+    lines += _validation_lines(facts, records, form)
+    lines += claims_lines(claims, records, counts_only=form is Form.MINIMAL)
+    if form is Form.SHORT:
         lines.append(_PR_VERIFICATION_SHORT)
+    elif form is Form.MINIMAL:
+        lines.append(_PR_VERIFICATION_MINIMAL)
     return "\n".join(lines)
 
 
-def verification_block(facts: SliceFacts | None, claims: Sequence[str], room: int) -> str:
+def verification_block(
+    facts: SliceFacts,
+    claims: Sequence[str] | None,
+    room: int,
+    *,
+    placement: Placement = Placement.OPENED,
+    adopted_titles: int = 0,
+) -> str:
     """The fullest verification block of ``facts`` that is valid and fits ``room`` characters.
 
-    The full form, else the short one; "" only when neither fits (``room``
-    below the short form's size) or there are no facts.
+    The full form, else the short one, else the minimal one; "" only when
+    ``room`` is below the minimal form's size, which each caller turns into
+    a refusal with its reason, never into a body without the block (PR #655
+    R2-F2). The minimal form is valid whatever the counts
+    (``test_the_minimal_form_is_bounded_whatever_the_counts``).
     """
-    if facts is None:
-        return ""
-    for short in (False, True):
-        section = pr_verification_section(facts, claims, short=short)
+    for form in Form:
+        section = pr_verification_section(
+            facts, claims, form=form, placement=placement, adopted_titles=adopted_titles
+        )
         if len(section) <= room and not verification_block_problem(section):
             return section
     return ""
@@ -721,39 +833,149 @@ def verification_block(facts: SliceFacts | None, claims: Sequence[str], room: in
 def pr_body_with_verification(
     text: str, closing_block: str, facts: SliceFacts | None, claims: Sequence[str]
 ) -> str:
-    """K2's body: the verification block, the agent's text, the closing block.
+    """K2's and K7's body: the verification block, the agent's text, the closing block.
 
-    The block comes first, where no agent text can precede it, so neither an
-    unclosed fence or comment nor an imitation of the heading in the agent's
-    text can hide or replace it (R1-F3 of PR #655). It has a budget of its own
-    (:data:`~autoforge.effects.MAX_VERIFICATION_CHARS`): K2's cross check
+    The block comes first, where no agent text can precede it, so an unclosed
+    fence or comment in the agent's text cannot hide it (R1-F3 of PR #655);
+    the agent's text may hold no line that reads as its heading, which the
+    result's check refuses (:func:`~autoforge.effects.verification_title_problem`).
+    It has a budget of its own
+    (:data:`~autoforge.effects.MAX_VERIFICATION_CHARS`): the load check
     splits it off and holds the agent's text to ``pr_body``'s rules alone, so
-    a long agent text never displaces it (R1-F4). The short form stands in
-    when the full one does not fit GitHub's limit. With no facts (no gate ran
-    in this process) the body is the agent's text and the closing block.
+    a long agent text never displaces it (R1-F4), and that budget holds the
+    minimal form whatever the counts, so the block is never left out (R2-F2).
+    ``closing_block`` is everything the controller puts after the agent's
+    text (K7's transaction marker included).
     """
+    facts = _gate_facts(facts)
     body = text.rstrip()
     rest = f"{body}{APPEND_SEPARATOR}{closing_block}"
     room = MAX_BODY_CHARS - len(APPEND_SEPARATOR) - len(rest)
     section = verification_block(facts, claims, min(room, MAX_VERIFICATION_CHARS))
-    return f"{section}{APPEND_SEPARATOR}{rest}" if section else rest
+    if not section:
+        # Unreachable while the agent's text is bounded by ``MAX_PR_BODY_CHARS``
+        # (``test_the_block_always_fits_beside_the_longest_agent_text``).
+        raise StateError(
+            f"the controller's verification section of {facts.commit} does not fit beside "
+            f"a PR text of {len(body)} characters within GitHub's limit of {MAX_BODY_CHARS}"
+        )
+    return f"{section}{APPEND_SEPARATOR}{rest}"
 
 
 def adoption_block(
     base: str, closing_block: str, facts: SliceFacts | None, claims: Sequence[str]
-) -> str:
-    """K3's block: the verification block, then the closing block (R1-F4 of PR #655).
+) -> tuple[str, str]:
+    """K3's block, the verification block then the closing block, or ("", why not).
 
-    The block follows the adopted PR's own body, which a human wrote and the
-    append keeps byte for byte, so it is the closing block alone when even the
-    short form would not fit GitHub's limit after that body. The body comes
-    before the block, so a fence it leaves open runs on over the block as it
-    does over ``Closes #n``; no agent wrote it.
+    The block follows the adopted PR's own body, which a person wrote and
+    the append keeps byte for byte, so it is appended only when that body
+    can hide nothing after it
+    (:func:`~autoforge.result_parser.appended_block_problem`: no fence,
+    math block or raw HTML left open) and leaves room within GitHub's limit
+    for at least the minimal form (PR #655 R2-F2). Otherwise the PR is not
+    adopted: ``why`` says what to change in its description. The block names
+    how many lines of the body read as its heading, which the controller did
+    not write (R2-F1).
     """
+    facts = _gate_facts(facts)
+    problem = appended_block_problem(base)
+    if problem:
+        return "", (
+            f"its description would hide the controller's verification section appended "
+            f"after it: {problem}"
+        )
     taken = len(base) + 2 * len(APPEND_SEPARATOR) + len(closing_block)
     room = min(MAX_BODY_CHARS - taken, MAX_VERIFICATION_CHARS)
-    section = verification_block(facts, claims, room)
-    return f"{section}{APPEND_SEPARATOR}{closing_block}" if section else closing_block
+    section = verification_block(
+        facts,
+        claims,
+        room,
+        placement=Placement.ADOPTED,
+        adopted_titles=len(verification_title_lines(base)),
+    )
+    if not section:
+        return "", (
+            f"its description holds {len(base)} characters, which leaves {max(room, 0)} "
+            "for the controller's verification section within GitHub's limit of "
+            f"{MAX_BODY_CHARS}; even the section's minimal form does not fit, so shorten the "
+            "description"
+        )
+    return f"{section}{APPEND_SEPARATOR}{closing_block}", ""
+
+
+def _gate_facts(facts: SliceFacts | None) -> SliceFacts:
+    """The producer gate's facts, which a body that publishes its candidate renders.
+
+    A publication without them is a defect, never a body without the
+    section (PR #655 R2-F2): the gate runs right before every plan.
+    """
+    if facts is None:
+        raise StateError("a PR body is composed with no producer gate facts of its candidate")
+    return facts
+
+
+def pr_text_problem(text: str, composed: str) -> str | None:
+    """Why an agent's PR ``text``, ``composed`` into its body, may not be published, or ``None``.
+
+    The published-content rules on the composed body, then the heading rule
+    on the agent's text (PR #655 R2-F1).
+    """
+    return published_payload_problem("PR body", composed) or (
+        verification_title_problem("PR body", text) or None
+    )
+
+
+def replacement_body(
+    res: ReplanReexecuteResult,
+    issue_url: str,
+    marker: str,
+    run_id: str,
+    facts: SliceFacts | None,
+) -> str:
+    """K7's body: the verification block, the agent's text, ``Closes #n``, the markers (#624).
+
+    :func:`~autoforge.effects.replacement_pr_body`'s composition with the
+    controller's verification block first, as K2's.
+    """
+    closing = compose_append(implementation_closing_block(issue_url, run_id), marker)
+    return pr_body_with_verification(res.pr_body, closing, facts, res.tests_run)
+
+
+def k12_section(runner: Runner, repo: str, state: AutoForgeState) -> Callable[[int], str]:
+    """K12's verification renderer (PR #655 R2-F1): the round's facts, for a given room."""
+    facts = replacement_facts(runner, repo, state)
+    return partial(verification_block, facts, None, placement=Placement.REPLACED)
+
+
+def replacement_facts(runner: Runner, repo: str, state: AutoForgeState) -> SliceFacts:
+    """The facts K12 renders its block of (PR #655 R2-F1): the reviewed HEAD's, from state.
+
+    The commit is the reviewed HEAD, the PR's head when the replacement is
+    written (FIX pushes after it); the count is read from the shared store,
+    from the reviewed merge base; the records are the ones the round's
+    validation binding names. Nothing is read from GitHub, and a failed read
+    is a fixed text, so the plan at a result's check and the one at its
+    apply render the same bytes.
+    """
+    base, head = state.reviewed_merge_base_sha, state.reviewed_head_sha.lower()
+    size: ChangeSize | None = None
+    size_problem = ""
+    try:
+        size = ChangeSize(parse_numstat(diff_numstat(runner, repo, base, head)))
+    except (AutoForgeError, OSError, ValueError):
+        size_problem = SIZE_NOT_READ
+    records: tuple[RecordView, ...] = ()
+    records_problem = ""
+    if state.review_evidence:
+        try:
+            records = tuple(bound_records(state.review_evidence, state.validation_evidence()))
+        except StateError:
+            records_problem = "the round's validation binding names records state does not hold"
+    else:
+        records_problem = "no validation binding is recorded for the round"
+    return SliceFacts(
+        base, head, None, LABELS_NOT_READ, size, size_problem, records, records_problem
+    )
 
 
 # -- the change brief (ADR 0016 D6) -----------------------------------------------------

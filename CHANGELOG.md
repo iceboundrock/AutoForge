@@ -28,10 +28,16 @@ controller" section, before the agent's description: the commit it
 describes, the count, the contract, each validation command's outcome, and
 the agent's `tests` entries compared with those outcomes (by the command
 each names and the outcome it states; a disagreement is named by entry
-number, never quoted). A PR the controller adopts gets the section before
-`Closes #n`, and a FIX that replaces the description keeps it. It has a
-budget of its own beside the agent's text, with a short form when the
-full one does not fit. A later push is not covered by it. `ANALYZE_EXECUTE`, `REVIEW` and `FIX` prompts gain a
+number, never quoted). A replan's replacement PR opens with it too. A PR
+the controller adopts gets it before `Closes #n`, unless the adopted
+description could hide it or leaves it no room, which blocks the adoption
+naming what to fix. A FIX that replaces the description renders it again
+from the controller's records rather than keep what stood there. It has a
+budget of its own beside the agent's text, with a short form and a
+counts-only form when the full one does not fit, so it is never left out,
+and an agent's text may not contain a line that reads as its heading. The
+section's text is not signed, and says so. A later push is not covered by
+it. `ANALYZE_EXECUTE`, `REVIEW` and `FIX` prompts gain a
 change brief with the same facts for the revision they work on, each line
 labelled as controller-observed or as an agent's claim; REVIEW and FIX are
 told the PR description, the verification section included, is a claim.

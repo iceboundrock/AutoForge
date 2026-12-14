@@ -339,7 +339,12 @@ compared with the gate's validation records entry by entry, by the command
 line each names and the outcome its words state, in the PR's verification
 section ([github-safety.md](github-safety.md), "Published content"); its
 entries are not quoted there. The comparison is not carried into a later
-REVIEW brief: the field is not persisted.
+REVIEW brief: the field is not persisted. ANALYZE_EXECUTE's and
+REPLAN_REEXECUTE's `pr_body`, and a FIX `pr_body_update`'s `body`, may hold
+no line whose words are that section's heading, however marked up
+(`effects.verification_title_problem`): such a result is a correction, so
+an agent's text cannot carry an imitation of the section into a body the
+controller writes (PR #655 R2-F1).
 
 ### Review payload bounds
 
