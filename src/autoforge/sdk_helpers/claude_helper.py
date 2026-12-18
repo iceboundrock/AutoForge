@@ -687,7 +687,7 @@ class Session:
     async def _interrupt(self) -> None:
         try:
             await asyncio.wait_for(self.client.interrupt(), INTERRUPT_DRAIN_SECONDS)
-        except Exception as exc:  # the drain below is bounded either way
+        except Exception as exc:  # noqa: BLE001 - the drain below is bounded either way
             print(f"autoforge helper: interrupt failed: {type(exc).__name__}", file=sys.stderr)
 
     def _forward(self, message: object) -> None:
@@ -709,7 +709,7 @@ class Session:
             return
         try:
             await asyncio.wait_for(self.client.disconnect(), DISCONNECT_SECONDS)
-        except Exception as exc:  # the controller's group kill is the backstop
+        except Exception as exc:  # noqa: BLE001 - the controller's group kill is the backstop
             print(f"autoforge helper: disconnect failed: {type(exc).__name__}", file=sys.stderr)
 
 
@@ -719,7 +719,7 @@ def main() -> int:
     try:
         try:
             import claude_agent_sdk as sdk
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any import failure means no SDK here
             raise HelperError(
                 f"the Claude Agent SDK cannot be imported in this environment "
                 f"({type(exc).__name__})"
@@ -742,7 +742,7 @@ def main() -> int:
     except HelperError as exc:
         wire.failure(str(exc))
         return 1
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the helper's last word, by type only
         # A bounded account of what failed, never the exception's text: an
         # SDK error can quote the CLI's output.
         wire.failure(f"the helper failed: {type(exc).__name__}")

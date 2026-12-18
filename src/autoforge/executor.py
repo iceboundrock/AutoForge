@@ -776,12 +776,12 @@ class _OutputObserver:
             if self._on_chunk is not None:
                 try:
                     self._on_chunk(stream, chunk)
-                except Exception:
+                except Exception:  # noqa: BLE001 - a failing hook is dropped, never the drain
                     self._on_chunk = None
             if self._on_output is not None:
                 try:
                     self._on_output(stream)
-                except Exception:
+                except Exception:  # noqa: BLE001 - a failing hook is dropped, never the drain
                     self._on_output = None
 
 
@@ -1034,7 +1034,7 @@ def _prctl() -> Callable[..., int] | None:
     if not sys.platform.startswith("linux"):
         return None
     try:
-        return ctypes.CDLL(None, use_errno=True).prctl  # type: ignore[no-any-return]
+        return ctypes.CDLL(None, use_errno=True).prctl
     except (OSError, AttributeError):
         return None
 
@@ -1435,7 +1435,7 @@ def _spawn(
     if launch is not None:
         return _spawn_sandboxed(launch, cwd=cwd, stdin=stdin)
     try:
-        return subprocess.Popen(  # noqa: S603 - argv list, no shell
+        return subprocess.Popen(  # argv list, no shell
             command,
             cwd=cwd,
             env=env,
@@ -1464,7 +1464,7 @@ def _spawn_sandboxed(
     since it was prepared, is a :class:`SandboxLaunchRefusedError`.
     """
     try:
-        return subprocess.Popen(  # noqa: S603 - argv list, no shell
+        return subprocess.Popen(  # argv list, no shell
             launch.argv,
             cwd=cwd,
             env=launch.spawn_env,

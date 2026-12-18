@@ -874,7 +874,7 @@ def _canonical(url: str) -> str:
     """
     try:
         return parse_pr_url(url).canonical
-    except Exception:
+    except ConfigurationError:
         return ""
 
 
@@ -887,7 +887,7 @@ def _identity(url: str) -> tuple[str, str, str, int] | None:
     """
     try:
         return parse_pr_url(url).identity
-    except Exception:
+    except ConfigurationError:
         return None
 
 

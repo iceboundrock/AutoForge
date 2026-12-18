@@ -400,7 +400,7 @@ def _git_lines(doctor: Doctor, *args: str) -> list[str] | None:
         res = doctor.runner(
             ExecutionRequest(command=["git", *args], cwd=doctor.cwd, timeout_seconds=doctor.timeout)
         )
-    except Exception:  # a missing git is reported by its own row
+    except Exception:  # noqa: BLE001 - a missing git is reported by its own row
         return None
     if res.timed_out or res.exit_code != 0:
         return None

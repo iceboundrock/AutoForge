@@ -264,8 +264,8 @@ class _BoundedStream(io.TextIOBase):
 def _bounded_output(limit: int = MAX_WORKER_OUTPUT_BYTES) -> Iterator[None]:
     budget = _Budget(limit)
     previous = (sys.stdout, sys.stderr)
-    sys.stdout = _BoundedStream(previous[0], budget)  # type: ignore[assignment]
-    sys.stderr = _BoundedStream(previous[1], budget)  # type: ignore[assignment]
+    sys.stdout = _BoundedStream(previous[0], budget)
+    sys.stderr = _BoundedStream(previous[1], budget)
     try:
         yield
     finally:

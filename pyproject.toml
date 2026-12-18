@@ -89,10 +89,17 @@ target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+# The base set, then the suppression-honesty pack of #577: a broad `except`
+# and a `preexec_fn` say why with a reasoned `noqa`, and a `noqa` or
+# `type: ignore` names a code and suppresses something. Each rule, its
+# reason, its fix and the bypasses it forbids: docs/agent-guides/lint-rules.md.
+# tests/test_lint_rules.py pins this list and refuses an ignore list.
+select = ["E", "F", "I", "UP", "B", "BLE001", "PGH003", "PGH004", "PLW1509", "RUF100"]
 
 [tool.mypy]
 python_version = "3.11"
 strict = false
 ignore_missing_imports = true
 show_error_codes = true
+# A `type: ignore` that suppresses nothing fails (#577), as RUF100 does for `noqa`.
+warn_unused_ignores = true
