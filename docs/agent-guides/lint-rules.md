@@ -94,8 +94,8 @@ the line raises it.
   that does not exist and is copied as one.
 - **Fix.** Delete the directive. If it carried a reason worth keeping
   (`argv list, no shell`), keep that as a plain comment.
-- **Not.** `# noqa: RUF100`, alone or beside other codes
-  ([`AF-LINT-4`](#af-lint-4)); selecting a rule only so that an old
+- **Not.** `# noqa: RUF100`, alone or beside other codes, or under
+  another spelling ruff reads as it (`M001`) ([`AF-LINT-4`](#af-lint-4)); selecting a rule only so that an old
   directive becomes live. A rule is selected for its own reason (see
   "Changing the rule set").
 
@@ -106,7 +106,9 @@ A blanket `# noqa`, or a `noqa` written so that ruff reads no code.
 - **Why here.** A blanket directive suppresses every rule on its line,
   `RUF100` and `BLE001` included, and hides each rule added later.
 - **Fix.** Name the code: `# noqa: E402`.
-- **Not.** A file-level exemption instead ([`AF-LINT-2`](#af-lint-2)).
+- **Not.** A file-level exemption instead ([`AF-LINT-2`](#af-lint-2));
+  `# noqa: PGH004` ([`AF-LINT-4`](#af-lint-4)), which also refuses a
+  blanket `noqa` on its own, whatever ruff reports.
 
 ### `PGH003`
 
@@ -116,7 +118,10 @@ A blanket `# type: ignore`, with no error code.
   a later change introduces.
 - **Fix.** Name the code mypy reports: `# type: ignore[assignment]`. Better,
   fix the type.
-- **Not.** `# type: ignore` on a line of its own ([`AF-LINT-2`](#af-lint-2)).
+- **Not.** `# type: ignore` on a line of its own ([`AF-LINT-2`](#af-lint-2));
+  `# type: ignore  # noqa: PGH003`, which the locked ruff and mypy both
+  pass ([`AF-LINT-4`](#af-lint-4)). `AF-LINT-4` refuses a `type: ignore`
+  that names no code on its own, so suppressing `PGH003` would not help.
 
 ### `unused-ignore`
 
@@ -192,23 +197,46 @@ pinned list; or `[tool.mypy]` lacks `warn_unused_ignores = true` or holds
 
 ### `AF-LINT-4`
 
-A suppression of the unused-suppression check: a `noqa` naming `RUF100`,
-or a `type: ignore[...]` naming `unused-ignore`, alone or beside other
-codes.
+A suppression out of reach of the suppression checks. The checks are
+ruff's `RUF100` (a `noqa` that suppresses nothing), `PGH004` (a `noqa` that
+names no code), `PGH003` (a `type: ignore` that names none) and mypy's
+`unused-ignore`. Every `noqa` and every `type: ignore` of a comment is
+read, and each is refused when it:
 
-- **Why here.** `RUF100` and `unused-ignore` are what make a suppression
-  suppress something. Named on the line, they silence the report that the
-  other codes there are inert: the locked ruff accepts
-  `x = 1  # noqa: S603, RUF100` (without `RUF100` it reports the inert
-  `S603`), and the locked mypy accepts
+- names one of those checks, alone or beside other codes: `# noqa: RUF100`,
+  `# noqa: S603, RUF100`, `# noqa: PGH003`, `# noqa: PGH004`,
+  `# type: ignore[assignment, unused-ignore]`, or a parent mypy code whose
+  ignore also covers `unused-ignore` (it has none in the locked mypy);
+- names a code the locked ruff does not list as a rule's own
+  (`ruff rule --all`): a renamed rule's old code, which ruff reads as the
+  new one (`M001` is `RUF100`), a code in lower case, or one no rule has;
+- names no code: a blanket `# noqa` or `# type: ignore`, refused here
+  whatever ruff reports, so that a `noqa` of `PGH003` or `PGH004` gains
+  nothing;
+- writes codes ruff cannot read (`# noqa: E501;F821`): ruff warns, applies
+  none of them and passes the line.
+
+The rule compares codes only after requiring each to be the locked ruff's
+own spelling, so a spelling it does not list is refused before any
+comparison, rather than compared against a list of known aliases.
+
+- **Why here.** These checks are what make a suppression name its code and
+  suppress something. Named on the line, they silence their own report:
+  the locked ruff accepts `x = 1  # noqa: S603, RUF100` and
+  `x = 1  # noqa: S603, M001` (without the last code it reports the inert
+  `S603`), the locked ruff and mypy accept
+  `x: int = "a"  # type: ignore  # noqa: PGH003` (without the `noqa`, ruff
+  reports `PGH003`), and the locked mypy accepts
   `x: int = 1  # type: ignore[assignment, unused-ignore]`.
-- **Fix.** Delete the codes that suppress nothing, then the check's own
-  code. mypy's documented use of `unused-ignore`, an ignore needed on one
-  Python version only, does not arise: CI's mypy run is one version
-  (see [`unused-ignore`](#unused-ignore)).
+  `tests/test_lint_rules.py` shows each on both sides.
+- **Fix.** Write each code as `ruff rule --all` or mypy prints it, name the
+  code of every `type: ignore`, delete the codes that suppress nothing, and
+  then the check's own code. mypy's documented use of `unused-ignore`, an
+  ignore needed on one Python version only, does not arise: CI's mypy run
+  is one version (see [`unused-ignore`](#unused-ignore)).
 - **Not.** A range or file exemption of the check ([`AF-LINT-2`](#af-lint-2));
-  dropping `RUF100` from `select` or `warn_unused_ignores`
-  ([`AF-LINT-3`](#af-lint-3)).
+  dropping `RUF100`, `PGH003` or `PGH004` from `select`, or
+  `warn_unused_ignores` ([`AF-LINT-3`](#af-lint-3)).
 
 ## What is not selected, and why
 
