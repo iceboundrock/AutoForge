@@ -5,12 +5,15 @@ reason, its fix and the bypasses it forbids. Ruff and mypy enforce the rules
 they have (``pyproject.toml``); CI runs them over the tree. This module holds
 what neither can:
 
-- the repository's own rules, ``AF-LINT-1`` to ``AF-LINT-3``, checked on
+- the repository's own rules, ``AF-LINT-1`` to ``AF-LINT-4``, checked on
   every Python file under ``src/`` and ``tests/`` and on the configuration;
 - golden cases: planted code that the repository's ruff and mypy
   configuration must reject, and the fixed form it must accept. A rule that
   is deselected, renamed by a ruff upgrade or overridden fails here, with
-  the case that should have been caught, instead of passing silently.
+  the case that should have been caught, instead of passing silently;
+- what the locked ruff and mypy let through and a repository rule rejects
+  (a range or file exemption, a suppression of the unused-suppression
+  check), shown on both sides, so that the rule's reason stays visible.
 
 Ruff and mypy run only on the planted snippets here, never on the tree.
 """
@@ -72,12 +75,13 @@ NOQA_REASON = Rule(
 )
 FILE_EXEMPTION = Rule(
     "AF-LINT-2",
-    "a file-level exemption",
-    "it exempts every line of the file from every later change, and nothing reports it",
+    "a file-level or range exemption",
+    "it exempts every line it covers, to the end of the file or of the block when no "
+    "end is written, from every later change, and nothing reports it",
     "fix each finding, or suppress it on its own line with its code (and its reason, "
     "for a behaviour rule)",
-    "`# ruff: noqa`, `# flake8: noqa`, a `# mypy:` comment, a `# type: ignore` on a "
-    "line of its own",
+    "`# ruff: noqa`, `# ruff: disable[...]`, `# flake8: noqa`, `# isort: skip_file`, "
+    "`# isort: off`, a `# mypy:` comment, a `# type: ignore` on a line of its own",
 )
 CONFIGURATION = Rule(
     "AF-LINT-3",
@@ -88,6 +92,15 @@ CONFIGURATION = Rule(
     "tests/test_lint_rules.py and the guide in the same reviewed PR",
     "`ignore`, `extend-ignore`, `per-file-ignores`, `exclude`, a mypy override, "
     "`warn_unused_ignores = false`",
+)
+SELF_SUPPRESSION = Rule(
+    "AF-LINT-4",
+    "a suppression of the unused-suppression check",
+    "RUF100 and mypy's unused-ignore are what make a suppression suppress something; "
+    "naming them on the line silences the report that the other codes there are inert",
+    "delete the codes that suppress nothing, and then the check's own code",
+    "`# noqa: RUF100`, `# noqa: S603, RUF100`, `# type: ignore[unused-ignore]`, "
+    "`# type: ignore[assignment, unused-ignore]`",
 )
 
 # What `[tool.ruff.lint] select` holds: the base set, then the pack of #577.
@@ -104,12 +117,22 @@ _NOQA = re.compile(
     re.IGNORECASE,
 )
 _REASON = re.compile(r"\s+-\s+\S")
-_FILE_EXEMPTION = re.compile(r"#\s*(?:(?:ruff|flake8)\s*:\s*noqa\b|mypy\s*:)", re.IGNORECASE)
-_TYPE_IGNORE = re.compile(r"#\s*type\s*:\s*ignore\b")
+# Every `ruff:` and `flake8:` directive (ruff's `noqa` for the file, and its
+# `disable[...]` / `enable[...]` range, which runs to the end of the file or
+# block when no `enable` follows), mypy's inline configuration, and the isort
+# actions ruff honours for a whole file or a range. `# isort: skip` (one
+# import) and `# isort: split` stay legal.
+_FILE_EXEMPTION = re.compile(
+    r"#\s*(?:(?:ruff|flake8|mypy)\s*:|isort\s*:\s*(?:skip[_-]file|off)\b)", re.IGNORECASE
+)
+_TYPE_IGNORE = re.compile(r"#\s*type\s*:\s*ignore\b(?:\s*\[(?P<codes>[^\]]*)\])?")
+# The codes that report an inert suppression: ruff's for a `noqa`, mypy's for a
+# `type: ignore`.
+UNUSED_SUPPRESSION = frozenset({"RUF100", "UNUSED-IGNORE"})
 
 
 def comment_violations(source: str, where: str) -> list[str]:
-    """AF-LINT-1 and AF-LINT-2 in one module's source, ``where`` naming it.
+    """AF-LINT-1, AF-LINT-2 and AF-LINT-4 in one module's source, ``where`` naming it.
 
     Comments are read with :mod:`tokenize`, so a string that spells a
     directive (as this module's own cases do) is not one.
@@ -121,18 +144,31 @@ def comment_violations(source: str, where: str) -> list[str]:
             continue
         at = f"{where}:{token.start[0]}"
         text = token.string
+        ignore = _TYPE_IGNORE.search(text)
         if _FILE_EXEMPTION.search(text):
             found.append(FILE_EXEMPTION.diagnostic(at, f"`{text.strip()}`"))
-        elif _TYPE_IGNORE.search(text) and token.line.lstrip().startswith("#"):
+        elif ignore and token.line.lstrip().startswith("#"):
             found.append(FILE_EXEMPTION.diagnostic(at, f"`{text.strip()}` on a line of its own"))
+        if ignore and ignore.group("codes"):
+            found += _self_suppression(at, ignore.group(0), ignore.group("codes").split(","))
         noqa = _NOQA.search(text)
         if noqa is None or not noqa.group("codes"):
             continue  # a blanket noqa is ruff's PGH004
         codes = re.split(r"[\s,]+", noqa.group("codes").strip())
+        found += _self_suppression(at, noqa.group(0), codes)
         reasoned = [code for code in codes if REASONED.fullmatch(code)]
         if reasoned and not _REASON.match(noqa.group("rest")):
             found.append(NOQA_REASON.diagnostic(at, f"`{noqa.group(0).strip()}` names no reason"))
     return found
+
+
+def _self_suppression(at: str, directive: str, codes: Iterable[str]) -> list[str]:
+    """AF-LINT-4: ``directive`` names one of the unused-suppression codes."""
+    named = [c.strip() for c in codes if c.strip().upper() in UNUSED_SUPPRESSION]
+    if not named:
+        return []
+    detail = f"`{directive.strip()}` suppresses {', '.join(named)}"
+    return [SELF_SUPPRESSION.diagnostic(at, detail)]
 
 
 def tree_violations(root: Path = REPO_ROOT) -> list[str]:
@@ -144,23 +180,58 @@ def tree_violations(root: Path = REPO_ROOT) -> list[str]:
     return found
 
 
-def configuration_violations(pyproject: dict) -> list[str]:
-    """AF-LINT-3 on a parsed ``pyproject.toml``."""
+_TOML_HEADER = re.compile(r"\s*\[\[?\s*([^\[\]]+?)\s*\]\]?\s*(?:#.*)?$")
+
+
+def configuration_line(text: str, table: str, key: str | None = None) -> int:
+    """The line of ``pyproject.toml`` (``text``) a configuration diagnostic points to.
+
+    The line that writes ``key`` in ``table``, as ``key = ...`` or as a
+    ``[table.key]`` / ``[[table.key]]`` header; else the header of ``table``;
+    else line 1, when the table is not written at all.
+    """
+    current, header = None, None
+    for number, line in enumerate(text.splitlines(), start=1):
+        if found := _TOML_HEADER.match(line):
+            current = found.group(1)
+            if key is not None and current == f"{table}.{key}":
+                return number
+            if current == table and header is None:
+                header = number
+        elif key is not None and current == table:
+            if re.match(rf"\s*[\"']?{re.escape(key)}[\"']?\s*[=.]", line):
+                return number
+    return header or 1
+
+
+def configuration_violations(pyproject: dict, text: str | None = None) -> list[str]:
+    """AF-LINT-3 on a parsed ``pyproject.toml``, located in ``text``, its source.
+
+    ``text`` defaults to the repository's ``pyproject.toml``: a test that
+    changes the parsed table is pointed at the table it changed there.
+    """
+    if text is None:
+        text = PYPROJECT.read_text(encoding="utf-8")
     tool = pyproject.get("tool", {})
     ruff, mypy = tool.get("ruff", {}), tool.get("mypy", {})
     lint = ruff.get("lint", {})
-    problems = []
+    problems: list[tuple[str, str | None, str]] = []
     if extra := sorted(set(ruff) - RUFF_KEYS):
-        problems.append(f"[tool.ruff] has {', '.join(extra)}")
+        problems.append(("tool.ruff", extra[0], f"[tool.ruff] has {', '.join(extra)}"))
     if extra := sorted(set(lint) - RUFF_LINT_KEYS):
-        problems.append(f"[tool.ruff.lint] has {', '.join(extra)}")
+        problems.append(("tool.ruff.lint", extra[0], f"[tool.ruff.lint] has {', '.join(extra)}"))
     if lint.get("select") != SELECTED:
-        problems.append(f"[tool.ruff.lint] select is {lint.get('select')!r}, not {SELECTED!r}")
+        detail = f"[tool.ruff.lint] select is {lint.get('select')!r}, not {SELECTED!r}"
+        problems.append(("tool.ruff.lint", "select", detail))
     if mypy.get("warn_unused_ignores") is not True:
-        problems.append("[tool.mypy] does not set warn_unused_ignores = true")
+        detail = "[tool.mypy] does not set warn_unused_ignores = true"
+        problems.append(("tool.mypy", "warn_unused_ignores", detail))
     if extra := sorted(set(mypy) & MYPY_FORBIDDEN):
-        problems.append(f"[tool.mypy] has {', '.join(extra)}")
-    return [CONFIGURATION.diagnostic("pyproject.toml", problem) for problem in problems]
+        problems.append(("tool.mypy", extra[0], f"[tool.mypy] has {', '.join(extra)}"))
+    return [
+        CONFIGURATION.diagnostic(f"pyproject.toml:{configuration_line(text, table, key)}", detail)
+        for table, key, detail in problems
+    ]
 
 
 def _report(violations: Iterable[str]) -> str:
@@ -182,7 +253,8 @@ def test_the_guide_documents_every_rule_and_every_selected_code():
     # A heading of the code alone, so that its anchor is the code in lower case.
     headings = re.findall(r"^### `([A-Za-z0-9-]+)`$", guide, re.MULTILINE)
     expected = [code for code in SELECTED if code not in ("E", "F", "I", "UP", "B")]
-    expected += ["unused-ignore", *(r.id for r in (NOQA_REASON, FILE_EXEMPTION, CONFIGURATION))]
+    rules = (NOQA_REASON, FILE_EXEMPTION, CONFIGURATION, SELF_SUPPRESSION)
+    expected += ["unused-ignore", *(rule.id for rule in rules)]
     missing = [code for code in expected if code not in headings]
     assert not missing, f"{GUIDE} has no section for {missing}"
 
@@ -213,6 +285,24 @@ AF_REJECTED = {
     "flake8's file exemption": ("# flake8: noqa\nx = 1\n", "AF-LINT-2"),
     "mypy's inline configuration": ("# mypy: ignore-errors\nx = 1\n", "AF-LINT-2"),
     "a type: ignore on a line of its own": ("# type: ignore\nx = 1\n", "AF-LINT-2"),
+    "ruff's range exemption left open": ("# ruff: disable[BLE001]\nx = 1\n", "AF-LINT-2"),
+    "ruff's range exemption closed": (
+        "# ruff:disable[E501]\nx = 1\n# ruff: enable[E501]\n",
+        "AF-LINT-2",
+    ),
+    "ruff's range exemption in a block": (
+        "def g():\n    # ruff: disable[BLE001]\n    pass\n",
+        "AF-LINT-2",
+    ),
+    "isort's file exemption": ("# isort: skip_file\nimport os\n", "AF-LINT-2"),
+    "isort's range exemption": ("# isort: off\nimport os\n", "AF-LINT-2"),
+    "a noqa of RUF100": ("x = 1  # noqa: RUF100\n", "AF-LINT-4"),
+    "RUF100 beside the code it keeps quiet": ("x = 1  # noqa: S603, RUF100\n", "AF-LINT-4"),
+    "a type: ignore of unused-ignore": ("x = 1  # type: ignore[unused-ignore]\n", "AF-LINT-4"),
+    "unused-ignore beside the code it keeps quiet": (
+        "x: int = 1  # type: ignore[assignment, unused-ignore]\n",
+        "AF-LINT-4",
+    ),
 }
 
 AF_ACCEPTED = {
@@ -229,6 +319,13 @@ AF_ACCEPTED = {
     "a type: ignore on its line, with its code": "x = f()  # type: ignore[attr-defined]\n",
     "a directive spelled in a string": 'TEXT = "# ruff: noqa"\nOTHER = "# noqa: BLE001"\n',
     "a mention of mypy in prose": "x = 1  # mypy reads this module too\n",
+    "a mention of ruff in prose": "x = 1  # ruff disables nothing here\n",
+    "isort's split": "import os\n\n# isort: split\nimport sys\n",
+    "isort's skip of one import": "import os  # isort: skip\n",
+    "a noqa of two codes, neither the check's own": "x = y  # noqa: E501, F821\n",
+    "a type: ignore of two codes, neither the check's own": (
+        "x = f()  # type: ignore[attr-defined, arg-type]\n"
+    ),
 }
 
 
@@ -236,7 +333,7 @@ AF_ACCEPTED = {
 def test_a_repository_rule_rejects_its_golden_negative(case):
     source, rule = AF_REJECTED[case]
     violations = comment_violations(source, "planted.py")
-    assert [v.split(" ", 2)[1] for v in violations] == [rule], _report(violations)
+    assert {v.split(" ", 2)[1] for v in violations} == {rule}, _report(violations)
     assert f"see: {GUIDE}#{rule.lower()}" in violations[0]
 
 
@@ -251,6 +348,51 @@ def test_a_diagnostic_carries_its_id_reason_fix_bypass_and_reference():
     first, *rest = diagnostic.splitlines()
     assert first.startswith("src/autoforge/planted.py:1: AF-LINT-1 ")
     assert [line.split(":")[0].strip() for line in rest] == ["why", "fix", "not", "see"]
+
+
+def test_a_suppression_of_ruf100_and_a_behaviour_code_fails_both_rules():
+    violations = comment_violations("x.y  # noqa: B018, RUF100\n", "planted.py")
+    assert sorted(v.split(" ", 2)[1] for v in violations) == ["AF-LINT-1", "AF-LINT-4"]
+
+
+_PLANTED_PYPROJECT = """\
+[project]
+name = "planted"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["BLE001"]
+
+[tool.mypy]
+strict = false
+
+[[tool.mypy.overrides]]
+module = "autoforge.engine"
+ignore_errors = true
+"""
+
+
+def test_a_configuration_diagnostic_points_to_the_line_it_is_about():
+    violations = configuration_violations(tomllib.loads(_PLANTED_PYPROJECT), _PLANTED_PYPROJECT)
+    firsts = [v.splitlines()[0] for v in violations]
+    assert [first.split(": AF-LINT-3 ")[0] for first in firsts] == [
+        "pyproject.toml:10",  # [tool.ruff.lint.per-file-ignores]
+        "pyproject.toml:8",  # select = ["E"]
+        "pyproject.toml:13",  # [tool.mypy]: warn_unused_ignores is not written
+        "pyproject.toml:16",  # [[tool.mypy.overrides]]
+    ], _report(violations)
+
+
+def test_a_configuration_diagnostic_of_an_absent_table_points_to_the_first_line():
+    [diagnostic] = configuration_violations(
+        {"tool": {"ruff": {"lint": {"select": SELECTED}}}}, "[project]\nname = 'p'\n"
+    )
+    assert diagnostic.startswith("pyproject.toml:1: AF-LINT-3 ")
 
 
 @pytest.mark.parametrize(
@@ -379,6 +521,55 @@ def test_ruff_rejects_the_golden_negative(case):
 @pytest.mark.parametrize("case", sorted(RUFF_ACCEPTED))
 def test_ruff_accepts_the_fixed_form(case):
     assert _ruff(RUFF_ACCEPTED[case]) == set()
+
+
+# What the locked ruff and mypy let through, and the repository rule that
+# rejects it (R1 of PR #657). Each is shown on both sides: the tool reports
+# nothing, the rule rejects it. When an upgrade makes the tool catch one, the
+# case fails and the rule's reason is to be re-read.
+TOOL_BLIND = {
+    "a blind catch under ruff's range exemption left open": (
+        "ruff",
+        "# ruff: disable[BLE001]\n" + blind("Exception"),
+        "AF-LINT-2",
+    ),
+    "a blind catch inside ruff's closed range exemption": (
+        "ruff",
+        blind("Exception").replace("    try:", "    # ruff: disable[BLE001]\n    try:")
+        + "    # ruff: enable[BLE001]\n",
+        "AF-LINT-2",
+    ),
+    "unsorted imports under isort's file exemption": (
+        "ruff",
+        "# isort: skip_file\nimport sys\nimport os\n\nprint(sys, os)\n",
+        "AF-LINT-2",
+    ),
+    "an inert noqa kept quiet by RUF100": (
+        "ruff",
+        "x = 1  # noqa: S603, RUF100\n",
+        "AF-LINT-4",
+    ),
+    "an unused type: ignore kept quiet by unused-ignore": (
+        "mypy",
+        "x: int = 1  # type: ignore[assignment, unused-ignore]\n",
+        "AF-LINT-4",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(TOOL_BLIND))
+def test_a_repository_rule_rejects_what_the_tool_lets_through(case, tmp_path):
+    tool, source, rule = TOOL_BLIND[case]
+    reported = _ruff(source) if tool == "ruff" else _mypy(source, tmp_path)
+    assert not reported, f"{tool} now reports {reported}: re-read {rule}'s reason"
+    violations = comment_violations(source, "planted.py")
+    assert {v.split(" ", 2)[1] for v in violations} == {rule}, _report(violations)
+
+
+def test_ruff_reports_a_suppression_of_ruf100_written_as_a_range():
+    # A range that disables RUF100 cannot hide an inert noqa; AF-LINT-2
+    # rejects the range all the same.
+    assert _ruff("# ruff: disable[RUF100]\nx = 1  # noqa: S603\n") == {"RUF100"}
 
 
 def test_ruff_holds_a_test_module_to_the_same_rules():

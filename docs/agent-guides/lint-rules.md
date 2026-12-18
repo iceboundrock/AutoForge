@@ -36,10 +36,15 @@ and expects its typed failure.
   it, the fix it expects, and the bypass it refuses.
 - **mypy** prints `Unused "type: ignore" comment [unused-ignore]`: see
   [`unused-ignore`](#unused-ignore).
-- **The repository's own rules** (`AF-LINT-1` to `AF-LINT-3`) fail
-  `tests/test_lint_rules.py`. Each failure prints the file and line, the
+- **The repository's own rules** (`AF-LINT-1` to `AF-LINT-4`) fail
+  `tests/test_lint_rules.py`. Each failure prints a file and line, the
   ID, a one-line reason, the fix, the forbidden bypass and the link to its
-  section here.
+  section here. For a comment rule (`AF-LINT-1`, `AF-LINT-2`, `AF-LINT-4`)
+  that is the source file and the comment's line. For the configuration
+  rule (`AF-LINT-3`) it is `pyproject.toml` and the line that writes the
+  offending key (`select = ...`, a `[tool.ruff.lint.per-file-ignores]` or
+  `[[tool.mypy.overrides]]` header); when the key is missing or not found
+  there, the header of its table; when the table itself is missing, line 1.
 
 ## The rules
 
@@ -89,7 +94,8 @@ the line raises it.
   that does not exist and is copied as one.
 - **Fix.** Delete the directive. If it carried a reason worth keeping
   (`argv list, no shell`), keep that as a plain comment.
-- **Not.** `# noqa: RUF100`; selecting a rule only so that an old
+- **Not.** `# noqa: RUF100`, alone or beside other codes
+  ([`AF-LINT-4`](#af-lint-4)); selecting a rule only so that an old
   directive becomes live. A rule is selected for its own reason (see
   "Changing the rule set").
 
@@ -121,7 +127,8 @@ mypy's report of a `type: ignore` that suppresses nothing, on with
   `src` had outlived the errors they were written for.
 - **Fix.** Delete it. CI's `static` job runs mypy once, on Linux, with
   `python_version = "3.11"` from `[tool.mypy]`; that run is the verdict.
-- **Not.** `disable_error_code`, an override, or
+- **Not.** `# type: ignore[unused-ignore]`, alone or beside other codes
+  ([`AF-LINT-4`](#af-lint-4)); `disable_error_code`, an override, or
   `warn_unused_ignores = false` ([`AF-LINT-3`](#af-lint-3)).
 
 ### `AF-LINT-1`
@@ -142,11 +149,25 @@ A suppression of a behaviour rule without its reason: a `noqa` naming a
 
 ### `AF-LINT-2`
 
-A file-level exemption: `# ruff: noqa` (with or without codes),
-`# flake8: noqa`, any `# mypy:` inline configuration, or a `# type: ignore`
-on a line of its own (at the top of a module, mypy skips the whole file).
+A file-level or range exemption: any `# ruff:` directive, which covers
+`# ruff: noqa` (with or without codes) and ruff's range suppression
+`# ruff: disable[CODE]` ... `# ruff: enable[CODE]`; any `# flake8:`
+directive; `# isort: skip_file` and `# isort: off`, which ruff honours for
+its import-sorting rule; any `# mypy:` inline configuration; or a
+`# type: ignore` on a line of its own (at the top of a module, mypy skips
+the whole file).
 
-- **Why here.** It exempts every line of the file from every later change,
+A range with no `enable` runs to the end of the block it is written in, so
+one written at the top of a module covers the whole file. The locked ruff
+reports a range (`RUF100`) only when nothing in it fires:
+`tests/test_lint_rules.py` shows a blind catch it lets through under an
+open range and under a closed one. A closed range
+is refused too: the repository's exceptions are scoped to one line, where
+the code and its reason stand next to what they excuse. Both the `disable`
+and the `enable` line are reported. `# isort: skip` (one import) and
+`# isort: split` are not exemptions and stay legal.
+
+- **Why here.** It exempts every line it covers from every later change,
   and no tool reports it again.
 - **Fix.** Fix each finding, or suppress it on its own line with its code
   (and its reason, for a behaviour rule).
@@ -168,6 +189,26 @@ pinned list; or `[tool.mypy]` lacks `warn_unused_ignores = true` or holds
   decision.
 - **Not.** `ignore`, `extend-ignore`, `per-file-ignores`, `exclude`,
   `extend-exclude`, a mypy override.
+
+### `AF-LINT-4`
+
+A suppression of the unused-suppression check: a `noqa` naming `RUF100`,
+or a `type: ignore[...]` naming `unused-ignore`, alone or beside other
+codes.
+
+- **Why here.** `RUF100` and `unused-ignore` are what make a suppression
+  suppress something. Named on the line, they silence the report that the
+  other codes there are inert: the locked ruff accepts
+  `x = 1  # noqa: S603, RUF100` (without `RUF100` it reports the inert
+  `S603`), and the locked mypy accepts
+  `x: int = 1  # type: ignore[assignment, unused-ignore]`.
+- **Fix.** Delete the codes that suppress nothing, then the check's own
+  code. mypy's documented use of `unused-ignore`, an ignore needed on one
+  Python version only, does not arise: CI's mypy run is one version
+  (see [`unused-ignore`](#unused-ignore)).
+- **Not.** A range or file exemption of the check ([`AF-LINT-2`](#af-lint-2));
+  dropping `RUF100` from `select` or `warn_unused_ignores`
+  ([`AF-LINT-3`](#af-lint-3)).
 
 ## What is not selected, and why
 
@@ -204,9 +245,12 @@ through an ignore list.
   not seen.
 - mypy runs on `src` only (`mypy src`), so an unused `type: ignore` under
   `tests` is not reported. `PGH003` covers both.
-- `AF-LINT-1` and `AF-LINT-2` read the comments of `src/` and `tests/` with
-  `tokenize`; a directive spelled inside a string is not one, and other
-  directories are not read.
+- `AF-LINT-1`, `AF-LINT-2` and `AF-LINT-4` read the comments of `src/` and
+  `tests/` with `tokenize`; a directive spelled inside a string is not one,
+  and other directories are not read. `AF-LINT-2` refuses every `# ruff:`,
+  `# flake8:` and `# mypy:` directive, not only the forms listed, so a
+  later directive of those tools is refused until the rule is changed.
+  A prose comment that writes one of those prefixes is refused with them.
 - The golden cases run ruff and mypy from the test environment, the
   versions `uv.lock` pins. An upgrade that renames a code or changes what a
   rule sees fails them, which is their purpose.
