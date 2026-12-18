@@ -13,7 +13,8 @@ what neither can:
   the case that should have been caught, instead of passing silently;
 - what the locked ruff and mypy let through and a repository rule rejects
   (a range or file exemption, a suppression of a suppression check under
-  any spelling, a blanket `type: ignore` with its check suppressed), shown
+  any spelling, a blanket `type: ignore` with its check suppressed, a
+  directive the tool does not read: a second `noqa` or `type: ignore`), shown
   on both sides, so that the rule's reason stays visible.
 
 Ruff and mypy run only on the planted snippets here, never on the tree;
@@ -102,12 +103,16 @@ SELF_SUPPRESSION = Rule(
     "a suppression out of reach of the suppression checks",
     "RUF100, PGH003, PGH004 and mypy's unused-ignore are what make a suppression name "
     "its code and suppress something; a directive that names one of them, names no "
-    "code, or spells a code another way than the locked ruff lists it (ruff reads the "
-    "old M001 as RUF100) silences the report that the suppression is blanket or inert",
-    "name each code as `ruff rule --all` or mypy prints it, delete the codes that "
-    "suppress nothing, and then the check's own code",
+    "code, spells a code another way than the locked ruff lists it (ruff reads the "
+    "old M001 as RUF100), or is one the tool does not read (a second noqa, a type: "
+    "ignore that does not open the comment) silences the report that the suppression "
+    "is blanket or inert",
+    "name each code as `ruff rule --all` or mypy prints it, in one `# noqa: A, B` and "
+    "one leading `# type: ignore[a, b]`, delete the codes that suppress nothing, and "
+    "then the check's own code",
     "`# noqa: S603, RUF100`, `# noqa: S603, M001`, `# type: ignore  # noqa: PGH003`, "
-    "`# type: ignore[assignment, unused-ignore]`, a blanket `# noqa` or `# type: ignore`",
+    "`# type: ignore[assignment, unused-ignore]`, a blanket `# noqa` or `# type: ignore`, "
+    "`# noqa: F821  # noqa: S603`, `# noqa: E501  # type: ignore[assignment]`",
 )
 
 # What `[tool.ruff.lint] select` holds: the base set, then the pack of #577.
@@ -119,8 +124,10 @@ MYPY_FORBIDDEN = frozenset({"overrides", "ignore_errors", "disable_error_code", 
 # A code whose suppression needs a reason: bugbear and blind-except (`B`,
 # `BLE`) and pylint's warnings (`PLW`). A style code (`E402`, `E731`) does not.
 REASONED = re.compile(r"(?:B|PLW)[A-Z]*[0-9]+")
-# Every `noqa` of a comment is read, not only the first: the checks below
-# hold to account whatever a directive could suppress.
+# Every `noqa` of a comment is read, not only the first: ruff reads only the
+# first (and RUF100 checks only it), so a second one is refused, and each is
+# held to the checks below all the same. A `type: ignore` likewise: mypy reads
+# one, and only where it opens the comment.
 _NOQA = re.compile(
     r"#\s*noqa(?:\s*:\s*(?P<codes>[A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*))?(?P<rest>.*)$",
     re.IGNORECASE,
@@ -190,15 +197,32 @@ def comment_violations(source: str, where: str) -> list[str]:
         own_line = token.line.lstrip().startswith("#")
         if _FILE_EXEMPTION.search(text):
             found.append(FILE_EXEMPTION.diagnostic(at, f"`{text.strip()}`"))
-        for ignore in _TYPE_IGNORE.finditer(text):
+        ignores = list(_TYPE_IGNORE.finditer(text))
+        for ignore in ignores:
             if own_line:
                 detail = f"`{text.strip()}` on a line of its own"
                 found.append(FILE_EXEMPTION.diagnostic(at, detail))
             found += _type_ignore_violations(at, ignore, blanket_reported=own_line)
-        for start in _NOQA_START.finditer(text):
+        if inert := [m.group(0).strip() for m in ignores if m is not ignores[0] or m.start()]:
+            detail = (
+                f"`{text.strip()}` holds {', '.join(inert)} where mypy reads none: mypy "
+                "reads one `type: ignore`, and only where it opens the comment, so "
+                "unused-ignore never checks this one; write one `# type: ignore[a, b]` "
+                "first in the comment, then the `# noqa`"
+            )
+            found.append(SELF_SUPPRESSION.diagnostic(at, detail))
+        starts = list(_NOQA_START.finditer(text))
+        for start in starts:
             noqa = _NOQA.match(text, start.start())
             assert noqa is not None  # `codes` and `rest` both match the empty string
             found += _noqa_violations(at, noqa)
+        if len(starts) > 1:
+            detail = (
+                f"`{text.strip()}` holds {len(starts)} `noqa` directives: ruff reads only "
+                "the first, so a later one suppresses nothing and RUF100 never reports it; "
+                "name every code in one `# noqa: A, B`"
+            )
+            found.append(SELF_SUPPRESSION.diagnostic(at, detail))
     return found
 
 
@@ -386,6 +410,16 @@ AF_REJECTED = {
     "a code in lower case": ("x = 1  # noqa: s603, ruf100\n", "AF-LINT-4"),
     "a code no ruff rule has": ("x = 1  # noqa: XYZ123\n", "AF-LINT-4"),
     "RUF100 in a second noqa": ("x = 1  # noqa: S603  # noqa: RUF100\n", "AF-LINT-4"),
+    "a second noqa": ("x = y  # noqa: F821  # noqa: S603\n", "AF-LINT-4"),
+    "a second type: ignore": (
+        'x: int = "a"  # type: ignore[assignment]  # type: ignore[misc]\n',
+        "AF-LINT-4",
+    ),
+    "a type: ignore after a noqa": (
+        "x = 1  # noqa: E501  # type: ignore[assignment]\n",
+        "AF-LINT-4",
+    ),
+    "a type: ignore after prose": ("x = 1  # see f  # type: ignore[assignment]\n", "AF-LINT-4"),
     "a noqa of PGH003": ('x: int = "a"  # type: ignore  # noqa: PGH003\n', "AF-LINT-4"),
     "a noqa of PGH004": ("x = 1  # noqa: PGH004\n", "AF-LINT-4"),
     "a blanket noqa": ("x = y  # noqa\n", "AF-LINT-4"),
@@ -419,6 +453,10 @@ AF_ACCEPTED = {
         "x: int = f()  # type: ignore[assignment]  # noqa: E501\n"
     ),
     "a code set off by a space": "x = y  # noqa: E501 F821\n",
+    "the codes of two noqa in one": "x = y  # noqa: F821, E501\n",
+    "a type: ignore and a noqa before a pragma": (
+        "x: int = f()  # type: ignore[assignment]  # noqa: E501  # pragma: no cover\n"
+    ),
 }
 
 
@@ -662,6 +700,23 @@ TOOL_BLIND: dict[str, tuple[tuple[str, ...], str, str]] = {
         'x: int = "a"  # type: ignore  # noqa: PGH003\n',
         "AF-LINT-4",
     ),
+    # Ruff reads only a comment's first `noqa`, and RUF100 checks only it.
+    "an inert code in a second noqa": (
+        ("ruff",),
+        "x = y  # noqa: F821  # noqa: S603\n",
+        "AF-LINT-4",
+    ),
+    # mypy reads one `type: ignore`, and only where it opens the comment.
+    "an inert code in a second type: ignore": (
+        ("ruff", "mypy"),
+        'x: int = "a"  # type: ignore[assignment]  # type: ignore[misc]\n',
+        "AF-LINT-4",
+    ),
+    "an inert type: ignore after a noqa": (
+        ("mypy",),
+        "x = 1  # noqa: E501  # type: ignore[assignment]\n",
+        "AF-LINT-4",
+    ),
 }
 
 
@@ -680,12 +735,28 @@ def test_a_repository_rule_rejects_what_the_tool_lets_through(case, tmp_path):
     [
         ("x = 1  # noqa: S603\n", {"RUF100"}),
         ('x: int = "a"  # type: ignore\n', {"PGH003"}),
+        # The second noqa's codes in the first: RUF100 now reads S603.
+        ("x = y  # noqa: F821, S603\n", {"RUF100"}),
     ],
 )
 def test_without_the_suppression_of_its_check_the_tool_reports_it(source, exposed):
-    # The other side of the M001 and PGH003 cases above: the code they name is
-    # what keeps the locked ruff quiet.
+    # The other side of the M001, PGH003 and second-noqa cases above: the code
+    # they name, or the directive ruff does not read, is what keeps it quiet.
     assert _ruff(source) == exposed
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # The second type: ignore's code in the first: unused-ignore reads misc.
+        'x: int = "a"  # type: ignore[assignment, misc]\n',
+        # The type: ignore opening the comment: unused-ignore reads it.
+        "x = 1  # type: ignore[assignment]  # noqa: E501\n",
+    ],
+)
+def test_mypy_reports_the_unused_code_once_it_reads_the_directive(source, tmp_path):
+    # The other side of the type: ignore cases above.
+    assert _mypy(source, tmp_path) == ["unused-ignore"]
 
 
 def test_the_canonical_code_list_is_the_locked_ruffs():

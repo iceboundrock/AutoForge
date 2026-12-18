@@ -214,7 +214,21 @@ read, and each is refused when it:
   whatever ruff reports, so that a `noqa` of `PGH003` or `PGH004` gains
   nothing;
 - writes codes ruff cannot read (`# noqa: E501;F821`): ruff warns, applies
-  none of them and passes the line.
+  none of them and passes the line;
+- is a second `noqa` of the comment (`# noqa: F821  # noqa: S603`): ruff
+  reads only the first, so the second suppresses nothing and `RUF100` never
+  reports it. Name every code in one directive, `# noqa: F821, S603`, where
+  `RUF100` reads each;
+- is a `type: ignore` that does not open the comment: a second one
+  (`# type: ignore[assignment]  # type: ignore[misc]`) or one after a
+  `noqa` or prose (`# noqa: E501  # type: ignore[assignment]`). mypy reads
+  one `type: ignore`, and only where it opens the comment, so
+  `unused-ignore` never reports the rest. Name every code in the first,
+  `# type: ignore[assignment, misc]`.
+
+A comment holds at most one directive of each tool, and a `type: ignore`
+comes first: `# type: ignore[assignment]  # noqa: E501` is the form that
+combines the two, and both tools read it.
 
 The rule compares codes only after requiring each to be the locked ruff's
 own spelling, so a spelling it does not list is refused before any
@@ -227,11 +241,16 @@ comparison, rather than compared against a list of known aliases.
   `S603`), the locked ruff and mypy accept
   `x: int = "a"  # type: ignore  # noqa: PGH003` (without the `noqa`, ruff
   reports `PGH003`), and the locked mypy accepts
-  `x: int = 1  # type: ignore[assignment, unused-ignore]`.
+  `x: int = 1  # type: ignore[assignment, unused-ignore]`. The locked ruff
+  accepts `x = y  # noqa: F821  # noqa: S603` and reports `RUF100` for
+  `x = y  # noqa: F821, S603`; the locked mypy accepts
+  `x: int = "a"  # type: ignore[assignment]  # type: ignore[misc]` and
+  reports `unused-ignore` for `# type: ignore[assignment, misc]`.
   `tests/test_lint_rules.py` shows each on both sides.
 - **Fix.** Write each code as `ruff rule --all` or mypy prints it, name the
-  code of every `type: ignore`, delete the codes that suppress nothing, and
-  then the check's own code. mypy's documented use of `unused-ignore`, an
+  code of every `type: ignore`, gather a comment's codes into one `noqa`
+  and one leading `type: ignore`, delete the codes that suppress nothing,
+  and then the check's own code. mypy's documented use of `unused-ignore`, an
   ignore needed on one Python version only, does not arise: CI's mypy run
   is one version (see [`unused-ignore`](#unused-ignore)).
 - **Not.** A range or file exemption of the check ([`AF-LINT-2`](#af-lint-2));
