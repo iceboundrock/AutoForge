@@ -849,7 +849,7 @@ class InteractionBroker:
             return Fail(f"{asked}; no time is left before the invocation's limit")
         try:
             outcome = self._resolver.resolve(request, deadline)
-        except Exception as exc:  # KeyboardInterrupt is not a decision (D7.7)
+        except Exception as exc:  # noqa: BLE001 - KeyboardInterrupt is not a decision (D7.7)
             return Fail(f"{asked}; asking for it failed ({type(exc).__name__})")
         finally:
             entry.waited_seconds = max(0.0, self._clock() - now)

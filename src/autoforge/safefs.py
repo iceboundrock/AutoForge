@@ -569,7 +569,7 @@ class AppendHandle:
     def __del__(self) -> None:
         try:
             self.close()
-        except Exception:  # pragma: no cover - interpreter shutdown
+        except Exception:  # noqa: BLE001 - interpreter shutdown  # pragma: no cover
             pass
 
     def __enter__(self) -> AppendHandle:
@@ -731,7 +731,7 @@ class SafeRoot:
         # safety depends on finalisation running.
         try:
             self.close()
-        except Exception:  # pragma: no cover - interpreter shutdown
+        except Exception:  # noqa: BLE001 - interpreter shutdown  # pragma: no cover
             pass
 
     def __enter__(self) -> SafeRoot:

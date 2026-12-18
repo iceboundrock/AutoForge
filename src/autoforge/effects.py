@@ -1705,7 +1705,7 @@ def _same(record: EffectRecord, what: str, *pairs: tuple[object, object, str]) -
             _fail(what, f"has a {name} that differs between its identity and its target")
 
 
-def _marker_claim(kind: MarkerKind, marker: str):  # noqa: ANN202 - the claim type varies
+def _marker_claim(kind: MarkerKind, marker: str):  # unannotated: the claim type varies
     return scan(kind, marker).claims[0]
 
 
@@ -3789,7 +3789,7 @@ class PhaseEffects:
     def phase(self) -> Phase | None:
         for piece in (self.context, self.observation):
             if piece is not None:
-                return piece.PHASE if hasattr(piece, "PHASE") else piece.phase  # type: ignore[union-attr]
+                return piece.PHASE if hasattr(piece, "PHASE") else piece.phase
         return self.records[0].owner.phase if self.records else None
 
     @property

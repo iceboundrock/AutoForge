@@ -108,7 +108,7 @@ def spawn_supervised(
     if not command or not os.path.isabs(command[0]):
         raise ExecutionError(f"a supervised child is started by absolute path, got {command[:1]!r}")
     try:
-        process = popen(  # noqa: S603 - argv list, no shell
+        process = popen(  # argv list, no shell
             command,
             stdin=subprocess.DEVNULL,
             stdout=stdout_fd,

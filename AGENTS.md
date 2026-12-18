@@ -220,6 +220,8 @@ docs/agent-guides/
   control-result-protocol.md           CONTROL_RESULT parsing/validation, review invariant, findings
   secrets-and-logging.md               redaction and what may never be logged or committed
   testing.md                           testing requirements and high-priority coverage
+  lint-rules.md                        the ruff and mypy rules beyond the base set and the
+                                       repository's own (AF-LINT-n): reason, fix, forbidden bypass
 docs/adr/                              accepted design records (LOCAL mode workspace boundary,
                                        superseded by ADR 0009 but for what it says of `safefs.py`,
                                        executor: nothing an agent starts outlives its invocation,
@@ -408,6 +410,9 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   its D9 says which of those lines stop.
 - If adding or changing tests, or changing behaviour in a high-priority
   coverage area, read `tests/AGENTS.md` and `docs/agent-guides/testing.md`.
+- If adding a `noqa` or a `type: ignore`, catching `Exception` or
+  `BaseException`, or changing the ruff or mypy configuration, read
+  `docs/agent-guides/lint-rules.md`.
 
 ## Scope discipline
 

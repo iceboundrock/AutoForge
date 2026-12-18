@@ -62,6 +62,17 @@
   the pin. F8's two code moves and the rest of R2 are not done: they stay
   with #576. `docs/agent-guides/architecture.md` ("What the tests hold")
   lists the rules and what they cannot see.
+- **Enforced since (2026-12-18).** #577 implemented R7 both ways: of
+  F7's inert codes it selects `BLE001` and `PLW1509`, deletes the
+  `S603`, `ANN202` and `N802` directives (their reasons stay as plain
+  comments), and selects `RUF100`, `PGH003`, `PGH004` and mypy's
+  `warn_unused_ignores`, so a suppression that suppresses nothing fails.
+  `S602` and `S605` are not selected, since #575's process boundary
+  already refuses `shell=True` and `os.system`. `tests/test_lint_rules.py`
+  pins the configuration and holds the repository's own rules on
+  suppressions; `docs/agent-guides/lint-rules.md` gives each rule's
+  reason, fix and forbidden bypass. F7's "Where" and "Safeguard today" and
+  §8's row of inert `noqa` comments are evidence at the pin.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.

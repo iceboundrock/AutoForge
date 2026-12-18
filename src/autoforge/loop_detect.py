@@ -655,6 +655,6 @@ class LoopMonitor:
             return
         try:
             warn(text)
-        except Exception:
+        except Exception:  # noqa: BLE001 - observability only
             # A warning is observability; it never changes the outcome.
             self._warn = None

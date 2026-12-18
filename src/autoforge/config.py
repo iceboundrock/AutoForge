@@ -1749,7 +1749,7 @@ def _load_yaml(path: Path) -> object:
     """
     text = path.read_text(encoding="utf-8")
     try:
-        import yaml  # type: ignore
+        import yaml
     except ImportError:
         return _minimal_yaml_parse(text)
 

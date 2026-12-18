@@ -391,7 +391,7 @@ class SmokeReport:
             yield
         except StepFailed as exc:
             self.outcomes[name] = (False, str(exc))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a step's failure is its outcome; the next goes on
             self.outcomes[name] = (False, f"{type(exc).__name__}: {_first_line(str(exc))}")
         else:
             self.outcomes[name] = (True, "")
@@ -861,7 +861,7 @@ def run_remote_smoke(
             started = time.monotonic()
             try:
                 engine.step()  # REVIEW on Pi
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - reported as the REVIEW step's failure
                 raise StepFailed(_review_failure(pi, exc)) from None
             finally:
                 report.facts["review"] = _review_facts(pi, time.monotonic() - started)

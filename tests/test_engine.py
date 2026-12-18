@@ -14628,17 +14628,14 @@ def test_the_issue_worktree_is_reused_across_phases_as_the_agent_left_it(
     _git(wt, "checkout", "-q", "-b", BRANCH)  # the agent's branch, left checked out
     (wt / "agent.txt").write_text("agent's work")
 
-    # The same engine, and a fresh engine over the same state, both land in it.
-    fake_github.add_pr()
-    eng.state.phase = Phase.REVIEW
-    eng.state.current_pr_url = PR
-    eng.state.current_head_sha = SHA_A
-    eng.state.reviewed_head_sha = ""
+    # REVIEW launches its agent in the same worktree, as the agent left it. The
+    # reviewer answers nothing, so the step ends on the invalid reply, after
+    # the launch this test is about.
+    analyzed = len(eng.provider.calls)
     eng.provider._handler = lambda req: ""
-    try:
+    with pytest.raises(ControlResultValidationError):
         eng.step()
-    except Exception:
-        pass
+    assert len(eng.provider.calls) > analyzed
     assert Path(eng.provider.calls[-1].cwd) == wt
     assert (wt / "agent.txt").exists()
     assert _git(wt, "rev-parse", "--abbrev-ref", "HEAD") == BRANCH
