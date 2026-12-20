@@ -809,7 +809,7 @@ def _narrow_namespaces(executable: str) -> Capability:
                 timeout_seconds=_PROBE_TIMEOUT_SECONDS,
                 max_output_bytes=65536,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - a probe that cannot run proves nothing: UNKNOWN
             return Capability.UNKNOWN
         if result.timed_out or result.exit_code != 0:
             return capability

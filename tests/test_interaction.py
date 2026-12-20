@@ -886,7 +886,7 @@ def test_a_payload_one_provider_could_send_that_the_contract_cannot_render_is_re
 
 
 # -- the terminal resolver (cli.py) --------------------------------------------------
-def FAR_REAL() -> float:  # noqa: N802 - a deadline far ahead on the real clock
+def FAR_REAL() -> float:  # a deadline far ahead on the real clock
     return time.monotonic() + 60
 
 

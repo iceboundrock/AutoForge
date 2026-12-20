@@ -129,7 +129,7 @@ def _holds(seed: int, schedule: Schedule, check: Check, plain) -> None:
     def checked(s: Schedule) -> str | None:
         try:
             return check(s)
-        except Exception as exc:  # every unexpected exception is a finding
+        except Exception as exc:  # noqa: BLE001 - every unexpected exception is a finding
             return f"unexpected {type(exc).__name__}: {str(exc)[:300]}"
 
     failure = checked(schedule)

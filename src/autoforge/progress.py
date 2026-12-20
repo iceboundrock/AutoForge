@@ -167,7 +167,7 @@ def guarded(sink: ProgressSink | None) -> ProgressSink | None:
             return
         try:
             live[0](event)
-        except Exception:
+        except Exception:  # noqa: BLE001 - a failing sink is dropped; progress never decides
             live.clear()
 
     return emit
@@ -293,16 +293,16 @@ class ProgressReporter:
         try:
             with self._lock:
                 self._emit(clean(text, MAX_LINE_CHARS), self._clock())
-        except Exception:  # pragma: no cover - _emit already contains output failures
-            pass
+        except Exception:  # noqa: BLE001 - never raises  # pragma: no cover
+            pass  # _emit already contains output failures
 
     def sink(self, event: ProgressEvent) -> None:
         """Take one event from the adapter. Never raises."""
         try:
             with self._lock:
                 self._take(event, self._clock())
-        except Exception:  # pragma: no cover - _emit already contains output failures
-            pass
+        except Exception:  # noqa: BLE001 - never raises  # pragma: no cover
+            pass  # _emit already contains output failures
 
     def poll(self) -> None:
         """Print a heartbeat when nothing has been printed for the heartbeat interval."""
@@ -324,8 +324,8 @@ class ProgressReporter:
         while not self._stop.wait(self._poll_seconds):
             try:
                 self.poll()
-            except Exception:  # pragma: no cover - _emit already contains output failures
-                pass
+            except Exception:  # noqa: BLE001 - never raises  # pragma: no cover
+                pass  # _emit already contains output failures
 
     def _take(self, event: ProgressEvent, now: float) -> None:
         if event.kind is ProgressKind.LOOP_SUSPECTED:
@@ -384,7 +384,7 @@ class ProgressReporter:
         for output in self._outputs:
             try:
                 output(line)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - the output is dropped and its error returned
                 failed.append(exc)
             else:
                 kept.append(output)

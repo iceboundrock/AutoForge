@@ -52,6 +52,7 @@ description of how AutoForge behaves.
 | [Releasing](releasing.md) | the distribution name, the version and tag scheme, the changelog, and the maintainer's procedure for building, tagging, publishing and verifying a release; the `pypi-publish` workflow, Trusted Publishing's one-time PyPI and GitHub setup, troubleshooting; the cancelled Public Alpha's gates hold no release, and `0.1.0a0` is kept as history |
 | [Clean-room first run](clean-room.md) | checking that the published documents alone get a newcomer from nothing to a first run, after a change to the first-run path or before a release: the environment to start from, the target repository (new or existing, and what an existing one requires), the steps, what to capture and redact, and the friction log |
 | [Testing](agent-guides/testing.md) | the coverage contract and high-priority test areas |
+| [Lint rules](agent-guides/lint-rules.md) | the ruff and mypy rules beyond the base set and the repository's own checks of suppressions: each rule's reason, fix and forbidden bypass, what is not selected and why, how the rule set changes |
 | [Test scope](../tests/AGENTS.md) | fixtures and fakes, and what a test may never do |
 | [AGENTS.md](../AGENTS.md) | the repository contract: precedence, safety invariants, routing rules for which guide to read before a change |
 | [Non-code artifacts](non-code-rules.md) | writing and publishing issues, PR descriptions, specs, plans and reviews; language and translation rules |

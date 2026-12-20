@@ -270,7 +270,7 @@ class Doctor:
     def _run_request(self, request: ExecutionRequest) -> tuple[bool, str]:
         try:
             res = self._runner(request)
-        except Exception as exc:  # spawn failure / missing binary
+        except Exception as exc:  # noqa: BLE001 - spawn failure / missing binary
             return False, f"{type(exc).__name__}: {exc}"
         text = (res.stdout or "").strip() or (res.stderr or "").strip()
         first = text.splitlines()[0] if text else ""
@@ -442,7 +442,7 @@ class Doctor:
         # credential row, and never printed.
         try:
             repo = parse_remote_repository(detail)
-        except Exception as exc:
+        except ConfigurationError as exc:
             return CheckResult("GitHub remote", False, redact(f"{detail!r}: {exc}"))
         self.repo = repo
         return CheckResult("GitHub remote", True, f"{repo} ({redact(detail)})")
@@ -1135,7 +1135,7 @@ class Doctor:
                     env_allowlist=adapter.probe_allowlist(cfg.execution.agent_environment_names()),
                 )
             )
-        except Exception as exc:  # spawn failure / missing binary
+        except Exception as exc:  # noqa: BLE001 - spawn failure / missing binary
             return redact(f"{type(exc).__name__}: {exc}")
         return "timed out" if res.timed_out else res
 
@@ -1557,7 +1557,7 @@ class Doctor:
                         env=overrides,
                     )
                 )
-        except Exception as exc:  # spawn failure / missing binary
+        except Exception as exc:  # noqa: BLE001 - spawn failure / missing binary
             return f"{type(exc).__name__}: {exc}"
         return "timed out" if res.timed_out else res
 
@@ -1617,7 +1617,7 @@ class Doctor:
             res = self._runner(
                 ExecutionRequest(command=argv, cwd=self.cwd, timeout_seconds=self.timeout)
             )
-        except Exception as exc:  # spawn failure / missing binary
+        except Exception as exc:  # noqa: BLE001 - spawn failure / missing binary
             return CheckResult(name, False, f"{type(exc).__name__}: {exc}")
         if res.timed_out:
             return CheckResult(name, False, "timed out")
@@ -1728,7 +1728,7 @@ class Doctor:
             res = self._runner(
                 ExecutionRequest(command=argv, cwd=self.cwd, timeout_seconds=self.timeout)
             )
-        except Exception as exc:  # spawn failure / missing binary
+        except Exception as exc:  # noqa: BLE001 - spawn failure / missing binary
             return CheckResult(name, False, f"{type(exc).__name__}: {exc}")
         if res.timed_out:
             return CheckResult(name, False, "timed out")

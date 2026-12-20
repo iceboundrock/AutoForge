@@ -2412,7 +2412,7 @@ class GitHubClient:
         """Classify a single GET. Diagnostics use no reply or exception text."""
         try:
             reply = self._https(request)
-        except Exception as exc:  # every transport failure is classified, none escapes
+        except Exception as exc:  # noqa: BLE001 - any transport failure is classified, none escapes
             raise _exact_transport_failure(exc, what) from None
         status = reply.status
         # A primary limit sends its headers; a secondary limit may send neither,
@@ -2499,7 +2499,7 @@ class GitHubClient:
                         timeout_seconds=self.timeout_seconds,
                     )
                 )
-        except Exception as exc:  # spawn failure etc.
+        except Exception as exc:  # noqa: BLE001 - spawn failure etc.
             return False, str(exc)
         text = (res.stdout or "") + (res.stderr or "")
         return res.exit_code == 0, text.strip()

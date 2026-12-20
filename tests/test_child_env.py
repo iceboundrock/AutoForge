@@ -639,7 +639,7 @@ def test_an_agent_adapter_launch_finds_no_credential_route(probes, tmp_path):
 class _HeaderRecorder(http.server.BaseHTTPRequestHandler):
     """Answers every GET and records the ``Authorization`` header it carried."""
 
-    def do_GET(self) -> None:  # noqa: N802 - the stdlib's name
+    def do_GET(self) -> None:  # the stdlib's name
         self.server.seen.append(self.headers.get("Authorization"))  # type: ignore[attr-defined]
         body = b"ok\n"
         self.send_response(200)

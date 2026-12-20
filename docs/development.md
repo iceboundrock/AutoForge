@@ -25,6 +25,10 @@ make test-sandbox-measured # what CI's `sandbox` job runs: measure, then require
 make dist-check   # what CI's `dist` job runs: build, check, install and run the artifacts
 ```
 
+[lint-rules.md](agent-guides/lint-rules.md) lists what `make lint` and
+`make typecheck` enforce beyond ruff's and mypy's base sets, and which
+suppressions they accept.
+
 Run `make check` before declaring a change complete, and `make check-matrix`
 when a change could be interpreter-sensitive. `make test-fast` is for
 feedback while working and replaces neither
