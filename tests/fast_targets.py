@@ -215,6 +215,9 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/review_eval.py": (),
     "tests/review_corpus.py": (),
     "tests/fast_targets.py": (),
+    # #578's feature map pilot: its data, and its drift check against the repository
+    "tests/feature_map.py": (),
+    "tests/feature_map.toml": ("test_feature_map",),
     "tests/stop_corpus.py": ("test_run_scorecard",),  # its run log readers
     "tests/run_scorecard.py": (),
     "tests/live_pi.py": (),

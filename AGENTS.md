@@ -303,6 +303,9 @@ docs/sdk-policy.md                     SDK providers: what a launch may load, to
 docs/configuration.md                  config files, formats, strict key validation, profiles
 docs/compatibility.md                  what AutoForge runs on (OS, Python, git, gh, agent CLIs, sandbox
                                        host, filesystem, provider auth), each claim with its evidence
+docs/feature-map.md                    #578's feature map pilot: workflows joined to invariants,
+                                       entrypoints, code, tests and docs; drift check, bounded
+                                       briefs, suggestions beside FAST; guidance, never authority
 docs/development.md                    make targets, CI, its pinned actions and how to update a pin,
                                        the CI duration report and its regression policy, the
                                        built-distribution check, what a green `ci` does and does
