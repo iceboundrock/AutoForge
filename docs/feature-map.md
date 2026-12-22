@@ -34,9 +34,9 @@ Each `[[feature]]` has exactly these keys:
 | `id` | `FM-<WORDS>`, never renamed or reused | the other IDs and `retired` |
 | `title`, `intent` | one line each, the operator's view | nothing: bounded text |
 | `invariants` | what must keep holding, each naming its source | nothing: bounded text |
-| `entrypoints` | `cli:<subcommand>` or `py:<module>:<qualified name>` | `autoforge`'s parser; the module's syntax tree |
+| `entrypoints` | `cli:<subcommand>` or `py:<module>:<qualified name>` | `autoforge`'s parser; the syntax tree of a dotted `autoforge` or `tests` module |
 | `code` | repository paths | the file exists inside the repository |
-| `tests` | `tests/test_<x>.py::<test>` (or `::<Class>::<test>`) | a test function or method in a module the default suite collects |
+| `tests` | `tests/test_<x>.py::<test>` (or `::<Class>::<test>`) | a plain `def`, or one in a test class, that pytest collects as far as the module's text says ("Evidence and limits") |
 | `docs` | `<path>` or `<path>#<heading text>` | the file, and a heading of that exact text outside code fences |
 
 TOML was chosen over a Python mapping like `fast_targets.COVERAGE`
@@ -77,17 +77,23 @@ places:
 
 `uv run python -m tests.feature_map check` lists every disagreement with
 the repository: an ID out of shape, repeated or reused from `retired`; a
-code or document path that does not exist or leaves the repository; a
-heading that is not there; a test that is not defined, is parametrized by
-ID, is not collected as a test, or is in a module whose every test the
-default options deselect (`test_live_pi.py`); an entrypoint that does not
-resolve; a brief over its bound; the FAST disagreement above.
+code, document, test or entrypoint file that does not exist or is outside
+the repository, by its spelling or because a symbolic link anywhere on its
+path leads out (such a file is never read; a link to another place in the
+repository is fine); a heading that is not there; a test that is not
+defined, is parametrized by ID, is something pytest does not collect (a
+class where a function belongs or the reverse, a fixture, a class with a
+constructor), or is in a module whose every test the default options
+deselect (`test_live_pi.py`); an entrypoint that does not resolve; a brief
+over its bound; the FAST disagreement above.
 `tests/test_feature_map.py` runs it, so the full suite fails while the map
 has drifted, the way `test_fast_targets.py` fails on an unmapped module.
 
-A check without a base cannot see an ID that was renamed or dropped.
-`check --base main` reads the map at the merge base and refuses any ID
-there that is now neither a feature nor `retired`. Like FAST's selection,
+A check without a base cannot see an ID that was renamed, dropped or
+brought back. `check --base main` reads the map at the merge base and
+holds each list to its own rule: a feature there must still be a feature
+or be `retired`, and an ID `retired` there must still be `retired`, so it
+can never name a second workflow. Like FAST's selection,
 that comparison is base-bound (ADR 0010 D10), so it is the author's and
 the reviewer's command, not part of the suite.
 
@@ -97,11 +103,13 @@ the reviewer's command, not part of the suite.
 brief: intent, invariants, entrypoints, code, tests and documents in
 Markdown, closed by a line saying the map is not authority. The parser
 bounds the file (64 KiB), the features (16), each list (6 to 10 items)
-and each string (300 characters), and the drift check bounds each brief
-at 4,000 characters. At `15839b29` the five briefs are 1,467 to 2,103
-characters, the whole map 10.6 KB. What a brief points into is the
-source, not a summary of it: the agent still reads the tests and the
-headings it names.
+and each string (300 characters). Those alone allow a brief far over
+4,000 characters, so `context` holds each brief to that limit itself: over
+it, the command prints no brief, names the feature and its size, and
+exits 1. The drift check refuses the same brief. The five briefs are now
+1,467 to 2,911 characters, the whole map 11.6 KB. What a brief points into
+is the source, not a summary of it: the agent still reads the tests and
+the headings it names.
 
 ## Test-selection suggestions
 
@@ -140,11 +148,23 @@ required CI. It touches none of them, and one test holds the boundary:
 
 - **Measured here:** the drift check takes about 3 seconds in the suite
   on the host this was written on, most of it the FAST import scan; the
-  whole of `test_feature_map.py` about 8, pytest's start-up included. The briefs' sizes are above.
+  whole of `test_feature_map.py` about 11, pytest's start-up included. The
+  briefs' sizes are above.
 - **Invariants are prose.** The check proves that each named test,
   entrypoint and heading exists, not that the tests assert the
   invariants listed beside them or that the list is complete. That
   remains review's job.
+- **A test is judged from its module's text,** never collected: the
+  module is parsed, not imported. The check reads the last `def` or
+  `class` of that name in the module's or the class's own body, refuses
+  an `async def` (the suite has no plugin to run one), the `fixture` and
+  `property` decorators, a constructor in the class and
+  `__test__ = False`. It does not see what only an import shows: a
+  constructor or a test inherited from a base class, a decorator under
+  another name, a name reassigned or deleted later, a definition under an
+  `if`, a module-level skip, or what a marker or a `conftest.py` hook
+  deselects. An inherited test or one under an `if` is refused though
+  pytest collects it; the others pass though it may not.
 - **The test lists are a selection,** the tests to read first, not
   coverage. A workflow's other tests stay in the full suite.
 - **Upkeep:** renaming a mapped test or rewording a mapped heading fails

@@ -95,8 +95,10 @@ id = "FM-CANDIDATE-VALIDATION"
 title = "The controller validates the exact candidate"
 intent = "Before a candidate is published or reviewed, the controller itself runs the operator's validation.commands on a byte-exact export of that exact commit."
 invariants = [
-  "With a non-empty validation.commands, it runs at every producer gate before the first effect intent and at every REVIEW entry (ADR 0006 D5.1, D5.5).",
-  "A failing candidate is not published; the relaunch sees the controller's failure section, and the third failure for the phase blocks.",
+  "With a non-empty validation.commands, a producer gate needs a passing record of every definition before the first effect intent, and a REVIEW entry binds the PR head's evidence before the reviewer launches (ADR 0006 D5.1, D5.5).",
+  "Needing evidence is not rerunning: both reuse an applicable PASS, or a FAIL or TIMEOUT no unblock overrode, and run only what has neither; a REVIEW round completed from its journal validates nothing.",
+  "In ANALYZE_EXECUTE and FIX a failing candidate is not published: the relaunch sees the controller's failure section, and the third failure of the phase entry blocks.",
+  "A failing REPLAN_REEXECUTE replacement is rejected unpublished, with no failure counter and no relaunch; at REVIEW a failure is shown to the reviewer, and a clean result over it is refused.",
   "An agent's tests and tests_passed are claims: they neither skip nor satisfy the set (ADR 0010 D3).",
   "A record stands for its own definition, index, candidate and policy; a narrower PASS is no evidence for a wider definition (ADR 0010 D4).",
 ]
@@ -116,7 +118,11 @@ tests = [
   "tests/test_validation_gates.py::test_an_implementers_fast_pass_is_a_claim_that_neither_skips_nor_satisfies_the_set",
   "tests/test_validation_gates.py::test_a_failing_fix_is_not_pushed_and_starts_no_review",
   "tests/test_validation_gates.py::test_a_human_push_is_validated_at_review_entry_and_older_records_are_not_presented",
-  "tests/test_validation_gates.py::test_evidence_written_by_the_reviewer_is_ignored",
+  "tests/test_validation_gates.py::test_the_same_failing_candidate_is_not_run_again_but_counts_again",
+  "tests/test_validation_gates.py::test_a_review_after_a_producer_reuses_its_records_and_binds_them",
+  "tests/test_validation_gates.py::test_a_clean_result_over_a_failure_is_refused_then_corrected",
+  "tests/test_validation_gates.py::test_a_journal_completed_review_validates_nothing",
+  "tests/test_replan.py::test_a_replacement_that_fails_validation_is_rejected_before_any_effect",
 ]
 docs = [
   "docs/usage.md#Candidate validation evidence",

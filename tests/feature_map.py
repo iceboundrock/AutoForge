@@ -7,7 +7,7 @@ stable ID to the operator's intent, the invariants the workflow keeps, and
 its entrypoints, code, tests and documents::
 
     uv run python -m tests.feature_map check                 # drift, exit 1 on any
-    uv run python -m tests.feature_map check --base main     # also: no ID dropped since main
+    uv run python -m tests.feature_map check --base main     # also: no ID dropped or reused
     uv run python -m tests.feature_map context FM-RESUME     # a bounded brief for an agent
     uv run python -m tests.feature_map suggest src/autoforge/inline_review.py
     uv run python -m tests.feature_map suggest --base main   # for what changed since main
@@ -23,18 +23,20 @@ narrows what ``make check``, CI or the controller's ``validation.commands``
 run (ADR 0010 D1, D3).
 
 **Drift.** :func:`drift` lists every way the map disagrees with the
-repository: an ID out of shape, repeated or retired; a code or document
-path that does not exist or leaves the repository; a document heading that
-is not there; a test that is not a function or method of a test module the
-default suite collects; a ``py:`` entrypoint that is not defined where it
-says or a ``cli:`` one that is not a subcommand; a feature whose brief is
-over :data:`CONTEXT_LIMIT`; a code path whose FAST selection holds none of
-its feature's test modules, where the two maps disagree.
+repository: an ID out of shape, repeated or retired; a code, document, test
+or entrypoint file that does not exist or leaves the repository, by its
+spelling or through a symbolic link; a document heading that is not there;
+a test that is not a function, or a method of a test class, that pytest
+would collect as far as its module's text says (:func:`_test_definition_problem`);
+a ``py:`` entrypoint that is not defined where it says or a ``cli:`` one
+that is not a subcommand; a feature whose brief is over
+:data:`CONTEXT_LIMIT`; a code path whose FAST selection holds none of its
+feature's test modules, where the two maps disagree.
 ``tests/test_feature_map.py`` runs it, so the full suite fails while the
-map has drifted. What a check without a base
-cannot see is an ID that was renamed or dropped: ``check --base`` compares
-with the map at the merge base, where every ID must still be a feature or
-``retired``.
+map has drifted. What a check without a base cannot see is an ID that was
+renamed, dropped or brought back: ``check --base`` compares with the map at
+the merge base, whose every feature must still be a feature or ``retired``,
+and whose every ``retired`` ID must still be ``retired``.
 
 Everything is read statically: modules are parsed, never imported, except
 :mod:`autoforge.cli`, whose parser names the subcommands. No graph database,
@@ -45,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import keyword
 import re
 import subprocess
 import sys
@@ -77,6 +80,10 @@ NOT_AUTHORITY = (
 
 class MapError(Exception):
     """The map file is malformed: not TOML, out of shape or over a bound."""
+
+
+class BriefTooLong(Exception):
+    """A feature's brief is over :data:`CONTEXT_LIMIT`, though each of its parts is in bounds."""
 
 
 @dataclass(frozen=True)
@@ -179,12 +186,27 @@ def load(root: Path = REPO_ROOT) -> FeatureMap:
 # -- what the map names, resolved against the repository ---------------------------------
 
 
-def _inside(root: Path, path: str) -> Path | None:
-    """``root / path`` when ``path`` is a plain relative path inside ``root``."""
+def _located(root: Path, path: str) -> tuple[Path | None, str]:
+    """The file ``path`` names inside ``root``, or ``None`` and what is wrong with it.
+
+    Every file the map names goes through here before it is read. ``path``
+    must be a plain relative path, and the file it reaches once every
+    symbolic link on the way is followed must still be inside ``root``: a
+    link in the repository to another place in it is fine.
+    """
     p = PurePosixPath(path)
     if p.is_absolute() or ".." in p.parts or "\\" in path or p.as_posix() != path:
-        return None
-    return root / p
+        return None, "is not a relative path inside the repository"
+    file = root / p
+    try:
+        inside = file.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError, ValueError):  # a link loop, or a NUL in the name
+        return None, f"names {path}, which cannot be resolved"
+    if not inside:
+        return None, f"names {path}, which a symbolic link takes outside the repository"
+    if not file.is_file():
+        return None, f"names {path}, which does not exist"
+    return file, ""
 
 
 def headings(text: str) -> set[str]:
@@ -210,38 +232,105 @@ def headings(text: str) -> set[str]:
     return found
 
 
+Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+
+
+def _definition(body: Sequence[ast.stmt], name: str) -> Definition | None:
+    """The ``def`` or ``class`` statement of ``body`` that binds ``name``: the last one."""
+    found = [n for n in body if isinstance(n, Definition) and n.name == name]
+    return found[-1] if found else None
+
+
 def _defined(tree: ast.Module, qualname: str) -> bool:
     """Whether ``qualname`` (``f``, ``Class``, ``Class.method``) is defined in ``tree``."""
-    body: list[ast.stmt] = tree.body
+    body: Sequence[ast.stmt] = tree.body
     for part in qualname.split("."):
-        node = next(
-            (
-                n
-                for n in body
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                and n.name == part
-            ),
-            None,
-        )
+        node = _definition(body, part)
         if node is None:
             return False
-        body = node.body
+        body = node.body if isinstance(node, ast.ClassDef) else ()
     return True
 
 
-def _module_file(root: Path, module: str) -> Path | None:
-    """The file of an ``autoforge`` or ``tests`` module, when it exists."""
-    parts = module.split(".")
-    if parts[0] == "autoforge":
-        base = root / "src" / Path(*parts)
-    elif parts[0] == "tests":
-        base = root / Path(*parts)
-    else:
-        return None
-    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
-        if candidate.is_file():
-            return candidate
+# Decorators that make a ``test*`` function something pytest does not collect,
+# by the last part of their name (``pytest.fixture(...)``, ``fixture``).
+NOT_A_TEST = {"fixture": "a fixture", "property": "a property", "cached_property": "a property"}
+
+
+def _decorator_name(node: ast.expr) -> str:
+    target = node.func if isinstance(node, ast.Call) else node
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    return target.id if isinstance(target, ast.Name) else ""
+
+
+def _opts_out(body: Sequence[ast.stmt]) -> bool:
+    """Whether ``body`` (a module's or a class's) sets ``__test__ = False``."""
+    for node in body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == "__test__" for t in targets):
+            if isinstance(value, ast.Constant) and not value.value:
+                return True
+    return False
+
+
+def _test_definition_problem(tree: ast.Module, parts: Sequence[str], path: str) -> str | None:
+    """Why ``parts`` (``test_x``, or ``TestX`` and ``test_x``) is no test of ``path`` pytest runs.
+
+    Read from the module's text alone: the test is a plain ``def``, in the
+    module's body or in a ``class`` there with no constructor, that no
+    decorator of :data:`NOT_A_TEST` and no ``__test__ = False`` takes out. An
+    ``async def`` is refused, since the suite has no plugin to run one.
+    What only importing the module shows is out of reach: a base class's
+    constructor, a decorator under another name, a later assignment, a
+    module-level skip, a marker, a ``conftest.py`` hook.
+    """
+    *classes, name = parts
+    body: Sequence[ast.stmt] = tree.body
+    if _opts_out(body):
+        return "is in a module that sets __test__ = False"
+    for class_name in classes:
+        cls = _definition(body, class_name)
+        if cls is None:
+            return f"is not defined in {path}"
+        if not isinstance(cls, ast.ClassDef):
+            return f"names {class_name}, which is a function and not a test class"
+        body = cls.body
+        if _opts_out(body):
+            return f"is in {class_name}, which sets __test__ = False"
+        if _definition(body, "__init__") or _definition(body, "__new__"):
+            return f"is in {class_name}, which has a constructor: pytest collects none of it"
+    test = _definition(body, name)
+    if test is None:
+        return f"is not defined in {path}"
+    if isinstance(test, ast.ClassDef):
+        return "is a class and not a test function"
+    if isinstance(test, ast.AsyncFunctionDef):
+        return "is an async def, which the suite has no plugin to run"
+    for decorator in test.decorator_list:
+        if what := NOT_A_TEST.get(_decorator_name(decorator)):
+            return f"is {what} and not a test"
     return None
+
+
+def _module_file(root: Path, module: str) -> tuple[Path | None, str]:
+    """The file of an ``autoforge`` or ``tests`` module, or ``None`` and what is wrong."""
+    parts = module.split(".")
+    unknown = f"names {module}, which is no autoforge or tests module"
+    if not all(part.isidentifier() and not keyword.iskeyword(part) for part in parts):
+        return None, f"names {module!r}, which is not a dotted module name"
+    if parts[0] not in ("autoforge", "tests"):
+        return None, unknown
+    base = "/".join(("src", *parts) if parts[0] == "autoforge" else parts)
+    for candidate in (f"{base}.py", f"{base}/__init__.py"):
+        if (root / candidate).is_file():
+            return _located(root, candidate)
+    return None, unknown
 
 
 def cli_commands() -> frozenset[str]:
@@ -304,17 +393,15 @@ def _test_problem(node_id: str, root: Path, trees: _Trees) -> str | None:
         return "is not tests/test_<x>.py::<test> or tests/test_<x>.py::<Class>::<test>"
     if p.stem in ft.LIVE_ONLY:
         return "is in a module whose every test the default options deselect"
-    file = root / p
-    if not file.is_file():
-        return f"names {path}, which does not exist"
+    file, problem = _located(root, path)
+    if file is None:
+        return problem
     parts = name.split("::")
     if len(parts) > 2 or not all(re.fullmatch(r"\w+", s) for s in parts):
         return "names no plain test: a parametrized ID is not stable"
     if not parts[-1].startswith("test") or (len(parts) == 2 and not parts[0].startswith("Test")):
         return "names something pytest does not collect as a test"
-    if not _defined(trees(file), ".".join(parts)):
-        return f"is not defined in {path}"
-    return None
+    return _test_definition_problem(trees(file), parts, path)
 
 
 def _entrypoint_problem(
@@ -329,9 +416,9 @@ def _entrypoint_problem(
         module, _, qualname = rest.partition(":")
         if not module or not qualname:
             return "is not py:<module>:<qualified name>"
-        file = _module_file(root, module)
+        file, problem = _module_file(root, module)
         if file is None:
-            return f"names {module}, which is no autoforge or tests module"
+            return problem
         if not _defined(trees(file), qualname):
             return f"is not defined in {file.relative_to(root).as_posix()}"
         return None
@@ -340,11 +427,9 @@ def _entrypoint_problem(
 
 def _doc_problem(entry: str, root: Path, docs: dict[Path, set[str]]) -> str | None:
     path, sep, heading = entry.partition("#")
-    file = _inside(root, path)
+    file, problem = _located(root, path)
     if file is None:
-        return "is not a relative path inside the repository"
-    if not file.is_file():
-        return f"names {path}, which does not exist"
+        return problem
     if sep:
         if file not in docs:
             docs[file] = headings(file.read_text(encoding="utf-8"))
@@ -386,11 +471,9 @@ def drift(
             for dup in sorted({v for v in values if values.count(v) > 1}):
                 say(f"{f.id} {key} {dup!r}: listed twice")
         for path in f.code:
-            file = _inside(root, path)
+            file, problem = _located(root, path)
             if file is None:
-                say(f"{f.id} code {path!r}: not a relative path inside the repository")
-            elif not file.is_file():
-                say(f"{f.id} code {path!r}: does not exist")
+                say(f"{f.id} code {path!r}: {problem}")
         for node_id in f.tests:
             if problem := _test_problem(node_id, root, trees):
                 say(f"{f.id} test {node_id!r}: {problem}")
@@ -400,9 +483,10 @@ def drift(
         for entry in f.docs:
             if problem := _doc_problem(entry, root, docs):
                 say(f"{f.id} doc {entry!r}: {problem}")
-        size = len(render(f))
-        if size > CONTEXT_LIMIT:
-            say(f"{f.id}: its brief is {size} characters, over {CONTEXT_LIMIT}")
+        try:
+            brief(f)
+        except BriefTooLong as exc:
+            say(str(exc))
     problems += _fast_disagreements(fmap, root)
     return problems
 
@@ -416,7 +500,7 @@ def _fast_disagreements(fmap: FeatureMap, root: Path) -> list[str]:
     it does not, one of the two maps is wrong about where a regression in
     that workflow shows first.
     """
-    paths = {p for f in fmap.features for p in f.code if _inside(root, p) and (root / p).is_file()}
+    paths = {p for f in fmap.features for p in f.code if _located(root, p)[0]}
     if not paths:
         return []
     choices = {c.path: c for c in fast_selection(paths, root).choices}
@@ -433,10 +517,22 @@ def _fast_disagreements(fmap: FeatureMap, root: Path) -> list[str]:
     return problems
 
 
-def dropped_ids(base: FeatureMap, current: FeatureMap) -> list[str]:
-    """IDs the base map knew that ``current`` holds neither as a feature nor retired."""
-    known = set(current.ids) | set(current.retired)
-    return sorted((set(base.ids) | set(base.retired)) - known)
+def base_problems(base: FeatureMap, current: FeatureMap) -> list[str]:
+    """What ``current`` did to an ID ``base`` knew that an ID's stability forbids.
+
+    A feature stays a feature or is retired; a retired ID stays retired. The
+    two are separate rules: an ID taken off ``retired`` and given to a feature
+    is still known to the map, and names something else than it did.
+    """
+    active, retired = set(current.ids), set(current.retired)
+    problems = [
+        f"{i}: a feature there, now neither a feature nor retired"
+        for i in sorted(set(base.ids) - active - retired)
+    ]
+    for i in sorted(set(base.retired) - retired):
+        now = "a feature again: a retired ID is never reused" if i in active else "in neither list"
+        problems.append(f"{i}: retired there, now {now}")
+    return problems
 
 
 def base_map(base: str, root: Path = REPO_ROOT) -> tuple[str, FeatureMap | None]:
@@ -470,14 +566,28 @@ def render(feature: Feature) -> str:
     return "\n".join(lines) + "\n"
 
 
+def brief(feature: Feature) -> str:
+    """:func:`render`'s text, or :class:`BriefTooLong` when it is over :data:`CONTEXT_LIMIT`."""
+    text = render(feature)
+    if len(text) > CONTEXT_LIMIT:
+        raise BriefTooLong(
+            f"{feature.id}: its brief is {len(text)} characters, over {CONTEXT_LIMIT}"
+        )
+    return text
+
+
 def context(fmap: FeatureMap, ids: Sequence[str]) -> str:
-    """The briefs of ``ids``, in that order, closed by what the map is not."""
+    """The briefs of ``ids``, each once and in that order, closed by what the map is not.
+
+    Bounded here and not only by :func:`drift`, which nobody need have run:
+    one brief over its limit raises :class:`BriefTooLong` and none is returned.
+    """
     briefs = []
-    for feature_id in ids:
+    for feature_id in dict.fromkeys(ids):
         feature = fmap.get(feature_id)
         if feature is None:
             raise KeyError(feature_id)
-        briefs.append(render(feature))
+        briefs.append(brief(feature))
     return "\n".join(briefs) + f"\n_{NOT_AUTHORITY}._\n"
 
 
@@ -559,7 +669,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = REPO_ROOT) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="list the map's drift; exit 1 on any")
-    check.add_argument("--base", help="also refuse an ID dropped since the merge base with BASE")
+    check.add_argument("--base", help="also refuse an ID dropped or reused since the merge base")
     ctx = sub.add_parser("context", help="print the bounded brief of each feature named")
     ctx.add_argument("ids", nargs="+", metavar="ID")
     sg = sub.add_parser("suggest", help="the features and tests changed paths touch")
@@ -582,6 +692,9 @@ def main(argv: Sequence[str] | None = None, *, root: Path = REPO_ROOT) -> int:
         except KeyError as exc:
             print(f"feature_map: no feature {exc.args[0]!r}", file=sys.stderr)
             return 2
+        except BriefTooLong as exc:
+            print(f"feature_map: {exc}; nothing printed", file=sys.stderr)
+            return 1
         return 0
     if ns.command == "suggest":
         if ns.paths:
@@ -598,8 +711,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = REPO_ROOT) -> int:
         merge_base, old = base_map(ns.base, root)
         if old is not None:
             problems += [
-                f"{i}: in the map at {merge_base[:12]}, now neither a feature nor retired"
-                for i in dropped_ids(old, fmap)
+                f"against the map at {merge_base[:12]}: {p}" for p in base_problems(old, fmap)
             ]
     for problem in problems:
         print(f"feature_map: {problem}", file=sys.stderr)

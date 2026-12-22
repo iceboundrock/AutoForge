@@ -13,6 +13,7 @@ reads the map (docs/feature-map.md).
 from __future__ import annotations
 
 import dataclasses
+import os
 import subprocess
 import textwrap
 from pathlib import Path
@@ -22,7 +23,14 @@ import pytest
 from tests import fast_targets as ft
 from tests import feature_map as fm
 
-from .conftest import GIT_IDENT, NO_AUTO_MAINTENANCE, git_out
+from .conftest import (
+    GIT_IDENT,
+    ISOLATED_GIT_ENV,
+    NO_AUTO_MAINTENANCE,
+    git_out,
+    isolated_git,
+    state_tree,
+)
 from .test_ci_workflow import _make_rules
 
 ROOT = fm.REPO_ROOT
@@ -82,7 +90,7 @@ def test_an_unknown_feature_has_no_brief(fmap):
     ("changes", "needle"),
     [
         ({"id": "resume"}, "not an ID"),
-        ({"code": ("src/autoforge/nope.py",)}, "code 'src/autoforge/nope.py': does not exist"),
+        ({"code": ("src/autoforge/nope.py",)}, "names src/autoforge/nope.py, which does not"),
         ({"code": ("../outside.py",)}, "not a relative path inside the repository"),
         ({"code": ("/etc/passwd",)}, "not a relative path inside the repository"),
         ({"tests": ("tests/test_cli.py::test_nope",)}, "is not defined in tests/test_cli.py"),
@@ -96,6 +104,13 @@ def test_an_unknown_feature_has_no_brief(fmap):
         ({"entrypoints": ("py:autoforge.engine:ControllerEngine.nope",)}, "is not defined in"),
         ({"entrypoints": ("py:autoforge.nope:f",)}, "no autoforge or tests module"),
         ({"entrypoints": ("py:os:getcwd",)}, "no autoforge or tests module"),
+        ({"entrypoints": ("py:autoforge..cli:cmd_resume",)}, "not a dotted module name"),
+        ({"entrypoints": ("py:autoforge.:cmd_resume",)}, "not a dotted module name"),
+        ({"entrypoints": ("py:.autoforge.cli:cmd_resume",)}, "not a dotted module name"),
+        ({"entrypoints": ("py:autoforge./etc/x:f",)}, "not a dotted module name"),
+        ({"entrypoints": ("py:autoforge.a/b:f",)}, "not a dotted module name"),
+        ({"entrypoints": ("py:autoforge.class:f",)}, "not a dotted module name"),
+        ({"entrypoints": ("py:autoforge.cli:cmd_resume.args",)}, "is not defined in"),
         ({"entrypoints": ("make:check",)}, "neither cli:"),
         ({"docs": ("docs/nope.md",)}, "names docs/nope.md, which does not exist"),
         ({"docs": ("docs/usage.md#No such heading",)}, "a heading docs/usage.md does not have"),
@@ -175,6 +190,108 @@ def test_a_nested_qualified_name_resolves_and_cli_commands_come_from_the_parser(
     assert {"run", "resume", "unblock", "status"} <= commands
     hidden = fm.drift(_with(fmap, entrypoints=("cli:resume",)), commands=lambda: frozenset({"run"}))
     assert any("'cli:resume': is not a subcommand" in p for p in hidden)
+
+
+@pytest.mark.parametrize(
+    ("source", "test", "problem"),
+    [
+        ("def test_a(): ...", "test_a", None),
+        ("class TestG:\n    def test_a(self): ...", "TestG::test_a", None),
+        ("class TestG:\n    @staticmethod\n    def test_a(): ...", "TestG::test_a", None),
+        ("@pytest.mark.skip\ndef test_a(): ...", "test_a", None),
+        ("@pytest.fixture\ndef test_a(): ...\ndef test_a(): ...", "test_a", None),
+        ("class test_a: ...", "test_a", "is a class and not"),
+        ("class TestG:\n    class test_a: ...", "TestG::test_a", "is a class and not"),
+        ("def TestG():\n    def test_a(): ...", "TestG::test_a", "is a function and not"),
+        ("def f():\n    def test_a(): ...", "test_a", "is not defined"),
+        ("class TestG:\n    def test_b(self): ...", "TestG::test_a", "is not defined"),
+        ("def test_a(): ...", "TestG::test_a", "is not defined"),
+        ("test_a = 3", "test_a", "is not defined"),
+        ("async def test_a(): ...", "test_a", "async def"),
+        ("@pytest.fixture\ndef test_a(): ...", "test_a", "is a fixture"),
+        ("@pytest.fixture(scope='module')\ndef test_a(): ...", "test_a", "is a fixture"),
+        ("@fixture\ndef test_a(): ...", "test_a", "is a fixture"),
+        ("def test_a(): ...\n@fixture\ndef test_a(): ...", "test_a", "is a fixture"),
+        ("class TestG:\n    @fixture\n    def test_a(self): ...", "TestG::test_a", "is a fixture"),
+        ("class TestG:\n    @property\n    def test_a(self): ...", "TestG::test_a", "a property"),
+        (
+            "class TestG:\n    def __init__(self): ...\n    def test_a(self): ...",
+            "TestG::test_a",
+            "has a constructor",
+        ),
+        (
+            "class TestG:\n    __test__ = False\n    def test_a(self): ...",
+            "TestG::test_a",
+            "sets __test__ = False",
+        ),
+        ("__test__: bool = False\ndef test_a(): ...", "test_a", "sets __test__ = False"),
+    ],
+)
+def test_a_mapped_test_is_a_definition_pytest_collects(tmp_path, source, test, problem):
+    """Both positions of a node ID are held to what pytest makes of them, not
+    to any definition of that name."""
+    root = _tree(tmp_path)
+    (root / "tests/test_x.py").write_text(source + "\n", encoding="utf-8")
+    fmap = fm.parse(FEATURE.replace("::test_a", f"::{test}"))
+    found = fm.drift(fmap, root)
+    if problem is None:
+        assert found == []
+    else:
+        assert len(found) == 1 and problem in found[0], found
+
+
+LINKED = {
+    "code": ("src/autoforge/x.py", "src/autoforge/x.py"),
+    "test": ("tests/test_x.py", "tests/test_x.py::test_a"),
+    "entrypoint": ("src/autoforge/x.py", "py:autoforge.x:f"),
+    "doc": ("docs/x.md", "docs/x.md#Title"),
+}
+
+
+@pytest.mark.parametrize("kind", LINKED)
+@pytest.mark.parametrize("level", ["leaf", "intermediate"])
+def test_a_file_a_link_takes_outside_the_repository_is_drift(tmp_path, monkeypatch, kind, level):
+    """The file reached must be the repository's, whichever part of its path
+    is the link, and one that is not is never read."""
+    root = _tree(tmp_path)
+    path, entry = LINKED[kind]
+    linked = root / path if level == "leaf" else (root / path).parent
+    outside = tmp_path / "outside" / linked.name
+    outside.parent.mkdir()
+    linked.rename(outside)
+    linked.symlink_to(outside)
+    assert (root / path).is_file(), "the link resolves: only containment refuses it"
+    # The FAST scan reads every test module on its own account, mapped or not.
+    monkeypatch.setattr(fm, "_fast_disagreements", lambda *args: [])
+    read: list[Path] = []
+    for name in ("read_bytes", "read_text"):
+        real = getattr(Path, name)
+        monkeypatch.setattr(
+            Path,
+            name,
+            lambda self, *a, _real=real, **kw: read.append(self) or _real(self, *a, **kw),
+        )
+    problems = fm.drift(fm.parse(FEATURE), root)
+    needle = f"FM-A {kind} {entry!r}: names "
+    assert [p for p in problems if p.startswith(needle) and "takes outside the repository" in p]
+    assert root / path not in read
+
+
+def test_a_link_inside_the_repository_and_a_linked_root_are_no_drift(tmp_path):
+    root = _tree(tmp_path)
+    (root / "docs/x.md").rename(root / "docs/y.md")
+    (root / "docs/x.md").symlink_to("y.md")
+    (tmp_path / "link").symlink_to(root)
+    assert fm.drift(fm.parse(FEATURE), root) == []
+    assert fm.drift(fm.parse(FEATURE), tmp_path / "link") == []
+
+
+def test_a_link_loop_is_drift_and_not_a_crash(tmp_path):
+    root = _tree(tmp_path)
+    (root / "docs/x.md").unlink()
+    (root / "docs/x.md").symlink_to("x.md")
+    (problem,) = fm.drift(fm.parse(FEATURE), root)
+    assert problem.startswith("FM-A doc 'docs/x.md#Title': names docs/x.md, which ")
 
 
 # -- the map file's shape ----------------------------------------------------------------
@@ -314,13 +431,35 @@ def test_check_list_and_context(capsys):
     assert "no feature 'FM-NOPE'" in capsys.readouterr().err
 
 
-def _git(repo: Path, *args: str) -> str:
-    return git_out("-C", str(repo), *NO_AUTO_MAINTENANCE, *GIT_IDENT, *args)
+def test_context_prints_no_brief_over_its_bound(tmp_path, capsys):
+    """Every string and list is within the parser's bounds; the brief is not.
+    ``context`` refuses it itself, whether or not anyone ran ``check``."""
+    root = _tree(tmp_path)
+    long = [f"{n}".ljust(300, "x") for n in range(6)]
+    big = FEATURE.replace("FM-A", "FM-BIG").replace('["a"]', str(long))
+    big = big.replace('["docs/x.md#Title"]', str(long)).replace('["src/autoforge/x.py"]', str(long))
+    _write_map(root, FEATURE + big)
+    feature = fm.load(root).get("FM-BIG")
+    assert feature is not None and len(fm.render(feature)) > fm.CONTEXT_LIMIT
+    for ids in (["FM-BIG"], ["FM-A", "FM-BIG"]):
+        assert fm.main(["context", *ids], root=root) == 1
+        out, err = capsys.readouterr()
+        assert out == ""
+        assert f"FM-BIG: its brief is {len(fm.render(feature))} characters, over 4000" in err
+    assert fm.main(["context", "FM-A"], root=root) == 0
 
 
-def _repo(tmp_path: Path) -> Path:
-    """A repository the map of :data:`FEATURE` resolves in, without the map."""
-    repo = tmp_path / "repo"
+def test_context_prints_a_feature_named_twice_once(fmap):
+    assert fm.context(fmap, ["FM-RESUME"] * 3) == fm.context(fmap, ["FM-RESUME"])
+
+
+def _git(repo: Path, *args: str) -> None:
+    isolated_git("-C", str(repo), *NO_AUTO_MAINTENANCE, *GIT_IDENT, *args)
+
+
+def _tree(tmp_path: Path) -> Path:
+    """A directory the map of :data:`FEATURE` resolves in, without the map."""
+    root = tmp_path / "repo"
     for path, text in {
         "src/autoforge/__init__.py": "",
         "src/autoforge/x.py": "def f(): ...\n",
@@ -328,8 +467,24 @@ def _repo(tmp_path: Path) -> Path:
         "tests/test_x.py": "def test_a(): ...\n",
         "docs/x.md": "# Title\n",
     }.items():
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).write_text(text, encoding="utf-8")
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def map_repo(tmp_path, monkeypatch) -> Path:
+    """:func:`_tree` committed on ``main``, for the commands that read git.
+
+    Its writes are ``isolated_git``'s. The tool under test runs git with the
+    environment it inherits, so for the test that environment holds no
+    ``GIT_*`` variable but the ones that keep the operator's configuration out.
+    """
+    for name in [n for n in os.environ if n.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    for name, value in ISOLATED_GIT_ENV.items():
+        monkeypatch.setenv(name, value)
+    repo = _tree(tmp_path)
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "base")
@@ -340,43 +495,129 @@ def _write_map(repo: Path, text: str) -> None:
     (repo / fm.MAP_PATH).write_text(text, encoding="utf-8")
 
 
-def test_check_against_a_base_refuses_a_dropped_or_renamed_id(tmp_path, capsys):
-    """What the suite's own check cannot see without a base: an ID renamed
-    since the merge base. Moving the old ID to ``retired`` is the way out."""
-    repo = _repo(tmp_path)
-    _write_map(repo, FEATURE)
+def _commit_map(repo: Path, text: str) -> None:
+    """``text`` as ``main``'s map, with ``work`` checked out from there."""
+    _write_map(repo, text)
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "map")
     _git(repo, "checkout", "-q", "-b", "work")
-    _write_map(repo, FEATURE.replace("FM-A", "FM-B"))
-    assert fm.main(["check"], root=repo) == 0
+
+
+def test_check_against_a_base_refuses_a_dropped_or_renamed_id(map_repo, capsys):
+    """What the suite's own check cannot see without a base: an ID renamed
+    since the merge base. Moving the old ID to ``retired`` is the way out."""
+    _commit_map(map_repo, FEATURE)
+    _write_map(map_repo, FEATURE.replace("FM-A", "FM-B"))
+    assert fm.main(["check"], root=map_repo) == 0
     capsys.readouterr()
-    assert fm.main(["check", "--base", "main"], root=repo) == 1
-    assert "FM-A: in the map at" in capsys.readouterr().err
-    _write_map(repo, 'retired = ["FM-A"]\n' + FEATURE.replace("FM-A", "FM-B"))
-    assert fm.main(["check", "--base", "main"], root=repo) == 0
+    assert fm.main(["check", "--base", "main"], root=map_repo) == 1
+    assert "FM-A: a feature there, now neither a feature nor retired" in capsys.readouterr().err
+    _write_map(map_repo, 'retired = ["FM-A"]\n' + FEATURE.replace("FM-A", "FM-B"))
+    assert fm.main(["check", "--base", "main"], root=map_repo) == 0
 
 
-def test_check_against_a_base_without_a_map_compares_nothing(tmp_path, capsys):
-    repo = _repo(tmp_path)
-    _git(repo, "checkout", "-q", "-b", "work")
-    _write_map(repo, FEATURE)
-    assert fm.main(["check", "--base", "main"], root=repo) == 0
+def test_check_against_a_base_refuses_a_retired_id_brought_back(map_repo, capsys):
+    """A retired ID stays retired. Taken off the list it is refused, given to
+    a feature again or not, though the first of the two leaves it known to
+    the map and drift-free without a base."""
+    _commit_map(map_repo, 'retired = ["FM-OLD"]\n' + FEATURE)
+    assert fm.main(["check", "--base", "main"], root=map_repo) == 0
+    _write_map(map_repo, FEATURE + FEATURE.replace("FM-A", "FM-OLD"))
+    assert fm.main(["check"], root=map_repo) == 0
+    capsys.readouterr()
+    assert fm.main(["check", "--base", "main"], root=map_repo) == 1
+    assert "FM-OLD: retired there, now a feature again" in capsys.readouterr().err
+    _write_map(map_repo, FEATURE)
+    assert fm.main(["check", "--base", "main"], root=map_repo) == 1
+    assert "FM-OLD: retired there, now in neither list" in capsys.readouterr().err
+
+
+def test_check_against_a_base_without_a_map_compares_nothing(map_repo, capsys):
+    _git(map_repo, "checkout", "-q", "-b", "work")
+    _write_map(map_repo, FEATURE)
+    assert fm.main(["check", "--base", "main"], root=map_repo) == 0
     assert "1 feature(s), no drift" in capsys.readouterr().err
 
 
 def test_a_malformed_map_fails_every_command(tmp_path, capsys):
-    repo = _repo(tmp_path)
-    _write_map(repo, "retired = []\n")
+    root = _tree(tmp_path)
+    _write_map(root, "retired = []\n")
     for command in (["check"], ["list"], ["context", "FM-A"]):
-        assert fm.main(command, root=repo) == 1
+        assert fm.main(command, root=root) == 1
         assert "holds no [[feature]]" in capsys.readouterr().err
 
 
-def test_dropped_ids_counts_features_and_retired_ids_alike():
-    base = fm.FeatureMap(fm.parse(FEATURE).features, ("FM-OLD",))
-    assert fm.dropped_ids(base, fm.FeatureMap((), ("FM-A", "FM-OLD"))) == []
-    assert fm.dropped_ids(base, fm.FeatureMap((), ())) == ["FM-A", "FM-OLD"]
+def test_base_problems_keeps_features_and_retired_ids_apart():
+    a, b = fm.parse(FEATURE + FEATURE.replace("FM-A", "FM-B")).features
+    base = fm.FeatureMap((a,), ("FM-B",))
+    assert fm.base_problems(base, base) == []
+    assert fm.base_problems(base, fm.FeatureMap((), ("FM-A", "FM-B"))) == []
+    assert [p.partition(":")[0] for p in fm.base_problems(base, fm.FeatureMap((), ()))] == [
+        "FM-A",
+        "FM-B",
+    ]
+    (back,) = fm.base_problems(base, fm.FeatureMap((a, b), ()))
+    assert back.startswith("FM-B: retired there, now a feature again")
+
+
+@pytest.fixture
+def operator_git(tmp_path, monkeypatch) -> tuple[Path, Path]:
+    """A repository the environment redirects every git to, and the file its hooks write.
+
+    The sentinel of an operator's shell: ``GIT_DIR``, ``GIT_WORK_TREE`` and
+    ``GIT_INDEX_FILE`` of another checkout, and hooks from the global
+    configuration and from ``GIT_CONFIG_*``.
+    """
+    decoy, ran, hooks = tmp_path / "decoy", tmp_path / "hook-ran", tmp_path / "hooks"
+    decoy.mkdir()
+    _git(decoy, "init", "-q", "-b", "main")
+    _git(decoy, "commit", "-q", "--allow-empty", "-m", "the operator's")
+    hooks.mkdir()
+    for name in ("pre-commit", "post-commit", "post-checkout", "reference-transaction"):
+        (hooks / name).write_text(f"#!/bin/sh\n: > '{ran}'\n", encoding="utf-8")
+        (hooks / name).chmod(0o755)
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[core]\n\thooksPath = "{hooks}"\n', encoding="utf-8")
+    for name, value in {
+        "GIT_DIR": str(decoy / ".git"),
+        "GIT_WORK_TREE": str(decoy),
+        "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
+        "GIT_CONFIG_GLOBAL": str(config),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.hooksPath",
+        "GIT_CONFIG_VALUE_0": str(hooks),
+    }.items():
+        monkeypatch.setenv(name, value)
+    # The sentinel works: a git that is not isolated lands in the decoy, `-C`
+    # or not, and runs the hooks.
+    git_out("-C", str(tmp_path), *NO_AUTO_MAINTENANCE, *GIT_IDENT, "commit", "--allow-empty", "-mx")
+    assert git_out("-C", str(tmp_path), "rev-list", "--count", "HEAD") == "2"
+    assert ran.exists()
+    ran.unlink()
+    return decoy, ran
+
+
+@pytest.fixture
+def decoy_before(operator_git) -> dict[str, tuple]:
+    """The decoy as it was before ``map_repo`` ran any git."""
+    return state_tree(operator_git[0])
+
+
+def test_the_repository_tests_never_reach_the_operators_git(
+    operator_git, decoy_before, map_repo, capsys
+):
+    """Requested in that order: the sentinel is in the environment before
+    ``map_repo`` initializes, stages and commits, and when the tool reads."""
+    decoy, ran = operator_git
+    _commit_map(map_repo, FEATURE)
+    _write_map(map_repo, FEATURE.replace("FM-A", "FM-B"))
+    assert fm.main(["check", "--base", "main"], root=map_repo) == 1
+    merge_base = isolated_git("-C", str(map_repo), "rev-parse", "main").decode().strip()
+    assert f"against the map at {merge_base[:12]}: FM-A: " in capsys.readouterr().err
+    assert fm.main(["suggest", "--base", "main"], root=map_repo) == 0
+    assert "1 path(s) changed since main" in capsys.readouterr().out
+    assert state_tree(decoy) == decoy_before
+    assert not ran.exists()
 
 
 # -- never authority -----------------------------------------------------------------------
