@@ -67,7 +67,7 @@ places:
 
 - **Suggestions** carry the FAST selection for the same paths, computed by
   `fast_targets.choose` with an import scan cached while no test module
-  changes; a test compares it with `fast_targets.select` path by path.
+  changes, over files first found inside the repository; a test compares it with `fast_targets.select` path by path.
 - **The drift check** flags a feature's code path whose FAST selection
   holds none of the feature's test modules: one of the two maps is then
   wrong about where a regression in that workflow shows first. A `FULL`
@@ -80,12 +80,14 @@ the repository: an ID out of shape, repeated or reused from `retired`; a
 code, document, test or entrypoint file that does not exist or is outside
 the repository, by its spelling or because a symbolic link anywhere on its
 path leads out (such a file is never read; a link to another place in the
-repository is fine); a heading that is not there; a test that is not
-defined, is parametrized by ID, is something pytest does not collect (a
-class where a function belongs or the reverse, a fixture, a class with a
-constructor), or is in a module whose every test the default options
-deselect (`test_live_pi.py`); an entrypoint that does not resolve; a brief
-over its bound; the FAST disagreement above.
+repository is fine); a test module, mapped or not, that is outside in
+the same way, since the FAST import scan reads them all; a heading that
+is not there; a test that is not defined, is parametrized by ID, is
+something pytest does not collect (a class where a function belongs or
+the reverse, a fixture, a class with a constructor), or is in a module
+whose every test the default options deselect (`test_live_pi.py`); an
+entrypoint that does not resolve; a brief over its bound; the FAST
+disagreement above.
 `tests/test_feature_map.py` runs it, so the full suite fails while the map
 has drifted, the way `test_fast_targets.py` fails on an unmapped module.
 
@@ -126,6 +128,12 @@ It runs nothing. Where FAST selects the full suite (for a change to
 `engine.py` or to a document, say), the suggestion says so and adds nothing to
 run beside it. It never offers its tests in place of FAST's selection,
 and neither replaces the full suite.
+
+Every command refuses a map file that is missing or that a symbolic link
+takes outside the repository. When one takes a test module outside, no
+test module is scanned and there is no FAST selection: `check` lists each
+such file as drift, and `suggest` names them, suggests nothing and exits 1,
+rather than offer a selection made from the rest.
 
 ## What the map never does
 

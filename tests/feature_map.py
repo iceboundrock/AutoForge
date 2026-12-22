@@ -25,8 +25,9 @@ run (ADR 0010 D1, D3).
 **Drift.** :func:`drift` lists every way the map disagrees with the
 repository: an ID out of shape, repeated or retired; a code, document, test
 or entrypoint file that does not exist or leaves the repository, by its
-spelling or through a symbolic link; a document heading that is not there;
-a test that is not a function, or a method of a test class, that pytest
+spelling or through a symbolic link; a test module, mapped or not, that
+does so, which leaves no FAST selection to compare; a document heading that
+is not there; a test that is not a function, or a method of a test class, that pytest
 would collect as far as its module's text says (:func:`_test_definition_problem`);
 a ``py:`` entrypoint that is not defined where it says or a ``cli:`` one
 that is not a subcommand; a feature whose brief is over
@@ -39,8 +40,10 @@ the merge base, whose every feature must still be a feature or ``retired``,
 and whose every ``retired`` ID must still be ``retired``.
 
 Everything is read statically: modules are parsed, never imported, except
-:mod:`autoforge.cli`, whose parser names the subcommands. No graph database,
-index or model is involved, and nothing is written.
+:mod:`autoforge.cli`, whose parser names the subcommands. Every file read in
+the worktree, the map itself and each test module of the FAST import scan
+included, is one :func:`_located` found inside the repository first. No graph
+database, index or model is involved, and nothing is written.
 """
 
 from __future__ import annotations
@@ -79,11 +82,23 @@ NOT_AUTHORITY = (
 
 
 class MapError(Exception):
-    """The map file is malformed: not TOML, out of shape or over a bound."""
+    """The map file is missing, outside the repository, not TOML, out of shape or over a bound."""
 
 
 class BriefTooLong(Exception):
     """A feature's brief is over :data:`CONTEXT_LIMIT`, though each of its parts is in bounds."""
+
+
+class UnsafeSuite(Exception):
+    """Test modules the FAST import scan may not read: there is no FAST selection.
+
+    ``problems`` has one line per file. A selection made without them would
+    look complete and miss what they import, so none is made.
+    """
+
+    def __init__(self, problems: Sequence[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = tuple(problems)
 
 
 @dataclass(frozen=True)
@@ -176,8 +191,10 @@ def parse(text: str) -> FeatureMap:
 
 def load(root: Path = REPO_ROOT) -> FeatureMap:
     """The map at ``root``'s ``tests/feature_map.toml``."""
-    path = root / MAP_PATH
-    data = path.read_bytes()
+    file, problem = _located(root, str(MAP_PATH))
+    if file is None:
+        raise MapError(f"the path {problem}")
+    data = file.read_bytes()
     if len(data) > MAX_MAP_BYTES:
         raise MapError(f"{MAP_PATH} is over {MAX_MAP_BYTES} bytes")
     return parse(data.decode("utf-8"))
@@ -189,7 +206,8 @@ def load(root: Path = REPO_ROOT) -> FeatureMap:
 def _located(root: Path, path: str) -> tuple[Path | None, str]:
     """The file ``path`` names inside ``root``, or ``None`` and what is wrong with it.
 
-    Every file the map names goes through here before it is read. ``path``
+    Every file this module reads goes through here first: the map, what it
+    names, and the test modules of :func:`fast_selection`'s scan. ``path``
     must be a plain relative path, and the file it reaches once every
     symbolic link on the way is followed must still be inside ``root``: a
     link in the repository to another place in it is fine.
@@ -361,24 +379,37 @@ class _Trees:
 _IMPORTERS: dict[tuple[object, ...], dict[str, frozenset[str]]] = {}
 
 
+def _suite_files(root: Path) -> tuple[Path, ...]:
+    """``ft.suite_files(root)``, or :class:`UnsafeSuite` when one is not inside ``root``."""
+    files, problems = [], []
+    for listed in ft.suite_files(root):
+        file, problem = _located(root, listed.relative_to(root).as_posix())
+        if file is None:
+            problems.append(f"no FAST selection: its import scan {problem}")
+        else:
+            files.append(file)
+    if problems:
+        raise UnsafeSuite(problems)
+    return tuple(files)
+
+
 def fast_selection(paths: Iterable[str], root: Path = REPO_ROOT) -> ft.Selection:
     """``ft.select(paths, root=root)``, with its import scan kept while no test module changes.
 
     The scan parses every test module and is most of a selection's cost; the
     drift check and a suggestion each make one. The selection itself is
     ``tests/fast_targets.py``'s rule, unchanged (``tests/test_feature_map.py``
-    compares the two).
+    compares the two). The scan is handed the files :func:`_suite_files` found
+    inside the repository and lists none itself; one that is not raises
+    :class:`UnsafeSuite` before any is read.
     """
-    suite = ft.suite_modules(root)
-    stamp = tuple(
-        (name, st.st_mtime_ns, st.st_size)
-        for name in suite
-        for st in [(root / "tests" / f"{name}.py").stat()]
-    )
+    files = _suite_files(root)
+    suite = tuple(sorted(f.stem for f in files))
+    stamp = tuple((f.name, st.st_mtime_ns, st.st_size) for f in files for st in [f.stat()])
     key = (str(root), stamp)
     if key not in _IMPORTERS:
         _IMPORTERS.clear()
-        _IMPORTERS[key] = ft.importers(root)
+        _IMPORTERS[key] = ft.importers_in(files)
     imported_by = _IMPORTERS[key]
     choices = tuple(
         ft.choose(path, suite=suite, imported_by=imported_by) for path in sorted(set(paths))
@@ -498,12 +529,16 @@ def _fast_disagreements(fmap: FeatureMap, root: Path) -> list[str]:
     feature's code path is expected to be one where a change already makes
     ``make test-fast`` run at least one of the feature's test modules. When
     it does not, one of the two maps is wrong about where a regression in
-    that workflow shows first.
+    that workflow shows first. Without a FAST selection to compare
+    (:class:`UnsafeSuite`), what prevents it is the disagreement.
     """
     paths = {p for f in fmap.features for p in f.code if _located(root, p)[0]}
     if not paths:
         return []
-    choices = {c.path: c for c in fast_selection(paths, root).choices}
+    try:
+        choices = {c.path: c for c in fast_selection(paths, root).choices}
+    except UnsafeSuite as exc:
+        return list(exc.problems)
     problems = []
     for f in fmap.features:
         modules = {PurePosixPath(t.partition("::")[0]).stem for t in f.tests}
@@ -622,7 +657,10 @@ class Suggestion:
 
 
 def suggest(fmap: FeatureMap, paths: Iterable[str], root: Path = REPO_ROOT) -> Suggestion:
-    """The features ``paths`` touch, their tests and the FAST selection of the same paths."""
+    """The features ``paths`` touch, their tests and the FAST selection of the same paths.
+
+    No selection, no suggestion: :class:`UnsafeSuite` is the caller's to report.
+    """
     ordered = sorted(set(paths))
     hits = {p: touched(fmap, p) for p in ordered}
     ids = {i for found in hits.values() for i in found}
@@ -703,7 +741,14 @@ def main(argv: Sequence[str] | None = None, *, root: Path = REPO_ROOT) -> int:
         else:
             merge_base, paths = ft.changed_paths(ns.base, root)
             origin = f"changed since {ns.base} (merge base {merge_base[:12]})"
-        for line in suggestion_report(suggest(fmap, paths, root), origin):
+        try:
+            suggestion = suggest(fmap, paths, root)
+        except UnsafeSuite as exc:
+            for problem in exc.problems:
+                print(f"feature_map: {problem}", file=sys.stderr)
+            print("feature_map: nothing suggested", file=sys.stderr)
+            return 1
+        for line in suggestion_report(suggestion, origin):
             print(line)
         return 0
     problems = drift(fmap, root)

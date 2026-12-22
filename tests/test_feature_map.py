@@ -12,22 +12,26 @@ reads the map (docs/feature-map.md).
 
 from __future__ import annotations
 
+import builtins
 import dataclasses
+import io
 import os
 import subprocess
 import textwrap
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
 
+from autoforge.executor import select_environment
 from tests import fast_targets as ft
 from tests import feature_map as fm
 
 from .conftest import (
     GIT_IDENT,
     ISOLATED_GIT_ENV,
+    ISOLATED_GIT_ENV_ALLOWLIST,
     NO_AUTO_MAINTENANCE,
-    git_out,
     isolated_git,
     state_tree,
 )
@@ -241,40 +245,109 @@ def test_a_mapped_test_is_a_definition_pytest_collects(tmp_path, source, test, p
 
 
 LINKED = {
-    "code": ("src/autoforge/x.py", "src/autoforge/x.py"),
-    "test": ("tests/test_x.py", "tests/test_x.py::test_a"),
-    "entrypoint": ("src/autoforge/x.py", "py:autoforge.x:f"),
-    "doc": ("docs/x.md", "docs/x.md#Title"),
+    "code": ("src/autoforge/x.py", "FM-A code 'src/autoforge/x.py': names "),
+    "test": ("tests/test_x.py", "FM-A test 'tests/test_x.py::test_a': names "),
+    "entrypoint": ("src/autoforge/x.py", "FM-A entrypoint 'py:autoforge.x:f': names "),
+    "doc": ("docs/x.md", "FM-A doc 'docs/x.md#Title': names "),
+    "scanned test": ("tests/test_unmapped.py", "no FAST selection: its import scan names "),
+    "map": ("tests/feature_map.toml", "tests/feature_map.toml: the path names "),
 }
+OUTSIDE = "takes outside the repository"
 
 
-@pytest.mark.parametrize("kind", LINKED)
-@pytest.mark.parametrize("level", ["leaf", "intermediate"])
-def test_a_file_a_link_takes_outside_the_repository_is_drift(tmp_path, monkeypatch, kind, level):
-    """The file reached must be the repository's, whichever part of its path
-    is the link, and one that is not is never read."""
+def _linked_tree(tmp_path: Path, kind: str, level: str) -> tuple[Path, Path]:
+    """:func:`_tree` with its map and an unmapped test, and where ``kind``'s file really is.
+
+    That file, or the directory holding it, is a link out of the tree, and
+    what it reaches is neither Python, TOML nor UTF-8.
+    """
     root = _tree(tmp_path)
-    path, entry = LINKED[kind]
-    linked = root / path if level == "leaf" else (root / path).parent
+    _write_map(root, FEATURE)
+    (root / "tests/test_unmapped.py").write_text("import autoforge.x\n", encoding="utf-8")
+    path = root / LINKED[kind][0]
+    linked = path if level == "leaf" else path.parent
     outside = tmp_path / "outside" / linked.name
     outside.parent.mkdir()
     linked.rename(outside)
     linked.symlink_to(outside)
-    assert (root / path).is_file(), "the link resolves: only containment refuses it"
-    # The FAST scan reads every test module on its own account, mapped or not.
-    monkeypatch.setattr(fm, "_fast_disagreements", lambda *args: [])
-    read: list[Path] = []
-    for name in ("read_bytes", "read_text"):
-        real = getattr(Path, name)
-        monkeypatch.setattr(
-            Path,
-            name,
-            lambda self, *a, _real=real, **kw: read.append(self) or _real(self, *a, **kw),
-        )
-    problems = fm.drift(fm.parse(FEATURE), root)
-    needle = f"FM-A {kind} {entry!r}: names "
-    assert [p for p in problems if p.startswith(needle) and "takes outside the repository" in p]
-    assert root / path not in read
+    path.write_bytes(b"def (\xff = [\n")
+    assert path.is_file(), "the link resolves: only containment refuses it"
+    return root, outside.parent
+
+
+@pytest.fixture
+def opened(monkeypatch) -> list[Path]:
+    """The real path of every file Python opens, by whichever call."""
+    seen: list[Path] = []
+    for module, name in ((builtins, "open"), (io, "open"), (os, "open")):
+        real = getattr(module, name)
+
+        def record(file, *args, _real=real, **kwargs):
+            if not isinstance(file, int):
+                seen.append(Path(os.path.realpath(os.fsdecode(file))))
+            return _real(file, *args, **kwargs)
+
+        monkeypatch.setattr(module, name, record)
+    return seen
+
+
+@pytest.mark.parametrize("command", [["check"], ["suggest", "src/autoforge/x.py"]], ids=" ".join)
+@pytest.mark.parametrize("level", ["leaf", "intermediate"])
+@pytest.mark.parametrize("kind", LINKED)
+def test_no_command_reads_a_file_a_link_takes_outside_the_repository(
+    tmp_path, capsys, opened, kind, level, command
+):
+    """Whole commands, the real FAST scan included: whichever file it is and
+    whichever part of its path is the link, nothing outside is opened."""
+    root, outside = _linked_tree(tmp_path, kind, level)
+    opened.clear()
+    code = fm.main(command, root=root)
+    out, err = capsys.readouterr()
+    assert not [p for p in opened if p.is_relative_to(outside.resolve())]
+    # A linked ``tests/`` holds the map too, which is refused before the rest.
+    map_refused = (root / fm.MAP_PATH).resolve().is_relative_to(outside.resolve())
+    if not map_refused:
+        assert (root / fm.MAP_PATH).resolve() in opened, "the recorder sees what is read"
+    if command == ["check"] or map_refused or kind in ("test", "scanned test"):
+        needle = LINKED["map" if map_refused else kind][1]
+        if command != ["check"] and not map_refused:
+            needle = f"no FAST selection: its import scan names {LINKED[kind][0]}, "
+        assert code == 1 and out == ""
+        assert [line for line in err.splitlines() if needle in line and OUTSIDE in line], err
+    else:
+        # A suggestion reads test modules only; the file it need not read is no obstacle.
+        assert code == 0 and err == ""
+
+
+@pytest.mark.parametrize("kind", ["test", "scanned test"])
+@pytest.mark.parametrize("level", ["leaf", "intermediate"])
+def test_an_unsafe_test_module_leaves_no_fast_selection(tmp_path, opened, kind, level):
+    """Refused before any test module is read, and never a selection of the others."""
+    fmap = fm.parse(FEATURE)
+    root, _outside = _linked_tree(tmp_path, kind, level)
+    opened.clear()
+    with pytest.raises(fm.UnsafeSuite) as caught:
+        fm.suggest(fmap, ["src/autoforge/x.py"], root)
+    assert opened == []
+    assert len(caught.value.problems) == (1 if level == "leaf" else 2)
+    needle, problems = LINKED[kind][1], fm.drift(fmap, root)
+    assert set(caught.value.problems) <= set(problems)
+    assert [p for p in problems if p.startswith(needle) and OUTSIDE in p]
+
+
+def test_a_kept_fast_scan_does_not_answer_for_a_module_linked_out_since(tmp_path):
+    root = _tree(tmp_path)
+    module = root / "tests/test_x.py"
+    assert fm.fast_selection(["src/autoforge/x.py"], root).suite == ("test_x",)
+    module.rename(tmp_path / "moved.py")  # the same size and modification time
+    module.symlink_to(tmp_path / "moved.py")
+    with pytest.raises(fm.UnsafeSuite):
+        fm.fast_selection(["src/autoforge/x.py"], root)
+
+
+def test_a_missing_map_is_refused_and_not_a_crash(tmp_path, capsys):
+    assert fm.main(["check"], root=_tree(tmp_path)) == 1
+    assert "names tests/feature_map.toml, which does not exist" in capsys.readouterr().err
 
 
 def test_a_link_inside_the_repository_and_a_linked_root_are_no_drift(tmp_path):
@@ -472,22 +545,58 @@ def _tree(tmp_path: Path) -> Path:
     return root
 
 
-@pytest.fixture
-def map_repo(tmp_path, monkeypatch) -> Path:
-    """:func:`_tree` committed on ``main``, for the commands that read git.
-
-    Its writes are ``isolated_git``'s. The tool under test runs git with the
-    environment it inherits, so for the test that environment holds no
-    ``GIT_*`` variable but the ones that keep the operator's configuration out.
-    """
+def _clear_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No ``GIT_*`` variable but the ones that keep the operator's configuration out."""
     for name in [n for n in os.environ if n.startswith("GIT_")]:
         monkeypatch.delenv(name)
     for name, value in ISOLATED_GIT_ENV.items():
         monkeypatch.setenv(name, value)
+
+
+@pytest.fixture
+def operator_repo(tmp_path, monkeypatch) -> Iterator[Path]:
+    """A repository the inherited environment names in full; nothing may write to it.
+
+    The stand-in for the shell the suite was started from. Every repository
+    test here depends on it (through ``map_repo`` or ``operator_git``), so a
+    git any of them runs with the inherited environment, in a fixture, a
+    control or a test, lands here or fails, and the check after the test
+    says so. The real shell's own ``GIT_*`` variables are gone before the
+    first git runs.
+    """
+    _clear_git_env(monkeypatch)
+    repo = tmp_path / "operator"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "the operator's")
+    git_dir = repo / ".git"
+    for name, value in {
+        "GIT_DIR": git_dir,
+        "GIT_WORK_TREE": repo,
+        "GIT_INDEX_FILE": git_dir / "index",
+        "GIT_COMMON_DIR": git_dir,
+        "GIT_OBJECT_DIRECTORY": git_dir / "objects",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": git_dir / "objects",
+    }.items():
+        monkeypatch.setenv(name, str(value))
+    before = state_tree(repo)
+    yield repo
+    assert state_tree(repo) == before, "a git of this test used the inherited environment"
+
+
+@pytest.fixture
+def map_repo(tmp_path, monkeypatch, operator_repo) -> Path:
+    """:func:`_tree` committed on ``main``, for the commands that read git.
+
+    Its writes are ``isolated_git``'s. The tool under test runs git with the
+    environment it inherits, so for the test :func:`_clear_git_env` cleans that,
+    after those writes: they are held to need no clean environment.
+    """
     repo = _tree(tmp_path)
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "base")
+    _clear_git_env(monkeypatch)
     return repo
 
 
@@ -560,13 +669,23 @@ def test_base_problems_keeps_features_and_retired_ids_apart():
     assert back.startswith("FM-B: retired there, now a feature again")
 
 
+def _redirected_git(overrides: Mapping[str, str], *args: str) -> str:
+    """A git redirected by ``overrides`` and by nothing it inherits; its stdout, stripped."""
+    env = {**select_environment(ISOLATED_GIT_ENV_ALLOWLIST), **ISOLATED_GIT_ENV, **overrides}
+    res = subprocess.run(["git", *args], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, f"git {' '.join(args)}: {res.stderr}"
+    return res.stdout.strip()
+
+
 @pytest.fixture
-def operator_git(tmp_path, monkeypatch) -> tuple[Path, Path]:
+def operator_git(tmp_path, monkeypatch, operator_repo) -> tuple[Path, Path]:
     """A repository the environment redirects every git to, and the file its hooks write.
 
     The sentinel of an operator's shell: ``GIT_DIR``, ``GIT_WORK_TREE`` and
     ``GIT_INDEX_FILE`` of another checkout, and hooks from the global
-    configuration and from ``GIT_CONFIG_*``.
+    configuration and from ``GIT_CONFIG_*``. ``operator_repo``'s common and
+    object directories stay in the environment beside them, so the control
+    below, which commits, is given its variables and inherits none.
     """
     decoy, ran, hooks = tmp_path / "decoy", tmp_path / "hook-ran", tmp_path / "hooks"
     decoy.mkdir()
@@ -578,7 +697,7 @@ def operator_git(tmp_path, monkeypatch) -> tuple[Path, Path]:
         (hooks / name).chmod(0o755)
     config = tmp_path / "gitconfig"
     config.write_text(f'[core]\n\thooksPath = "{hooks}"\n', encoding="utf-8")
-    for name, value in {
+    overrides = {
         "GIT_DIR": str(decoy / ".git"),
         "GIT_WORK_TREE": str(decoy),
         "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
@@ -586,14 +705,16 @@ def operator_git(tmp_path, monkeypatch) -> tuple[Path, Path]:
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "core.hooksPath",
         "GIT_CONFIG_VALUE_0": str(hooks),
-    }.items():
-        monkeypatch.setenv(name, value)
-    # The sentinel works: a git that is not isolated lands in the decoy, `-C`
+    }
+    # The sentinel works: a git these variables reach lands in the decoy, `-C`
     # or not, and runs the hooks.
-    git_out("-C", str(tmp_path), *NO_AUTO_MAINTENANCE, *GIT_IDENT, "commit", "--allow-empty", "-mx")
-    assert git_out("-C", str(tmp_path), "rev-list", "--count", "HEAD") == "2"
+    at = ("-C", str(tmp_path), *NO_AUTO_MAINTENANCE, *GIT_IDENT)
+    _redirected_git(overrides, *at, "commit", "--allow-empty", "-mx")
+    assert _redirected_git(overrides, *at, "rev-list", "--count", "HEAD") == "2"
     assert ran.exists()
     ran.unlink()
+    for name, value in overrides.items():
+        monkeypatch.setenv(name, value)
     return decoy, ran
 
 
@@ -606,8 +727,9 @@ def decoy_before(operator_git) -> dict[str, tuple]:
 def test_the_repository_tests_never_reach_the_operators_git(
     operator_git, decoy_before, map_repo, capsys
 ):
-    """Requested in that order: the sentinel is in the environment before
-    ``map_repo`` initializes, stages and commits, and when the tool reads."""
+    """Requested in that order: the sentinel is in the environment while
+    ``map_repo`` initializes, stages and commits. ``operator_repo`` holds the
+    sentinel's own commit, and everything else here, to the same rule."""
     decoy, ran = operator_git
     _commit_map(map_repo, FEATURE)
     _write_map(map_repo, FEATURE.replace("FM-A", "FM-B"))
