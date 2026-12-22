@@ -51,7 +51,7 @@ ADR 0010 D9's mapping in `tests/fast_targets.py`, as it stands at
 `15839b29`:
 
 - **What it maps:** every file under `src/autoforge/` and every helper
-  module under `tests/` to test modules, either `FULL` (13 of its 107 entries,
+  module under `tests/` to test modules, either `FULL` (13 of its 105 entries,
   such as `engine.py` and the prompt templates), the scripted loop plus a
   feature's modules, or a feature's modules alone. A test module maps to
   itself, and every path adds the test modules that import its module.
