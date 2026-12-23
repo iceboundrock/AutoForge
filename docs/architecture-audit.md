@@ -80,8 +80,8 @@
   `_complete_fix`, `_complete_review`, `_save_plan` and `_save` use the
   named points of `crash_points.py` or the public `save`; and
   `tests/test_engine_seams.py` is F2's negative test for the 14 patched
-  names other than the two offline guards. §8's script reads 29 files, 67
-  members and 159 references there, 63 of them patches, against 41, 76, 405
+  names other than the two offline guards. §8's script reads 30 files, 68
+  members and 160 references there, 63 of them patches, against 41, 76, 405
   and 139 just before. No clock is injected: the one a test replaced went
   with Memory. The 34 private members still patched are pinned in that
   file. F8: `config_file_placement_problem` is in `config_placement.py`, so
