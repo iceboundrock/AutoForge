@@ -548,6 +548,14 @@ suite. `make check`, `make check-matrix` and CI never run it, and the
 controller neither runs nor reads it: its `validation.commands`, the merge
 gate and the required `ci` check decide as before.
 
+For the workflows `tests/feature_map.toml` maps (`resume`, `unblock`,
+candidate validation, the review certificate, inline review),
+`uv run python -m tests.feature_map suggest --base main` names the tests
+of the workflows your change touches beside the same FAST selection, and
+`context <ID>` prints a workflow's invariants and where they live. It runs
+nothing and is no more evidence than FAST
+([The feature map pilot](feature-map.md)).
+
 ## Continuous integration
 
 The same checks run hosted on every pull request and every push to

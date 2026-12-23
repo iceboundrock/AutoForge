@@ -1,0 +1,203 @@
+# The feature map pilot (#578): a few user-visible workflows, each joining a
+# stable ID to the intent it serves, the invariants it must keep, and the
+# entrypoints, code, tests and documents behind it.
+#
+# Guidance for whoever changes one of these workflows, never authority: the
+# controller, its prompts, `make check` and CI read none of it, and a
+# suggestion made from it never narrows what runs (docs/feature-map.md).
+# `uv run python -m tests.feature_map check` and tests/test_feature_map.py
+# fail when an entry drifts from the repository.
+#
+# Each [[feature]] has exactly these keys:
+#   id           FM-<WORDS>, upper case; never renamed or reused: a feature
+#                that goes away moves its ID to `retired`
+#   title        one line
+#   intent       what the operator gets, in their words
+#   invariants   what must keep holding; each one short, naming its source
+#   entrypoints  "cli:<subcommand>" or "py:<module>:<qualified name>"
+#   code         repository paths of the modules that implement it
+#   tests        "tests/test_<x>.py::<test>" or "...::<Class>::<test>"
+#   docs         "<path>" or "<path>#<heading text, exactly as written>"
+
+retired = []
+
+[[feature]]
+id = "FM-RESUME"
+title = "Resume a persisted run"
+intent = "An operator continues a run from its state file after a stop, a crash, Ctrl-C or a reboot, without starting over."
+invariants = [
+  "State is loaded, decided on and executed under one repository lock; a snapshot read before the lock is never executed.",
+  "--max-steps bounds one invocation; workflow.max_total_steps bounds the whole run and resume never resets it.",
+  "A configuration whose profile routing or worktree root differs, or whose sandbox.mode is weaker, is refused with nothing written unless --accept-config-change, which is logged first.",
+  "resume --dry-run takes no lock and writes nothing.",
+]
+entrypoints = [
+  "cli:resume",
+  "py:autoforge.cli:cmd_resume",
+  "py:autoforge.engine:ControllerEngine.run",
+]
+code = [
+  "src/autoforge/cli.py",
+  "src/autoforge/engine.py",
+  "src/autoforge/locking.py",
+]
+tests = [
+  "tests/test_cli.py::test_resume_executes_the_state_seen_under_the_lock_not_a_pre_lock_snapshot",
+  "tests/test_cli.py::test_resume_never_resets_the_step_budget",
+  "tests/test_cli.py::test_step_and_resume_dry_run_take_no_lock",
+  "tests/test_cli.py::test_resume_dry_run_reports_a_mismatch_and_writes_nothing",
+  "tests/test_cli.py::test_resume_without_the_config_a_run_started_with_refuses_before_anything_runs",
+  "tests/test_cli.py::test_resume_without_state_errors",
+  "tests/test_engine.py::test_step_budget_is_cumulative_and_survives_resume",
+]
+docs = [
+  "docs/usage.md#Commands",
+  "docs/troubleshooting.md#resume, unblock or a new run",
+]
+
+[[feature]]
+id = "FM-UNBLOCK"
+title = "Leave BLOCKED through the operator's unblock"
+intent = "An operator who fixed the cause of a BLOCKED stop asks the controller to decide again from live GitHub."
+invariants = [
+  "Only a BLOCKED run is unblocked; the reason is required and bounded, recorded, and never the evidence the decision rests on.",
+  "The controller re-inspects GitHub and re-enters the one phase that inspection supports, through the ordinary transition validation, or refuses and stays BLOCKED with nothing written.",
+  "No agent runs until resume; unblock --dry-run writes nothing.",
+]
+entrypoints = [
+  "cli:unblock",
+  "py:autoforge.cli:cmd_unblock",
+  "py:autoforge.engine:ControllerEngine.unblock",
+  "py:autoforge.engine:ControllerEngine.unblock_preview",
+]
+code = [
+  "src/autoforge/cli.py",
+  "src/autoforge/engine.py",
+  "src/autoforge/transitions.py",
+]
+tests = [
+  "tests/test_unblock.py::test_unblock_requires_a_blocked_run",
+  "tests/test_unblock.py::test_unblock_requires_a_reason",
+  "tests/test_unblock.py::test_unblock_bounds_the_reason_length",
+  "tests/test_cli.py::test_unblock_reenters_a_phase_and_resume_continues",
+  "tests/test_cli.py::test_unblock_refusal_leaves_the_run_blocked_and_exits_1",
+  "tests/test_cli.py::test_unblock_dry_run_previews_and_writes_nothing",
+  "tests/test_cli.py::test_unblock_is_refused_while_the_repository_is_locked",
+]
+docs = [
+  "docs/agent-guides/workflow.md#Leaving BLOCKED: the operator's unblock",
+  "docs/troubleshooting.md#BLOCKED: the controller will not decide alone",
+  "docs/usage.md#BLOCKED: fix the cause, then unblock",
+]
+
+[[feature]]
+id = "FM-CANDIDATE-VALIDATION"
+title = "The controller validates the exact candidate"
+intent = "Before a candidate is published or reviewed, the controller itself runs the operator's validation.commands on a byte-exact export of that exact commit."
+invariants = [
+  "With a non-empty validation.commands, a producer gate needs a passing record of every definition before the first effect intent, and a REVIEW entry binds the PR head's evidence before the reviewer launches (ADR 0006 D5.1, D5.5).",
+  "Needing evidence is not rerunning: both reuse an applicable PASS, or a FAIL or TIMEOUT no unblock overrode, and run only what has neither; a REVIEW round completed from its journal validates nothing.",
+  "In ANALYZE_EXECUTE and FIX a failing candidate is not published: the relaunch sees the controller's failure section, and the third failure of the phase entry blocks.",
+  "A failing REPLAN_REEXECUTE replacement is rejected unpublished, with no failure counter and no relaunch; at REVIEW a failure is shown to the reviewer, and a clean result over it is refused.",
+  "An agent's tests and tests_passed are claims: they neither skip nor satisfy the set (ADR 0010 D3).",
+  "A record stands for its own definition, index, candidate and policy; a narrower PASS is no evidence for a wider definition (ADR 0010 D4).",
+]
+entrypoints = [
+  "py:autoforge.engine:ControllerEngine._producer_gate",
+  "py:autoforge.evidence:definitions",
+  "py:autoforge.evidence:check_evidence",
+]
+code = [
+  "src/autoforge/engine.py",
+  "src/autoforge/evidence.py",
+  "src/autoforge/materialize.py",
+]
+tests = [
+  "tests/test_validation_gates.py::test_a_failing_implementation_is_not_published_and_its_relaunch_sees_the_failure",
+  "tests/test_validation_gates.py::test_repeated_failures_reach_the_bound_and_block_naming_the_record",
+  "tests/test_validation_gates.py::test_an_implementers_fast_pass_is_a_claim_that_neither_skips_nor_satisfies_the_set",
+  "tests/test_validation_gates.py::test_a_failing_fix_is_not_pushed_and_starts_no_review",
+  "tests/test_validation_gates.py::test_a_human_push_is_validated_at_review_entry_and_older_records_are_not_presented",
+  "tests/test_validation_gates.py::test_the_same_failing_candidate_is_not_run_again_but_counts_again",
+  "tests/test_validation_gates.py::test_a_review_after_a_producer_reuses_its_records_and_binds_them",
+  "tests/test_validation_gates.py::test_a_clean_result_over_a_failure_is_refused_then_corrected",
+  "tests/test_validation_gates.py::test_a_journal_completed_review_validates_nothing",
+  "tests/test_replan.py::test_a_replacement_that_fails_validation_is_rejected_before_any_effect",
+]
+docs = [
+  "docs/usage.md#Candidate validation evidence",
+  "docs/agent-guides/workflow.md#Candidate validation gates",
+  "docs/adr/0006-candidate-validation-evidence-and-review-certificates.md#2.5 Placement: controller gates around existing transitions (item 5)",
+  "docs/adr/0010-fast-feedback-and-full-validation-evidence.md#2.1 FAST is feedback, never evidence",
+]
+
+[[feature]]
+id = "FM-REVIEW-CERTIFICATE"
+title = "A clean review leaves a certificate the merge gate requires"
+intent = "A clean REVIEW round over complete evidence leaves a review certificate, which READY_FOR_MERGE and every merge gate pass require."
+invariants = [
+  "Issued only for a clean round whose every presented record passed on that exact commit, in the same write as the transition.",
+  "It stops applying when the PR, HEAD, base, merge base, validation set or policy changes; unblock then decides a fresh REVIEW round.",
+  "It is no permission to merge: the merge gate still reads the check rollup, check definitions, protected paths, merge.verification_commands and safety.allow_merge.",
+  "An edited certificate is refused at load and never reissued.",
+]
+entrypoints = [
+  "py:autoforge.engine:ControllerEngine._issue_review_certificate",
+  "py:autoforge.certificate:remote_certificate",
+  "py:autoforge.certificate:certificate_problem",
+]
+code = [
+  "src/autoforge/engine.py",
+  "src/autoforge/certificate.py",
+  "src/autoforge/evidence.py",
+  "src/autoforge/premerge.py",
+]
+tests = [
+  "tests/test_review_certificate.py::test_a_clean_round_writes_a_certificate_of_its_exact_inputs",
+  "tests/test_review_certificate.py::test_a_needs_fix_round_writes_no_certificate",
+  "tests/test_review_certificate.py::test_the_certificate_and_the_transition_are_one_write",
+  "tests/test_review_certificate.py::test_an_edited_certificate_is_refused_at_load_never_reissued",
+  "tests/test_certificate.py::test_issuance_is_refused_over_a_non_pass_record",
+  "tests/test_merge_certificate.py::test_no_certificate_blocks_before_anything_else_and_unblock_decides_review",
+  "tests/test_merge_certificate.py::test_a_set_or_policy_changed_since_issuance_blocks_naming_it",
+  "tests/test_merge_certificate.py::test_every_other_gate_still_refuses_with_an_applicable_certificate",
+]
+docs = [
+  "docs/usage.md#Candidate validation evidence",
+  "docs/adr/0006-candidate-validation-evidence-and-review-certificates.md#2.12 The `ReviewCertificate` (item 12)",
+  'docs/adr/0006-candidate-validation-evidence-and-review-certificates.md#2.13 MERGE: a fresh live gate, never "certificate ⇒ merge" (item 13)',
+]
+
+[[feature]]
+id = "FM-INLINE-REVIEW"
+title = "Review findings as inline comments, threads resolved once fixed"
+intent = "A REVIEW round's anchored findings also appear on the PR's diff, and their threads are resolved once a verified fix lands."
+invariants = [
+  "The round's comment stays the record; the inline review is advisory and never stops the round.",
+  "An anchor is kept only when every line it names is in one hunk of the diff GitHub computes for the bound revision; any other finding stays in the round's comment only.",
+  "The review is submitted with event COMMENT at the reviewed HEAD, never APPROVE or REQUEST_CHANGES.",
+  "A thread is resolved only when the last FIX claimed its finding fixed with a verified commit, its first comment was never edited and nobody replied.",
+]
+entrypoints = [
+  "py:autoforge.inline_review:plan_inline_comments",
+  "py:autoforge.inline_review:threads_to_resolve",
+  "py:autoforge.inline_publication:drive_advisory",
+]
+code = [
+  "src/autoforge/inline_review.py",
+  "src/autoforge/inline_publication.py",
+  "src/autoforge/engine.py",
+]
+tests = [
+  "tests/test_inline_review.py::test_only_findings_anchored_in_the_diff_get_a_comment_ending_with_their_marker",
+  "tests/test_inline_review.py::test_an_anchor_outside_a_hunk_or_across_two_is_refused",
+  "tests/test_inline_review.py::test_a_refused_inline_review_never_stops_the_round",
+  "tests/test_inline_review.py::test_an_unreadable_outcome_is_reconciled_and_never_sent_twice",
+  "tests/test_inline_review.py::test_a_thread_is_resolved_only_under_every_condition",
+  "tests/test_inline_review.py::test_a_thread_whose_finding_was_not_claimed_fixed_stays_open",
+  "tests/test_inline_review.py::test_the_next_round_resolves_only_the_threads_of_verified_fixes",
+]
+docs = [
+  "docs/agent-guides/github-safety.md#A round's inline review and its threads (#651)",
+  "docs/adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md#10. Amendment of 2026-12-08: inline review comments (#651)",
+]

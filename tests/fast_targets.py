@@ -215,6 +215,9 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/review_eval.py": (),
     "tests/review_corpus.py": (),
     "tests/fast_targets.py": (),
+    # #578's feature map pilot: its data, and its drift check against the repository
+    "tests/feature_map.py": (),
+    "tests/feature_map.toml": ("test_feature_map",),
     "tests/stop_corpus.py": ("test_run_scorecard",),  # its run log readers
     "tests/run_scorecard.py": (),
     "tests/live_pi.py": (),
@@ -273,9 +276,14 @@ class Selection:
         return [f"tests/{m}.py" for m in self.modules]
 
 
+def suite_files(root: Path = REPO_ROOT) -> tuple[Path, ...]:
+    """The file of every test module the default suite collects (``testpaths = ["tests"]``)."""
+    return tuple(sorted((root / "tests").glob("test_*.py")))
+
+
 def suite_modules(root: Path = REPO_ROOT) -> tuple[str, ...]:
-    """Every test module the default suite collects (``testpaths = ["tests"]``)."""
-    return tuple(sorted(p.stem for p in (root / "tests").glob("test_*.py")))
+    """The name of every test module of :func:`suite_files`."""
+    return tuple(sorted(p.stem for p in suite_files(root)))
 
 
 def module_name(path: str) -> str | None:
@@ -313,8 +321,13 @@ def _imported(tree: ast.AST) -> set[str]:
 
 def importers(root: Path = REPO_ROOT) -> dict[str, frozenset[str]]:
     """For each module, the test modules that import it directly."""
+    return importers_in(suite_files(root))
+
+
+def importers_in(files: Iterable[Path]) -> dict[str, frozenset[str]]:
+    """:func:`importers` over ``files``, the test modules' files: it reads those and no other."""
     found: dict[str, set[str]] = {}
-    for path in sorted((root / "tests").glob("test_*.py")):
+    for path in files:
         tree = ast.parse(path.read_bytes(), filename=str(path))
         for name in _imported(tree):
             found.setdefault(name, set()).add(path.stem)
