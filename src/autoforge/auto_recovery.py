@@ -70,8 +70,9 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from typing import NoReturn
 
-from . import errors
+from . import errors, record_fields
 from .claims import RECOVERY_AUDIT, scan
 from .effects import (
     EffectKind,
@@ -477,17 +478,17 @@ def _refusal(
 # -- the journal (D8) ---------------------------------------------------------------
 
 
-def _fail(what: str, message: str) -> errors.StateError:
-    return errors.StateError(f"state field 'auto_recovery': {what} {message}")
+def _fail(what: str, message: str) -> NoReturn:
+    record_fields.fail(f"state field 'auto_recovery': {what}", message)
 
 
 def _exact(raw: object, keys: tuple[str, ...], what: str) -> dict:
     if not isinstance(raw, dict):
-        raise _fail(what, "must be an object")
+        _fail(what, "must be an object")
     missing = [k for k in keys if k not in raw]
     unknown = sorted(k for k in raw if k not in keys)
     if missing or unknown:
-        raise _fail(
+        _fail(
             what,
             f"must hold exactly {', '.join(keys)}"
             + (f" (missing {', '.join(missing)})" if missing else "")
@@ -498,15 +499,15 @@ def _exact(raw: object, keys: tuple[str, ...], what: str) -> dict:
 
 def _int(value: object, what: str, minimum: int, maximum: int | None = None) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
-        raise _fail(what, f"must be an integer >= {minimum}")
+        _fail(what, f"must be an integer >= {minimum}")
     if maximum is not None and value > maximum:
-        raise _fail(what, f"must be at most {maximum}")
+        _fail(what, f"must be at most {maximum}")
     return value
 
 
 def _str(value: object, what: str, max_chars: int) -> str:
     if not isinstance(value, str) or len(value) > max_chars:
-        raise _fail(what, f"must be a string of at most {max_chars} characters")
+        _fail(what, f"must be a string of at most {max_chars} characters")
     return value
 
 
@@ -515,9 +516,9 @@ def _phase(value: object, what: str) -> Phase:
     try:
         phase = Phase(text)
     except ValueError:
-        raise _fail(what, "is not a phase") from None
+        _fail(what, "is not a phase")
     if phase not in AGENT_PHASES:
-        raise _fail(what, f"names {phase.value}, which launches no agent")
+        _fail(what, f"names {phase.value}, which launches no agent")
     return phase
 
 
@@ -528,7 +529,7 @@ def _canonical_issue(value: object, what: str) -> str:
             return text
     except errors.ConfigurationError:
         pass
-    raise _fail(what, "must be a canonical issue URL")
+    _fail(what, "must be a canonical issue URL")
 
 
 def _canonical_pr(value: object, what: str) -> str:
@@ -540,7 +541,7 @@ def _canonical_pr(value: object, what: str) -> str:
             return text
     except errors.ConfigurationError:
         pass
-    raise _fail(what, "must be empty or a canonical PR URL")
+    _fail(what, "must be empty or a canonical PR URL")
 
 
 @dataclass(frozen=True)
@@ -619,12 +620,12 @@ class RunLogProgress:
         try:
             stage = RunLogStage(_str(data["stage"], f"{what}.stage", _MAX_TEXT_CHARS))
         except ValueError:
-            raise _fail(f"{what}.stage", "is not a run log stage") from None
+            _fail(f"{what}.stage", "is not a run log stage")
         step_dir = _str(data["step_dir"], f"{what}.step_dir", _MAX_STEP_DIR_CHARS)
         if stage is RunLogStage.INTENDED and step_dir:
-            raise _fail(what, "names a step directory before its write was attempted")
+            _fail(what, "names a step directory before its write was attempted")
         if stage is not RunLogStage.INTENDED and not STEP_DIR_RE.fullmatch(step_dir):
-            raise _fail(f"{what}.step_dir", "must name a step directory of the run log")
+            _fail(f"{what}.step_dir", "must name a step directory of the run log")
         return cls(stage, step_dir)
 
 
@@ -711,46 +712,46 @@ class DecisionEntry:
         seq = _int(data["seq"], f"{what}.seq", 1)
         decided_at = _str(data["decided_at"], f"{what}.decided_at", _MAX_TEXT_CHARS)
         if not _TIMESTAMP_RE.fullmatch(decided_at):
-            raise _fail(f"{what}.decided_at", "must be an ISO 8601 UTC time")
+            _fail(f"{what}.decided_at", "must be an ISO 8601 UTC time")
         error = _str(data["error"], f"{what}.error", _MAX_ERROR_CLASS_CHARS)
         if not _ERROR_CLASS_RE.fullmatch(error):
-            raise _fail(f"{what}.error", "must be an error class name")
+            _fail(f"{what}.error", "must be an error class name")
         try:
             category = RecoveryCategory(_str(data["category"], f"{what}.category", 64))
         except ValueError:
-            raise _fail(f"{what}.category", "is not a recovery category") from None
+            _fail(f"{what}.category", "is not a recovery category")
         refusal_text = _str(data["refusal"], f"{what}.refusal", 64)
         try:
             refusal = Refusal(refusal_text) if refusal_text else None
         except ValueError:
-            raise _fail(f"{what}.refusal", "is not a refusal") from None
+            _fail(f"{what}.refusal", "is not a refusal")
         if refusal is None and category not in ALLOWLIST:
-            raise _fail(what, f"relaunches a {category.value} failure, which is not allowlisted")
+            _fail(what, f"relaunches a {category.value} failure, which is not allowlisted")
         relaunches = _int(
             data["relaunches"], f"{what}.relaunches", 0, MAX_AUTOMATIC_RELAUNCHES_PER_STEP
         )
         if refusal is None and relaunches < 1:
-            raise _fail(what, "relaunches without counting the relaunch")
+            _fail(what, "relaunches without counting the relaunch")
         step = StepKey.from_dict(data["step"], f"{what}.step")
         try:
             audit = EffectRecord.from_dict(data["audit"], f"{what}.audit")
         except errors.StateError as exc:
-            raise _fail(f"{what}.audit", f"is not a valid effect record ({exc})") from None
+            _fail(f"{what}.audit", f"is not a valid effect record ({exc})")
         if audit.kind is not EffectKind.RECOVERY_AUDIT_COMMENT:
-            raise _fail(f"{what}.audit", f"must be a {EffectKind.RECOVERY_AUDIT_COMMENT.value}")
+            _fail(f"{what}.audit", f"must be a {EffectKind.RECOVERY_AUDIT_COMMENT.value}")
         if audit.position != 0:
-            raise _fail(f"{what}.audit", "must be at position 0")
+            _fail(f"{what}.audit", "must be at position 0")
         if audit.owner.run_id != run_id:
-            raise _fail(f"{what}.audit", "belongs to another run than the state's")
+            _fail(f"{what}.audit", "belongs to another run than the state's")
         if (
             audit.owner.phase is not step.phase
             or audit.owner.issue_url != step.issue_url
             or audit.owner.pr_url != step.pr_url
         ):
-            raise _fail(f"{what}.audit", "belongs to another step than its decision")
+            _fail(f"{what}.audit", "belongs to another step than its decision")
         claim = scan(RECOVERY_AUDIT, audit.marker).claims[0]
         if claim.seq != seq:
-            raise _fail(f"{what}.audit", "carries the marker of another decision")
+            _fail(f"{what}.audit", "carries the marker of another decision")
         return cls(
             seq=seq,
             decided_at=decided_at,
@@ -813,18 +814,18 @@ class RecoveryJournal:
         relaunches = _int(data["relaunches"], "relaunches", 0, MAX_AUTOMATIC_RELAUNCHES_PER_STEP)
         raw_categories = data["categories"]
         if not isinstance(raw_categories, dict):
-            raise _fail("categories", "must be an object")
+            _fail("categories", "must be an object")
         categories: dict[str, int] = {}
         for key, count in raw_categories.items():
             try:
                 RecoveryCategory(key)
             except ValueError:
-                raise _fail("categories", f"names an unknown category {str(key)[:40]!r}") from None
+                _fail("categories", f"names an unknown category {str(key)[:40]!r}")
             categories[key] = _int(count, f"categories[{key}]", 1)
         seq = _int(data["seq"], "seq", 1)
         raw_decisions = data["decisions"]
         if not isinstance(raw_decisions, list) or len(raw_decisions) > MAX_RECOVERY_DECISIONS:
-            raise _fail("decisions", f"must be a list of at most {MAX_RECOVERY_DECISIONS}")
+            _fail("decisions", f"must be a list of at most {MAX_RECOVERY_DECISIONS}")
         decisions = tuple(
             DecisionEntry.from_dict(item, f"decisions[{i}]", run_id)
             for i, item in enumerate(raw_decisions)
@@ -832,16 +833,14 @@ class RecoveryJournal:
         previous = 0
         for entry in decisions:
             if entry.seq <= previous or entry.seq > seq:
-                raise _fail("decisions", "must be in increasing seq order, none after 'seq'")
+                _fail("decisions", "must be in increasing seq order, none after 'seq'")
             previous = entry.seq
         allowed = sum(1 for d in decisions if d.allowed and d.step == step)
         if allowed > relaunches:
-            raise _fail("relaunches", "counts fewer relaunches than its step's decisions made")
+            _fail("relaunches", "counts fewer relaunches than its step's decisions made")
         for entry in decisions:
             if entry.step != step and entry.settled:
-                raise _fail(
-                    "decisions", "keeps a settled decision of an earlier step, which it drops"
-                )
+                _fail("decisions", "keeps a settled decision of an earlier step, which it drops")
         return cls(step, relaunches, categories, seq, decisions)
 
     def entry(self, seq: int) -> DecisionEntry:

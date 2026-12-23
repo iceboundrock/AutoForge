@@ -45,6 +45,10 @@ input. Persisted bounds applied *after* redaction (the review-history
 resolution bound in `loop_guard`) depend on that factor, so a new pattern
 must keep it, or raise it together with those bounds and their tests.
 
+Redact before you cut. A secret cut in half has no shape left to recognise,
+so its first half would stay. A diagnostic that needs a length bound goes
+through `redaction.bounded_redacted`, which does both in that order.
+
 Do not log the entire process environment.
 
 ## Where a recognised credential starts (#284)

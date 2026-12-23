@@ -9,6 +9,8 @@ import pytest
 from autoforge.redaction import (
     _PATTERNS,
     MAX_GROWTH_FACTOR,
+    TRUNCATED,
+    bounded_redacted,
     credential_classes,
     redact,
     redact_obj,
@@ -1217,3 +1219,18 @@ def test_credential_classes_records_a_pattern_that_rewrites_a_marker():
         "env-assignment",
         "authorization-header",
     )
+
+
+@pytest.mark.parametrize("limit", range(20, 60))
+def test_a_bound_never_leaves_the_first_half_of_a_secret(limit):
+    """Wherever the cut falls. Cut first, the text would end in a fragment of the
+    token too short to have its shape, which nothing redacts afterwards."""
+    token = "ghp_" + "Z" * 36
+    shown = bounded_redacted(f"request {token} " + "x" * 80, limit)
+    assert "ghp_" not in shown and "ZZ" not in shown
+    assert len(shown) == limit and shown.endswith(TRUNCATED)
+
+
+def test_a_text_within_its_bound_is_only_redacted():
+    assert bounded_redacted("plain", 5) == "plain"
+    assert bounded_redacted("token ghp_abcdefghijklmnop", 20) == "token ***REDACTED***"

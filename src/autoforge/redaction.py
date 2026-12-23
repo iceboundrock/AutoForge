@@ -327,6 +327,21 @@ def redact(text: str | None) -> str:
     return text
 
 
+TRUNCATED = " [... truncated]"
+
+
+def bounded_redacted(text: str, limit: int) -> str:
+    """``text`` redacted, then cut to at most ``limit`` characters, the cut marked.
+
+    In that order, and in one call, because the other order leaks: a secret
+    cut in half has no shape left to recognise, and its first half stays.
+    """
+    text = redact(text)
+    if len(text) <= limit:
+        return text
+    return text[: limit - len(TRUNCATED)] + TRUNCATED
+
+
 def _apply(entry: _Pattern, text: str) -> str:
     """``text`` with one pattern's passes applied, ``after_escape`` second."""
     text = entry.regex.sub(entry.replacement, text)

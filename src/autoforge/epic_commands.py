@@ -85,6 +85,7 @@ from .ownership import (
     unreadable_report,
 )
 from .provenance import MAX_REFUSAL_CHARS, OLDER_RUNBOOK, older_run_advice
+from .redaction import bounded_redacted as _bounded
 from .redaction import redact, redact_dict
 from .run_namespace import (
     EpicRef,
@@ -190,14 +191,6 @@ class HoldReason(Enum):
 def command(flags: Iterable[str], *words: str) -> str:
     """An ``autoforge`` command line as the operator types it, ``--config`` included."""
     return shlex.join(["autoforge", *flags, *words])
-
-
-def _bounded(text: str, limit: int) -> str:
-    text = redact(text)
-    if len(text) <= limit:
-        return text
-    marker = " [... truncated]"
-    return text[: limit - len(marker)] + marker
 
 
 def coordination_root_of(repository: str | Path) -> Path:

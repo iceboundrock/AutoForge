@@ -674,6 +674,16 @@ class SafeRoot:
         """``(st_dev, st_ino)`` of the directory this root is bound to."""
         return (self._dev, self._ino)
 
+    def fsync(self) -> None:
+        """Make the entries of this directory durable (:func:`_fsync_fd`'s policy).
+
+        For a caller that published a name in it by other means than this
+        module's writes, which do it themselves. A filesystem that cannot
+        fsync a directory is tolerated; every other failure, a root already
+        closed included, is raised.
+        """
+        _fsync_fd(self.fd)
+
     def verify_identity(self, *, role: str = "controller root") -> None:
         """Fail if the root's pathname no longer names the directory we hold.
 

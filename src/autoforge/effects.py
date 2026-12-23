@@ -54,7 +54,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Any, NoReturn
+from typing import Any
 
 from .claims import (
     ACCEPTANCE,
@@ -80,6 +80,11 @@ from .errors import ConfigurationError, ControlResultValidationError, StateError
 from .inline_review import expected_comments
 from .inline_review import review_body as inline_review_body
 from .read_context import MAX_LISTED_ISSUES
+from .record_fields import boolean as _bool
+from .record_fields import exact as _exact
+from .record_fields import fail as _fail
+from .record_fields import integer as _int
+from .record_fields import string as _str
 from .redaction import MAX_GROWTH_FACTOR, redact
 from .replan_txn import MARKER_RE as REPLAN_MARKER_RE
 from .replan_txn import TRANSACTION_ID_RE, scan_replan_markers
@@ -721,45 +726,6 @@ def launch_label_for(phase: Phase) -> str:
 # -- field checks ------------------------------------------------------------------
 
 Checker = Callable[[object, str], None]
-
-
-def _fail(what: str, message: str) -> NoReturn:
-    raise StateError(f"{what} {message}")
-
-
-def _exact(raw: object, keys: Sequence[str], what: str, optional: Sequence[str] = ()) -> dict:
-    if not isinstance(raw, dict):
-        _fail(what, f"must be an object, got {type(raw).__name__}")
-    unknown = sorted(str(k) for k in raw if k not in keys and k not in optional)
-    if unknown:
-        _fail(what, f"has unknown key(s) {unknown}")
-    missing = [k for k in keys if k not in raw]
-    if missing:
-        _fail(what, f"is missing key(s) {missing}")
-    return raw
-
-
-def _str(value: object, what: str, max_chars: int) -> str:
-    if not isinstance(value, str):
-        _fail(what, f"must be a string, got {type(value).__name__}")
-    if len(value) > max_chars:
-        _fail(what, f"is {len(value)} characters, over its bound of {max_chars}")
-    return value
-
-
-def _int(value: object, what: str, minimum: int = 0, maximum: int | None = None) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        _fail(what, f"must be an integer, got {type(value).__name__}")
-    if value < minimum or (maximum is not None and value > maximum):
-        bound = f">= {minimum}" if maximum is None else f"in [{minimum}, {maximum}]"
-        _fail(what, f"must be {bound}, got {value}")
-    return value
-
-
-def _bool(value: object, what: str) -> bool:
-    if not isinstance(value, bool):
-        _fail(what, f"must be a boolean, got {type(value).__name__}")
-    return value
 
 
 def _sha(value: object, what: str) -> None:

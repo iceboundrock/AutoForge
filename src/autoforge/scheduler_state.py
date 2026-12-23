@@ -77,7 +77,7 @@ from .errors import (
 )
 from .locking import IssueRunLock, assert_shared_git_lock_free
 from .provenance import MAX_REFUSAL_CHARS
-from .redaction import redact
+from .redaction import bounded_redacted
 from .run_namespace import (
     AUTOFORGE_DIRNAME,
     CLAIM_FILENAME,
@@ -251,11 +251,7 @@ def _check_type(value: object, cls: type, what: str) -> None:
 
 
 def _bounded(text: str, limit: int = MAX_REASON_CHARS) -> str:
-    text = redact(text)
-    if len(text) <= limit:
-        return text
-    marker = " [... truncated]"
-    return text[: limit - len(marker)] + marker
+    return bounded_redacted(text, limit)
 
 
 def bounded_detail(text: str) -> str:

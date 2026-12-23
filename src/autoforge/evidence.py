@@ -44,11 +44,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import NoReturn
 
 from .errors import (
     ConfigurationError,
@@ -57,6 +56,11 @@ from .errors import (
     ValidationInterruptedError,
 )
 from .executor import MAX_DEADLINE_SECONDS, ExecutionResult
+from .record_fields import boolean as _bool
+from .record_fields import exact as _exact
+from .record_fields import fail as _fail
+from .record_fields import integer as _int
+from .record_fields import string as _str
 from .redaction import MAX_GROWTH_FACTOR, redact, redact_argv
 from .result_parser import MAX_URL_CHARS
 from .runlog import RUN_ID_RE, STEP_DIR_RE
@@ -397,45 +401,6 @@ Candidate = RemoteCandidate
 
 
 # -- field checks ----------------------------------------------------------------------
-
-
-def _fail(what: str, message: str) -> NoReturn:
-    raise StateError(f"{what} {message}")
-
-
-def _exact(raw: object, keys: Iterable[str], what: str) -> dict:
-    if not isinstance(raw, dict):
-        _fail(what, f"must be an object, got {type(raw).__name__}")
-    wanted = tuple(keys)
-    unknown = sorted(str(k) for k in raw if k not in wanted)
-    if unknown:
-        _fail(what, f"has unknown key(s) {unknown}")
-    missing = [k for k in wanted if k not in raw]
-    if missing:
-        _fail(what, f"is missing key(s) {missing}")
-    return raw
-
-
-def _str(value: object, what: str, max_chars: int) -> str:
-    if not isinstance(value, str):
-        _fail(what, f"must be a string, got {type(value).__name__}")
-    if len(value) > max_chars:
-        _fail(what, f"is {len(value)} characters, over its bound of {max_chars}")
-    return value
-
-
-def _int(value: object, what: str, minimum: int, maximum: int) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        _fail(what, f"must be an integer, got {type(value).__name__}")
-    if value < minimum or value > maximum:
-        _fail(what, f"must be in [{minimum}, {maximum}], got {value}")
-    return value
-
-
-def _bool(value: object, what: str) -> bool:
-    if not isinstance(value, bool):
-        _fail(what, f"must be a boolean, got {type(value).__name__}")
-    return value
 
 
 def _enum(value: object, what: str, allowed: Sequence[str]) -> str:

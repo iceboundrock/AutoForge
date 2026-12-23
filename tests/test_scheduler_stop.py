@@ -7,6 +7,7 @@ the L0 holder removes a request or a leftover temporary.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from autoforge import scheduler_stop
+from autoforge import safefs, scheduler_stop
 from autoforge.errors import SchedulerStateError
 from autoforge.run_namespace import EpicRef
 from autoforge.scheduler_state import (
@@ -284,3 +285,33 @@ def test_reading_creates_nothing(common):
     assert remove_stale_stop_requests(common, 1, INVOCATION, at_start=True) == ()
     assert os.listdir(common) == []
     assert not scheduler_state_path(common, 1).exists()
+
+
+def test_a_secret_in_a_request_that_does_not_parse_is_not_repeated(common):
+    """The problem quotes the field, and 'epic stop' and the scheduler print it (audit
+    F10): it is redacted before it is bounded."""
+    token = "ghp_" + "Z" * 36
+    _scheduler(common)
+    _write_request(common, f'{{"{token}": 1, "{token}": 2}}')
+    read = read_stop_request(common, EPIC.number)
+    assert "more than once" in read.problem and "***REDACTED***" in read.problem
+    assert "ghp_" not in read.problem and "ZZ" not in read.problem
+
+
+def test_a_request_whose_directory_was_not_made_durable_is_not_reported_delivered(
+    common, monkeypatch
+):
+    """One fsync policy for every publisher (audit F11): ``safefs``'s, which tolerates a
+    filesystem that cannot fsync a directory and nothing else. This module's own also
+    passed over ``EBADF``, a descriptor that was not open, as if it had synced."""
+    _scheduler(common)
+    real = os.fsync
+
+    def refusing(fd):
+        if os.path.isdir(f"/proc/self/fd/{fd}") or os.path.isdir(f"/dev/fd/{fd}"):
+            raise OSError(errno.EBADF, "Bad file descriptor")
+        real(fd)
+
+    monkeypatch.setattr(safefs.os, "fsync", refusing)
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        request_stop(common, EPIC.number, StopMode.DRAIN)

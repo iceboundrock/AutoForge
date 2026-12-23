@@ -77,8 +77,9 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import NoReturn
 
-from .errors import StateError
+from . import record_fields
 from .result_parser import BEGIN, END, MAX_CONTROL_RESULT_CHARS, BlockShape
 from .runlog import STEP_DIR_RE
 from .transitions import AGENT_PHASES
@@ -407,21 +408,21 @@ def payload_block(payload: Mapping[str, object]) -> str:
     return f"{BEGIN}\n{payload_text(payload)}\n{END}"
 
 
-def _fail(message: str) -> StateError:
-    return StateError(f"state field 'delivered_reply': {message}")
+def _fail(message: str) -> NoReturn:
+    record_fields.fail("state field 'delivered_reply':", message)
 
 
 def _text(raw: Mapping[str, object], key: str) -> str:
     value = raw[key]
     if not isinstance(value, str) or len(value) > _MAX_TEXT_CHARS:
-        raise _fail(f"{key!r} is not a string of at most {_MAX_TEXT_CHARS} characters")
+        _fail(f"{key!r} is not a string of at most {_MAX_TEXT_CHARS} characters")
     return value
 
 
 def _count(raw: Mapping[str, object], key: str, low: int) -> int:
     value = raw[key]
     if not isinstance(value, int) or isinstance(value, bool) or value < low:
-        raise _fail(f"{key!r} is not an integer of at least {low}")
+        _fail(f"{key!r} is not an integer of at least {low}")
     return value
 
 
@@ -518,24 +519,24 @@ class KeptReply:
     def from_dict(cls, raw: object) -> KeptReply:
         """The kept reply's whole shape, strictly: a field missing, extra or wrong refuses."""
         if not isinstance(raw, dict) or set(raw) != set(_KEPT_KEYS):
-            raise _fail(f"does not hold exactly {', '.join(_KEPT_KEYS)}")
+            _fail(f"does not hold exactly {', '.join(_KEPT_KEYS)}")
         phase = _text(raw, "phase")
         if phase not in {p.value for p in AGENT_PHASES}:
-            raise _fail(f"phase {phase!r} is not an agent phase")
+            _fail(f"phase {phase!r} is not an agent phase")
         launch_label = _text(raw, "launch_label")
         if not launch_label:
-            raise _fail("'launch_label' is empty")
+            _fail("'launch_label' is empty")
         candidate = _text(raw, "candidate")
         if candidate and not _SHA_RE.fullmatch(candidate):
-            raise _fail("'candidate' is not a full lowercase commit SHA")
+            _fail("'candidate' is not a full lowercase commit SHA")
         for key in ("head_sha", "merge_base_sha"):
             sha = _text(raw, key)
             if sha and not _SHA_RE.fullmatch(sha):
-                raise _fail(f"{key!r} is not a full lowercase commit SHA")
+                _fail(f"{key!r} is not a full lowercase commit SHA")
         try:
             process_end = ProcessEnd(raw["process_end"])
         except ValueError:
-            raise _fail(f"'process_end' {raw['process_end']!r} is not one") from None
+            _fail(f"'process_end' {raw['process_end']!r} is not one")
         limit = _text(raw, "limit")
         # The pair, each end on its own (R5-F2 of PR #481): a reply is kept
         # only after a kill at the idle limit or the maximum runtime, or after
@@ -543,25 +544,25 @@ class KeptReply:
         # is a pair no step ever kept.
         if process_end is ProcessEnd.KILLED:
             if limit not in ACCEPTABLE_LIMITS:
-                raise _fail("'limit' of a kill is not the idle limit or the maximum runtime")
+                _fail("'limit' of a kill is not the idle limit or the maximum runtime")
         elif limit:
-            raise _fail("'limit' of a failing exit is not empty")
+            _fail("'limit' of a failing exit is not empty")
         run_log = _text(raw, "run_log")
         if not STEP_DIR_RE.match(run_log):
-            raise _fail("'run_log' is not a step directory's name")
+            _fail("'run_log' is not a step directory's name")
         payload = raw["payload"]
         if not isinstance(payload, dict) or payload.get("phase") != phase:
-            raise _fail("'payload' is not a CONTROL_RESULT object of its phase")
+            _fail("'payload' is not a CONTROL_RESULT object of its phase")
         if len(payload_text(payload)) > MAX_CONTROL_RESULT_CHARS:
-            raise _fail(f"'payload' is longer than {MAX_CONTROL_RESULT_CHARS} characters")
+            _fail(f"'payload' is longer than {MAX_CONTROL_RESULT_CHARS} characters")
         digest = raw["payload_sha256"]
         if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
-            raise _fail("'payload_sha256' is not a SHA-256 digest")
+            _fail("'payload_sha256' is not a SHA-256 digest")
         if digest != payload_digest(payload):
-            raise _fail("'payload_sha256' is not the digest of its payload")
+            _fail("'payload_sha256' is not the digest of its payload")
         applied = raw["applied"]
         if not isinstance(applied, bool):
-            raise _fail("'applied' is not a boolean")
+            _fail("'applied' is not a boolean")
         return cls(
             phase=phase,
             attempt=_count(raw, "attempt", 1),
