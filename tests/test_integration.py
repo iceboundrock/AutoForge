@@ -23,6 +23,7 @@ from autoforge.claims import (
     scan,
 )
 from autoforge.config import default_config
+from autoforge.crash_points import CrashPoint
 from autoforge.effects import EffectKind, EffectRecord, Stage
 from autoforge.errors import StateTransitionError
 from autoforge.state import load_state
@@ -35,6 +36,7 @@ from tests.conftest import (
     analyze_payload,
     assert_isolated_launch,
     assert_isolated_names,
+    at_crash_point,
     block,
     checks_refused,
     connect_origin,
@@ -103,7 +105,7 @@ def test_full_loop_to_ready_for_merge(tmp_state_dir, sandbox_mode):
 
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
     eng.config.sandbox.mode = sandbox_mode
-    eng._save()
+    eng.save()
     expected = ["ANALYZE_EXECUTE", "REVIEW", "FIX", "REVIEW", "READY_FOR_MERGE"]
     for exp in expected:
         out = eng.step()
@@ -180,7 +182,7 @@ def test_each_fix_round_receives_its_own_verified_review_comment(tmp_state_dir):
         raise AssertionError(f"unexpected call {req.phase}")
 
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
-    eng._save()
+    eng.save()
     expected = ["ANALYZE_EXECUTE", "REVIEW", "FIX", "REVIEW", "FIX", "REVIEW", "READY_FOR_MERGE"]
     handoffs = []
     for exp in expected:
@@ -215,7 +217,7 @@ def test_run_loops_until_ready_for_merge(tmp_state_dir):
         return block(review_result(1, head))
 
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50)
     assert [o.next_phase for o in outcomes] == ["ANALYZE_EXECUTE", "REVIEW", "READY_FOR_MERGE"]
     assert eng.state.phase == Phase.READY_FOR_MERGE
@@ -256,7 +258,7 @@ def test_gate_open_loop_merges_via_controller_then_update_epic_to_done(tmp_state
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
     eng.config.safety.allow_merge = True
     eng.config.sandbox.mode = sandbox_mode
-    eng._save()
+    eng.save()
     # CLI flag alone does not open the gate: run() holds at READY_FOR_MERGE
     outcomes = eng.run(max_steps=50)
     assert [o.next_phase for o in outcomes] == ["ANALYZE_EXECUTE", "REVIEW", "READY_FOR_MERGE"]
@@ -409,7 +411,7 @@ def test_every_lifecycle_transition_is_decided_by_decide_next_phase(tmp_state_di
     gh = FakeGitHub()
     eng = make_engine(tmp_state_dir, _full_lifecycle_agent(gh), github=gh, origin=True)
     eng.config.safety.allow_merge = True
-    eng._save()
+    eng.save()
 
     outcomes = eng.run(max_steps=50, allow_merge=True)
     transitions = [(Phase(o.previous_phase), Phase(o.next_phase)) for o in outcomes]
@@ -454,7 +456,7 @@ def test_a_decision_outside_the_topology_is_refused_before_it_is_applied(
     monkeypatch.setattr(engine_mod, "decide_next_phase", rogue)
     gh = FakeGitHub()
     eng = make_engine(tmp_state_dir, _full_lifecycle_agent(gh), github=gh, origin=True)
-    eng._save()
+    eng.save()
     assert [o.next_phase for o in (eng.step(), eng.step())] == ["ANALYZE_EXECUTE", "REVIEW"]
     with pytest.raises(StateTransitionError, match="REVIEW -> DONE"):
         eng.step()
@@ -535,7 +537,7 @@ def test_an_all_pi_run_routes_every_launch_through_its_profile(tmp_state_dir, tm
     gh = FakeGitHub()
     eng = make_pi_engine(tmp_state_dir, fake, _six_round_agent(gh), github=gh, origin=True)
     eng.config.safety.allow_merge = True
-    eng._save()
+    eng.save()
 
     outcomes = eng.run(max_steps=50, allow_merge=True)
 
@@ -614,7 +616,7 @@ def test_a_mixed_config_routes_each_profile_to_its_own_provider(
         origin=True,
     )
     eng.config.safety.allow_merge = True
-    eng._save()
+    eng.save()
 
     outcomes = eng.run(max_steps=50, allow_merge=True)
 
@@ -718,7 +720,7 @@ def test_every_remote_launch_gets_no_credential_route_and_its_read_context(
 
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
     eng.config.safety.allow_merge = True
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50, allow_merge=True)
     assert outcomes[-1].next_phase == "DONE", outcomes[-1].message
     assert [phase for phase, _ in seen] == [
@@ -757,7 +759,7 @@ def test_a_refused_checks_read_lets_review_and_fix_run_and_blocks_the_merge(tmp_
 
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
     eng.config.safety.allow_merge = True
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50, allow_merge=True)
 
     assert [req.phase for req in eng.provider.calls] == [
@@ -797,7 +799,7 @@ def test_an_all_pi_run_gets_the_same_isolation_in_every_child(
     gh = FakeGitHub()
     eng = make_pi_engine(tmp_state_dir, fake, _full_lifecycle_agent(gh), github=gh, origin=True)
     eng.config.safety.allow_merge = True
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50, allow_merge=True)
     assert outcomes[-1].next_phase == "DONE", outcomes[-1].message
     starts = [e for e in fake.entries() if "isolation" in e]
@@ -886,7 +888,7 @@ def _notes_run(tmp_state_dir, reviews: list[str], fixes: list[dict] | None = Non
 
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
     run.eng, run.agent = eng, agent
-    eng._save()
+    eng.save()
     for expected in ("ANALYZE_EXECUTE", "REVIEW", "FIX", "BLOCKED"):
         out = eng.step()
         assert out.next_phase == expected, out.message
@@ -1006,7 +1008,7 @@ def test_operator_notes_survive_a_restart_at_every_window(tmp_state_dir, die):
         eng._record_operator_outcomes = _die_after_call(eng._record_operator_outcomes, 1)
     else:
         nth = 1 if die == "after the first observation" else 2
-        eng._persist_effect = _die_after_call(eng._persist_effect, nth)
+        at_crash_point(eng, CrashPoint.EFFECT_SAVED, RuntimeError("power loss"), nth=nth)
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     assert load_state(eng.paths.state_file).phase == Phase.FIX

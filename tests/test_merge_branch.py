@@ -198,7 +198,7 @@ def test_a_refusal_deletes_nothing_and_never_blocks_the_run(
 def test_a_branch_the_run_is_not_bound_to_is_not_deleted(tmp_state_dir, fake_github):
     eng = _merging(tmp_state_dir, fake_github)
     eng.state.current_branch = BRANCH
-    eng._save()
+    eng.save()
     _after_merge(fake_github, lambda gh: setattr(gh.prs[PR], "head_ref", "autoforge/9-other"))
     fake_github.branch_heads["autoforge/9-other"] = SHA_A
     out = eng.step(allow_merge=True)

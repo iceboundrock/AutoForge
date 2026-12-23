@@ -300,7 +300,7 @@ def test_a_certificate_the_run_moved_past_is_not_certified(tmp_state_dir, fake_g
             setattr(eng.state, name, value)
         for name, value in change.items():
             setattr(eng.state, name, value)
-        eng._save()
+        eng.save()
         outcome = _card(tmp_state_dir)["verified_outcome"]
         assert outcome["value"] == "unverified", label
         assert outcome["reasons"][0].startswith(reason), (label, outcome["reasons"])

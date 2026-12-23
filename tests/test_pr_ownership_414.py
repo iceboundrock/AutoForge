@@ -28,6 +28,7 @@ import pytest
 
 from autoforge import cli
 from autoforge.claims import IMPLEMENTATION, REVIEW, marker_json
+from autoforge.crash_points import CrashPoint
 from autoforge.effects import EffectKind, Stage
 from autoforge.engine import ControllerEngine
 from autoforge.errors import (
@@ -49,14 +50,17 @@ from tests.conftest import (
     FakeGitHub,
     Origin,
     analyze_payload,
+    at_crash_point,
     block,
     commit_in,
     connect_origin,
+    die_at,
     git_out,
     git_repo,
     github_origin,
     implementation_pr_body,
     make_engine,
+    power_loss_at,
     publish_pr_head,
     review_result,
     without_verification,
@@ -262,22 +266,6 @@ def fresh_run_blocked_on(tmp_path, gh, first, owner: str, script=None) -> Contro
     return b
 
 
-def power_loss_at(eng, kind: EffectKind, stage: Stage, *, saved: bool) -> None:
-    """The process dies the first time a ``kind`` record moves to ``stage`` (as in test_engine)."""
-    persist = eng._persist_effect
-    fired: list[int] = []
-
-    def dying(record):
-        if not fired and record.kind is kind and record.stage is stage:
-            fired.append(record.position)
-            if saved:
-                persist(record)
-            raise KeyboardInterrupt
-        persist(record)
-
-    eng._persist_effect = dying
-
-
 # =============================================================================
 # Acceptance criterion 1: a fresh run facing a PR another run owns blocks
 # before any launch and names the owner.
@@ -379,7 +367,7 @@ def test_k3_adoption_of_an_unmarked_pr_records_the_adopting_run_as_owner(tmp_pat
     "crash",
     ["plan-saved-nothing-sent", "attempt-saved", "create-landed-save-lost"],
 )
-def test_ac4_owner_crash_recovery_after_k2_is_unchanged(tmp_path, monkeypatch, crash):
+def test_ac4_owner_crash_recovery_after_k2_is_unchanged(tmp_path, crash):
     gh = FakeGitHub()
     a = make_engine(
         tmp_path / "a",
@@ -389,18 +377,13 @@ def test_ac4_owner_crash_recovery_after_k2_is_unchanged(tmp_path, monkeypatch, c
     )
     assert a.step().next_phase == "ANALYZE_EXECUTE"
     if crash == "plan-saved-nothing-sent":
-
-        def dies(self):
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr(ControllerEngine, "_complete_analyze", dies)
+        die_at(a, CrashPoint.ANALYZE_COMPLETION)
     elif crash == "attempt-saved":
         power_loss_at(a, EffectKind.IMPLEMENTATION_PR, Stage.ATTEMPTED, saved=True)
     else:
         power_loss_at(a, EffectKind.IMPLEMENTATION_PR, Stage.OBSERVED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         a.step()
-    monkeypatch.undo()
     a2 = restarted(a, gh, reviewer(gh))
     out = a2.step()
     assert out.next_phase == "REVIEW", out.message
@@ -510,7 +493,7 @@ def test_ac3_legacy_bound_run_launches_nothing_on_unblock_once_another_run_owns_
     x.state.current_head_sha = old_head
     x.state.current_base_ref = "main"
     x.state.current_branch = "autoforge/2"
-    x._save()
+    x.save()
     publish_pr_head(y, parent=old_head, branch="autoforge/2")
     assert _stored_pr(gh, PR).head_sha != old_head
     comments = len(review_comments(gh))
@@ -691,7 +674,7 @@ def _legacy_bound_in_review(tmp_path, gh, script):
     x.state.current_head_sha = head
     x.state.current_base_ref = "main"
     x.state.current_merge_base_sha = x.origin.merge_base("main", head)
-    x._save()
+    x.save()
     return x
 
 
@@ -904,16 +887,13 @@ def test_a_takeover_overtaken_after_its_write_blocks_and_can_be_taken_over_again
     a.close()
     b = fresh_run_blocked_on(tmp_path, gh, a, OTHER, reviewer(gh))
     assert b.unblock(REASON, take_over=PR).unblocked
-    persist = b._persist_effect
-
-    def overtaken(record):
-        persist(record)
-        if record.stage is Stage.OBSERVED:
-            rewrite_owner(gh, PR, third)
-
-    b._persist_effect = overtaken  # type: ignore[method-assign]
+    at_crash_point(
+        b,
+        CrashPoint.EFFECT_SAVED,
+        lambda _: rewrite_owner(gh, PR, third),
+        stage=Stage.OBSERVED,
+    )
     assert_owner_stop(b.step(), third)
-    b._persist_effect = persist  # type: ignore[method-assign]
     assert state_of(b).current_pr_url == "" and b.provider.calls == []
     assert TAKEOVER_HINT in state_of(b).block_reason
     outcome = take_over(b, PR, REASON)

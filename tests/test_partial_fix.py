@@ -44,6 +44,7 @@ from tests.conftest import (
     block,
     comment_url,
     commit_in,
+    effect_moves,
     fix_commit,
     fixed,
     git_out,
@@ -54,7 +55,7 @@ from tests.conftest import (
     reviewed_head_in,
     scripted,
 )
-from tests.test_engine import _finding, _in_fix, _power_loss_at, _resumed, _worktree_head
+from tests.test_engine import _finding, _in_fix, _resumed, _worktree_head, power_loss_at
 from tests.test_state import make_state
 
 MESSAGE = "R1-F3 needs the DEPLOY_TOKEN repository secret, which only an operator can set."
@@ -127,7 +128,7 @@ def in_fix(tmp_state_dir, gh, script, *, cfg=None):
     eng.state.current_base_ref = "main"
     eng.state.current_branch = BRANCH
     eng.state.last_review_result = "needs_fix"
-    eng._save()
+    eng.save()
     return eng
 
 
@@ -266,15 +267,8 @@ def test_two_fixed_one_human_blocked_pushes_the_candidate_and_stays_blocked(
     and the unresolved one with the fixer's reason. Nothing else was written."""
     gh = FakeGitHub()
     pushes = count_pushes(monkeypatch)
-    moves: list[tuple[str, str]] = []
     eng = in_fix(tmp_state_dir, gh, partial_fixer())
-    persist = eng._persist_effect
-
-    def spy(record):
-        moves.append((record.kind.value, record.stage.value))
-        persist(record)
-
-    eng._persist_effect = spy
+    moves = effect_moves(eng)
     reviewed = eng.state.reviewed_head_sha
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
@@ -318,7 +312,7 @@ def test_a_partial_fix_is_journaled_before_the_push(tmp_state_dir):
     the fixer's message) is saved before anything is sent."""
     gh = FakeGitHub()
     eng = in_fix(tmp_state_dir, gh, partial_fixer())
-    _power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
     reviewed = eng.state.reviewed_head_sha
     with pytest.raises(KeyboardInterrupt):
         eng.step()
@@ -338,7 +332,7 @@ def test_a_dry_run_of_a_saved_partial_plan_says_it_stays_blocked(tmp_state_dir):
     """The saved plan is described from state alone: one push, then BLOCKED."""
     gh = FakeGitHub()
     eng = in_fix(tmp_state_dir, gh, partial_fixer())
-    _power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     again = _resumed(eng, tmp_state_dir, gh, "never")
@@ -582,7 +576,7 @@ def test_a_crash_after_the_push_reconciles_it_once_as_the_controllers(tmp_state_
     pushes = count_pushes(monkeypatch)
     eng = in_fix(tmp_state_dir, gh, partial_fixer())
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, EffectKind.PUSH, Stage.OBSERVED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.OBSERVED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     candidate = _worktree_head(eng.provider.calls[0])
@@ -608,7 +602,7 @@ def test_an_exact_candidate_found_on_the_branch_is_recorded_as_external(tmp_stat
     gh = FakeGitHub()
     pushes = count_pushes(monkeypatch)
     eng = in_fix(tmp_state_dir, gh, partial_fixer())
-    _power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     candidate = _worktree_head(eng.provider.calls[0])
@@ -633,7 +627,7 @@ def test_another_push_before_the_controllers_is_never_forced_over(tmp_state_dir,
     pushes = count_pushes(monkeypatch)
     eng = in_fix(tmp_state_dir, gh, partial_fixer())
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     human = publish_pr_head(eng, reviewed, "A human's push (#2)")
@@ -650,19 +644,6 @@ def test_another_push_before_the_controllers_is_never_forced_over(tmp_state_dir,
 
 
 # -- writes that wait for the operator hold the push (PR #475 R1-F2) ------------------------
-
-
-def _stages(eng) -> list[tuple[str, str]]:
-    """Every persisted move of a plan record, as (kind, stage), in order."""
-    moves: list[tuple[str, str]] = []
-    persist = eng._persist_effect
-
-    def spy(record):
-        moves.append((record.kind.value, record.stage.value))
-        persist(record)
-
-    eng._persist_effect = spy
-    return moves
 
 
 def _records(eng) -> list:
@@ -719,7 +700,7 @@ def test_an_acceptance_action_of_a_partial_fix_holds_the_push_until_approved(
     assert f"--approve-action {k9.action_id}" in reason
     done = eng.unblock("the operator read the comment", approve_action=k9.action_id)
     assert done.unblocked and done.phase == "FIX", done.message
-    moves = _stages(eng)
+    moves = effect_moves(eng)
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
     assert out.stop is not None and out.stop.code is StopReasonCode.PARTIAL_FIX
@@ -763,7 +744,7 @@ def test_operator_actions_of_a_partial_fix_hold_the_push_until_each_is_verified(
     resolutions = [fixed("R1-F1"), operator("R1-F2", (16, NOTE16), (158, NOTE158))]
     eng = _operating(tmp_state_dir, gh, partial_fixer(resolutions), findings=3)
     eng.state.open_findings = [dict(f) for f in FINDINGS]
-    eng._save()
+    eng.save()
     reviewed = eng.state.reviewed_head_sha
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
@@ -799,7 +780,7 @@ def test_a_pr_body_update_of_a_partial_fix_is_verified_before_the_push_and_recov
     resolutions = [fixed("R1-F1"), pr_body_update("R1-F2")]
     eng = _updating(tmp_state_dir, gh, partial_fixer(resolutions), policy="approve", findings=3)
     eng.state.open_findings = [dict(f) for f in FINDINGS]
-    eng._save()
+    eng.save()
     reviewed = eng.state.reviewed_head_sha
     run = eng.state.run_id
     before = gh.prs[PR].body
@@ -810,7 +791,7 @@ def test_a_pr_body_update_of_a_partial_fix_is_verified_before_the_push_and_recov
     assert gh.prs[PR].body == before and gh.effect_writes == []
     (k12, _) = _records(eng)
     assert eng.unblock("read the description", approve_action=k12.action_id).unblocked
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     assert gh.prs[PR].body == _payload(run) and pushes == []
@@ -1396,7 +1377,7 @@ def test_a_partial_push_dropped_by_drift_after_a_crash_keeps_the_worktree_check(
     gh = FakeGitHub()
     pushes = count_pushes(monkeypatch)
     eng = in_fix(tmp_state_dir, gh, _fixer_leaving(leave))
-    _power_loss_at(eng, EffectKind.PUSH, Stage.OBSERVED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.OBSERVED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     candidate = _worktree_head(eng.provider.calls[0])
@@ -1426,7 +1407,7 @@ def test_a_partial_plan_dropped_by_drift_before_its_push_keeps_the_worktree_chec
     pushes = count_pushes(monkeypatch)
     eng = in_fix(tmp_state_dir, gh, _fixer_leaving(lambda cwd: None))
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     candidate = _worktree_head(eng.provider.calls[0])
@@ -1565,7 +1546,7 @@ def test_a_protocol_17_file_without_the_field_is_refused(tmp_path):
 def _saved_partial_plan(tmp_state_dir) -> tuple[FakeGitHub, object, dict]:
     gh = FakeGitHub()
     eng = in_fix(tmp_state_dir, gh, partial_fixer())
-    _power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     return gh, eng, json.loads(eng.paths.state_file.read_text())

@@ -355,7 +355,7 @@ def test_below_the_soft_threshold_forma_801_blocks_after_round_3(tmp_state_dir):
 def test_at_the_soft_threshold_the_verdict_is_a_replan_trigger(tmp_state_dir):
     eng, gh, seen, _ = _engine(tmp_state_dir, _linked_scanner_rounds)
     eng.config.review.replan.soft_threshold = 3
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=7)
     assert seen.count("FIX") == 2
     assert outcomes[-1].next_phase == "REPLAN_REEXECUTE"
@@ -370,7 +370,7 @@ def test_at_the_soft_threshold_with_replan_disabled_the_loop_still_blocks(tmp_st
     eng, _, _, _ = _engine(tmp_state_dir, _linked_scanner_rounds)
     eng.config.review.replan.soft_threshold = 3
     eng.config.review.replan.enabled = False
-    eng._save()
+    eng.save()
     eng.run(max_steps=50)
     s = load_state(eng.paths.state_file)
     assert s.phase == Phase.BLOCKED
@@ -397,7 +397,7 @@ def test_disabled_the_rule_leaves_the_linked_loop_to_the_cap(tmp_state_dir):
     eng.config.review.replan.hard_threshold = 4
     eng.config.review.replan.soft_threshold = 4
     eng.config.review.replan.enabled = False
-    eng._save()
+    eng.save()
     eng.run(max_steps=50)
     s = load_state(eng.paths.state_file)
     assert s.review_round == 4 and s.stop_code == StopReasonCode.REVIEW_ROUND_CAP.value

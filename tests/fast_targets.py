@@ -111,6 +111,9 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/claims.py": LOOP,
     "src/autoforge/effect_ops.py": (*LOOP, "test_replan", "test_merge_branch"),
     "src/autoforge/effects.py": LOOP,
+    # #576: the field checks of every persisted record, and the crash tests' points.
+    "src/autoforge/record_fields.py": (*LOOP, "test_effects", "test_state"),
+    "src/autoforge/crash_points.py": (*LOOP, "test_engine_seams", "test_replan"),
     # #423, #643: K12's plan, receipt, outcome and operator text.
     "src/autoforge/pr_description.py": (*LOOP, "test_pr_body_update", "test_unblock"),
     # #651: a REVIEW round's inline review and thread resolutions.
@@ -156,6 +159,7 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/claude_stream.py": ("test_providers", "test_claude_sdk"),
     "src/autoforge/cli.py": (),
     "src/autoforge/config_fingerprint.py": ("test_cli",),
+    "src/autoforge/config_placement.py": ("test_cli", "test_doctor", "test_worker"),
     "src/autoforge/doctor.py": ("test_cli",),
     "src/autoforge/doctor_sandbox.py": ("test_doctor",),
     "src/autoforge/epic_commands.py": ("test_epic_recovery", "test_cli"),

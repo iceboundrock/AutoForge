@@ -810,11 +810,11 @@ def test_a_remote_launch_rewrites_a_config_file_in_its_providers_directory_so_it
     a configuration file there, keeping ``sandbox.mode`` and changing
     ``github.command``, which a REMOTE controller runs with the GitHub
     credential. That is why every command refuses such a file
-    (:func:`autoforge.engine.config_file_placement_problem`) before any
+    (:func:`autoforge.config_placement.config_file_placement_problem`) before any
     launch; the operator's file elsewhere is out of the launch's reach,
     byte-identical, and passes.
     """
-    from autoforge.engine import config_file_placement_problem
+    from autoforge.config_placement import config_file_placement_problem
 
     paths = layout
     repo, base, home = paths["repo"], paths["base"], paths["home"]
@@ -1060,7 +1060,7 @@ def test_an_all_pi_run_is_sandboxed_in_every_child(
     gh = FakeGitHub()
     eng = make_pi_engine(tmp_state_dir, fake, _six_round_agent(gh), github=gh, cfg=cfg, origin=True)
     eng.config.safety.allow_merge = True
-    eng._save()
+    eng.save()
     overlay_work = tmp_state_dir.parent / ".git" / "autoforge" / "sandbox" / "2" / "overlay-work"
     try:
         outcomes = eng.run(max_steps=50, allow_merge=True)

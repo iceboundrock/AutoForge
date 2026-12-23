@@ -92,7 +92,7 @@ def test_run_and_step_inside_locked_reuse_the_held_lock(tmp_state_dir, monkeypat
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
     acquired = _count_acquisitions(monkeypatch)
     with eng.locked():
-        eng._save()
+        eng.save()
         outcomes = eng.run(max_steps=1)
         assert [o.next_phase for o in outcomes] == ["ANALYZE_EXECUTE"]
         out = eng.step()
@@ -114,7 +114,7 @@ def test_execution_outside_locked_rereads_disk_state_under_its_own_lock(
     gh = _github()
     seeded = make_engine(tmp_state_dir, ["never"], github=gh)
     seeded.state.phase = Phase.ANALYZE_EXECUTE
-    seeded._save()
+    seeded.save()
 
     eng = make_engine(tmp_state_dir, implement, github=gh)
     snapshot = eng.load()
@@ -122,7 +122,7 @@ def test_execution_outside_locked_rereads_disk_state_under_its_own_lock(
 
     other = make_engine(tmp_state_dir, ["never"], github=gh)
     other.state.phase = Phase.DONE
-    other._save()
+    other.save()
 
     acquired = _count_acquisitions(monkeypatch)
     if entry == "run":
@@ -274,7 +274,7 @@ def test_locked_under_a_held_lock_runs_under_it_and_leaves_it_held(tmp_state_dir
         acquired = _count_acquisitions(monkeypatch)
         with eng.locked(held=held):
             assert eng.lock_held
-            eng._save()
+            eng.save()
             assert eng.run(max_steps=1)  # the run reuses it
         assert not eng.lock_held and held.held, "the owner releases it, not the block"
         assert acquired == [] and not _can_lock(eng.lock_path())

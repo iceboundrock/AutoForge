@@ -73,6 +73,28 @@
   suppressions; `docs/agent-guides/lint-rules.md` gives each rule's
   reason, fix and forbidden bypass. F7's "Where" and "Safeguard today" and
   §8's row of inert `noqa` comments are evidence at the pin.
+- **Seamed since (2026-12-23).** #576 did the rest of R2 and most of R5,
+  with no phase moved. R2: `git_remote`, `lifecycle_journal`,
+  `candidate_source` and a `crash_point` hook are constructor arguments;
+  the tests that replaced `_persist_effect`, `_complete_analyze`,
+  `_complete_fix`, `_complete_review`, `_save_plan` and `_save` use the
+  named points of `crash_points.py` or the public `save`; and
+  `tests/test_engine_seams.py` is F2's negative test for the 14 patched
+  names other than the two offline guards. §8's script reads 29 files, 67
+  members and 159 references there, 63 of them patches, against 41, 76, 405
+  and 139 just before. No clock is injected: the one a test replaced went
+  with Memory. The 34 private members still patched are pinned in that
+  file. F8: `config_file_placement_problem` is in `config_placement.py`, so
+  `doctor` no longer imports the engine. `config` still imports `providers`
+  inside two functions: validating profiles in a step each caller of the
+  loader must remember would let one act on a configuration nobody
+  checked. R5: `record_fields.py` holds the field checks `effects` and
+  `evidence` had copied and the one refusal of all four loaders, which
+  raises instead of returning; `redaction.bounded_redacted` replaces five
+  copies, and F10's hypothesis was right for `scheduler_stop`, which
+  repeated a token used as a duplicate field name; its own fsync policy is
+  gone (F11). `sandbox`'s bound stays unredacted, as its docstring says its
+  makers redact.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.

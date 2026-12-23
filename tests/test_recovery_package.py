@@ -26,6 +26,7 @@ import pytest
 
 from autoforge import cli
 from autoforge.claims import render_follow_up_marker
+from autoforge.crash_points import CrashPoint
 from autoforge.effects import EffectKind, Stage, sha256_text
 from autoforge.engine import ControllerEngine
 from autoforge.errors import ExecutionTimeoutError, GitHubError, GitHubUnavailableError
@@ -82,6 +83,7 @@ from tests.conftest import (
     block,
     checks_refused,
     deferred_to,
+    die_at,
     fixed,
     fixer,
     implement,
@@ -103,7 +105,6 @@ from tests.test_engine import (
     _accepting,
     _analyzed,
     _bound_to_main,
-    _crash,
     _disqualify,
     _finding,
     _in_fix,
@@ -114,10 +115,10 @@ from tests.test_engine import (
     _marked,
     _no_stagnation,
     _one_finding_per_round,
-    _power_loss_at,
     _rename_main_to_trunk,
     _reports_head,
     _resumed,
+    power_loss_at,
     review_payload,
 )
 from tests.test_operator_actions import (
@@ -285,7 +286,7 @@ def _review_cap(tmp_state_dir):
     )
     eng.config.workflow.max_review_rounds = 2
     _no_stagnation(eng.config)
-    eng._save()
+    eng.save()
     assert eng.run(max_steps=50)[-1].next_phase == "BLOCKED"
     return eng
 
@@ -305,10 +306,9 @@ def _default_branch_after_the_plan(tmp_state_dir, *, pushed: bool = True):
         with pytest.raises(GitHubUnavailableError, match="'resume' reconciles it"):
             eng.step()
     else:
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(ControllerEngine, "_complete_analyze", _crash)
-            with pytest.raises(KeyboardInterrupt):
-                eng.step()
+        die_at(eng, CrashPoint.ANALYZE_COMPLETION)
+        with pytest.raises(KeyboardInterrupt):
+            eng.step()
     _rename_main_to_trunk(eng, gh)
     eng = _resumed(eng, tmp_state_dir, gh, "never")
     assert eng.step().next_phase == "BLOCKED"
@@ -344,7 +344,7 @@ def _fix_follow_up_closed_after_the_plan(tmp_state_dir):
     (``tests/test_engine.py``'s replay of an observed follow-up)."""
     gh = FakeGitHub()
     eng = _two_findings_in_fix(tmp_state_dir, gh, fixer(fixed("R1-F1"), new_follow_up("R1-F2")))
-    _power_loss_at(eng, EffectKind.FOLLOW_UP_ISSUE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.FOLLOW_UP_ISSUE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     assert [w[0] for w in gh.effect_writes] == ["create_issue"]
@@ -370,10 +370,9 @@ def _fix_reused_follow_up_closed_after_the_plan(tmp_state_dir):
     eng = _two_findings_in_fix(
         tmp_state_dir, gh, fixer(fixed("R1-F1"), deferred_to("R1-F2", ISSUE3))
     )
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ControllerEngine, "_complete_fix", _crash)
-        with pytest.raises(KeyboardInterrupt):
-            eng.step()
+    die_at(eng, CrashPoint.FIX_COMPLETION)
+    with pytest.raises(KeyboardInterrupt):
+        eng.step()
     assert gh.effect_writes == []
     gh.issues[ISSUE3].state = "CLOSED"
     gh.add_issue(STRAY, "stray", body=_marked("R1-F1"))
@@ -392,12 +391,11 @@ def _fix_plan_deferring_to_its_own_issue(tmp_state_dir):
     eng = _two_findings_in_fix(
         tmp_state_dir, gh, fixer(deferred_to("R1-F1", ISSUE3), fixed("R1-F2"))
     )
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ControllerEngine, "_complete_fix", _crash)
-        with pytest.raises(KeyboardInterrupt):
-            eng.step()
+    die_at(eng, CrashPoint.FIX_COMPLETION)
+    with pytest.raises(KeyboardInterrupt):
+        eng.step()
     eng.state.entry_observation["objects"][render_follow_up_marker(PR, "R1-F1")] = ISSUE
-    eng._save()
+    eng.save()
     gh.issues[ISSUE3].body = "No marker any more."
     gh.issues[ISSUE].body = _marked("R1-F1", "The issue being implemented.")
     eng = _resumed(eng, tmp_state_dir, gh, "never")
@@ -875,7 +873,7 @@ def test_a_local_blocked_state_gets_no_package_and_no_unblock(
     eng = make_engine(tmp_state_dir, [])
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "the agent asked for a decision"
-    eng._save()
+    eng.save()
     raw, why = unloadable_state("local-mode", eng.paths.state_file.read_bytes())
     eng.paths.state_file.write_bytes(raw)
     rc, out, err = status_cli(eng, "status", *flags, capsys=capsys)
@@ -998,7 +996,7 @@ def test_a_configuration_unblock_refuses_is_reported_not_decided(tmp_state_dir, 
     weaker sandbox.mode (#280): the preview says so and decides nothing."""
     eng = _checks_refused(tmp_state_dir)
     eng.state.sandbox_pin = SandboxPin("required", SOURCE_CREATED, eng.state.updated_at).to_dict()
-    eng._save()
+    eng.save()
     live = _recovery(status_cli, eng, capsys, "--live")["live"]
     assert live["decision"] == "not_decided"
     assert live["problem"].startswith("not decided: 'unblock' refuses this command's configuration")
@@ -1442,7 +1440,7 @@ def _replan_policy_refused(tmp_state_dir):
     eng.state.review_history = [
         review_record(1, SHA_A, RESULT_NEEDS_FIX, [dict(finding, id="R1-F1")])
     ]
-    eng._save()
+    eng.save()
     assert eng.step().next_phase == "BLOCKED"
     assert "replan_limit_exceeded" in eng.state.block_reason
     assert (eng.state.stop_code, eng.state.replan_transaction) == ("replan-refused", {})
@@ -1934,16 +1932,16 @@ def _k12_conflicted(tmp_state_dir, policy: str, *, off_before_the_stop: bool = F
     eng = _updating(
         tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)), policy=policy
     )
-    save = eng._save
+    save = eng.save
 
     def dying(*args, **kwargs):
         save(*args, **kwargs)
         records = load_state(eng.paths.state_file).effect_records
         if any(r["kind"] == EffectKind.PR_BODY_UPDATE.value for r in records):
-            eng._save = save
+            eng.save = save
             raise KeyboardInterrupt
 
-    eng._save = dying
+    eng.save = dying
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     gh.prs[PR].body = _base(eng.state.run_id, A_HUMAN_EDIT)
@@ -2365,16 +2363,16 @@ def _k12_saved_in_fix(tmp_state_dir):
     eng = _updating(
         tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)), policy="approve"
     )
-    save = eng._save
+    save = eng.save
 
     def dying(*args, **kwargs):
         save(*args, **kwargs)
         records = load_state(eng.paths.state_file).effect_records
         if any(r["kind"] == EffectKind.PR_BODY_UPDATE.value for r in records):
-            eng._save = save
+            eng.save = save
             raise KeyboardInterrupt
 
-    eng._save = dying
+    eng.save = dying
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     state = load_state(eng.paths.state_file)
@@ -2446,7 +2444,7 @@ def _k10_with_no_decline_left(tmp_state_dir):
     eng = _k10_at_the_decline_bound(tmp_state_dir)
     eng.github.add_comment(T16, 7016, _k10(eng, T16).body)
     eng.state.acceptance_outcomes = _declines(MAX_DECLINES_PER_ROUND)
-    eng._save()
+    eng.save()
     assert eng.unblock("posted #16").unblocked
     assert eng.step().next_phase == "BLOCKED"
     assert eng.state.decline_room() == 0
@@ -3132,10 +3130,9 @@ def test_a_fix_plans_follow_up_terms_follow_each_record_stage(tmp_state_dir):
         [_finding(1, 1), _finding(1, 2), _finding(1, 3)],
         origin=True,
     )
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ControllerEngine, "_complete_fix", _crash)
-        with pytest.raises(KeyboardInterrupt):
-            eng.step()
+    die_at(eng, CrashPoint.FIX_COMPLETION)
+    with pytest.raises(KeyboardInterrupt):
+        eng.step()
     effects = load_state(eng.paths.state_file).phase_effects()
     position = {r.kind: r.position for r in effects.records}
     create = f"follow_up_issue effect {position[EffectKind.FOLLOW_UP_ISSUE]}"
@@ -3148,7 +3145,7 @@ def test_a_fix_plans_follow_up_terms_follow_each_record_stage(tmp_state_dir):
         ("R1-F3", "resolved as fixed"),
     )
     eng = _resumed(eng, tmp_state_dir, gh, "never")
-    _power_loss_at(eng, EffectKind.FOLLOW_UP_APPEND, Stage.ATTEMPTED, saved=True)
+    power_loss_at(eng, EffectKind.FOLLOW_UP_APPEND, Stage.ATTEMPTED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     terms = fix_follow_up_terms(load_state(eng.paths.state_file).phase_effects())
@@ -3158,7 +3155,7 @@ def test_a_fix_plans_follow_up_terms_follow_each_record_stage(tmp_state_dir):
     )
     assert terms.none == (("R1-F3", "resolved as fixed"),) and terms.reused == ()
     eng = _resumed(eng, tmp_state_dir, gh, "never")
-    _power_loss_at(eng, EffectKind.FOLLOW_UP_APPEND, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.FOLLOW_UP_APPEND, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     terms = fix_follow_up_terms(load_state(eng.paths.state_file).phase_effects())
@@ -3318,16 +3315,16 @@ def _k12_at(tmp_state_dir, part: str, stage: str):
         if stage == "applied":
             _apply_k12_payload(eng)
         return eng
-    save = eng._save
+    save = eng.save
 
     def dying(*args, **kwargs):
         save(*args, **kwargs)
         records = load_state(eng.paths.state_file).effect_records
         if any(r["kind"] == EffectKind.PR_BODY_UPDATE.value for r in records):
-            eng._save = save
+            eng.save = save
             raise KeyboardInterrupt
 
-    eng._save = dying
+    eng.save = dying
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     gh.prs[PR].body = _base(eng.state.run_id, A_HUMAN_EDIT)

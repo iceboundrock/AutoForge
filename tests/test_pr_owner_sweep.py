@@ -184,7 +184,7 @@ class OwnerFlip:
                 self.saves.append(eng.state.phase)
             save()
 
-        eng.save = eng._save = saving  # type: ignore[method-assign]
+        eng.save = saving  # type: ignore[method-assign]
 
     def _bodiless(self, read: Callable) -> Callable:
         def call(*args, **kwargs):
@@ -200,7 +200,7 @@ class OwnerFlip:
 def _run(lifecycle: Lifecycle, flip: OwnerFlip, *, extra: int = 1):
     """The lifecycle's steps, and ``extra`` more: the next step sees any late change."""
     eng = lifecycle.eng
-    eng._save()
+    eng.save()
     flip.install(eng)
     outcomes = []
     target = parse_pr_url(PR)
@@ -287,7 +287,7 @@ def test_an_owner_change_at_any_read_of_the_bound_pr_stops_the_run(tmp_path, mon
 def _run_through_errors(lifecycle: Lifecycle, flip: OwnerFlip, *, extra: int = 2) -> list:
     """As :func:`_run`, but a step that raises is followed by the next, as ``resume`` is."""
     eng = lifecycle.eng
-    eng._save()
+    eng.save()
     flip.install(eng)
     seen: list = []
     target = parse_pr_url(PR)
@@ -340,7 +340,7 @@ def test_a_process_killed_right_after_a_read_of_its_pr_blocks_on_restart_once_un
     so nothing can be lost: the restarted run reads the marker again and stops."""
     gh = FakeGitHub()
     eng = _in_review(tmp_path / "state", gh, "never")
-    eng._save()
+    eng.save()
 
     def remove_owner() -> None:
         gh.prs[PR].body = f"Hand-edited.\n\n{implementation_pr_body()}"  # names no run
@@ -375,7 +375,7 @@ def test_a_launch_whose_owner_check_cannot_read_the_pr_is_refused(tmp_path):
     PR is still this run's."""
     gh = FakeGitHub()
     eng = _in_review(tmp_path / "state", gh, [block(review_result(1, SHA_A))])
-    eng._save()
+    eng.save()
     written = eng._write_read_context
     get_pr = gh.get_pr
     failing: list[bool] = []
@@ -433,7 +433,7 @@ def test_a_replan_whose_source_closed_since_its_checks_publishes_nothing(tmp_pat
         gh.prs[PR].state = "CLOSED"
 
     eng = _park_at_hard_threshold(tmp_path / "state", gh, _replan_agent(gh, during=close_source))
-    eng._save()
+    eng.save()
     refs = _origin_refs(eng)
     assert eng.step().next_phase == "REPLAN_REEXECUTE"
     out = eng.step()
@@ -458,7 +458,7 @@ def test_a_replan_refused_for_a_source_naming_no_run_ends_the_run_and_points_to_
         gh.unbodied.discard(PR)
 
     eng = _park_at_hard_threshold(tmp_path / "state", gh, _replan_agent(gh, during=strip_owner))
-    eng._save()
+    eng.save()
     refs = _origin_refs(eng)
     assert eng.step().next_phase == "REPLAN_REEXECUTE"
     out = eng.step()

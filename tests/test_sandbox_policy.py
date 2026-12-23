@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from autoforge.config import ProfileConfig, default_config
-from autoforge.engine import config_file_placement_problem
+from autoforge.config_placement import config_file_placement_problem
 from autoforge.errors import SandboxLaunchRefusedError
 from autoforge.providers import ClaudeCodeProvider, OpenCodeProvider, PiProvider
 from autoforge.sandbox import (

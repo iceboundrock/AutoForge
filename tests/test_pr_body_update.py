@@ -19,6 +19,7 @@ from autoforge import cli
 from autoforge.change_brief import verification_section
 from autoforge.claims import IMPLEMENTATION
 from autoforge.config import ConfigurationError, default_config, load_config_file
+from autoforge.crash_points import CrashPoint
 from autoforge.effect_ops import PrBodyUpdateOp
 from autoforge.effects import (
     MAX_EFFECT_ATTEMPTS,
@@ -58,6 +59,7 @@ from tests.conftest import (
     PR_BODY_TEXT,
     FakeGitHub,
     acceptance,
+    at_crash_point,
     block,
     comment_url,
     connect_origin,
@@ -68,6 +70,7 @@ from tests.conftest import (
     make_engine,
     new_follow_up,
     no_change,
+    power_loss_at,
     pr_body_update,
     publish_pr_head,
     read_context_of,
@@ -173,22 +176,6 @@ def _status_text(state, eng) -> str:
     stop = classify_state(state, scheduler=False)
     package = cli._recovery_package(eng, argparse.Namespace(config=None), state, stop, None)
     return "\n".join(cli._render_pr_body_updates(state, eng) + package.lines())
-
-
-def _power_loss_at(eng, kind: EffectKind, stage: Stage, *, saved: bool) -> None:
-    """The process dies the first time a ``kind`` record moves to ``stage``."""
-    persist = eng._persist_effect
-    fired: list[int] = []
-
-    def dying(record):
-        if not fired and record.kind is kind and record.stage is stage:
-            fired.append(record.position)
-            if saved:
-                persist(record)
-            raise KeyboardInterrupt
-        persist(record)
-
-    eng._persist_effect = dying
 
 
 def _k12(eng) -> EffectRecord:
@@ -312,13 +299,12 @@ def test_a_mixed_fix_replaces_the_description_before_it_pushes_anything(tmp_stat
     reviewed = eng.state.reviewed_head_sha
     run = eng.state.run_id
     moves = []
-    persist = eng._persist_effect
 
-    def spying(record):
-        moves.append((record.kind.value, record.stage.value, gh.prs[PR].body == _payload(run)))
-        persist(record)
+    def spying(point, record):
+        if point is CrashPoint.EFFECT_UNSAVED:
+            moves.append((record.kind.value, record.stage.value, gh.prs[PR].body == _payload(run)))
 
-    eng._persist_effect = spying
+    eng.crash_point = spying
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert moves == [
@@ -753,7 +739,7 @@ def test_an_edit_made_while_the_fixer_ran_blocks_with_nothing_planned_or_sent(tm
 def _journaled(tmp_state_dir, gh: FakeGitHub):
     """A plan saved with its K12 intended, and the process gone before the write."""
     eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)))
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.ATTEMPTED, saved=False)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.ATTEMPTED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     assert _body_writes(gh) == [] and len(eng.provider.calls) == 1
@@ -990,7 +976,7 @@ def test_a_body_only_the_print_of_the_payload_is_not_the_payload(tmp_state_dir):
 
 def _journaled_text(tmp_state_dir, gh: FakeGitHub, text: str):
     eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1", text), commit=False)))
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.ATTEMPTED, saved=False)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.ATTEMPTED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     return eng
@@ -1031,7 +1017,7 @@ def test_every_crash_window_completes_from_the_journal_with_one_write_and_no_fix
     gh = FakeGitHub()
     eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)))
     run = eng.state.run_id
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, stage, saved=saved)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, stage, saved=saved)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     landed = stage is Stage.OBSERVED
@@ -1053,7 +1039,7 @@ def test_a_mixed_fix_crashed_after_the_description_pushes_the_candidate_once(tmp
         tmp_state_dir, gh, scripted(fixer(fixed("R1-F1"), pr_body_update("R1-F2"))), findings=2
     )
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     assert eng.origin.head(BRANCH) == reviewed
@@ -1089,14 +1075,13 @@ def _mixed(tmp_state_dir, gh: FakeGitHub, *resolutions, findings: int = 2):
 
 def _edit_once_saved(eng, gh: FakeGitHub, kind: EffectKind, body: str) -> None:
     """A human edits the description right after a ``kind`` record is saved as observed."""
-    persist = eng._persist_effect
-
-    def editing(record):
-        persist(record)
-        if record.kind is kind and record.stage is Stage.OBSERVED:
-            gh.prs[PR].body = body
-
-    eng._persist_effect = editing
+    at_crash_point(
+        eng,
+        CrashPoint.EFFECT_SAVED,
+        lambda _: setattr(gh.prs[PR], "body", body),
+        kind=kind,
+        stage=Stage.OBSERVED,
+    )
 
 
 def test_an_edit_after_the_observation_save_stops_a_resumed_mixed_fix_before_the_push(
@@ -1109,7 +1094,7 @@ def test_an_edit_after_the_observation_save_stops_a_resumed_mixed_fix_before_the
     eng = _mixed(tmp_state_dir, gh)
     reviewed = eng.state.reviewed_head_sha
     run = eng.state.run_id
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     assert _body_writes(gh) == [_payload(run)] and eng.origin.head(BRANCH) == reviewed
@@ -1160,7 +1145,7 @@ def test_an_edit_after_a_description_only_observation_never_reaches_review(tmp_s
     gh = FakeGitHub()
     eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)))
     run = eng.state.run_id
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     gh.prs[PR].body = _base(run)  # even the plan's own base is not its payload
@@ -1277,7 +1262,7 @@ def test_an_operator_who_keeps_an_edit_made_after_verification_declines_and_the_
     gh = FakeGitHub()
     eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)))
     run = eng.state.run_id
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     edited = _payload(run, A_HUMAN_EDIT)
@@ -1313,7 +1298,7 @@ def test_a_body_only_the_print_of_the_verified_payload_is_an_edit(tmp_state_dir)
     text = "A literal ^G in the description."
     eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1", text), commit=False)))
     run = eng.state.run_id
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     gh.prs[PR].body = _payload(run, text.replace("^G", "\x07"))
@@ -1331,7 +1316,7 @@ def test_a_re_read_that_cannot_decide_pushes_nothing(tmp_state_dir):
     text = "A literal ^G in the description."
     eng = _mixed(tmp_state_dir, gh, fixed("R1-F1"), pr_body_update("R1-F2", text))
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
 
@@ -1361,7 +1346,7 @@ def test_a_plain_unblock_over_an_edit_on_a_moved_pr_routes_the_drift_to_review(t
     gh = FakeGitHub()
     eng = _updating(tmp_state_dir, gh, scripted(fixer(pr_body_update("R1-F1"), commit=False)))
     run = eng.state.run_id
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     edited = _payload(run, A_HUMAN_EDIT)
@@ -1384,7 +1369,7 @@ def test_a_plain_unblock_over_an_edit_on_a_moved_pr_routes_the_drift_to_review(t
 def test_a_dry_run_and_status_say_a_verified_update_is_read_again(tmp_state_dir):
     gh = FakeGitHub()
     eng = _mixed(tmp_state_dir, gh)
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     eng2 = _resumed(eng, tmp_state_dir, gh)
@@ -1848,7 +1833,7 @@ def test_the_declines_of_a_round_are_bounded(tmp_state_dir):
         }
         for n in range(MAX_DECLINES_PER_ROUND)
     ]
-    eng._save()
+    eng.save()
     refused = eng.unblock(REASON, decline_action=[action])
     assert (
         not refused.unblocked and "the most the controller keeps for one round" in refused.message
@@ -2409,7 +2394,7 @@ def test_a_decline_of_the_description_never_forgets_a_comment_a_crash_left_unsav
         findings=2,
     )
     eng.config.safety = replace(eng.config.safety, acceptance_actions="auto")
-    _power_loss_at(eng, EffectKind.ACCEPTANCE_COMMENT, Stage.OBSERVED, saved=False)
+    power_loss_at(eng, EffectKind.ACCEPTANCE_COMMENT, Stage.OBSERVED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     [posted] = gh.comments[ISSUE]
@@ -2559,14 +2544,13 @@ def test_a_head_moved_between_the_description_and_the_push_keeps_the_verified_ou
     )
     run = eng.state.run_id
     moved: list[str] = []
-    persist = eng._persist_effect
-
-    def moving(record):
-        persist(record)
-        if record.kind is EffectKind.PR_BODY_UPDATE and record.stage is Stage.OBSERVED:
-            moved.append(publish_pr_head(eng, message="A push from elsewhere (#2)"))
-
-    eng._persist_effect = moving
+    at_crash_point(
+        eng,
+        CrashPoint.EFFECT_SAVED,
+        lambda _: moved.append(publish_pr_head(eng, message="A push from elsewhere (#2)")),
+        kind=EffectKind.PR_BODY_UPDATE,
+        stage=Stage.OBSERVED,
+    )
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     s = load_state(eng.paths.state_file)
@@ -2863,7 +2847,7 @@ def test_a_verified_title_edited_afterwards_blocks_the_fix(tmp_state_dir):
     is recorded, and a title edited since is never written over or adopted."""
     gh = FakeGitHub()
     eng = _updating(tmp_state_dir, gh, scripted(fixer(_retitle("R1-F1"), commit=False)))
-    _power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, EffectKind.PR_BODY_UPDATE, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     assert gh.prs[PR].title == NEW_TITLE

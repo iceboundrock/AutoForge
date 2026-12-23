@@ -46,6 +46,7 @@ from .sandbox_policy import (
     LaunchClass,
     ProviderRequirements,
     class_summary,
+    operator_home,
     operator_path_problem,
     provider_request,
     rewrite_environment,
@@ -265,7 +266,7 @@ def _provider_probe(
     enforced = cfg.sandbox.enabled
     allowlist = cfg.execution.agent_environment_names()
     env = {**provider.launch_environment(allowlist), **isolation}
-    home = _engine._operator_home()
+    home = operator_home()
     try:
         needs = provider.sandbox_requirements(profile, version, env, home)
     except (AutoForgeError, OSError) as exc:

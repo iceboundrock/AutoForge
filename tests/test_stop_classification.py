@@ -451,7 +451,7 @@ def test_a_local_state_is_refused_never_given_an_unblock(tmp_state_dir, kind):
     newer label, an unknown mode and a torn file are refused alike."""
     eng = make_engine(tmp_state_dir, [])
     eng.state.phase = Phase.BLOCKED
-    eng._save()
+    eng.save()
     path = eng.paths.state_file
     path.write_bytes(unloadable_state(kind, path.read_bytes())[0])
     with pytest.raises(errors.StateError) as caught:
@@ -538,7 +538,7 @@ def test_only_the_code_of_a_classification_is_persisted(tmp_state_dir, fake_gith
     assert [f.name for f in fields(AutoForgeState) if "stop" in f.name] == ["stop_code"]
     eng = make_engine(tmp_state_dir, [block(_stopping("blocked"))], github=fake_github, origin=True)
     eng.state.phase = Phase.ANALYZE_EXECUTE
-    eng._save()
+    eng.save()
     before = json.loads(eng.paths.state_file.read_text())
     assert before["stop_code"] == ""
     out = eng.step()
@@ -626,7 +626,7 @@ def test_fixture_review_round_cap_at_the_entry(tmp_state_dir):
     eng = _in_review(tmp_state_dir, gh, [block(review_payload(3, SHA_A, []))], round_done=2)
     eng.config.workflow.max_review_rounds = 2
     eng.state.last_review_result = "stale"
-    eng._save()
+    eng.save()
     stop = _expect(eng.step(), Out.BLOCKED, C.REVIEW_ROUND_CAP, ReasonSource.CONTROLLER)
     assert stop.evidence == "the controller entered BLOCKED from REVIEW"
 
@@ -638,7 +638,7 @@ def test_fixture_review_round_cap_after_a_round_with_findings(tmp_state_dir):
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
     eng.config.workflow.max_review_rounds = 2
     _no_stagnation(eng.config)
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50)
     assert outcomes[-1].next_phase == "BLOCKED"
     _expect(outcomes[-1], Out.BLOCKED, C.REVIEW_ROUND_CAP, ReasonSource.CONTROLLER)
@@ -671,7 +671,7 @@ def test_fixture_step_budget(tmp_state_dir):
         tmp_state_dir, _loop_agent(gh, _one_finding_per_round), github=gh, origin=True
     )
     eng.config.workflow.max_total_steps = 2
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50)
     _expect(outcomes[-1], Out.BLOCKED, C.STEP_BUDGET, ReasonSource.CONTROLLER)
 

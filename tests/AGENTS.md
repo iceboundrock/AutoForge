@@ -336,6 +336,22 @@ read it before adding tests for a listed area.
 - Recovery tests reload state from disk after each step; a crash-recovery
   test performs the external side effect first and only then interrupts,
   because that is the window the controller must survive.
+- A test that ends the process, watches or races inside a step does it at a
+  named point (`src/autoforge/crash_points.py`, #576), through conftest's
+  `at_crash_point`, `die_at`, `power_loss_at` or `effect_moves`, never by
+  replacing a private method of the engine: a replaced method says nothing
+  once its caller moves. A window with no point yet gets a member of
+  `CrashPoint`, announced where the step passes it, or is held at the state
+  file as `tests/test_public_seam_recovery.py` does. A collaborator goes in
+  by constructor argument (`git_remote`, `lifecycle_journal`,
+  `candidate_source`; for a fixture, `ENGINE_COLLABORATORS`).
+  `tests/test_engine_seams.py` pins the private patches that are left, which
+  may only become fewer, and lists the `autoforge.engine` names tests
+  replace: a new one needs its entry in `LOOKUPS` and a run that reaches it.
+- `monkeypatch.undo()` also removes what the autouse fixtures installed (the
+  offline guards, the sandbox probe), since they share the test's
+  `monkeypatch`. Undo one patch by a `with monkeypatch.context()` or by
+  setting the name back.
 - `os.fsync` waits for no disk outside the modules of
   `REAL_FSYNC_MODULES`, the tests of the durable writes themselves (#341):
   the autouse `_fsync_without_the_disk` puts `fsync_without_the_disk` in
@@ -564,6 +580,13 @@ guards                                import outside the executor, the scheduler
                                       local origin and an injected transport kept, each
                                       tripwire shown to trip without the guard, no pinned
                                       lookup run at import)
+the engine's test seams (#576)        test_engine_seams.py (every crash point reached with what
+                                      it promises on disk, a death at each completion finished
+                                      by the next process, a recording double of every patched
+                                      engine name called from each listed function, the pinned
+                                      private patches)
+persisted records' field checks       test_record_fields.py
+(#576)
 the architecture audit (#574)         test_architecture_audit.py (every test
                                       docs/architecture-audit.md names exists, so its map of
                                       invariants and crash windows to tests cannot cite a test

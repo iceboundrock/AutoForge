@@ -1474,7 +1474,7 @@ def test_an_earlier_steps_decision_whose_record_alone_is_missing_is_completed_an
     assert [d.seq for d in journal.unsettled()] == [1]
     state.auto_recovery = journal.to_dict()
     eng.state = state
-    eng._save()
+    eng.save()
 
     eng.run(max_steps=1)
     assert [line["metadata"]["decision"] for line in _recovery_lines(eng)] == [1]

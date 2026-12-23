@@ -13,6 +13,7 @@ import pytest
 
 from autoforge import cli
 from autoforge import github as github_module
+from autoforge.effects import EffectKind, Stage
 from autoforge.engine import ControllerEngine, StepOutcome
 from autoforge.errors import (
     ExecutionError,
@@ -80,6 +81,7 @@ from tests.conftest import (
     make_engine,
     needs_long_paths,
     no_credential_looking_names,
+    power_loss_at,
     pr_body_update,
     publish_pr_head,
     record_fix_round,
@@ -112,7 +114,7 @@ def fakes(monkeypatch, tmp_path, tmp_path_factory):
     gh.add_issue(ISSUE, "Feature")
     origin = Origin.seeded(tmp_path_factory.mktemp("cli-origin"), git_repo(tmp_path))
     gh.attach_origin(origin)
-    holder = {"gh": gh, "origin": origin, "handler": lambda req: ""}
+    holder = {"gh": gh, "origin": origin, "handler": lambda req: "", "made": lambda eng: None}
 
     def handler(req):
         return holder["handler"](req)
@@ -128,6 +130,7 @@ def fakes(monkeypatch, tmp_path, tmp_path_factory):
         )
         real(self, *a, **k)
         connect_origin(self, origin)
+        holder["made"](self)
 
     monkeypatch.setattr(ControllerEngine, "__init__", patched)
     return holder
@@ -5027,7 +5030,7 @@ def test_unblock_rereview_reenters_review_and_status_shows_the_abandoned_finding
         "review_round": 2,
     }.items():
         setattr(eng.state, name, value)
-    eng._save()
+    eng.save()
     eng.close()
     argv = ["--state-dir", str(sd), "unblock", "--rereview", "--reason", "edited the PR body"]
     assert cli.main(argv) == 0
@@ -5531,27 +5534,26 @@ def _replaced_without_a_word(capsys, sd: str) -> None:
     assert load_state(state_file).run_id != old.run_id
 
 
-def _stopped_after(monkeypatch, capsys, sd: str, kind: str, stage: str, go) -> dict:
+def _stopped_after(capsys, sd: str, kind: str, stage: str, go, *, fakes=None, eng=None) -> dict:
     """Run ``go()`` until the controller persists a ``kind`` record at ``stage``, and stop
     the process there, as a crash would; the run, made BLOCKED, as the state file holds it.
 
-    A run that stops between a write and its binding has to be BLOCKED by a
+    ``go`` steps ``eng``, or runs the CLI, whose next engines ``fakes`` arms. A
+    run that stops between a write and its binding has to be BLOCKED by a
     read-back that does not match; the phase stands in for that stop.
     """
-    from autoforge.effects import EffectKind, Stage
 
-    persist = ControllerEngine._persist_effect
+    def arm(made: ControllerEngine) -> None:
+        power_loss_at(made, EffectKind(kind), Stage(stage), saved=True)
 
-    def stops_after_the_write(self, record):
-        persist(self, record)
-        if record.kind is EffectKind(kind) and record.stage is Stage(stage):
-            raise KeyboardInterrupt
-
-    monkeypatch.setattr(ControllerEngine, "_persist_effect", stops_after_the_write)
+    if eng is not None:
+        arm(eng)
+    else:
+        fakes["made"] = arm
     with pytest.raises(KeyboardInterrupt):
         go()
-    # Only this patch: the fakes and the test's working directory stay.
-    monkeypatch.setattr(ControllerEngine, "_persist_effect", persist)
+    if fakes is not None:
+        fakes["made"] = lambda made: None
     capsys.readouterr()
     state_file = Path(sd) / "state.json"
     data = json.loads(state_file.read_text())
@@ -5646,7 +5648,7 @@ def test_the_refusal_names_a_review_comment_sent_and_never_read_back_as_such(
     )
     sd = str(tmp_path / ".autoforge")
     argv = ["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE]
-    data = _stopped_after(monkeypatch, capsys, sd, "review_comment", stage, lambda: cli.main(argv))
+    data = _stopped_after(capsys, sd, "review_comment", stage, lambda: cli.main(argv), fakes=fakes)
     assert (data["current_pr_url"], data["review_round"]) == (PR, 0)
     run_id = data["run_id"]
     reviews = _reviews_left(run_id)
@@ -5684,7 +5686,7 @@ def test_run_refuses_to_replace_a_run_whose_plan_opened_a_pr_it_did_not_bind(
     sd = str(tmp_path / ".autoforge")
     fakes["handler"] = implement
     argv = ["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE]
-    data = _stopped_after(monkeypatch, capsys, sd, kind, stage, lambda: cli.main(argv))
+    data = _stopped_after(capsys, sd, kind, stage, lambda: cli.main(argv), fakes=fakes)
     assert data["current_pr_url"] == ""
     stages = {r["kind"]: r["stage"] for r in data["effect_records"]}
     assert stages["implementation_pr"] in ("intended", stage)
@@ -5736,7 +5738,7 @@ def test_run_refuses_to_replace_a_run_whose_plan_adopted_a_pr_it_did_not_bind(
     fakes["handler"] = _from_start
     sd = str(tmp_path / ".autoforge")
     argv = ["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE]
-    data = _stopped_after(monkeypatch, capsys, sd, "adopt_pr", stage, lambda: cli.main(argv))
+    data = _stopped_after(capsys, sd, "adopt_pr", stage, lambda: cli.main(argv), fakes=fakes)
     assert data["current_pr_url"] == "" and PR not in fakes["gh"].prs
     run_id = data["run_id"]
     left = (
@@ -5797,7 +5799,7 @@ def test_run_refuses_to_replace_a_run_whose_takeover_was_sent(
     resume = _taking_over(tmp_path, capsys, monkeypatch, fakes)
     sd = resume[1]
     data = _stopped_after(
-        monkeypatch, capsys, sd, "owner_takeover", stage, lambda: cli.main(resume)
+        capsys, sd, "owner_takeover", stage, lambda: cli.main(resume), fakes=fakes
     )
     assert data["current_pr_url"] == ""
     run_id = data["run_id"]
@@ -5831,7 +5833,7 @@ def test_run_refuses_to_replace_a_run_whose_replan_opened_a_replacement(
     eng.state.review_round = 19
     eng.state.review_history = _history([3 + (n % 2) for n in range(19)])
     assert eng.step().next_phase == "REPLAN_REEXECUTE"
-    data = _stopped_after(monkeypatch, capsys, sd, "replacement_pr", stage, eng.step)
+    data = _stopped_after(capsys, sd, "replacement_pr", stage, eng.step, eng=eng)
     eng.close()
     assert data["current_pr_url"] == PR and data["replan_transaction"]
     (record,) = [r for r in data["effect_records"] if r["kind"] == "replacement_pr"]

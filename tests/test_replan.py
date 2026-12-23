@@ -12,7 +12,8 @@ import pytest
 
 from autoforge.claims import render_implementation_marker
 from autoforge.config import ReplanConfig
-from autoforge.effects import replacement_pr_body, split_verified_text
+from autoforge.crash_points import CrashPoint
+from autoforge.effects import EffectKind, Stage, replacement_pr_body, split_verified_text
 from autoforge.errors import (
     ControlResultValidationError,
     ExactReadCredentialError,
@@ -72,6 +73,7 @@ from tests.conftest import (
     SHA_B,
     SHA_C,
     FakeGitHub,
+    at_crash_point,
     block,
     commit_in,
     connect_origin,
@@ -5394,7 +5396,7 @@ def test_r4f1_a_pending_decision_for_another_pr_never_prepares_the_run_s_current
     assert txn.stage is ReplanStage.PENDING and txn.decision_pr_url == PR
     gh.add_pr(url=EARLIER_PR, head_sha=SHA_A, branch=BRANCH, linked=[2], base_ref="develop")
     eng.state.current_pr_url = EARLIER_PR
-    eng._save()
+    eng.save()
     calls_before = len(eng.provider.calls)
     out = eng.step()
     assert out.next_phase == "BLOCKED"
@@ -5926,7 +5928,7 @@ def test_r6f1_a_pending_decision_for_another_issue_never_prepares_the_run_s_issu
     assert eng.step().next_phase == "REPLAN_REEXECUTE"
     assert _txn(eng).issue_url == ISSUE
     eng.state.current_issue_url = ISSUE3
-    eng._save()
+    eng.save()
     calls_before = len(eng.provider.calls)
     out = eng.step()
     assert out.next_phase == "BLOCKED"
@@ -7267,19 +7269,6 @@ def test_w7_a_duplicate_close_receipt_is_harmless_and_never_posted_again(tmp_sta
 # =============================================================================
 
 
-def _power_loss_on_first_call(fn):
-    """``fn`` that dies (a power loss) the first time it is called, then works."""
-    calls = {"n": 0}
-
-    def wrapper(*args, **kwargs):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise RuntimeError("power loss")
-        return fn(*args, **kwargs)
-
-    return wrapper
-
-
 def _creates(gh) -> list:
     return [w for w in gh.effect_writes if w[0] == "create_pull_request"]
 
@@ -7326,7 +7315,7 @@ def test_a_crash_after_the_plan_is_saved_publishes_on_resume_without_the_agent(t
     and never launches the agent again (journal first)."""
     gh = FakeGitHub()
     eng = _parked_and_decided(tmp_state_dir, gh, _replan_agent(gh))
-    eng._persist_effect = _power_loss_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     assert _plan_stages(eng) == [("push", "intended"), ("replacement_pr", "intended")]
@@ -7559,16 +7548,19 @@ def test_a_push_to_the_replacement_branch_between_the_push_and_the_create_is_ref
     candidate, and the branch is not force-pushed back."""
     gh = FakeGitHub()
     eng = _parked_and_decided(tmp_state_dir, gh, _replan_agent(gh))
-    persist = eng._persist_effect
     moved = {}
 
     def push_after_ours(record):
-        persist(record)
-        if record.kind.value == "push" and record.stage.value == "observed":
-            branch = str(record.target["ref"]).removeprefix("refs/heads/")
-            moved["sha"] = publish_pr_head(eng, message="A push (#2)", branch=branch)
+        branch = str(record.target["ref"]).removeprefix("refs/heads/")
+        moved["sha"] = publish_pr_head(eng, message="A push (#2)", branch=branch)
 
-    eng._persist_effect = push_after_ours
+    at_crash_point(
+        eng,
+        CrashPoint.EFFECT_SAVED,
+        push_after_ours,
+        kind=EffectKind.PUSH,
+        stage=Stage.OBSERVED,
+    )
     assert eng.step().next_phase == "BLOCKED"
     branch = _derived_branch(_txn(eng).transaction_id)
     assert f"the replacement branch '{branch}' is at {moved['sha']}" in eng.state.block_reason
@@ -7781,7 +7773,7 @@ def test_a_dry_run_over_a_journaled_plan_sends_nothing_and_launches_no_agent(tmp
     nothing is pushed, created or saved. The real resume then publishes."""
     gh = FakeGitHub()
     eng = _parked_and_decided(tmp_state_dir, gh, _replan_agent(gh))
-    eng._persist_effect = _power_loss_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     txn_id = _persisted_txn_id(eng)

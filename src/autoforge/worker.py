@@ -68,7 +68,8 @@ from types import FrameType
 from typing import TYPE_CHECKING, NoReturn, TextIO
 
 from .config import AutoForgeConfig, config_digest, load_config_file
-from .engine import ControllerEngine, StepOutcome, config_file_placement_problem
+from .config_placement import config_file_placement_problem
+from .engine import ControllerEngine, StepOutcome
 from .errors import (
     AutoForgeError,
     ConfigurationError,

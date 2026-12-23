@@ -69,7 +69,7 @@ def _blocked(tmp_state_dir, gh, *, reason="stuck", pr_url: str = "", **fields):
     eng.state.current_pr_url = pr_url
     for name, value in fields.items():
         setattr(eng.state, name, value)
-    eng._save()
+    eng.save()
     return eng
 
 
@@ -126,7 +126,7 @@ def _assert_untouched(eng, raw_before: str, gh_calls_before=None):
 def test_unblock_requires_a_blocked_run(tmp_state_dir, fake_github):
     eng = make_engine(tmp_state_dir, [], github=fake_github)
     eng.state.phase = Phase.REVIEW
-    eng._save()
+    eng.save()
     raw = eng.paths.state_file.read_text()
     with pytest.raises(StateTransitionError, match="in phase REVIEW, not BLOCKED"):
         eng.unblock(REASON)
@@ -138,7 +138,7 @@ def test_unblock_requires_a_blocked_run(tmp_state_dir, fake_github):
 def test_unblock_refuses_the_other_terminal_phases(tmp_state_dir, fake_github, phase):
     eng = make_engine(tmp_state_dir, [], github=fake_github)
     eng.state.phase = phase
-    eng._save()
+    eng.save()
     with pytest.raises(StateTransitionError, match=f"in phase {phase.value}, not BLOCKED"):
         eng.unblock(REASON)
     assert load_state(eng.paths.state_file).phase == phase
@@ -336,7 +336,7 @@ def test_a_bound_run_blocks_once_and_continues_after_take_over(tmp_state_dir, fa
     fields = _reviewed(result="needs_fix", findings=[FINDING_R2])
     eng = _blocked(tmp_state_dir, fake_github, pr_url=PR, **fields)
     eng.state.phase = Phase.FIX
-    eng._save()
+    eng.save()
     out = eng.step()
     assert out.next_phase == "BLOCKED" and out.stop.code is StopReasonCode.PR_OWNER
     assert f"unblock --take-over {PR}" in eng.state.block_reason
@@ -370,7 +370,7 @@ def test_k11_after_a_crash_mid_write_reads_back_before_sending_again(
     taken = implementation_pr_body(owner_run_id=eng.state.run_id)
     (record,) = eng.state.phase_effects().records
     eng.state.effect_records = [record.attempting().to_dict()]
-    eng._save()
+    eng.save()
     if landed:
         fake_github.prs[PR].body = taken
     out = _resumed(eng, tmp_state_dir, fake_github).step()
@@ -538,7 +538,7 @@ def test_an_appended_takeover_after_a_crash_mid_write_reads_back_first(tmp_path,
     assert eng.unblock(REASON, take_over=PR).unblocked
     record = eng.state.phase_effects().appended_takeover
     eng.state.effect_records[record.position] = record.attempting().to_dict()
-    eng._save()
+    eng.save()
     taken = implementation_pr_body(owner_run_id=eng.state.run_id)
     if landed:
         gh.prs[PR].body = taken
@@ -594,7 +594,7 @@ def test_a_journaled_appended_takeover_is_completed_by_a_plain_unblock_only(tmp_
     assert eng.unblock(REASON, take_over=PR).unblocked
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "stopped before the step"
-    eng._save()
+    eng.save()
     refused = eng.unblock(REASON, take_over=PR)
     assert not refused.unblocked
     assert "the takeover of" in refused.message and "is already journaled" in refused.message
@@ -610,7 +610,7 @@ def test_a_second_take_over_while_one_is_journaled_is_refused(tmp_state_dir, fak
     assert eng.unblock(REASON, take_over=PR).unblocked
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "stopped"
-    eng._save()
+    eng.save()
     out = eng.unblock(REASON, take_over=PR)
     assert not out.unblocked and "is already journaled" in out.message
     plain = eng.unblock(REASON)
@@ -1161,7 +1161,7 @@ def test_unblock_twice_records_both_actions(tmp_state_dir, fake_github):
     assert eng.unblock("first").unblocked
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "blocked again"
-    eng._save()
+    eng.save()
     assert eng.unblock("second").unblocked
     history = load_state(eng.paths.state_file).unblock_history
     assert [h["reason"] for h in history] == ["first", "second"]
@@ -1295,7 +1295,7 @@ def test_unblock_rereview_after_the_review_round_blocks_again_keeps_the_carry(
     eng.state = load_state(eng.paths.state_file)
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "validation failed three times"
-    eng._save()
+    eng.save()
     out = eng.unblock(REASON)
     assert out.unblocked and out.phase == "REVIEW", out.message
     s = load_state(eng.paths.state_file)
@@ -1305,7 +1305,7 @@ def test_unblock_rereview_after_the_review_round_blocks_again_keeps_the_carry(
     eng.state = s
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "blocked again"
-    eng._save()
+    eng.save()
     raw = eng.paths.state_file.read_text()
     out = eng.unblock(REASON, rereview=True)
     assert not out.unblocked and "no such FIX to give up" in out.message
@@ -1321,7 +1321,7 @@ def test_unblock_rereview_is_refused_when_the_merge_base_moved(tmp_state_dir, fa
     carried, no fixer launched."""
     eng = _needs_fix(tmp_state_dir, fake_github)
     record_fix_round(eng.state)  # the FIX entry the plain unblock reaches reads it (#453)
-    eng._save()
+    eng.save()
     fake_github.merge_base = MERGE_BASE_B
     raw = eng.paths.state_file.read_text()
     out = eng.unblock(RESOLVED_OUTSIDE, rereview=True)
@@ -1488,7 +1488,7 @@ def _worktree_at_reviewed_head(tmp_state_dir, gh, tracked=None):
     eng.state.current_pr_url = PR
     for name, value in fields.items():
         setattr(eng.state, name, value)
-    eng._save()
+    eng.save()
     return eng, worktree, head
 
 
@@ -1863,7 +1863,7 @@ def _in_fix_of_round_two(tmp_state_dir, *handlers, files=None, gitlinks=None):
         setattr(eng.state, name, value)
     record_fix_round(eng.state)
     gh.add_comment(PR, REVIEW_CID, review_comment_body(2, head, True))
-    eng._save()
+    eng.save()
     return eng, gh, head
 
 

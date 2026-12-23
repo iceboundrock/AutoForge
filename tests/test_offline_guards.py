@@ -153,7 +153,7 @@ def test_a_run_that_would_push_to_github_is_stopped_by_the_guard(
 
     def implement_and_lose_the_origin(request) -> str:
         reply = implement(request)
-        eng._git_remote = None
+        eng.git_remote = None
         return reply
 
     eng = _engine(

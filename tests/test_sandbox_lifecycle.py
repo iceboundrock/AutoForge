@@ -81,6 +81,7 @@ from autoforge.sandbox_policy import LaunchClass, LaunchFacts, SandboxPlan
 from autoforge.state import load_state
 from autoforge.transitions import Phase
 from tests.conftest import (
+    ENGINE_COLLABORATORS,
     EPIC,
     GIT_IDENT,
     ISSUE,
@@ -1603,8 +1604,8 @@ def through_fake(monkeypatch):
     journal = FakeJournal(events)
     source = FakeSource(events)
     monkeypatch.setattr(engine_module, "launch_backend", lambda: backend)
-    monkeypatch.setattr(ControllerEngine, "_lifecycle_journal", lambda self: journal)
-    monkeypatch.setattr(ControllerEngine, "_candidate_source", lambda self: source)
+    monkeypatch.setitem(ENGINE_COLLABORATORS, "lifecycle_journal", journal)
+    monkeypatch.setitem(ENGINE_COLLABORATORS, "candidate_source", lambda: source)
     # The fake's export directory keeps its short name; the engine's own (a
     # fresh path under the sandbox directories) is what ``through_packing`` uses.
     monkeypatch.setattr(ControllerEngine, "_export_dir", lambda self, owner: "out")
@@ -1730,7 +1731,7 @@ def test_an_artifact_the_verify_step_refuses_is_never_a_candidate(
     saved, the final clean-up follows it, and the candidate read refuses."""
     events, backend, journal, _source = through_fake
     if source == "none":
-        monkeypatch.setattr(ControllerEngine, "_candidate_source", lambda self: NO_CANDIDATE_SOURCE)
+        monkeypatch.setitem(ENGINE_COLLABORATORS, "candidate_source", lambda: NO_CANDIDATE_SOURCE)
     else:
         _source.verdict = Verified(refusal="the artifact's manifest disagrees with its input")
     eng = make_engine(
@@ -2069,7 +2070,7 @@ def _in_update_epic(eng: ControllerEngine, gh) -> None:
     eng.state.last_review_result = "clean"
     eng.state.review_round = 1
     eng.state.record_merge(PR)
-    eng._save()
+    eng.save()
 
 
 def _resumed(eng: ControllerEngine, gh, script) -> ControllerEngine:
@@ -2143,7 +2144,7 @@ def test_an_update_epic_entry_observed_with_no_head_binds_it_at_its_first_seeded
     eng.state.entry_observation = EntryObservation(
         Phase.UPDATE_EPIC, ISSUE, PR, {}, None, {render_progress_marker(ISSUE, PR): None}
     ).to_dict()
-    eng._save()
+    eng.save()
     later = commit_in(eng.workdir, "Land something else on main (#9)")
     eng.origin.publish(eng.workdir, later, "main")
     assert eng.step().next_phase == "DONE"
@@ -2527,7 +2528,7 @@ def through_packing(monkeypatch, tmp_path):
     backend = PackingBackend(events, tmp_path / "exports")
     journal = FakeJournal(events)
     monkeypatch.setattr(engine_module, "launch_backend", lambda: backend)
-    monkeypatch.setattr(ControllerEngine, "_lifecycle_journal", lambda self: journal)
+    monkeypatch.setitem(ENGINE_COLLABORATORS, "lifecycle_journal", journal)
     monkeypatch.setattr(engine_module, "probe_sandbox", lambda: ProbeResult(True, "", "fake"))
     return events, backend, journal
 

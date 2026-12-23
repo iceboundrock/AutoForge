@@ -15,6 +15,7 @@ from dataclasses import replace
 import pytest
 
 from autoforge.claims import render_implementation_marker
+from autoforge.crash_points import CrashPoint
 from autoforge.effects import EffectKind, Stage
 from autoforge.engine import ControllerEngine
 from autoforge.errors import GitHubError, GitHubUnavailableError
@@ -24,12 +25,14 @@ from tests.conftest import (
     PR,
     FakeGitHub,
     analyze_payload,
+    at_crash_point,
     block,
     commit_in,
+    die_at,
     implementation_pr_body,
     make_engine,
 )
-from tests.test_engine import SHA_A, _in_ready, _next_process, _power_loss_at, _stopped_mid_plan
+from tests.test_engine import SHA_A, _in_ready, _next_process, _stopped_mid_plan, power_loss_at
 from tests.test_pr_owner_sweep import _origin_refs
 from tests.test_replan import _park_at_hard_threshold, _replan_agent
 
@@ -82,7 +85,7 @@ def _unbound_conflict(tmp_path, *, landed: bool):
     eng = make_engine(tmp_path / "state", [], github=gh)
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "an open PR carries the marker"
-    eng._save()
+    eng.save()
     assert eng.unblock(REASON, take_over=PR).unblocked
     (record,) = eng.state.phase_effects().records
     _edited(gh, record.body if landed else implementation_pr_body(owner_run_id=OTHER_RUN))
@@ -162,7 +165,7 @@ def test_a_marker_naming_this_run_with_no_k11_journaled_hands_nothing_over(tmp_p
     gh.add_pr(head_sha=SHA_A, body=implementation_pr_body(owner_run_id=eng.state.run_id))
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "an open PR carries the marker"
-    eng._save()
+    eng.save()
     assert not eng.unblock(REASON, take_over=PR).unblocked
     assert not eng.unblock(REASON).unblocked
 
@@ -251,7 +254,7 @@ def test_a_takeover_attempted_before_it_conflicted_keeps_its_attempts_when_settl
     record = eng.state.phase_effects().appended_takeover
     state = eng.state.effect_records
     state[record.position] = record.attempting().to_dict()
-    eng._save()
+    eng.save()
     _edited(gh, record.body)
     assert eng.step().stop.code is StopReasonCode.EFFECT_CONFLICT
     assert eng.unblock(REASON).unblocked
@@ -288,7 +291,7 @@ def test_an_unbound_takeover_whose_marker_is_gone_states_one_route(tmp_path, bod
     if stage == "observed":
         (record,) = eng.state.phase_effects().records
         eng.state.effect_records = [record.reopened().observing({"url": PR}).to_dict()]
-        eng._save()
+        eng.save()
     gh.prs[PR].body = MARKERLESS[body]
     gh.unbodied.discard(PR)
     out = eng.unblock(REASON, **({"take_over": PR} if flag == "take-over" else {}))
@@ -362,7 +365,7 @@ def test_a_written_takeover_whose_pr_closed_before_its_read_back_does_not_loop(t
     assert eng.unblock(REASON, take_over=PR).unblocked
     (record,) = eng.state.phase_effects().records
     eng.state.effect_records = [record.attempting().observing({"url": PR}).to_dict()]
-    eng._save()
+    eng.save()
     gh.prs[PR].state = "MERGED"
     assert eng.step(allow_merge=True).next_phase == "BLOCKED"
     assert eng.unblock(REASON).unblocked
@@ -373,7 +376,7 @@ def test_the_audit_record_of_an_unblock_says_a_takeover_was_dropped(tmp_path):
     eng, gh = _alone_conflict(tmp_path, landed=True)
     gh.prs[PR].state = "MERGED"
     eng.state.block_reason = "something that names no takeover"
-    eng._save()
+    eng.save()
     assert eng.unblock(REASON).unblocked
     detail = eng.state.unblock_history[-1]["detail"]
     assert "owner_takeover" in detail and "dropped" in detail
@@ -387,7 +390,7 @@ def test_an_unbound_takeover_of_a_merged_pr_refuses_another_flag_with_the_same_r
     if stage == "observed":
         (record,) = eng.state.phase_effects().records
         eng.state.effect_records = [record.reopened().observing({"url": PR}).to_dict()]
-        eng._save()
+        eng.save()
     gh.prs[PR].state = "MERGED"
     other = "https://github.com/owner/repo/pull/77"
     gh.add_pr(url=other, head_sha=SHA_A, branch="elsewhere", body="No marker.")
@@ -426,7 +429,7 @@ def test_an_unbound_takeover_of_a_pr_no_longer_open_states_the_route(tmp_path, s
 # -- R2-F2: the push of a saved K1+K2 plan reads the branch's PRs first. ----------
 
 
-def _saved_k1_k2(tmp_path, gh: FakeGitHub, monkeypatch) -> ControllerEngine:
+def _saved_k1_k2(tmp_path, gh: FakeGitHub) -> ControllerEngine:
     """A run whose K1+K2 plan is saved with nothing sent, on a branch with no PR."""
     eng = make_engine(
         tmp_path / "state",
@@ -438,13 +441,9 @@ def _saved_k1_k2(tmp_path, gh: FakeGitHub, monkeypatch) -> ControllerEngine:
     eng.origin.publish(eng.workdir, base, "autoforge/2")
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
 
-    def dies(self):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(ControllerEngine, "_complete_analyze", dies)
+    die_at(eng, CrashPoint.ANALYZE_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     assert [r.kind for r in eng.state.phase_effects().records] == [
         EffectKind.PUSH,
         EffectKind.IMPLEMENTATION_PR,
@@ -452,9 +451,9 @@ def _saved_k1_k2(tmp_path, gh: FakeGitHub, monkeypatch) -> ControllerEngine:
     return eng
 
 
-def test_a_saved_push_stops_for_a_pr_another_run_owns_on_its_branch(tmp_path, monkeypatch):
+def test_a_saved_push_stops_for_a_pr_another_run_owns_on_its_branch(tmp_path):
     gh = FakeGitHub()
-    eng = _saved_k1_k2(tmp_path, gh, monkeypatch)
+    eng = _saved_k1_k2(tmp_path, gh)
     head = eng.origin.head("autoforge/2")
     gh.add_pr(
         head_sha=head, branch="autoforge/2", body=implementation_pr_body(owner_run_id=OTHER_RUN)
@@ -467,10 +466,10 @@ def test_a_saved_push_stops_for_a_pr_another_run_owns_on_its_branch(tmp_path, mo
     assert not [w for w in gh.effect_writes if w[0] == "create_pull_request"]
 
 
-def test_a_saved_push_is_not_stopped_by_a_pr_on_another_branch(tmp_path, monkeypatch):
+def test_a_saved_push_is_not_stopped_by_a_pr_on_another_branch(tmp_path):
     """A marked PR on another branch has no head this push moves: K2's reconcile decides."""
     gh = FakeGitHub()
-    eng = _saved_k1_k2(tmp_path, gh, monkeypatch)
+    eng = _saved_k1_k2(tmp_path, gh)
     head = eng.origin.head("autoforge/2")
     gh.add_pr(
         head_sha=head, branch="elsewhere", body=implementation_pr_body(owner_run_id=OTHER_RUN)
@@ -479,9 +478,9 @@ def test_a_saved_push_is_not_stopped_by_a_pr_on_another_branch(tmp_path, monkeyp
     assert not (out.stop is not None and out.stop.code is StopReasonCode.PR_OWNER), out.message
 
 
-def test_a_saved_push_whose_listing_fails_conclusively_sends_nothing(tmp_path, monkeypatch):
+def test_a_saved_push_whose_listing_fails_conclusively_sends_nothing(tmp_path):
     gh = FakeGitHub()
-    eng = _saved_k1_k2(tmp_path, gh, monkeypatch)
+    eng = _saved_k1_k2(tmp_path, gh)
     refs = _origin_refs(eng)
 
     def refuses(repo, branch):
@@ -493,10 +492,10 @@ def test_a_saved_push_whose_listing_fails_conclusively_sends_nothing(tmp_path, m
     assert _origin_refs(eng) == refs
 
 
-def test_the_stop_of_a_saved_push_names_the_route_that_works(tmp_path, monkeypatch):
+def test_the_stop_of_a_saved_push_names_the_route_that_works(tmp_path):
     """R3-F2: closing the PR leaves K2's precondition unmet for good, so it is not offered."""
     gh = FakeGitHub()
-    eng = _saved_k1_k2(tmp_path, gh, monkeypatch)
+    eng = _saved_k1_k2(tmp_path, gh)
     head = eng.origin.head("autoforge/2")
     gh.add_pr(
         head_sha=head, branch="autoforge/2", body=implementation_pr_body(owner_run_id=OTHER_RUN)
@@ -511,13 +510,11 @@ def test_the_stop_of_a_saved_push_names_the_route_that_works(tmp_path, monkeypat
     [("OPEN", None), ("OPEN", "this-run"), ("OPEN", "no-marker"), ("CLOSED", OTHER_RUN)],
     ids=["ownerless", "this-run", "no-marker", "closed"],
 )
-def test_a_saved_push_never_moves_a_branch_its_pr_create_would_refuse(
-    tmp_path, monkeypatch, state, owner
-):
+def test_a_saved_push_never_moves_a_branch_its_pr_create_would_refuse(tmp_path, state, owner):
     """R3-F3: K2 requires no PR in any state on the branch, and K2 is sent only after K1, so
     a PR there while K1 is pending is not this plan's, and K2 would refuse it after the push."""
     gh = FakeGitHub()
-    eng = _saved_k1_k2(tmp_path, gh, monkeypatch)
+    eng = _saved_k1_k2(tmp_path, gh)
     head = eng.origin.head("autoforge/2")
     if owner == "no-marker":
         body = "A PR with no marker."
@@ -534,11 +531,11 @@ def test_a_saved_push_never_moves_a_branch_its_pr_create_would_refuse(
     assert not [w for w in gh.effect_writes if w[0] == "create_pull_request"]
 
 
-def test_the_read_before_the_push_stops_once_the_push_is_observed(tmp_path, monkeypatch):
+def test_the_read_before_the_push_stops_once_the_push_is_observed(tmp_path):
     """K2 alone is left: its own reconcile judges the branch, as before."""
     gh = FakeGitHub()
-    eng = _saved_k1_k2(tmp_path, gh, monkeypatch)
-    _power_loss_at(eng, EffectKind.IMPLEMENTATION_PR, Stage.ATTEMPTED, saved=False)
+    eng = _saved_k1_k2(tmp_path, gh)
+    power_loss_at(eng, EffectKind.IMPLEMENTATION_PR, Stage.ATTEMPTED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     again = _next_process(eng, gh)
@@ -583,13 +580,11 @@ def test_the_review_comment_gate_leaves_a_pr_another_run_owns_to_that_run(tmp_pa
 
 
 @pytest.mark.parametrize("answer", ["another-pr", "no-state"])
-def test_the_review_comment_gate_answered_with_nothing_it_can_judge_sends_nothing(
-    tmp_path, monkeypatch, answer
-):
+def test_the_review_comment_gate_answered_with_nothing_it_can_judge_sends_nothing(tmp_path, answer):
     """The same class as the replan's fence: a read that establishes nothing is no pass."""
     eng, gh, sent = _stopped_mid_plan(tmp_path, Phase.REVIEW, None)
     gh.prs[PR].body = implementation_pr_body(owner_run_id=eng.state.run_id)
-    real, complete = gh.get_pr, eng._complete_review
+    real = gh.get_pr
     armed = {"on": False}
 
     def judged(url):
@@ -600,12 +595,8 @@ def test_the_review_comment_gate_answered_with_nothing_it_can_judge_sends_nothin
             return replace(pr, url="https://github.com/owner/repo/pull/99")
         return replace(pr, state="")
 
-    def completing(*args, **kwargs):
-        armed["on"] = True
-        return complete(*args, **kwargs)
-
     gh.get_pr = judged
-    eng._complete_review = completing
+    at_crash_point(eng, CrashPoint.REVIEW_COMPLETION, lambda _: armed.update(on=True))
     out = eng.step()
     assert out.next_phase == "BLOCKED" and out.stop.code is StopReasonCode.PR_OWNER, out.message
     assert gh.effect_writes == sent
@@ -618,12 +609,12 @@ def test_the_review_comment_gate_answered_with_nothing_it_can_judge_sends_nothin
 def test_a_replan_fence_answered_with_nothing_it_can_judge_publishes_nothing(tmp_path, answer):
     gh = FakeGitHub()
     eng = _park_at_hard_threshold(tmp_path / "state", gh, _replan_agent(gh))
-    eng._save()
+    eng.save()
     assert eng.step().next_phase == "REPLAN_REEXECUTE"
     refs = _origin_refs(eng)
     real = gh.get_pr
     armed = {"on": False}
-    persist = eng._save
+    persist = eng.save
 
     def fenced(url):
         pr = real(url)
@@ -638,7 +629,7 @@ def test_a_replan_fence_answered_with_nothing_it_can_judge_publishes_nothing(tmp
         if eng.state.replan_transaction and eng.state.effect_records:
             armed["on"] = True
 
-    eng._save = save
+    eng.save = save
     gh.get_pr = fenced
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message

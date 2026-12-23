@@ -237,7 +237,7 @@ def test_no_certificate_blocks_before_anything_else_and_unblock_decides_review(
     eng, head = ready(tmp_state_dir, gh, PASSES, premerge=[appends(marker)])
     at(eng, phase)
     eng.state.review_certificate = {}
-    eng._save()
+    eng.save()
     before, reads = runs(marker), comment_reads(gh)
     out = eng.step(allow_merge=True)
     assert out.next_phase == "BLOCKED"
@@ -515,7 +515,7 @@ def test_a_refused_certificate_is_one_blocked_write(tmp_state_dir, monkeypatch):
     gh = FakeGitHub()
     eng, head = ready(tmp_state_dir, gh, PASSES)
     eng.state.review_certificate = {}
-    eng._save()
+    eng.save()
     real = engine_module.save_state
     writes = []
 
@@ -925,7 +925,7 @@ def test_a_crash_after_the_merge_call_is_recovered_and_counted_once(tmp_state_di
     if not held:
         s.review_certificate = {}
         eng.state = s
-        eng._save()
+        eng.save()
     cert = saved(eng).review_certificate
 
     eng2 = reopened(eng, tmp_state_dir, gh)
@@ -941,7 +941,7 @@ def test_a_legacy_merged_pr_found_from_ready_for_merge_is_counted_as_today(tmp_s
     gh = FakeGitHub()
     eng, head = ready(tmp_state_dir, gh, PASSES)
     eng.state.review_certificate = {}
-    eng._save()
+    eng.save()
     gh.prs[PR].state = "MERGED"  # a human merged it at the reviewed revision
     assert merges_through(eng) == ["MERGE", "UPDATE_EPIC"]
     s = saved(eng)
@@ -1043,7 +1043,7 @@ def test_a_legacy_state_in_each_phase_reaches_a_validated_certified_merge(tmp_st
     if phase == Phase.REVIEW:
         eng, head = reviewing(tmp_state_dir, gh, None, PASSES)
         eng.config.safety.allow_merge = True
-        eng._save()
+        eng.save()
         rounds = 1
     else:
         eng, head = ready(tmp_state_dir, gh, PASSES)
@@ -1053,7 +1053,7 @@ def test_a_legacy_state_in_each_phase_reaches_a_validated_certified_merge(tmp_st
         eng.state.validation_records = []
         eng.state.review_evidence = {}
         eng.state.review_certificate = {}
-        eng._save()
+        eng.save()
         if phase != Phase.BLOCKED:
             assert eng.step(allow_merge=True).next_phase == "BLOCKED"
             assert saved(eng).block_reason.startswith(f"{NO_CERTIFICATE} {head}")
@@ -1104,7 +1104,7 @@ def test_resume_with_the_gate_closed_says_whether_the_certificate_applies(
     s = saved(eng)
     s.review_certificate = {}
     eng.state = s
-    eng._save()
+    eng.save()
     assert banner() == "Review certificate: none held; the merge gate would refuse to merge"
     assert revision_reads(gh, calls) and gh.merges == []
 
@@ -1114,7 +1114,7 @@ def test_resume_with_the_gate_open_runs_the_full_gate_certificate_included(tmp_s
     eng, head = ready(tmp_state_dir, gh, PASSES)
     assert cli._resume_holding_state(eng, eng.state, allow_merge=True) is None
     eng.state.review_certificate = {}
-    eng._save()
+    eng.save()
     outcomes = eng.run(allow_merge=True)
     assert [o.next_phase for o in outcomes] == ["BLOCKED"]
     assert saved(eng).block_reason.startswith(f"{NO_CERTIFICATE} {head}")
