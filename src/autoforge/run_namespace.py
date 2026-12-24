@@ -179,7 +179,7 @@ def _check_str(value: object, what: str, max_chars: int) -> str:
 def _check_name(value: object, what: str, max_chars: int) -> str:
     text = _check_str(value, what, max_chars)
     if not _NAME_RE.fullmatch(text) or text in (".", ".."):
-        _fail(what, f"is not a GitHub owner or repository name: {text!r}")
+        _fail(what, f"is not a GitHub owner or repository name: {quoted(text, 200)}")
     return text
 
 
@@ -195,10 +195,10 @@ def _check_timestamp(value: object, what: str) -> str:
     try:
         moment = datetime.fromisoformat(text)
     except ValueError:
-        _fail(what, f"is not an ISO 8601 time: {text!r}")
+        _fail(what, f"is not an ISO 8601 time: {quoted(text)}")
     offset = moment.utcoffset()
     if offset is None or offset.total_seconds() != 0 or "T" not in text:
-        _fail(what, f"must be an ISO 8601 UTC time as utcnow_iso writes it, got {text!r}")
+        _fail(what, f"must be an ISO 8601 UTC time as utcnow_iso writes it, got {quoted(text)}")
     return text
 
 
@@ -305,7 +305,8 @@ def _coordination_root(coordination_root: str | Path) -> Path:
     root = str(coordination_root)
     if not os.path.isabs(root):
         raise NamespaceError(
-            f"coordination root {root!r} must be an absolute path (the resolved git common dir)"
+            f"coordination root {quoted(root, 200)} must be an absolute path "
+            "(the resolved git common dir)"
         )
     return Path(os.path.normpath(root))
 

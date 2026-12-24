@@ -335,6 +335,20 @@ def test_a_secret_across_the_cut_of_a_quoted_value_leaves_no_fragment(common, ca
     assert "gh" not in read.problem.split("x" * pad, 1)[1] and "Z" not in read.problem
 
 
+@pytest.mark.parametrize("space", ["\t", "\n", "\r", "\x0b", "\x1f", "\u2003"], ids=ascii)
+@pytest.mark.parametrize("field", ["schema", "mode", "invocation_id", "requested_at"])
+def test_a_secret_nested_in_a_malformed_field_leaves_no_fragment(common, field, space):
+    """PR #659 R2-F1: ``repr`` escapes the space inside the assignment, so a container
+    represented before its strings are redacted shows the head of the value."""
+    _scheduler(common)
+    text = f"{'x' * 54} password{space}={'Z' * 36}"
+    for value in ([text], {text: 1}, {"k": text}, [[{"k": [text]}]]):
+        _write_request(common, _request_text(**{field: value}))
+        read = read_stop_request(common, EPIC.number)
+        assert read.request is None and "x" * 54 in read.problem
+        assert "Z" not in read.problem
+
+
 def test_a_request_whose_directory_was_not_made_durable_is_not_reported_delivered(
     common, monkeypatch
 ):

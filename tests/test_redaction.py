@@ -16,7 +16,7 @@ from autoforge.redaction import (
     redact,
     redact_obj,
 )
-from tests.conftest import GOOGLE_API_KEY, GOOGLE_KEY_BODY
+from tests.conftest import GOOGLE_API_KEY, GOOGLE_KEY_BODY, SRC
 
 
 def test_github_token_assignment():
@@ -1261,6 +1261,46 @@ def test_a_quoted_value_never_shows_the_first_half_of_a_secret(pad):
 def test_a_quoted_value_without_a_secret_is_its_repr_cut():
     assert quoted("it's\n") == repr("it's\n") and quoted(None) == "None"
     assert quoted("y" * 100) == f"{'y' * 100!r:.80}" and quoted("y" * 100, 40) == "'" + "y" * 39
+
+
+# Every character a pattern's ``\\s`` takes; ``repr`` escapes all but the space.
+WHITESPACE = [chr(c) for c in range(0x110000) if chr(c).isspace()]
+
+
+@pytest.mark.parametrize("space", WHITESPACE, ids=ascii)
+@pytest.mark.parametrize("shape", ["password{}={}", "password={}{}", "GH_TOKEN{}:{}"])
+def test_a_quoted_container_is_redacted_before_repr_escapes_it(space, shape):
+    """PR #659 R2-F1: at any depth, as an element, a value or a key, and at any cut."""
+    secret = "Z" * 36
+    for pad in (0, 40, 54, 60):
+        text = "x" * pad + " " + shape.format(space, secret)
+        assert "Z" not in redact(text)
+        for value in (text, [text], (text,), {text: 1}, {"k": text}, [{"k": [{text: [text]}]}]):
+            assert "Z" not in quoted(value) and "Z" not in quoted(value, 10_000)
+
+
+def test_a_quoted_pair_is_redacted_across_its_key_and_value():
+    assert "Z" not in quoted({"password": "Z" * 36}) and "Z" not in quoted({"refresh": "Z" * 36})
+
+
+def test_a_value_nested_too_deeply_to_quote_is_named():
+    value: list = []
+    for _ in range(100_000):
+        value = [value]
+    assert quoted(value) == "a list nested too deeply to quote"
+
+
+@pytest.mark.parametrize("module", ["run_namespace", "scheduler_state", "scheduler_stop"])
+def test_the_scheduler_readers_represent_a_value_through_quoted_alone(module):
+    """A ``!r``, an ``!a`` or a ``repr()`` escapes a value before anything redacts it."""
+    path = SRC / "autoforge" / f"{module}.py"
+    raw = [
+        node.lineno
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if (isinstance(node, ast.FormattedValue) and node.conversion in (ord("r"), ord("a")))
+        or (isinstance(node, ast.Name) and node.id in ("repr", "ascii"))
+    ]
+    assert not raw, f"{path}: quote the value with redaction.quoted at lines {raw}"
 
 
 def test_a_text_within_its_bound_is_only_redacted():

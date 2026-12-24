@@ -158,7 +158,9 @@ class StopRead:
 
 def _relative(epic_number: int) -> str:
     if isinstance(epic_number, bool) or not isinstance(epic_number, int) or epic_number < 1:
-        raise SchedulerStateError(f"epic number must be a positive integer, got {epic_number!r}")
+        raise SchedulerStateError(
+            f"epic number must be a positive integer, got {quoted(epic_number)}"
+        )
     return "/".join((AUTOFORGE_DIRNAME, SCHEDULER_DIRNAME, EPICS_DIRNAME, str(epic_number)))
 
 
@@ -301,7 +303,7 @@ def request_stop(coordination_root: str | Path, epic_number: int, mode: StopMode
     reported.
     """
     if not isinstance(mode, StopMode):
-        raise SchedulerStateError(f"stop mode must be drain or now, got {mode!r}")
+        raise SchedulerStateError(f"stop mode must be drain or now, got {quoted(mode)}")
     where = str(stop_request_path(coordination_root, epic_number))
     state = load_scheduler_state(coordination_root, epic_number)
     if state is None:

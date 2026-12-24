@@ -483,6 +483,22 @@ def _quoting(value: str) -> list[dict]:
     return [_with(("schema",), value), {**_good(), value: 1}]
 
 
+def test_a_secret_repr_would_escape_leaves_no_fragment(common):
+    """PR #659 R2-F1: in a container, and in a short text quoted whole."""
+    nested = f"{'x' * 54} password\t={'Z' * 36}"
+    short = f"password\t={'Z' * 16}"
+    for document in (
+        _with(("schema",), [nested]),
+        _with(("schema",), {"k": {nested: 1}}),
+        _with(("repository", "owner"), short),
+        _with(("created_at",), short),
+    ):
+        _planted(common, document)
+        with pytest.raises(NamespaceError, match="xxx|ISO 8601|owner") as info:
+            load_issue_namespace(common, 11)
+        assert "Z" not in str(info.value)
+
+
 def test_a_binding_that_is_not_a_regular_file_is_refused_unfollowed(common, tmp_path):
     target = tmp_path / "elsewhere.json"
     target.write_text(json.dumps(_good()), encoding="utf-8")

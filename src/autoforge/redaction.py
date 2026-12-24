@@ -355,12 +355,22 @@ def bounded_redacted(text: str, limit: int) -> str:
 def quoted(value: object, limit: int = 80) -> str:
     """The first ``limit`` characters of ``repr(value)``, for a message about untrusted data.
 
-    What ``f"{value!r:.80}"`` is for, without its leak: that cuts a credential
-    in half, and the message's own redaction no longer recognises the rest.
-    Here the whole value is redacted first, a string before its ``repr`` too,
-    so that no escaping hides a shape.
+    What ``f"{value!r:.80}"`` is for, without its two leaks: the cut leaves
+    half a credential, and ``repr`` escapes what stands inside one (a tab
+    before the ``=`` becomes ``\\t``), and the message's own redaction
+    recognises neither. So the order here is fixed: :func:`redact_obj`
+    redacts every string and mapping key of the value as it was read, at any
+    depth; then ``repr``; then :func:`redact` once more, for a shape that
+    spans a key and its value; then the cut. A tuple is shown as a list and
+    an object JSON has no name for as its ``str``.
+
+    Never raises for a deeply nested value: it is named, not shown.
     """
-    return redact(repr(redact(value) if isinstance(value, str) else value))[:limit]
+    try:
+        shown = repr(redact_obj(value))
+    except RecursionError:
+        shown = f"a {type(value).__name__} nested too deeply to quote"
+    return redact(shown)[:limit]
 
 
 def _apply(entry: _Pattern, text: str) -> str:

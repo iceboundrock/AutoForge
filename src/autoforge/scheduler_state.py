@@ -214,10 +214,10 @@ def _check_timestamp(value: object, what: str) -> str:
     try:
         moment = datetime.fromisoformat(text)
     except ValueError:
-        _fail(what, f"is not an ISO 8601 time: {text!r}")
+        _fail(what, f"is not an ISO 8601 time: {quoted(text)}")
     offset = moment.utcoffset()
     if offset is None or offset.total_seconds() != 0 or "T" not in text:
-        _fail(what, f"must be an ISO 8601 UTC time as utcnow_iso writes it, got {text!r}")
+        _fail(what, f"must be an ISO 8601 UTC time as utcnow_iso writes it, got {quoted(text)}")
     return text
 
 
@@ -231,7 +231,7 @@ def _check_path(value: object, what: str) -> str:
 def _check_name(value: object, what: str, max_chars: int) -> str:
     text = _check_str(value, what, max_chars)
     if not _NAME_RE.fullmatch(text) or text in (".", ".."):
-        _fail(what, f"is not a GitHub owner or repository name: {text!r}")
+        _fail(what, f"is not a GitHub owner or repository name: {quoted(text, 200)}")
     return text
 
 
@@ -241,7 +241,7 @@ def _check_enum(cls: type[E], value: object, what: str) -> E:
     try:
         return cls(value)
     except ValueError:
-        allowed = ", ".join(repr(member.value) for member in cls)
+        allowed = ", ".join(quoted(member.value) for member in cls)
         _fail(what, f"must be one of {allowed}, got {quoted(value)}")
 
 
@@ -1445,7 +1445,7 @@ class ExpectedIdentity:
             )
             owner, slash, name = text.partition("/")
             if not slash:
-                _fail("expected repository", f"is not an owner/name pair: {text!r}")
+                _fail("expected repository", f"is not an owner/name pair: {quoted(text, 200)}")
             _check_name(owner, "expected repository owner", MAX_OWNER_CHARS)
             _check_name(name, "expected repository name", MAX_REPOSITORY_NAME_CHARS)
 
@@ -1504,7 +1504,7 @@ def _state_identity_problem(
         return f"the state is a {state.mode.value} run, which never lives in a namespace"
     names = _repository_names(binding, expected)
     if not any(state.repository.lower() == name.lower() for name in names):
-        known = " or ".join(repr(name) for name in names)
+        known = " or ".join(quoted(name, 200) for name in names)
         return f"the state's repository is {quoted(state.repository, 200)}, the namespace's {known}"
     number = binding.run_key.issue_number
     for what, url, want in (
@@ -1520,7 +1520,7 @@ def _state_identity_problem(
         if not ref.same_repository(state.repository):
             return (
                 f"the state's {what} {quoted(ref.canonical, 300)} is not in its repository "
-                f"{state.repository!r}"
+                f"{quoted(state.repository, 200)}"
             )
         if ref.number != want:
             return f"the state's {what} is #{ref.number}, the binding's #{want}"
