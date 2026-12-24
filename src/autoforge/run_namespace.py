@@ -67,7 +67,7 @@ from .errors import (
     StateProtocolError,
 )
 from .provenance import refusal_report
-from .redaction import redact
+from .redaction import quoted, redact
 from .safefs import ReadLimitExceeded, SafeRoot, WalkBudgetExceeded, entry_kind
 from .state import (
     STATE_FILENAME,
@@ -161,7 +161,7 @@ def _check_id(value: object, what: str) -> int:
 
 
 def _quoted_names(names: list[str]) -> str:
-    shown = ", ".join(f"{name!r:.80}" for name in names[:MAX_QUOTED_NAMES])
+    shown = ", ".join(quoted(name) for name in names[:MAX_QUOTED_NAMES])
     more = len(names) - MAX_QUOTED_NAMES
     return f"[{shown}]" if more <= 0 else f"[{shown}] and {more} more"
 
@@ -389,7 +389,7 @@ class RunBinding:
             if schema != BINDING_SCHEMA:
                 _fail(
                     "binding",
-                    f"has schema {schema!r:.80}; this controller reads only {BINDING_SCHEMA}",
+                    f"has schema {quoted(schema)}; this controller reads only {BINDING_SCHEMA}",
                 )
             data = _exact(raw, _BINDING_KEYS, "binding")
             key = _exact(data["run_key"], ("repository_id", "issue_number"), "binding run_key")
@@ -664,7 +664,7 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
     data: dict = {}
     for key, value in pairs:
         if key in data:
-            raise NamespaceError(f"binding has the field {key!r:.80} more than once")
+            raise NamespaceError(f"binding has the field {quoted(key)} more than once")
         data[key] = value
     return data
 

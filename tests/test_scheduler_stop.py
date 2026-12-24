@@ -298,6 +298,43 @@ def test_a_secret_in_a_request_that_does_not_parse_is_not_repeated(common):
     assert "ghp_" not in read.problem and "ZZ" not in read.problem
 
 
+def _request_text(**over) -> str:
+    fields = {
+        "schema": STOP_SCHEMA,
+        "invocation_id": INVOCATION,
+        "mode": "drain",
+        "requested_at": TS,
+    }
+    return json.dumps({**fields, **over})
+
+
+@pytest.mark.parametrize("pad", [60, 69, 74, 77])
+@pytest.mark.parametrize(
+    "case, says",
+    [
+        ("duplicate", "more than once"),
+        ("schema", "has schema"),
+        ("unknown", "it may not have"),
+        ("mode", "mode is not drain or now"),
+        ("invocation_id", "is not an invocation id"),
+        ("requested_at", "is not a timestamp"),
+    ],
+)
+def test_a_secret_across_the_cut_of_a_quoted_value_leaves_no_fragment(common, case, says, pad):
+    """PR #659 R1-F1: each problem quotes at most 80 characters of a value, and a token
+    cut there has no shape the redaction of the whole problem could still find."""
+    value = "x" * pad + " ghp_" + "Z" * 36
+    texts = {
+        "duplicate": f'{{"{value}": 1, "{value}": 2}}',
+        "unknown": _request_text(**{value: 1}),
+    }
+    _scheduler(common)
+    _write_request(common, texts.get(case) or _request_text(**{case: value}))
+    read = read_stop_request(common, EPIC.number)
+    assert read.request is None and says in read.problem and "x" * pad in read.problem
+    assert "gh" not in read.problem.split("x" * pad, 1)[1] and "Z" not in read.problem
+
+
 def test_a_request_whose_directory_was_not_made_durable_is_not_reported_delivered(
     common, monkeypatch
 ):

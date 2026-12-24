@@ -47,7 +47,10 @@ must keep it, or raise it together with those bounds and their tests.
 
 Redact before you cut. A secret cut in half has no shape left to recognise,
 so its first half would stay. A diagnostic that needs a length bound goes
-through `redaction.bounded_redacted`, which does both in that order.
+through `redaction.bounded_redacted`, which does both in that order. A
+value quoted inside such a message is cut earlier than the message is, so it
+goes through `redaction.quoted`, never `f"{value!r:.80}"`: the fragment that
+leaves is one the message's own redaction cannot recognise (PR #659 R1-F1).
 
 Do not log the entire process environment.
 

@@ -363,6 +363,22 @@ def test_an_unknown_field_at_any_level_is_refused(common, where):
         load_claim_file(ns)
 
 
+@pytest.mark.parametrize("pad", [60, 74])
+@pytest.mark.parametrize("case", ["duplicate", "schema", "unknown"])
+def test_a_secret_across_the_cut_of_a_quoted_value_leaves_no_fragment(common, case, pad):
+    """The value is cut before the refusal is redacted (PR #659 R1-F1)."""
+    value = "x" * pad + " ghp_" + "Z" * 36
+    ns, raw = _a_full_claim_document(common)
+    if case == "duplicate":
+        ns.claim_file.write_text(f'{{"{value}": 1, "{value}": 2}}', encoding="utf-8")
+    else:
+        _write_raw(ns, {**raw, "schema": value} if case == "schema" else {**raw, value: 1})
+    with pytest.raises(SchedulerStateError) as info:
+        load_claim_file(ns)
+    shown = str(info.value)
+    assert "gh" not in shown.split("x" * pad, 1)[1] and "Z" not in shown
+
+
 @pytest.mark.parametrize("schema", ["autoforge.scheduler-claim/2", None, "autoforge.run-binding/1"])
 def test_an_unknown_claim_schema_is_refused_as_such(common, schema):
     ns, raw = _a_full_claim_document(common)

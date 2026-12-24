@@ -334,12 +334,33 @@ def bounded_redacted(text: str, limit: int) -> str:
     """``text`` redacted, then cut to at most ``limit`` characters, the cut marked.
 
     In that order, and in one call, because the other order leaks: a secret
-    cut in half has no shape left to recognise, and its first half stays.
+    cut in half has no shape left to recognise, and its first half stays. So
+    ``text`` must not hold a value that was already cut: quote one with
+    :func:`quoted`.
+
+    The result never exceeds ``limit``. A limit with no room for
+    :data:`TRUNCATED` cuts without the mark; a negative one is a
+    :class:`ValueError`.
     """
+    if limit < 0:
+        raise ValueError(f"a text cannot be bounded to {limit} characters")
     text = redact(text)
     if len(text) <= limit:
         return text
+    if limit < len(TRUNCATED):
+        return text[:limit]
     return text[: limit - len(TRUNCATED)] + TRUNCATED
+
+
+def quoted(value: object, limit: int = 80) -> str:
+    """The first ``limit`` characters of ``repr(value)``, for a message about untrusted data.
+
+    What ``f"{value!r:.80}"`` is for, without its leak: that cuts a credential
+    in half, and the message's own redaction no longer recognises the rest.
+    Here the whole value is redacted first, a string before its ``repr`` too,
+    so that no escaping hides a shape.
+    """
+    return redact(repr(redact(value) if isinstance(value, str) else value))[:limit]
 
 
 def _apply(entry: _Pattern, text: str) -> str:

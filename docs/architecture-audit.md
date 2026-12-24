@@ -92,9 +92,10 @@
   `evidence` had copied and the one refusal of all four loaders, which
   raises instead of returning; `redaction.bounded_redacted` replaces five
   copies, and F10's hypothesis was right for `scheduler_stop`, which
-  repeated a token used as a duplicate field name; its own fsync policy is
-  gone (F11). `sandbox`'s bound stays unredacted, as its docstring says its
-  makers redact.
+  repeated a token used as a duplicate field name; a value the scheduler's
+  readers quote is redacted before it is cut too (`redaction.quoted`); its
+  own fsync policy is gone (F11). `sandbox`'s bound stays unredacted, as its
+  docstring says its makers redact.
 - **Pin:** `main` at `fdee87e`. Its `src/` and `tests/` are byte-identical
   to `17c0d54`, where ADR 0016 §1.2 and the comments on #574 measured, so
   the figures here compare with theirs directly.

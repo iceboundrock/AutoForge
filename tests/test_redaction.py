@@ -12,6 +12,7 @@ from autoforge.redaction import (
     TRUNCATED,
     bounded_redacted,
     credential_classes,
+    quoted,
     redact,
     redact_obj,
 )
@@ -1229,6 +1230,37 @@ def test_a_bound_never_leaves_the_first_half_of_a_secret(limit):
     shown = bounded_redacted(f"request {token} " + "x" * 80, limit)
     assert "ghp_" not in shown and "ZZ" not in shown
     assert len(shown) == limit and shown.endswith(TRUNCATED)
+
+
+@pytest.mark.parametrize("limit", range(len(TRUNCATED) + 3))
+def test_a_bound_holds_when_it_has_no_room_for_the_mark(limit):
+    """From zero to just past the mark: never longer than asked, never a raw secret."""
+    shown = bounded_redacted("x" * 100, limit)
+    assert len(shown) == limit
+    assert shown.endswith(TRUNCATED) is (limit >= len(TRUNCATED))
+    assert "ghp" not in bounded_redacted("ghp_" + "Z" * 36, limit)
+    assert bounded_redacted("", limit) == ""
+
+
+@pytest.mark.parametrize("text", ["", "x" * 100])
+def test_a_negative_bound_is_refused(text):
+    with pytest.raises(ValueError, match="bounded to -1 characters"):
+        bounded_redacted(text, -1)
+
+
+@pytest.mark.parametrize("pad", range(80))
+def test_a_quoted_value_never_shows_the_first_half_of_a_secret(pad):
+    """Wherever the cut falls, for a string, one that repr escapes and a container:
+    ``f"{value!r:.80}"`` leaves a fragment that no later redaction recognises."""
+    token = "ghp_" + "Z" * 36
+    for value in ("x" * pad + " " + token, "x" * pad + "\n" + token, {"x" * pad: [token]}):
+        shown = quoted(value)
+        assert len(shown) <= 80 and "ghp_" not in shown and "Z" not in shown
+
+
+def test_a_quoted_value_without_a_secret_is_its_repr_cut():
+    assert quoted("it's\n") == repr("it's\n") and quoted(None) == "None"
+    assert quoted("y" * 100) == f"{'y' * 100!r:.80}" and quoted("y" * 100, 40) == "'" + "y" * 39
 
 
 def test_a_text_within_its_bound_is_only_redacted():

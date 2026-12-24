@@ -77,7 +77,7 @@ from .errors import (
 )
 from .locking import IssueRunLock, assert_shared_git_lock_free
 from .provenance import MAX_REFUSAL_CHARS
-from .redaction import bounded_redacted
+from .redaction import bounded_redacted, quoted
 from .run_namespace import (
     AUTOFORGE_DIRNAME,
     CLAIM_FILENAME,
@@ -154,7 +154,7 @@ def _fail(what: str, message: str) -> NoReturn:
 
 
 def _quoted_names(names: list[str]) -> str:
-    shown = ", ".join(f"{name!r:.80}" for name in names[:MAX_QUOTED_NAMES])
+    shown = ", ".join(quoted(name) for name in names[:MAX_QUOTED_NAMES])
     more = len(names) - MAX_QUOTED_NAMES
     return f"[{shown}]" if more <= 0 else f"[{shown}] and {more} more"
 
@@ -205,7 +205,7 @@ def _check_hex(value: object, what: str, pattern: re.Pattern[str]) -> str:
     text = _check_str(value, what, 64)
     if not pattern.fullmatch(text):
         digits = 32 if pattern is _HEX32 else 64
-        _fail(what, f"must be {digits} lowercase hexadecimal characters, got {text!r:.80}")
+        _fail(what, f"must be {digits} lowercase hexadecimal characters, got {quoted(text)}")
     return text
 
 
@@ -242,7 +242,7 @@ def _check_enum(cls: type[E], value: object, what: str) -> E:
         return cls(value)
     except ValueError:
         allowed = ", ".join(repr(member.value) for member in cls)
-        _fail(what, f"must be one of {allowed}, got {value!r:.80}")
+        _fail(what, f"must be one of {allowed}, got {quoted(value)}")
 
 
 def _check_type(value: object, cls: type, what: str) -> None:
@@ -340,7 +340,7 @@ class StateRef:
         if self.run_id is not None:
             text = _check_str(self.run_id, "claim state_ref run_id", 128)
             if not RUN_ID_RE.match(text):
-                _fail("claim state_ref run_id", f"is not a run id: {text!r:.80}")
+                _fail("claim state_ref run_id", f"is not a run id: {quoted(text)}")
         if self.settlement is not None:
             _check_type(self.settlement, Settlement, "claim state_ref settlement")
         if not self.present and (self.run_id is not None or self.settlement is not None):
@@ -685,7 +685,7 @@ class ClaimFile:
             if schema != CLAIM_SCHEMA:
                 _fail(
                     "claim file",
-                    f"has schema {schema!r:.80}; this controller reads only {CLAIM_SCHEMA}",
+                    f"has schema {quoted(schema)}; this controller reads only {CLAIM_SCHEMA}",
                 )
             data = _exact(raw, _CLAIM_FILE_KEYS, "claim file")
             key = _exact(data["run_key"], ("repository_id", "issue_number"), "claim file run_key")
@@ -729,7 +729,7 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
     data: dict = {}
     for key, value in pairs:
         if key in data:
-            raise SchedulerStateError(f"has the field {key!r:.80} more than once")
+            raise SchedulerStateError(f"has the field {quoted(key)} more than once")
         data[key] = value
     return data
 
@@ -1505,7 +1505,7 @@ def _state_identity_problem(
     names = _repository_names(binding, expected)
     if not any(state.repository.lower() == name.lower() for name in names):
         known = " or ".join(repr(name) for name in names)
-        return f"the state's repository is {state.repository!r:.200}, the namespace's {known}"
+        return f"the state's repository is {quoted(state.repository, 200)}, the namespace's {known}"
     number = binding.run_key.issue_number
     for what, url, want in (
         ("issue", state.current_issue_url, number),
@@ -1514,10 +1514,12 @@ def _state_identity_problem(
         try:
             ref = parse_issue_url(url)
         except ConfigurationError:
-            return f"the state names no {what} the binding can be compared with ({url!r:.200})"
+            return (
+                f"the state names no {what} the binding can be compared with ({quoted(url, 200)})"
+            )
         if not ref.same_repository(state.repository):
             return (
-                f"the state's {what} {ref.canonical!r:.300} is not in its repository "
+                f"the state's {what} {quoted(ref.canonical, 300)} is not in its repository "
                 f"{state.repository!r}"
             )
         if ref.number != want:
@@ -2257,7 +2259,7 @@ class SchedulerState:
             if schema != SCHEDULER_SCHEMA:
                 _fail(
                     "scheduler state",
-                    f"has schema {schema!r:.80}; this controller reads only {SCHEDULER_SCHEMA}",
+                    f"has schema {quoted(schema)}; this controller reads only {SCHEDULER_SCHEMA}",
                 )
             data = _exact(raw, _SCHEDULER_KEYS, "scheduler state")
             repo = _exact(

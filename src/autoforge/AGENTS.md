@@ -263,7 +263,7 @@ epic_commands.py    the `epic` commands' logic (ADR 0008 D9.8, D14.4, D16.4, D17
                     one closed-gate engine step on an issue settled at READY_FOR_MERGE,
                     which reads its PR and launches nothing; no signal, no GitHub write
 redaction.py        secret redaction for anything that reaches logs; bounded_redacted
-                    redacts, then cuts
+                    redacts, then cuts, and quoted does so to one value's repr
 runlog.py           per-invocation run logs, redacted
 errors.py           typed error taxonomy
 stop_classification.py  typed stop classification (ADR 0011, #369): outcomes, reason
