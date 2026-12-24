@@ -40,13 +40,17 @@ from tests.conftest import (
     PR,
     FakeGitHub,
     connect_origin,
+    controller_review_comment,
     die_at,
+    effect_moves,
     fixer,
+    git_out,
     make_engine,
 )
-from tests.test_engine import _FailsInItsWorktree, _install
+from tests.test_engine import SHA_A, _FailsInItsWorktree, _install
 from tests.test_integration import _full_lifecycle_agent
 from tests.test_pr_body_update import _updating, pr_body_update, scripted
+from tests.test_replan import _park_at_hard_threshold, _replan_agent
 from tests.test_validation_gates import PASSES
 
 TESTS = Path(__file__).resolve().parent
@@ -99,26 +103,69 @@ def test_a_run_reaches_every_crash_point_where_it_says_it_is(tmp_state_dir):
     assert seen[CrashPoint.EFFECT_SAVED] == seen[CrashPoint.EFFECT_UNSAVED]
 
 
+# What the completion each point precedes sends, as (kind, GitHub write), and the phase
+# it ends in. The push goes to the origin, so GitHub's writes do not list it.
+COMPLETED_BY: dict[CrashPoint, tuple[list[tuple[str, str | None]], Phase]] = {
+    CrashPoint.ANALYZE_COMPLETION: (
+        [("push", None), ("implementation_pr", "create_pull_request")],
+        Phase.REVIEW,
+    ),
+    CrashPoint.REVIEW_COMPLETION: ([("review_comment", "create_pr_comment")], Phase.FIX),
+    CrashPoint.FIX_COMPLETION: ([("push", None)], Phase.REVIEW),
+}
+
+
 @pytest.mark.parametrize("point", COMPLETIONS, ids=lambda p: p.value)
 def test_a_death_at_a_completion_is_completed_by_the_next_process(tmp_state_dir, point):
-    """What the point is for: the plan alone carries the step, and nothing was sent."""
+    """What the point is for: the plan alone carries the step. Nothing was sent before
+    the death; the next process sends each effect once, launches no agent, and leaves
+    the phase completed on disk."""
     gh = FakeGitHub()
     eng = _lifecycle(tmp_state_dir, gh)
     phase = COMPLETIONS[point]
     while eng.state.phase is not phase:
         eng.step()
-    before = list(gh.effect_writes)
+    branch = "autoforge/2"
+    written, pushed = list(gh.effect_writes), eng.origin.head(branch)
     die_at(eng, point)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    assert gh.effect_writes == before
+    assert gh.effect_writes == written and eng.origin.head(branch) == pushed
+    # The commit the dead process's agent made (ANALYZE_EXECUTE, FIX) or reviewed.
+    candidate = git_out("-C", str(eng.provider.calls[-1].cwd), "rev-parse", "HEAD")
+    assert (candidate == pushed) is (point is CrashPoint.REVIEW_COMPLETION)
     eng.close()
+
     later = make_engine(tmp_state_dir, "never", github=gh, cfg=eng.config)
     connect_origin(later, eng.origin)
     later.load()
+    moves = effect_moves(later)
     out = later.step()
-    assert out.previous_phase == phase.value and out.next_phase != "BLOCKED", out.message
-    assert later.provider.calls == [] and len(gh.effect_writes) >= len(before)
+    effects, successor = COMPLETED_BY[point]
+    assert (out.previous_phase, out.next_phase) == (phase.value, successor.value), out.message
+    assert later.provider.calls == []
+    assert moves == [(kind, stage) for kind, _ in effects for stage in ("attempted", "observed")]
+    assert gh.effect_writes[: len(written)] == written
+    sent = [name for name, *_ in gh.effect_writes[len(written) :]]
+    assert sent == [name for _, name in effects if name]
+
+    disk = load_state(later.paths.state_file)
+    assert disk.phase is successor
+    assert disk.effect_records == [] and disk.completion_context == {}, "the plan is spent"
+    assert eng.origin.head(branch) == gh.prs[PR].head_sha == disk.current_head_sha == candidate
+    assert list(gh.prs) == [disk.current_pr_url] == [PR]
+    findings = [f["id"] for f in disk.open_findings]
+    if point is CrashPoint.ANALYZE_COMPLETION:
+        assert disk.review_round == 0 and gh.prs[PR].head_ref == branch
+        return
+    assert disk.review_round == 1  # consumed by the review, not again by the fix
+    assert controller_review_comment(later, 1).url == disk.last_review_comment_url
+    if point is CrashPoint.REVIEW_COMPLETION:
+        assert disk.reviewed_head_sha == candidate and findings == ["R1-F1"]
+    else:
+        assert disk.reviewed_head_sha == pushed and findings == []
+        (fix,) = disk.last_fix_resolutions
+        assert (fix["finding_id"], fix["commit_sha"]) == ("R1-F1", candidate)
 
 
 def test_a_hook_cannot_stand_in_for_the_save_beside_it(tmp_state_dir):
@@ -181,12 +228,13 @@ def test_every_effect_is_driven_through_the_one_persist_that_announces_it():
 # patches to the module that then owns the name, and its entry here with them.
 # conftest's GitRemote and GitTransport are held by tests/test_offline_guards.py.
 LOOKUPS: dict[str, set[str]] = {
-    "candidate_text": {"_apply_analyze"},
+    "candidate_text": {"_apply_analyze", "_apply_replan"},
     "certificate_problem": {"_issue_review_certificate", "review_certificate_problem"},
     "decide_next_phase": {"_next_phase"},
     "drive": {
         "_complete_analyze",
         "_complete_fix_plan",
+        "_complete_replan",
         "_complete_review",
         "_drive_progress_records",
     },
@@ -205,10 +253,12 @@ LOOKUPS: dict[str, set[str]] = {
     "save_state": {"save"},
     "uncommitted_paths": {"_uncommitted_note"},
     "validate_transition": {
+        "_activate_replacement",
         "_complete_merge",
         "_initialize",
         "_ready_for_merge_step",
         "_step_phase",
+        "_unblock_once",
     },
 }
 
@@ -244,6 +294,22 @@ def test_a_double_of_each_patched_name_is_reached(tmp_path, monkeypatch):
     gh = FakeGitHub()
     eng = _updating(tmp_path / "k12" / "state", gh, scripted(fixer(pr_body_update("R1-F1"))))
     assert eng.step().next_phase == "REVIEW" and gh.prs[PR].body
+
+    # A replan, from the review that triggers it to the replacement it activates:
+    # one of the lifecycles tests/test_pr_owner_sweep.py patches ``drive`` for.
+    gh = FakeGitHub()
+    eng = _park_at_hard_threshold(tmp_path / "replan" / "state", gh, _replan_agent(gh))
+    assert eng.step().next_phase == "REPLAN_REEXECUTE"
+    assert eng.step().next_phase == "REVIEW" and eng.state.current_pr_url != PR
+
+    # An unblock, whose edge tests/test_unblock.py has ``validate_transition`` refuse.
+    gh = FakeGitHub()
+    gh.add_pr(head_sha=SHA_A)
+    eng = make_engine(tmp_path / "blocked" / "state", [], github=gh)
+    eng.state.phase, eng.state.block_reason = Phase.BLOCKED, "stuck"
+    eng.state.current_pr_url, eng.state.current_head_sha = PR, SHA_A
+    eng.save()
+    assert eng.unblock("looked at it").unblocked and eng.state.phase is Phase.REVIEW
 
     # An enforced launch, whose agent then fails with work left uncommitted.
     cfg = default_config()
@@ -372,10 +438,8 @@ def test_no_new_test_replaces_a_private_member_of_the_engine():
 def test_every_patched_engine_name_is_listed():
     """A patch of a name nobody listed has no proof that it is reached."""
     guarded = {g.name for g in mb.GUARDS if g.patched == "engine"}
-    patched = {
-        name
-        for _, tree in _test_modules()
-        for target, name in _patches(tree)
-        if target in _engine_aliases(tree)
-    }
+    patched: set[str] = set()
+    for _, tree in _test_modules():
+        aliases = _engine_aliases(tree)  # once a module: it walks the whole tree
+        patched |= {name for target, name in _patches(tree) if target in aliases}
     assert patched == set(LOOKUPS) | guarded
