@@ -22,6 +22,7 @@ from autoforge.claims import (
     scan,
 )
 from autoforge.config import default_config
+from autoforge.crash_points import CrashPoint
 from autoforge.effects import (
     LABEL_CONTROLLER_PUBLISHES,
     EffectKind,
@@ -108,6 +109,7 @@ from tests.conftest import (
     FakeGitHub,
     acceptance,
     analyze_payload,
+    at_crash_point,
     block,
     certify_review,
     checks_refused,
@@ -118,6 +120,8 @@ from tests.conftest import (
     connect_origin,
     controller_review_comment,
     deferred_to,
+    die_at,
+    effect_moves,
     fix_commit,
     fix_payload,
     fixed,
@@ -136,6 +140,7 @@ from tests.conftest import (
     no_change,
     plain_writes,
     post_progress_comment,
+    power_loss_at,
     progress_comment_body,
     publish_pr_head,
     read_context_of,
@@ -414,11 +419,6 @@ def _earlier_work(eng) -> str:
     """Publish a commit for this issue to ``autoforge/2`` before the run."""
     sha = _side_commit(eng.workdir, eng.origin.head("main"))
     return eng.origin.publish(eng.workdir, sha, "autoforge/2")
-
-
-def _crash(self):
-    """The process dies right after the plan's save, before anything is sent."""
-    raise KeyboardInterrupt
 
 
 def _resumed(eng, tmp_state_dir, gh, script=None):
@@ -752,7 +752,13 @@ def test_analyze_read_back_waits_for_the_created_pr_to_show_the_pushed_head(
         fake_github.pr_heads_lag = True
         fake_github.set_head(earlier, PR)
 
-    _after_persisting(eng, EffectKind.IMPLEMENTATION_PR, Stage.OBSERVED, stale)
+    at_crash_point(
+        eng,
+        CrashPoint.EFFECT_SAVED,
+        kind=EffectKind.IMPLEMENTATION_PR,
+        stage=Stage.OBSERVED,
+        then=stale,
+    )
     if caught_up:
         _github_catches_up(eng, 3, lambda: fake_github.set_head(eng.origin.head("autoforge/2"), PR))
         out = _analyzed(eng)
@@ -793,7 +799,13 @@ def test_analyze_read_back_does_not_wait_out_a_lagging_head_on_another_base(
         fake_github.set_head(earlier, PR)
         fake_github.prs[PR].base_ref = "release"
 
-    _after_persisting(eng, EffectKind.IMPLEMENTATION_PR, Stage.OBSERVED, stale_and_retargeted)
+    at_crash_point(
+        eng,
+        CrashPoint.EFFECT_SAVED,
+        kind=EffectKind.IMPLEMENTATION_PR,
+        stage=Stage.OBSERVED,
+        then=stale_and_retargeted,
+    )
     out = _analyzed(eng)
     assert out.next_phase == "BLOCKED", out.message
     assert eng.sleeps == []
@@ -867,7 +879,13 @@ def test_analyze_read_back_after_the_default_branch_changed_during_the_wait_bloc
         if caught_up:
             fake_github.set_head(eng.origin.head("autoforge/2"), PR)
 
-    _after_persisting(eng, EffectKind.IMPLEMENTATION_PR, Stage.OBSERVED, stale)
+    at_crash_point(
+        eng,
+        CrashPoint.EFFECT_SAVED,
+        kind=EffectKind.IMPLEMENTATION_PR,
+        stage=Stage.OBSERVED,
+        then=stale,
+    )
     _github_catches_up(eng, 3, renames)
     out = _analyzed(eng)
     assert out.next_phase == "BLOCKED", out.message
@@ -1254,25 +1272,21 @@ def test_analyze_unavailable_github_at_publication_relaunches_from_the_agents_co
     assert [w[0] for w in fake_github.effect_writes] == ["create_pull_request"]
 
 
-def test_analyze_crash_after_the_plan_save_completes_from_the_journal(
-    tmp_state_dir, fake_github, monkeypatch
-):
+def test_analyze_crash_after_the_plan_save_completes_from_the_journal(tmp_state_dir, fake_github):
     """A crash after the plan is saved and before anything is sent: the next
     process pushes and opens the PR from the persisted plan, and never
     launches the agent again."""
-    from autoforge.engine import ControllerEngine
 
     eng = make_engine(tmp_state_dir, implement, github=fake_github, origin=True)
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
 
-    monkeypatch.setattr(ControllerEngine, "_complete_analyze", _crash)
+    die_at(eng, CrashPoint.ANALYZE_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     s = load_state(eng.paths.state_file)
     assert s.phase == Phase.ANALYZE_EXECUTE and len(s.effect_records) == 2
     assert eng.origin.head("autoforge/2") is None and fake_github.effect_writes == []
     candidate = _worktree_head(eng.provider.calls[0])
-    monkeypatch.undo()
 
     eng2 = _resumed(eng, tmp_state_dir, fake_github, "never")
     out = eng2.step()
@@ -1285,21 +1299,17 @@ def test_analyze_crash_after_the_plan_save_completes_from_the_journal(
     )
 
 
-def test_unblock_take_over_is_refused_while_the_runs_own_plan_is_saved(
-    tmp_state_dir, fake_github, monkeypatch
-):
+def test_unblock_take_over_is_refused_while_the_runs_own_plan_is_saved(tmp_state_dir, fake_github):
     """Journal first (#414): the agent's commit was accepted and the push and
     PR planned when the run stopped, so its own plan is completed, never
     taken over: 'unblock --take-over' is refused even for a marked PR whose
     marker names this run, and a plain 'unblock' completes the plan."""
-    from autoforge.engine import ControllerEngine
 
     eng = make_engine(tmp_state_dir, implement, github=fake_github, origin=True)
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
-    monkeypatch.setattr(ControllerEngine, "_complete_analyze", _crash)
+    die_at(eng, CrashPoint.ANALYZE_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
     data["phase"], data["block_reason"] = "BLOCKED", "stopped by the operator"
     eng.paths.state_file.write_text(json.dumps(data), encoding="utf-8")
@@ -1346,20 +1356,18 @@ def _adopted_once(eng2, out, fake_github, candidate: str) -> None:
 
 
 def test_analyze_adoption_crash_after_the_plan_save_completes_from_the_journal(
-    tmp_state_dir, fake_github, monkeypatch
+    tmp_state_dir, fake_github
 ):
     """#241: the K1 + K3 plan (adopting the open unmarked PR on the branch) is
     saved, and the process dies before anything is sent. The next process
     pushes and adopts from the journal: no agent, one push, one body edit,
     REVIEW."""
-    from autoforge.engine import ControllerEngine
 
     eng, earlier = _adopting(tmp_state_dir, fake_github)
     pushes = _logs_pushes(eng.origin)
-    monkeypatch.setattr(ControllerEngine, "_complete_analyze", _crash)
+    die_at(eng, CrashPoint.ANALYZE_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     s = load_state(eng.paths.state_file)
     assert s.phase == Phase.ANALYZE_EXECUTE
     assert [(r["kind"], r["stage"]) for r in s.effect_records] == [
@@ -1376,20 +1384,18 @@ def test_analyze_adoption_crash_after_the_plan_save_completes_from_the_journal(
 
 
 def test_analyze_adoption_rebases_onto_an_edit_its_own_claimant_listing_saw(
-    tmp_state_dir, fake_github, monkeypatch
+    tmp_state_dir, fake_github
 ):
     """PR #460 R1-F4, which K11 shares with K3: the reconcile lists the open
     PRs, bodies included, before the write. An edit landing before that
     listing is judged on a read of the body made after it, so the block is
     appended to the edited body (D5.5's rebase), never to the earlier one
     with the edit dropped."""
-    from autoforge.engine import ControllerEngine
 
     eng, _ = _adopting(tmp_state_dir, fake_github)
-    monkeypatch.setattr(ControllerEngine, "_complete_analyze", _crash)
+    die_at(eng, CrashPoint.ANALYZE_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     candidate = _worktree_head(eng.provider.calls[0])
     eng2 = _resumed(eng, tmp_state_dir, fake_github, "never")
     edited = "Started by hand, and edited since."
@@ -1421,7 +1427,7 @@ def test_analyze_adoption_crash_after_the_write_before_its_save_is_reconciled_wi
     no second edit."""
     eng, _ = _adopting(tmp_state_dir, fake_github)
     pushes = _logs_pushes(eng.origin)
-    _power_loss_at(eng, EffectKind.ADOPT_PR, Stage.OBSERVED, saved=False)
+    power_loss_at(eng, EffectKind.ADOPT_PR, Stage.OBSERVED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     candidate = _worktree_head(eng.provider.calls[0])
@@ -1467,7 +1473,7 @@ def test_analyze_adoption_crash_after_the_write_before_its_save_is_reconciled_wi
     ],
 )
 def test_analyze_a_journaled_pr_text_the_parser_refuses_is_never_published_on_recovery(
-    tmp_state_dir, fake_github, monkeypatch, key, edit, rule
+    tmp_state_dir, fake_github, key, edit, rule
 ):
     """R2-F1: the plan is completed from the journal with no agent result in
     between, so the K2 title and the agent's part of its body get the ANALYZE
@@ -1475,14 +1481,12 @@ def test_analyze_a_journaled_pr_text_the_parser_refuses_is_never_published_on_re
     controller's. A stored text the result path would have refused fails the
     load before anything is sent: no push, no PR, no relaunch, and the file
     is left as it is for the operator."""
-    from autoforge.engine import ControllerEngine
 
     eng = make_engine(tmp_state_dir, implement, github=fake_github, origin=True)
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
-    monkeypatch.setattr(ControllerEngine, "_complete_analyze", _crash)
+    die_at(eng, CrashPoint.ANALYZE_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
     payload = data["effect_records"][1]["payload"]
     assert {**payload, "body": without_verification(payload["body"])} == {
@@ -1740,20 +1744,18 @@ def test_analyze_adoption_keeps_the_prs_body_byte_for_byte_whatever_gh_prints(
 
 
 def test_analyze_branch_moved_after_the_plan_conflicts_and_unblock_completes_the_plan(
-    tmp_state_dir, fake_github, monkeypatch
+    tmp_state_dir, fake_github
 ):
     """The push is checked against the head the plan recorded: a branch
     another push created in the meantime is a conflict, never force-pushed
     over; once the operator deletes it, 'unblock' re-enters the phase and
     the plan completes from the journal without launching the agent."""
-    from autoforge.engine import ControllerEngine
 
     eng = make_engine(tmp_state_dir, implement, github=fake_github, origin=True)
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
-    monkeypatch.setattr(ControllerEngine, "_complete_analyze", _crash)
+    die_at(eng, CrashPoint.ANALYZE_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     candidate = _worktree_head(eng.provider.calls[0])
     other = eng.origin.publish(
         eng.workdir, _side_commit(eng.workdir, eng.origin.head("main")), "autoforge/2"
@@ -1844,14 +1846,13 @@ def test_analyze_correction_after_the_default_branch_was_renamed_blocks_before_r
 
 @pytest.mark.parametrize("attempted", [False, True], ids=["planned", "create-attempted"])
 def test_analyze_default_branch_renamed_after_the_plan_creates_no_pr(
-    tmp_state_dir, fake_github, monkeypatch, attempted
+    tmp_state_dir, fake_github, attempted
 ):
     """R1-F2 with journal recovery: a PR create still pending in the persisted
     plan is checked against the default branch before anything of the plan
     is sent, the push included, and a rename since the plan blocks with no
     PR created. Once the planned branch is the default again, 'unblock'
     completes the plan from the journal without launching the agent."""
-    from autoforge.engine import ControllerEngine
 
     eng = make_engine(tmp_state_dir, implement, github=fake_github, origin=True)
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
@@ -1862,10 +1863,9 @@ def test_analyze_default_branch_renamed_after_the_plan_creates_no_pr(
         with pytest.raises(GitHubUnavailableError, match="'resume' reconciles it"):
             eng.step()
     else:
-        monkeypatch.setattr(ControllerEngine, "_complete_analyze", _crash)
+        die_at(eng, CrashPoint.ANALYZE_COMPLETION)
         with pytest.raises(KeyboardInterrupt):
             eng.step()
-        monkeypatch.undo()
     candidate = _worktree_head(eng.provider.calls[0])
     pushed = eng.origin.head("autoforge/2")
     assert pushed == (candidate if attempted else None)
@@ -2027,7 +2027,7 @@ def test_recovery_after_crash_with_persisted_pr(tmp_state_dir, fake_github):
     eng = make_engine(tmp_state_dir, ["never"], github=fake_github)
     eng.state.phase = Phase.ANALYZE_EXECUTE
     eng.state.current_pr_url = PR
-    eng._save()
+    eng.save()
     eng2 = make_engine(tmp_state_dir, ["never"], github=fake_github)
     eng2.load()
     out = eng2.step()
@@ -2044,7 +2044,7 @@ def test_recovery_lets_an_unavailable_persisted_pr_read_through_as_transient(
     eng = make_engine(tmp_state_dir, ["never"], github=fake_github)
     eng.state.phase = Phase.ANALYZE_EXECUTE
     eng.state.current_pr_url = PR
-    eng._save()
+    eng.save()
     fake_github.get_pr_error = GitHubUnavailableError("`gh pr view` failed (exit 1): HTTP 502")
     with pytest.raises(GitHubUnavailableError):
         eng.step()
@@ -2149,7 +2149,7 @@ def test_recovery_binds_the_persisted_pr_while_its_marker_names_this_run(
     _owned_by(fake_github, eng.state.run_id)
     eng.state.phase = Phase.ANALYZE_EXECUTE
     eng.state.current_pr_url = PR
-    eng._save()
+    eng.save()
     out = eng.step()
     assert out.next_phase == "REVIEW" and "recovered" in out.message
     assert eng.provider.calls == []
@@ -2171,7 +2171,7 @@ def test_recovery_of_a_persisted_pr_whose_marker_names_no_run_blocks(
     eng.state.current_pr_url = PR
     if legacy_reentry:
         eng.state.attempt = 1
-    eng._save()
+    eng.save()
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
     assert out.stop is not None and out.stop.code is StopReasonCode.PR_OWNER
@@ -2191,7 +2191,7 @@ def test_recovery_of_the_persisted_pr_blocks_once_its_marker_names_another_run(
     _owned_by(fake_github, OTHER_RUN)
     eng.state.phase = Phase.ANALYZE_EXECUTE
     eng.state.current_pr_url = PR
-    eng._save()
+    eng.save()
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
     assert out.stop is not None and out.stop.code is StopReasonCode.PR_OWNER
@@ -3137,39 +3137,6 @@ def _reports_fix(*resolutions: dict):
     return handler
 
 
-def _power_loss_at(eng, kind: EffectKind, stage: Stage, *, saved: bool) -> None:
-    """The process dies the first time a ``kind`` record moves to ``stage``.
-
-    ``saved``: right after that move was persisted; otherwise with it lost
-    (for ``observed``, the write it records has landed on GitHub).
-    """
-    persist = eng._persist_effect
-    fired: list[int] = []
-
-    def dying(record):
-        if not fired and record.kind is kind and record.stage is stage:
-            fired.append(record.position)
-            if saved:
-                persist(record)
-            raise KeyboardInterrupt
-        persist(record)
-
-    eng._persist_effect = dying
-
-
-def _stages(eng) -> list[tuple[str, str]]:
-    """Every persisted move of a FIX record, as (kind, stage), in order."""
-    moves: list[tuple[str, str]] = []
-    persist = eng._persist_effect
-
-    def spy(record):
-        moves.append((record.kind.value, record.stage.value))
-        persist(record)
-
-    eng._persist_effect = spy
-    return moves
-
-
 def _marked(finding_id: str, text: str = "A deferred problem.") -> str:
     """An issue body carrying ``finding_id``'s follow-up marker for PR."""
     return f"{text}\n\n{render_follow_up_marker(PR, finding_id)}\n"
@@ -3915,7 +3882,7 @@ def test_fix_round_mixing_every_resolution_creates_appends_then_pushes(tmp_state
     eng.state.review_round = 2
     record_fix_round(eng.state)
     reviewed = eng.state.reviewed_head_sha
-    moves = _stages(eng)
+    moves = effect_moves(eng)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert moves == [
@@ -4010,21 +3977,17 @@ def test_fix_entry_hands_an_existing_follow_up_issue_to_the_fixer(tmp_state_dir)
     assert s.last_fix_resolutions[0]["follow_up_issue_url"] == ISSUE3
 
 
-def test_fix_reuse_with_an_empty_plan_completes_after_a_crash_without_a_launch(
-    tmp_state_dir, monkeypatch
-):
+def test_fix_reuse_with_an_empty_plan_completes_after_a_crash_without_a_launch(tmp_state_dir):
     """The same reuse, with the process dying right after the (empty) plan
     is saved: the next process completes FIX from the journal with no
     launch, no write and no second issue."""
-    from autoforge.engine import ControllerEngine
 
     gh = FakeGitHub()
     gh.add_issue(ISSUE3, "follow-up", body=follow_up_issue_body("R1-F1"))
     eng = _in_fix(tmp_state_dir, gh, fixer(deferred_to("R1-F1", ISSUE3), commit=False), origin=True)
-    monkeypatch.setattr(ControllerEngine, "_complete_fix", _crash)
+    die_at(eng, CrashPoint.FIX_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     s = load_state(eng.paths.state_file)
     assert s.phase == Phase.FIX and s.effect_records == [] and s.completion_context
 
@@ -4046,7 +4009,7 @@ def test_fix_entered_with_an_empty_review_history_raises_before_any_launch(tmp_s
     gh = FakeGitHub()
     eng = _in_fix(tmp_state_dir, gh, ["never"])
     eng.state.review_history = []
-    eng._save()
+    eng.save()
     eng.load()
     before = eng.paths.state_file.read_bytes()
     with pytest.raises(StateError, match="review_history records no review round 1"):
@@ -4218,7 +4181,7 @@ def test_fix_two_findings_deferred_to_one_issue_append_once(tmp_state_dir):
     )
     eng.state.review_round = 2
     record_fix_round(eng.state)
-    moves = _stages(eng)
+    moves = effect_moves(eng)
     assert eng.step().next_phase == "REVIEW"
     assert moves == [("follow_up_append", "attempted"), ("follow_up_append", "observed")]
     block_ = "\n".join(render_follow_up_marker(PR, fid) for fid in ("R2-F2", "R2-F1"))
@@ -4252,13 +4215,12 @@ def test_fix_deferral_spelling_a_handed_over_issue_otherwise_is_that_issue(tmp_s
     record_fix_round(eng.state)
     eng.config.execution.max_correction_attempts = 0
     targets: list[str] = []
-    persist = eng._persist_effect
 
-    def spy(record):
-        targets.append(record.target["issue_url"])
-        persist(record)
+    def spy(point, record):
+        if point is CrashPoint.EFFECT_UNSAVED:
+            targets.append(record.target["issue_url"])
 
-    eng._persist_effect = spy
+    eng.crash_point = spy
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert len(eng.provider.calls) == 1
@@ -4384,14 +4346,11 @@ def test_fix_a_follow_up_the_controller_did_not_journal_blocks_the_plan(tmp_stat
 
 @pytest.mark.parametrize("when", ["before-the-plan", "at-completion"])
 @pytest.mark.parametrize("change", ["closed", "joined"])
-def test_fix_reused_follow_up_closed_or_joined_blocks_with_no_write(
-    tmp_state_dir, monkeypatch, when, change
-):
+def test_fix_reused_follow_up_closed_or_joined_blocks_with_no_write(tmp_state_dir, when, change):
     """A follow-up issue the fixer reused must still be the one open issue
     carrying its finding's marker when the plan is saved and again before
     anything is sent: closed by a human, or joined by a second marked issue,
     it blocks with no write, and nothing is pushed."""
-    from autoforge.engine import ControllerEngine
 
     gh = FakeGitHub()
     gh.add_issue(ISSUE3, "follow-up", body=follow_up_issue_body("R1-F1"))
@@ -4413,10 +4372,9 @@ def test_fix_reused_follow_up_closed_or_joined_blocks_with_no_write(
     eng = _in_fix(tmp_state_dir, gh, agent, origin=True)
     reviewed = eng.state.reviewed_head_sha
     if when == "at-completion":
-        monkeypatch.setattr(ControllerEngine, "_complete_fix", _crash)
+        die_at(eng, CrashPoint.FIX_COMPLETION)
         with pytest.raises(KeyboardInterrupt):
             eng.step()
-        monkeypatch.undo()
         mutate()
         eng = _resumed(eng, tmp_state_dir, gh, "never")
     out = eng.step()
@@ -4502,31 +4460,27 @@ def test_fix_append_to_a_body_holding_a_credential_blocks_with_no_plan(tmp_state
 
 
 @pytest.mark.parametrize("restart", [False, True], ids=["racing", "after-a-crash"])
-def test_fix_body_edited_after_the_plan_was_saved_is_rebased(tmp_state_dir, monkeypatch, restart):
+def test_fix_body_edited_after_the_plan_was_saved_is_rebased(tmp_state_dir, restart):
     """D5.5: the append's base was read and the plan saved, then a human
     edited the issue body (while the plan ran, or before the next process
     resumed it). The append is rebased onto the body read now, and the
     human's edit is kept."""
-    from autoforge.engine import ControllerEngine
 
     gh = FakeGitHub()
     earlier = _marked("R1-F5")
     gh.add_issue(ISSUE3, "deferred", body=earlier)
     edited = "Edited by a human.\n\n" + earlier
     eng = _in_fix(tmp_state_dir, gh, fixer(deferred_to("R1-F1", ISSUE3)), origin=True)
-    complete = ControllerEngine._complete_fix
 
-    def edits_first(self):
+    def edits_first(_):
         gh.issues[ISSUE3].body = edited
         if restart:
             raise KeyboardInterrupt
-        return complete(self)
 
-    monkeypatch.setattr(ControllerEngine, "_complete_fix", edits_first)
+    at_crash_point(eng, CrashPoint.FIX_COMPLETION, edits_first)
     if restart:
         with pytest.raises(KeyboardInterrupt):
             eng.step()
-        monkeypatch.undo()
         eng = _resumed(eng, tmp_state_dir, gh, "never")
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
@@ -4536,24 +4490,20 @@ def test_fix_body_edited_after_the_plan_was_saved_is_rebased(tmp_state_dir, monk
     assert eng.origin.head(BRANCH) == eng.state.current_head_sha
 
 
-def test_fix_credential_edited_in_before_a_rebase_is_a_conflict_with_no_write(
-    tmp_state_dir, monkeypatch
-):
+def test_fix_credential_edited_in_before_a_rebase_is_a_conflict_with_no_write(tmp_state_dir):
     """The plan is saved, then a credential is edited into the issue body
     before the next process rebases the append: the rebased body would
     publish it, so the record is a conflict, no rebase is saved, no body
     write and no push is issued, and the state file never holds it."""
-    from autoforge.engine import ControllerEngine
 
     gh = FakeGitHub()
     earlier = _marked("R1-F5")
     gh.add_issue(ISSUE3, "deferred", body=earlier)
     eng = _in_fix(tmp_state_dir, gh, fixer(deferred_to("R1-F1", ISSUE3)), origin=True)
     reviewed = eng.state.reviewed_head_sha
-    monkeypatch.setattr(ControllerEngine, "_complete_fix", _crash)
+    die_at(eng, CrashPoint.FIX_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     planned = load_state(eng.paths.state_file).effect_records[0]
     gh.issues[ISSUE3].body = f"Token: {CREDENTIAL}\n\n" + earlier
 
@@ -4614,7 +4564,7 @@ def test_fix_crash_window_resumes_from_the_journal_and_writes_each_effect_once(
         origin=True,
     )
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, kind, stage, saved=saved)
+    power_loss_at(eng, kind, stage, saved=saved)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     candidate = _worktree_head(eng.provider.calls[0])
@@ -4638,13 +4588,10 @@ def test_fix_crash_window_resumes_from_the_journal_and_writes_each_effect_once(
     assert urls == ["", ISSUE43, ISSUE3]
 
 
-def test_fix_duplicate_invocation_after_the_effects_writes_nothing_again(
-    tmp_state_dir, monkeypatch
-):
+def test_fix_duplicate_invocation_after_the_effects_writes_nothing_again(tmp_state_dir):
     """Every effect landed and was journaled, then the process died before
     the phase was saved: the next invocation reads them all back and
     completes, with no second issue, append or push."""
-    from autoforge.engine import ControllerEngine
 
     gh = FakeGitHub()
     gh.add_issue(ISSUE3, "deferred in round 1", body=_marked("R1-F5"))
@@ -4655,16 +4602,9 @@ def test_fix_duplicate_invocation_after_the_effects_writes_nothing_again(
         [_finding(1, 1), _finding(1, 2), _finding(1, 3)],
         origin=True,
     )
-    complete = ControllerEngine._complete_fix
-
-    def dies_after(self):
-        complete(self)
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(ControllerEngine, "_complete_fix", dies_after)
+    power_loss_at(eng, EffectKind.PUSH, Stage.OBSERVED, saved=True)  # the plan's last move
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     s = load_state(eng.paths.state_file)
     assert s.phase == Phase.FIX and {r["stage"] for r in s.effect_records} == {"observed"}
     writes = list(gh.effect_writes)
@@ -4692,7 +4632,7 @@ def test_fix_created_follow_up_closed_by_a_human_before_the_read_back_blocks(tmp
         origin=True,
     )
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, EffectKind.FOLLOW_UP_ISSUE, Stage.OBSERVED, saved=False)
+    power_loss_at(eng, EffectKind.FOLLOW_UP_ISSUE, Stage.OBSERVED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     gh.issues[ISSUE43].state = "CLOSED"
@@ -4713,14 +4653,12 @@ def test_fix_created_follow_up_closed_by_a_human_before_the_read_back_blocks(tmp
 ISSUE4 = "https://github.com/owner/repo/issues/4"
 
 
-def _plan_saved(eng, monkeypatch) -> None:
+def _plan_saved(eng) -> None:
     """The fixer runs and the plan is saved; the process dies before anything is sent."""
-    from autoforge.engine import ControllerEngine
 
-    monkeypatch.setattr(ControllerEngine, "_complete_fix", _crash)
+    die_at(eng, CrashPoint.FIX_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     assert {r["stage"] for r in load_state(eng.paths.state_file).effect_records} == {"intended"}
 
 
@@ -4729,20 +4667,6 @@ def _bound_to_main(eng) -> None:
     eng.state.reviewed_base_ref = "main"
     eng.state.current_base_ref = "main"
     eng.state.reviewed_merge_base_sha = eng.origin.merge_base("main", eng.state.reviewed_head_sha)
-
-
-def _after_persisting(eng, kind: EffectKind, stage: Stage, then) -> None:
-    """Call ``then(record)`` once, right after a ``kind`` record is persisted at ``stage``."""
-    persist = eng._persist_effect
-    fired: list[int] = []
-
-    def hooked(record):
-        persist(record)
-        if not fired and record.kind is kind and record.stage is stage:
-            fired.append(record.position)
-            then(record)
-
-    eng._persist_effect = hooked
 
 
 @pytest.mark.parametrize(
@@ -4771,7 +4695,7 @@ def _after_persisting(eng, kind: EffectKind, stage: Stage, then) -> None:
     ],
 )
 def test_fix_saved_plan_blocks_when_its_push_target_is_no_longer_the_pr_head(
-    tmp_state_dir, monkeypatch, head_repository, branch, reason
+    tmp_state_dir, head_repository, branch, reason
 ):
     """PR #205 R2-F1: the plan proved the PR headed at a branch of the run's
     repository when it was saved; a later process replaying it proves that
@@ -4787,7 +4711,7 @@ def test_fix_saved_plan_blocks_when_its_push_target_is_no_longer_the_pr_head(
         origin=True,
     )
     reviewed = eng.state.reviewed_head_sha
-    _plan_saved(eng, monkeypatch)
+    _plan_saved(eng)
     gh.prs[PR].head_repository = head_repository
     gh.prs[PR].head_ref = branch
 
@@ -4815,7 +4739,7 @@ def test_fix_saved_plan_blocks_when_its_push_target_is_no_longer_the_pr_head(
     ],
 )
 def test_fix_saved_plan_blocks_on_a_marked_issue_it_did_not_write(
-    tmp_state_dir, monkeypatch, marked, planned, issues
+    tmp_state_dir, marked, planned, issues
 ):
     """PR #205 R2-F2: every resolution is checked against the open issues, not
     only the deferred ones. A finding resolved as fixed or with a rationale
@@ -4832,7 +4756,7 @@ def test_fix_saved_plan_blocks_on_a_marked_issue_it_did_not_write(
         origin=True,
     )
     reviewed = eng.state.reviewed_head_sha
-    _plan_saved(eng, monkeypatch)
+    _plan_saved(eng)
     for n in range(issues):
         gh.add_issue(f"https://github.com/owner/repo/issues/{4 + n}", "rogue", body=_marked(marked))
 
@@ -4883,7 +4807,7 @@ def test_fix_replay_revalidates_observed_follow_ups_before_the_push(tmp_state_di
         origin=True,
     )
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, kind, Stage.OBSERVED, saved=True)
+    power_loss_at(eng, kind, Stage.OBSERVED, saved=True)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     written = [w[0] for w in gh.effect_writes]
@@ -4929,11 +4853,12 @@ def test_fix_marker_appearing_after_a_follow_up_write_blocks_the_push(tmp_state_
         origin=True,
     )
     reviewed = eng.state.reviewed_head_sha
-    _after_persisting(
+    at_crash_point(
         eng,
-        EffectKind.FOLLOW_UP_ISSUE,
-        Stage.OBSERVED,
-        lambda record: gh.add_issue(ISSUE4, "rogue", body=_marked(marked)),
+        CrashPoint.EFFECT_SAVED,
+        kind=EffectKind.FOLLOW_UP_ISSUE,
+        stage=Stage.OBSERVED,
+        then=lambda record: gh.add_issue(ISSUE4, "rogue", body=_marked(marked)),
     )
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
@@ -4959,11 +4884,12 @@ def test_fix_marker_for_a_fixed_finding_at_completion_is_not_accepted(tmp_state_
         [_finding(1, 1), _finding(1, 2)],
         origin=True,
     )
-    _after_persisting(
+    at_crash_point(
         eng,
-        EffectKind.PUSH,
-        Stage.OBSERVED,
-        lambda record: gh.add_issue(ISSUE4, "rogue", body=_marked("R1-F1")),
+        CrashPoint.EFFECT_SAVED,
+        kind=EffectKind.PUSH,
+        stage=Stage.OBSERVED,
+        then=lambda record: gh.add_issue(ISSUE4, "rogue", body=_marked("R1-F1")),
     )
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
@@ -4987,9 +4913,7 @@ def test_fix_marker_for_a_fixed_finding_at_completion_is_not_accepted(tmp_state_
 
 
 @pytest.mark.parametrize("drift", ["retargeted", "rewritten"])
-def test_fix_saved_plan_with_the_base_moved_goes_to_review_without_sending(
-    tmp_state_dir, monkeypatch, drift
-):
+def test_fix_saved_plan_with_the_base_moved_goes_to_review_without_sending(tmp_state_dir, drift):
     """PR #205 R2-F4: the findings are bound to the base and the merge base
     as well as the HEAD (#95, #96), and a saved plan does not bypass that.
     The PR retargeted from main to release/1.x, or main rewritten under its
@@ -5005,7 +4929,7 @@ def test_fix_saved_plan_with_the_base_moved_goes_to_review_without_sending(
     )
     _bound_to_main(eng)
     reviewed = eng.state.reviewed_head_sha
-    _plan_saved(eng, monkeypatch)
+    _plan_saved(eng)
     if drift == "retargeted":
         gh.prs[PR].base_ref = "release/1.x"
     else:
@@ -5046,7 +4970,9 @@ def test_fix_base_moved_when_the_push_lands_is_not_recorded_as_fixed(tmp_state_d
         else:
             gh.merge_base = MERGE_BASE_B
 
-    _after_persisting(eng, EffectKind.PUSH, Stage.OBSERVED, moves)
+    at_crash_point(
+        eng, CrashPoint.EFFECT_SAVED, kind=EffectKind.PUSH, stage=Stage.OBSERVED, then=moves
+    )
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert "read back after the FIX plan was sent" in out.message
@@ -5058,9 +4984,7 @@ def test_fix_base_moved_when_the_push_lands_is_not_recorded_as_fixed(tmp_state_d
     assert s.effect_records == []
 
 
-def test_fix_saved_plan_with_an_unreadable_base_is_a_verification_failure(
-    tmp_state_dir, monkeypatch
-):
+def test_fix_saved_plan_with_an_unreadable_base_is_a_verification_failure(tmp_state_dir):
     """PR #205 R2-F4: a base GitHub does not report when the saved plan is
     replayed is a read the controller cannot decide on, not a retarget: it
     is refused with nothing sent, the phase and the plan kept."""
@@ -5068,7 +4992,7 @@ def test_fix_saved_plan_with_an_unreadable_base_is_a_verification_failure(
     eng = _in_fix(tmp_state_dir, gh, fixer(fixed("R1-F1")), origin=True)
     _bound_to_main(eng)
     reviewed = eng.state.reviewed_head_sha
-    _plan_saved(eng, monkeypatch)
+    _plan_saved(eng)
     gh.prs[PR].base_ref = ""
 
     eng2 = _resumed(eng, tmp_state_dir, gh, "never")
@@ -5095,7 +5019,9 @@ def test_fix_own_push_moving_the_prs_merge_base_still_completes(tmp_state_dir):
     def pins(record):
         gh.merge_bases[("main", str(record.payload["sha"]))] = MERGE_BASE_B
 
-    _after_persisting(eng, EffectKind.PUSH, Stage.OBSERVED, pins)
+    at_crash_point(
+        eng, CrashPoint.EFFECT_SAVED, kind=EffectKind.PUSH, stage=Stage.OBSERVED, then=pins
+    )
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     candidate = _worktree_head(eng.provider.calls[0])
@@ -5182,7 +5108,7 @@ def test_fix_deferral_to_the_current_issue_handed_as_an_earlier_follow_up_is_ref
 
 @pytest.mark.parametrize("case", ["no-push", "mixed"])
 def test_fix_replayed_plan_deferring_to_the_current_issue_blocks_with_nothing_sent(
-    tmp_state_dir, monkeypatch, case
+    tmp_state_dir, case
 ):
     """PR #205 R3-F1 on replay: a saved plan that reuses the current issue as
     a finding's follow-up (one saved without the entry's check; written into
@@ -5190,7 +5116,6 @@ def test_fix_replayed_plan_deferring_to_the_current_issue_blocks_with_nothing_se
     open issues agree with it: the current issue is never a follow-up. The
     finding is not recorded as deferred, nothing is created or pushed, the
     findings stay open and the fixer is not launched again."""
-    from autoforge.engine import ControllerEngine
 
     gh = FakeGitHub()
     gh.add_issue(ISSUE3, "follow-up", body=_marked("R1-F1"))
@@ -5202,14 +5127,13 @@ def test_fix_replayed_plan_deferring_to_the_current_issue_blocks_with_nothing_se
         findings = [_finding(1, 1), _finding(1, 2)]
     eng = _in_fix(tmp_state_dir, gh, agent, findings, origin=True)
     reviewed = eng.state.reviewed_head_sha
-    monkeypatch.setattr(ControllerEngine, "_complete_fix", _crash)
+    die_at(eng, CrashPoint.FIX_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     marker = render_follow_up_marker(PR, "R1-F1")
     assert eng.state.entry_observation["objects"][marker] == ISSUE3
     eng.state.entry_observation["objects"][marker] = ISSUE
-    eng._save()
+    eng.save()
     gh.issues[ISSUE3].body = "No marker any more."
     gh.issues[ISSUE].body = _marked("R1-F1", "The issue being implemented.")
 
@@ -5267,7 +5191,7 @@ def test_fix_pr_changed_after_a_follow_up_write_is_read_before_the_push(
         else:
             gh.prs[PR].base_ref = "release/1.x"
 
-    _after_persisting(eng, kind, Stage.OBSERVED, changes)
+    at_crash_point(eng, CrashPoint.EFFECT_SAVED, kind=kind, stage=Stage.OBSERVED, then=changes)
     unpushed = "the follow-ups are on GitHub but the candidate was not pushed"
     if change == "closed":
         with pytest.raises(VerificationError, match="is CLOSED; the workflow only operates"):
@@ -5320,7 +5244,13 @@ def test_fix_pr_closed_after_a_follow_up_write_pushes_once_it_is_reopened(tmp_st
     def closes(record):
         gh.prs[PR].state = "CLOSED"
 
-    _after_persisting(eng, EffectKind.FOLLOW_UP_ISSUE, Stage.OBSERVED, closes)
+    at_crash_point(
+        eng,
+        CrashPoint.EFFECT_SAVED,
+        kind=EffectKind.FOLLOW_UP_ISSUE,
+        stage=Stage.OBSERVED,
+        then=closes,
+    )
     with pytest.raises(VerificationError, match="is CLOSED"):
         eng.step()
     candidate = _worktree_head(eng.provider.calls[0])
@@ -5381,7 +5311,9 @@ def test_fix_push_target_lost_when_the_push_lands_is_not_recorded_as_fixed(
         gh.prs[PR].head_repository = head_repository
         gh.prs[PR].head_ref = branch
 
-    _after_persisting(eng, EffectKind.PUSH, Stage.OBSERVED, loses)
+    at_crash_point(
+        eng, CrashPoint.EFFECT_SAVED, kind=EffectKind.PUSH, stage=Stage.OBSERVED, then=loses
+    )
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
     candidate = _worktree_head(eng.provider.calls[0])
@@ -5510,7 +5442,9 @@ def test_fix_read_back_does_not_wait_out_a_lagging_pr_that_left_the_binding(
             gh.prs[PR].head_ref = "another-branch"
 
     if when == "before":
-        _after_persisting(eng, EffectKind.PUSH, Stage.OBSERVED, changes)
+        at_crash_point(
+            eng, CrashPoint.EFFECT_SAVED, kind=EffectKind.PUSH, stage=Stage.OBSERVED, then=changes
+        )
     else:
         _github_catches_up(eng, 1, changes)
     out = eng.step()
@@ -5616,14 +5550,13 @@ def test_fix_human_push_before_the_controllers_is_refused_by_the_lease_and_revie
 
     eng = _in_fix(tmp_state_dir, gh, agent, origin=True)
     reviewed = eng.state.reviewed_head_sha
-    persist = eng._persist_effect
-
-    def human_pushes(record):
-        persist(record)
-        if record.kind is EffectKind.PUSH and record.stage is Stage.ATTEMPTED and not human:
-            human.append(publish_pr_head(eng, parent=reviewed, message="Human fix (#2)"))
-
-    eng._persist_effect = human_pushes
+    at_crash_point(
+        eng,
+        CrashPoint.EFFECT_SAVED,
+        lambda _: human.append(publish_pr_head(eng, parent=reviewed, message="Human fix (#2)")),
+        kind=EffectKind.PUSH,
+        stage=Stage.ATTEMPTED,
+    )
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert "was refused and PR HEAD is" in out.message and human[0][:12] in out.message
@@ -5747,7 +5680,7 @@ def test_fix_on_pi_matches_the_scripted_provider(tmp_path_factory):
 def test_fix_dry_run_without_a_plan_performs_nothing(tmp_state_dir, offline_fetches):
     gh = FakeGitHub()
     eng = _in_fix(tmp_state_dir, gh, ["never"])
-    eng._save()
+    eng.save()
     eng._github = _NoGitHub()
     before = eng.paths.state_file.read_bytes()
     offline_fetches.clear()
@@ -5760,8 +5693,7 @@ def test_fix_dry_run_without_a_plan_performs_nothing(tmp_state_dir, offline_fetc
     assert eng.paths.state_file.read_bytes() == before
 
 
-def test_fix_dry_run_with_a_saved_plan_names_it_and_performs_nothing(tmp_state_dir, monkeypatch):
-    from autoforge.engine import ControllerEngine
+def test_fix_dry_run_with_a_saved_plan_names_it_and_performs_nothing(tmp_state_dir):
 
     gh = FakeGitHub()
     eng = _in_fix(
@@ -5772,10 +5704,9 @@ def test_fix_dry_run_with_a_saved_plan_names_it_and_performs_nothing(tmp_state_d
         origin=True,
     )
     reviewed = eng.state.reviewed_head_sha
-    monkeypatch.setattr(ControllerEngine, "_complete_fix", _crash)
+    die_at(eng, CrashPoint.FIX_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     eng2 = _resumed(eng, tmp_state_dir, gh, "never")
     eng2._github = _NoGitHub()
     before = eng2.paths.state_file.read_bytes()
@@ -6301,7 +6232,7 @@ def _in_merge(tmp_state_dir, gh, script=None, reviewed=SHA_A, clean=True, phase=
     if isinstance(gh, FakeGitHub):  # a scripted real client answers the read itself
         gh.add_comment(PR, REVIEW_CID, review_comment_body(2, reviewed, not clean))
     eng.state.last_review_comment_url = comment_url(PR, REVIEW_CID)
-    eng._save()
+    eng.save()
     if clean:
         certify_review(eng)
     return eng
@@ -7568,7 +7499,7 @@ def test_unreachable_reviewed_head_is_inconclusive_not_blocked(tmp_state_dir, fa
     _git(tmp_state_dir.parent, "init", "-q", "--bare", str(empty))
     fake_github.add_pr(head_sha=SHA_A)
     eng = _in_merge(tmp_state_dir, fake_github)
-    eng._git_remote = GitRemote(url=f"file://{empty}")
+    eng.git_remote = GitRemote(url=f"file://{empty}")
     eng.config.github.command = _fake_gh(tmp_state_dir.parent)
     eng.config.merge.verification_commands = [["true"]]
     with pytest.raises(VerificationError, match="not in the local repository") as info:
@@ -7594,7 +7525,7 @@ def test_reviewed_head_is_fetched_from_the_pull_ref_when_not_local(tmp_state_dir
     marker = tmp_state_dir.parent / "cwd.txt"
     fake_github.add_pr(head_sha=sha)
     eng = _in_merge(tmp_state_dir, fake_github, reviewed=sha)
-    eng._git_remote = GitRemote(url=f"file://{origin}")
+    eng.git_remote = GitRemote(url=f"file://{origin}")
     eng.config.github.command = _fake_gh(tmp_state_dir.parent)
     eng.config.merge.verification_commands = [_record_cwd(marker)]
     assert eng.step(allow_merge=True).next_phase == "UPDATE_EPIC"
@@ -7923,7 +7854,7 @@ def test_a_refused_checks_read_of_a_counted_merge_never_says_nothing_was_merged(
     eng = _in_merge(tmp_state_dir, fake_github)
     eng.state.counted_merged_prs = [PR]
     eng.state.merged_since_epic_update = 1
-    eng._save()
+    eng.save()
     fake_github.get_pr_error = _UNAVAILABLE
     assert eng.step(allow_merge=True).next_phase == "BLOCKED"
     reason = eng.state.block_reason
@@ -8207,7 +8138,7 @@ def _another_pr(gh, eng):
     gh.add_pr(head_sha=SHA_B)
     other = PR.replace("/pull/42", "/pull/43")
     eng.state.current_pr_url = other
-    eng._save()
+    eng.save()
     return f"current_pr_url {other} is not the reviewed PR {PR}, so it is not compared"
 
 
@@ -9271,7 +9202,7 @@ def _in_update_epic(tmp_state_dir, gh, script):
     eng.state.last_review_result = "clean"
     eng.state.review_round = 2
     eng.state.record_merge(PR)
-    eng._save()
+    eng.save()
     return eng
 
 
@@ -10186,7 +10117,7 @@ def _in_update_epic_with_body(tmp_state_dir, gh, script, body: str, every: int =
     eng.state.reviewed_head_sha = SHA_A
     eng.state.last_review_result = "clean"
     eng.state.record_merge(PR)
-    eng._save()
+    eng.save()
     return eng
 
 
@@ -10234,7 +10165,7 @@ def test_update_epic_prompt_carries_the_batch_and_the_current_section(tmp_state_
         tmp_state_dir, fake_github, agent, _epic_body("- [x] #1 ```old```")
     )
     eng.state.record_merge(PR41)
-    eng._save()
+    eng.save()
     assert eng.step().next_phase == "DONE"
     (prompt,) = seen
     assert "Roadmap update due now: yes" in prompt
@@ -10419,7 +10350,7 @@ def test_update_epic_roadmap_due_once_the_batch_is_full(tmp_state_dir, fake_gith
         tmp_state_dir, fake_github, [_epic_result(ISSUE3)], _epic_body(), every=2
     )
     eng.state.record_merge(PR41)
-    eng._save()
+    eng.save()
     out = eng.step()
     assert out.next_phase == "ANALYZE_EXECUTE" and "roadmap update due (2 merge(s)" in out.message
     assert len(fake_github.edited_issues) == 1
@@ -10729,7 +10660,7 @@ def test_k8_intent_saved_and_write_never_issued_posts_once_without_a_relaunch(
     """The record is ``intended``: reconcile finds no comment and the precondition
     holds, so the comment is posted once from the journal; the agent is not asked again."""
     eng = _in_update_epic(tmp_state_dir, fake_github, [_epic_result(None)])
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     [record] = _k8_records(eng)
@@ -10746,7 +10677,7 @@ def test_k8_intent_saved_and_write_never_issued_posts_once_without_a_relaunch(
 def _crash_with_the_progress_comment_intended(eng) -> dict:
     """Interrupt the step after the intent save, before the comment is posted;
     return the state file's JSON for the test to corrupt."""
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     [record] = _k8_records(eng)
@@ -10976,7 +10907,7 @@ def test_k8_a_comment_posted_by_someone_else_between_intent_and_write_blocks(
     """The precondition (no comment carries the marker) no longer holds and the
     comment found is not the payload: BLOCKED, naming it; nothing is posted."""
     eng = _in_update_epic(tmp_state_dir, fake_github, [_epic_result(None)])
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     fake_github.add_comment(EPIC, 310, progress_comment_body())  # a human, meanwhile
@@ -11081,7 +11012,7 @@ def test_update_epic_entry_never_adopts_a_marker_comment_whatever_the_attempt(
     no comment."""
     eng = _in_update_epic(tmp_state_dir, fake_github, ["never"])
     eng.state.attempt = attempt
-    eng._save()
+    eng.save()
     post_progress_comment(fake_github)
     eng.load()
     out = eng.step()
@@ -11141,7 +11072,7 @@ def test_update_epic_dry_run_executes_no_effect_and_names_the_planned_one(
 
 def test_update_epic_dry_run_names_the_record_it_would_reconcile(tmp_state_dir, fake_github):
     eng = _in_update_epic(tmp_state_dir, fake_github, [_epic_result(None)])
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     eng.load()
@@ -11218,7 +11149,7 @@ def test_review_round_cap_blocks_with_findings_and_never_starts_the_last_fix(tmp
     )
     eng.config.workflow.max_review_rounds = 3
     _no_stagnation(eng.config)
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50)
     phases = [o.next_phase for o in outcomes]
     assert phases == ["ANALYZE_EXECUTE", "REVIEW", "FIX", "REVIEW", "FIX", "REVIEW", "BLOCKED"]
@@ -11243,7 +11174,7 @@ def test_review_round_cap_does_not_block_a_clean_last_round(tmp_state_dir):
         origin=True,
     )
     eng.config.workflow.max_review_rounds = 2
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50)
     assert [o.next_phase for o in outcomes] == [
         "ANALYZE_EXECUTE",
@@ -11263,7 +11194,7 @@ def test_review_entry_at_cap_blocks_without_binding_head_or_invoking_reviewer(tm
     eng = _in_review(tmp_state_dir, gh, [block(review_payload(3, SHA_A, []))], round_done=2)
     eng.config.workflow.max_review_rounds = 2
     eng.state.last_review_result = "stale"
-    eng._save()
+    eng.save()
     out = eng.step()
     assert out.next_phase == "BLOCKED"
     assert "review round 3 is not started" in out.message
@@ -11322,7 +11253,7 @@ def test_review_stagnation_unchanged_count_blocks_a_ping_pong(tmp_state_dir):
     texts = {1: "apply refactor X", 2: "revert refactor X", 3: "Apply refactor X"}
     agent = _loop_agent(gh, lambda rnd: _one_finding_per_round(rnd, texts[rnd]))
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50)
     assert [o.next_phase for o in outcomes][-3:] == ["FIX", "REVIEW", "BLOCKED"]
     s = load_state(eng.paths.state_file)
@@ -11340,7 +11271,7 @@ def test_review_one_new_finding_per_round_is_progress_not_stagnation(tmp_state_d
         tmp_state_dir, _loop_agent(gh, _one_finding_per_round), github=gh, origin=True
     )
     eng.config.workflow.max_review_rounds = 4
-    eng._save()  # defaults: identical=2, unchanged_count=3
+    eng.save()  # defaults: identical=2, unchanged_count=3
     outcomes = eng.run(max_steps=50)
     assert [o.next_phase for o in outcomes][-3:] == ["FIX", "REVIEW", "BLOCKED"]
     s = load_state(eng.paths.state_file)
@@ -11361,7 +11292,7 @@ def test_review_progress_is_not_stagnation(tmp_state_dir):
         ]
 
     eng = make_engine(tmp_state_dir, _loop_agent(gh, findings), github=gh, origin=True)
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50)
     assert outcomes[-1].next_phase == "READY_FOR_MERGE"
     s = load_state(eng.paths.state_file)
@@ -11472,7 +11403,7 @@ def test_step_budget_is_cumulative_and_survives_resume(tmp_state_dir):
     eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
     eng.config.workflow.max_total_steps = 4
     _no_stagnation(eng.config)
-    eng._save()
+    eng.save()
     first = eng.run(max_steps=2)
     assert [o.next_phase for o in first] == ["ANALYZE_EXECUTE", "REVIEW"]
     assert load_state(eng.paths.state_file).step_count == 2
@@ -11516,7 +11447,7 @@ def test_a_transient_entry_failure_is_not_a_step_and_is_not_charged(tmp_state_di
     eng = _in_review(tmp_state_dir, gh, [block(review_payload(1, SHA_A, []))])
     eng.config.workflow.max_total_steps = 5
     eng.state.step_count = 4  # the last step the budget allows
-    eng._save()
+    eng.save()
     before = eng.paths.state_file.read_bytes()
 
     gh.get_pr_failures = 1  # the HEAD binding at the REVIEW entry
@@ -11582,7 +11513,7 @@ def test_oversized_resolution_never_reaches_state_or_a_prompt(tmp_state_dir, fak
     payload = review_payload(1, SHA_A, [dict(_finding(1, 1), required_resolution=huge)])
     eng = _in_review(tmp_state_dir, fake_github, [block(payload)])
     eng.config.execution.max_correction_attempts = 0
-    eng._save()
+    eng.save()
     before = eng.paths.state_file.read_bytes()
 
     with pytest.raises(ControlResultValidationError) as excinfo:
@@ -13873,7 +13804,7 @@ def test_merge_refuses_a_current_pr_that_is_not_the_reviewed_pr(tmp_state_dir, f
     _add_same_head_pr_against_another_base(fake_github)
     eng = _in_merge(tmp_state_dir, fake_github, phase=phase)
     eng.state.current_pr_url = PR_B
-    eng._save()
+    eng.save()
     before = list(fake_github.calls)
     out = eng.step(allow_merge=True)
     assert out.next_phase == "BLOCKED"
@@ -13901,7 +13832,7 @@ def test_merge_pr_identity_is_compared_by_target_not_string(tmp_state_dir, fake_
     fake_github.add_pr(head_sha=SHA_A)
     eng = _in_merge(tmp_state_dir, fake_github)
     eng.state.current_pr_url = "https://github.com/Owner/Repo/pull/42/"
-    eng._save()
+    eng.save()
     out = eng.step(allow_merge=True)
     assert out.next_phase == "UPDATE_EPIC" and eng.state.counted_merged_prs == [PR]
 
@@ -14205,7 +14136,7 @@ def test_review_records_the_pr_head_and_base_it_decided_on(tmp_state_dir):
 def test_review_entry_binds_the_base_before_launching(tmp_state_dir):
     gh = FakeGitHub()
     eng = _in_review(tmp_state_dir, gh, [block(review_payload(1, SHA_A, []))])
-    eng._save()
+    eng.save()
     gh.prs[PR].base_ref = ""
     with pytest.raises(VerificationError, match="no readable base branch"):
         eng.step()
@@ -14328,7 +14259,7 @@ def test_review_entry_with_an_unreadable_merge_base_launches_nothing(tmp_state_d
     gh = FakeGitHub()
     gh.merge_base_error = GitHubError("HTTP 404: Not Found")
     eng = _in_review(tmp_state_dir, gh, [block(review_payload(1, SHA_A, []))])
-    eng._save()
+    eng.save()
     with pytest.raises(GitHubError, match="merge base of 'main' and HEAD .* could not be read"):
         eng.step()
     assert eng.provider.calls == []
@@ -15623,7 +15554,7 @@ def test_k4_intent_saved_and_write_never_issued_posts_once_without_a_relaunch(
     """The record is ``intended`` and the round's verdict is journaled with it:
     the comment is posted once from the journal; the reviewer is not asked again."""
     eng = _in_review(tmp_state_dir, fake_github, [block(review_result(1, SHA_A, [_finding(1)]))])
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     s = load_state(eng.paths.state_file)
@@ -15708,7 +15639,7 @@ def test_k4_a_persisted_body_altered_after_the_save_is_refused_and_never_posted(
     D4.6): nothing is posted, the reviewer is not relaunched, and the file is
     left for the operator."""
     eng = _in_review(tmp_state_dir, fake_github, [block(review_result(1, SHA_A, [_finding(1)]))])
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     data = json.loads(eng.paths.state_file.read_text(encoding="utf-8"))
@@ -15811,7 +15742,7 @@ def test_k4_a_round_comment_posted_by_someone_else_between_intent_and_write_bloc
     """The precondition no longer holds and the comment found is not the payload:
     BLOCKED naming it; nothing is posted and the round is not consumed."""
     eng = _in_review(tmp_state_dir, fake_github, [block(review_result(1, SHA_A, [_finding(1)]))])
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     fake_github.add_comment(PR, 310, review_comment_body(1, SHA_A, True, ["R1-F1"]))
@@ -15955,7 +15886,7 @@ def test_k4_unblock_with_a_saved_plan_completes_the_round_without_the_reviewer(
     """A conflict blocked the planned comment; once the operator removes the stray
     comment, 'unblock' routes back to REVIEW, which posts from the plan."""
     eng = _in_review(tmp_state_dir, fake_github, [block(review_result(1, SHA_A, [_finding(1)]))])
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     fake_github.add_comment(PR, 340, review_comment_body(1, SHA_A, True, ["R1-F1"]))
@@ -16012,7 +15943,7 @@ def test_k4_dry_run_touches_no_github_at_all(tmp_state_dir, fake_github, offline
     """The dry-run invariant against a client that fails on any use, so no read
     the plan might make is overlooked, and against the state file's bytes."""
     eng = _in_review(tmp_state_dir, fake_github, ["never"])
-    eng._save()
+    eng.save()
     eng._github = _NoGitHub()
     before = eng.paths.state_file.read_bytes()
     offline_fetches.clear()
@@ -16028,7 +15959,7 @@ def test_k4_dry_run_with_a_saved_plan_names_the_comment_and_posts_nothing(
     """A plan saved before a crash: the dry run says the round completes from it
     without the reviewer, and reads, fetches, launches and posts nothing."""
     eng = _in_review(tmp_state_dir, fake_github, [block(review_result(1, SHA_A, [_finding(1)]))])
-    eng._persist_effect = _crash_on_first_call(eng._persist_effect)
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
 
@@ -16487,7 +16418,7 @@ def test_fix_acceptance_action_awaits_the_operator_and_sends_nothing(tmp_state_d
     gh = FakeGitHub()
     eng = _accepting(tmp_state_dir, gh, fixer(acceptance("R1-F1")))
     reviewed = eng.state.reviewed_head_sha
-    moves = _stages(eng)
+    moves = effect_moves(eng)
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
     assert moves == [] and gh.effect_writes == []
@@ -16540,7 +16471,7 @@ def test_fix_acceptance_action_approved_is_published_then_the_fix_pushed(tmp_sta
     s = load_state(eng.paths.state_file)
     assert s.unblock_history[-1]["action"] == f"approved {action}"
     assert _k9(eng).authorized and _k9(eng).precondition["authorization"] == "operator"
-    moves = _stages(eng)
+    moves = effect_moves(eng)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert len(eng.provider.calls) == 1
@@ -16582,7 +16513,7 @@ def test_fix_acceptance_action_under_auto_completes_in_one_step(tmp_state_dir):
     the same step publishes the comment, reads it back and pushes."""
     gh = FakeGitHub()
     eng = _accepting(tmp_state_dir, gh, fixer(acceptance("R1-F1")), policy="auto")
-    moves = _stages(eng)
+    moves = effect_moves(eng)
     out = eng.step()
     assert out.next_phase == "REVIEW", out.message
     assert moves[:2] == [("acceptance_comment", "attempted"), ("acceptance_comment", "observed")]
@@ -16690,7 +16621,7 @@ def test_fix_acceptance_payload_on_an_issue_that_no_longer_qualifies_is_not_adop
         findings=[_finding(1), _finding(1, 2)],
     )
     reviewed = eng.state.reviewed_head_sha
-    moves = _stages(eng)
+    moves = effect_moves(eng)
     out = eng.step()
     assert out.next_phase == "BLOCKED", out.message
     assert moves == [] and gh.effect_writes == []
@@ -16731,7 +16662,7 @@ def test_fix_acceptance_comment_that_landed_is_not_adopted_once_the_issue_closed
     gh = FakeGitHub()
     eng = _accepting(tmp_state_dir, gh, fixer(acceptance("R1-F1")), policy="auto")
     reviewed = eng.state.reviewed_head_sha
-    _power_loss_at(eng, EffectKind.ACCEPTANCE_COMMENT, Stage.OBSERVED, saved=False)
+    power_loss_at(eng, EffectKind.ACCEPTANCE_COMMENT, Stage.OBSERVED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     [comment] = gh.comments[ISSUE]
@@ -17007,7 +16938,7 @@ def _refusal_case(eng, gh, case: str) -> dict:
         eng.state.acceptance_outcomes = [
             {**_round_1_outcome(n), "outcome": "declined"} for n in range(MAX_DECLINES_PER_ROUND)
         ]
-        eng._save()
+        eng.save()
         return {"decline_action": action}
     raise AssertionError(case)
 
@@ -17070,7 +17001,7 @@ def test_unblock_approval_of_a_run_without_a_waiting_action_is_refused(tmp_state
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "stuck"
     eng.state.last_review_result = "needs_fix"
-    eng._save()
+    eng.save()
     raw = eng.paths.state_file.read_text()
     out = eng.unblock(REASON_211, approve_action="A-" + "0" * 16)
     assert not out.unblocked
@@ -17108,7 +17039,7 @@ def test_fix_acceptance_comment_survives_a_power_loss_after_the_write(tmp_state_
     process's configuration says."""
     gh = FakeGitHub()
     eng = _accepting(tmp_state_dir, gh, fixer(acceptance("R1-F1")), policy="auto")
-    _power_loss_at(eng, EffectKind.ACCEPTANCE_COMMENT, Stage.OBSERVED, saved=saved)
+    power_loss_at(eng, EffectKind.ACCEPTANCE_COMMENT, Stage.OBSERVED, saved=saved)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     assert len(gh.comments[ISSUE]) == 1
@@ -17155,11 +17086,11 @@ def _stopped_mid_plan(tmp_path, phase: Phase, owner: str | None):
     if phase is Phase.FIX:
         script = fixer(fixed("R1-F1"), new_follow_up("R1-F2"))
         eng = _in_fix(state_dir, gh, script, findings=[_finding(1), _finding(1, 2)], origin=True)
-        _power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
+        power_loss_at(eng, EffectKind.PUSH, Stage.ATTEMPTED, saved=False)
     else:
         eng = _in_review(state_dir, gh, [block(review_result(1, SHA_A))])
-        _power_loss_at(eng, EffectKind.REVIEW_COMMENT, Stage.ATTEMPTED, saved=False)
-    eng._save()
+        power_loss_at(eng, EffectKind.REVIEW_COMMENT, Stage.ATTEMPTED, saved=False)
+    eng.save()
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     sent = list(gh.effect_writes)

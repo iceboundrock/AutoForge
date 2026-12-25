@@ -84,6 +84,7 @@ from .config import (
     load_config_file,
 )
 from .config_fingerprint import RecordedConfiguration
+from .config_placement import config_file_placement_problem
 from .doctor import CheckResult, run_doctor
 from .effects import (
     AUTHORIZATION_POLICY,
@@ -99,7 +100,6 @@ from .engine import (
     StepOutcome,
     StepPlan,
     UnblockOutcome,
-    config_file_placement_problem,
     rereview_carry,
     sandbox_mode_summary,
 )
@@ -655,7 +655,7 @@ def _load_cfg(args) -> AutoForgeConfig:
     then a ConfigurationError (exit 2) for every command, before
     anything acts on what it says: no phase, launch or write follows, and no
     command it names runs (#280,
-    :func:`autoforge.engine.config_file_placement_problem`). The check is
+    :func:`autoforge.config_placement.config_file_placement_problem`). The check is
     given the path as the loader was, never normalized: a ``..`` after a
     link names another file once collapsed.
 

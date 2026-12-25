@@ -23,7 +23,8 @@ from pathlib import Path
 import pytest
 
 from autoforge.config import AutoForgeConfig, default_config
-from autoforge.engine import ControllerEngine, config_file_placement_problem
+from autoforge.config_placement import config_file_placement_problem
+from autoforge.engine import ControllerEngine
 from autoforge.errors import VerificationError
 from autoforge.executor import ExecutionResult, execute
 from autoforge.git_transport import LOCAL_GIT_ENV_ALLOWLIST, LOCAL_GIT_SWITCHES

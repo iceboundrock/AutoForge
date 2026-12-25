@@ -32,6 +32,7 @@ import pytest
 
 from autoforge import cli
 from autoforge.config import _claude_profile, _opencode_profile, default_config
+from autoforge.crash_points import CrashPoint
 from autoforge.errors import ControlResultValidationError
 from autoforge.evidence import (
     MAX_FAILURE_COUNT,
@@ -57,6 +58,7 @@ from .conftest import (
     block,
     commit_in,
     connect_origin,
+    die_at,
     fix_payload,
     fixed,
     fixer,
@@ -1031,11 +1033,9 @@ def test_a_journal_completed_review_validates_nothing(tmp_state_dir):
     eng, head = reviewing(
         tmp_state_dir, gh, scripted(lambda req: block(review_result(1, head))), PASSES
     )
-    real = eng._complete_review
-    eng._complete_review = crashing
+    die_at(eng, CrashPoint.REVIEW_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    eng._complete_review = real
     s = saved(eng)
     assert s.completion_context, "the plan was saved"
     records = s.validation_records

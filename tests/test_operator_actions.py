@@ -647,7 +647,7 @@ def test_an_entry_observation_the_loader_refuses_is_never_saved(tmp_state_dir, m
 
     gh = FakeGitHub()
     eng = _operating(tmp_state_dir, gh, fixer(BOTH))
-    eng._save()
+    eng.save()
     raw = eng.paths.state_file.read_text()
     before = eng.state.entry_observation
     bad = OperatorTargets((0,), {0: ("issue_body",)}, sha256_text(ISSUE_BODY))
@@ -833,7 +833,7 @@ def test_a_binding_outside_the_rules_is_refused_byte_identical(tmp_state_dir, ca
         assert eng.unblock(REASON, bind_evidence=[(x16, c.url)]).unblocked
         eng.state.phase = Phase.BLOCKED
         eng.state.block_reason = "held"
-        eng._save()
+        eng.save()
         pairs, expect = [(x16, c.url)], "binding it again is no progress"
     raw = eng.paths.state_file.read_text()
     out = eng.unblock(REASON, bind_evidence=pairs)
@@ -941,7 +941,7 @@ def _bind_directly(eng, record: EffectRecord, comment) -> None:
     that verification's own rule is what a test exercises."""
     bound = record.binding_to(comment.url, comment.id, sha256_text(comment.body))
     eng.state.effect_records[record.position] = bound.to_dict()
-    eng._save()
+    eng.save()
 
 
 def test_another_actions_exact_payload_is_never_bound(tmp_state_dir):
@@ -1167,7 +1167,7 @@ def test_a_decline_is_refused_while_anything_of_the_plan_is_on_github(tmp_state_
         assert eng.unblock(REASON, bind_evidence=[(x16, c.url)]).unblocked
         eng.state.phase = Phase.BLOCKED
         eng.state.block_reason = "held"
-        eng._save()
+        eng.save()
         expect = "is in place"
     raw = eng.paths.state_file.read_text()
     out = eng.unblock(REASON, decline_action=[x158])
@@ -1265,7 +1265,7 @@ def test_the_decline_bound_is_shared_with_acceptance_actions(tmp_state_dir):
         }
         for n in range(MAX_DECLINES_PER_ROUND - 1)
     ]
-    eng._save()
+    eng.save()
     raw = eng.paths.state_file.read_text()
     out = eng.unblock(REASON, decline_action=[x16, x158])
     assert not out.unblocked and "acceptance and operator actions together" in out.message

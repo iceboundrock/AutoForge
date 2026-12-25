@@ -372,6 +372,12 @@ def operator_path_problem(operator_paths: tuple[str, ...], denied_roots: tuple[s
     return ""
 
 
+def operator_home() -> str:
+    """The operator's home, as the private home is mounted at it (ADR 0005 D8.1)."""
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    return os.path.normpath(home)
+
+
 # The links a lookup follows before it is a loop, as the kernel counts them
 # (``MAXSYMLINKS``): past it ``open`` fails, so nothing further is reached.
 _MAX_LOOKUP_LINKS = 40

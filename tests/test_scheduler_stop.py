@@ -7,6 +7,7 @@ the L0 holder removes a request or a leftover temporary.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from autoforge import scheduler_stop
+from autoforge import safefs, scheduler_stop
 from autoforge.errors import SchedulerStateError
 from autoforge.run_namespace import EpicRef
 from autoforge.scheduler_state import (
@@ -284,3 +285,84 @@ def test_reading_creates_nothing(common):
     assert remove_stale_stop_requests(common, 1, INVOCATION, at_start=True) == ()
     assert os.listdir(common) == []
     assert not scheduler_state_path(common, 1).exists()
+
+
+def test_a_secret_in_a_request_that_does_not_parse_is_not_repeated(common):
+    """The problem quotes the field, and 'epic stop' and the scheduler print it (audit
+    F10): it is redacted before it is bounded."""
+    token = "ghp_" + "Z" * 36
+    _scheduler(common)
+    _write_request(common, f'{{"{token}": 1, "{token}": 2}}')
+    read = read_stop_request(common, EPIC.number)
+    assert "more than once" in read.problem and "***REDACTED***" in read.problem
+    assert "ghp_" not in read.problem and "ZZ" not in read.problem
+
+
+def _request_text(**over) -> str:
+    fields = {
+        "schema": STOP_SCHEMA,
+        "invocation_id": INVOCATION,
+        "mode": "drain",
+        "requested_at": TS,
+    }
+    return json.dumps({**fields, **over})
+
+
+@pytest.mark.parametrize("pad", [60, 69, 74, 77])
+@pytest.mark.parametrize(
+    "case, says",
+    [
+        ("duplicate", "more than once"),
+        ("schema", "has schema"),
+        ("unknown", "it may not have"),
+        ("mode", "mode is not drain or now"),
+        ("invocation_id", "is not an invocation id"),
+        ("requested_at", "is not a timestamp"),
+    ],
+)
+def test_a_secret_across_the_cut_of_a_quoted_value_leaves_no_fragment(common, case, says, pad):
+    """PR #659 R1-F1: each problem quotes at most 80 characters of a value, and a token
+    cut there has no shape the redaction of the whole problem could still find."""
+    value = "x" * pad + " ghp_" + "Z" * 36
+    texts = {
+        "duplicate": f'{{"{value}": 1, "{value}": 2}}',
+        "unknown": _request_text(**{value: 1}),
+    }
+    _scheduler(common)
+    _write_request(common, texts.get(case) or _request_text(**{case: value}))
+    read = read_stop_request(common, EPIC.number)
+    assert read.request is None and says in read.problem and "x" * pad in read.problem
+    assert "gh" not in read.problem.split("x" * pad, 1)[1] and "Z" not in read.problem
+
+
+@pytest.mark.parametrize("space", ["\t", "\n", "\r", "\x0b", "\x1f", "\u2003"], ids=ascii)
+@pytest.mark.parametrize("field", ["schema", "mode", "invocation_id", "requested_at"])
+def test_a_secret_nested_in_a_malformed_field_leaves_no_fragment(common, field, space):
+    """PR #659 R2-F1: ``repr`` escapes the space inside the assignment, so a container
+    represented before its strings are redacted shows the head of the value."""
+    _scheduler(common)
+    text = f"{'x' * 54} password{space}={'Z' * 36}"
+    for value in ([text], {text: 1}, {"k": text}, [[{"k": [text]}]]):
+        _write_request(common, _request_text(**{field: value}))
+        read = read_stop_request(common, EPIC.number)
+        assert read.request is None and "x" * 54 in read.problem
+        assert "Z" not in read.problem
+
+
+def test_a_request_whose_directory_was_not_made_durable_is_not_reported_delivered(
+    common, monkeypatch
+):
+    """One fsync policy for every publisher (audit F11): ``safefs``'s, which tolerates a
+    filesystem that cannot fsync a directory and nothing else. This module's own also
+    passed over ``EBADF``, a descriptor that was not open, as if it had synced."""
+    _scheduler(common)
+    real = os.fsync
+
+    def refusing(fd):
+        if os.path.isdir(f"/proc/self/fd/{fd}") or os.path.isdir(f"/dev/fd/{fd}"):
+            raise OSError(errno.EBADF, "Bad file descriptor")
+        real(fd)
+
+    monkeypatch.setattr(safefs.os, "fsync", refusing)
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        request_stop(common, EPIC.number, StopMode.DRAIN)

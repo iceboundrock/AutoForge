@@ -31,7 +31,6 @@ Nothing here signals a process: the scheduler reads the request and acts.
 
 from __future__ import annotations
 
-import errno
 import json
 import os
 import re
@@ -44,6 +43,7 @@ from typing import NoReturn
 
 from .errors import SchedulerStateError, StateError
 from .locking import assert_shared_git_lock_free
+from .redaction import bounded_redacted, quoted
 from .run_namespace import AUTOFORGE_DIRNAME, SCHEDULER_DIRNAME
 from .safefs import ReadLimitExceeded, SafeRoot, entry_kind
 from .scheduler_state import EPICS_DIRNAME, load_scheduler_state
@@ -86,18 +86,18 @@ class StopRequest:
 
     def __post_init__(self) -> None:
         if not isinstance(self.invocation_id, str) or not _HEX32.fullmatch(self.invocation_id):
-            _fail(f"invocation_id is not an invocation id: {self.invocation_id!r:.80}")
+            _fail(f"invocation_id is not an invocation id: {quoted(self.invocation_id)}")
         if not isinstance(self.mode, StopMode):
             _fail(f"mode must be a StopMode, got {type(self.mode).__name__}")
         text = self.requested_at
         if not isinstance(text, str) or len(text) > MAX_TIMESTAMP_CHARS:
-            _fail(f"requested_at is not a timestamp: {text!r:.80}")
+            _fail(f"requested_at is not a timestamp: {quoted(text)}")
         try:
             parsed = datetime.fromisoformat(text)
         except ValueError:
-            _fail(f"requested_at is not a timestamp: {text!r:.80}")
+            _fail(f"requested_at is not a timestamp: {quoted(text)}")
         if parsed.tzinfo is None:
-            _fail(f"requested_at has no time zone: {text!r:.80}")
+            _fail(f"requested_at has no time zone: {quoted(text)}")
 
     def to_dict(self) -> dict:
         return {
@@ -113,15 +113,16 @@ class StopRequest:
         if not isinstance(raw, dict):
             _fail(f"must be a JSON object, got {type(raw).__name__}")
         if raw.get("schema") != STOP_SCHEMA:
-            _fail(f"has schema {raw.get('schema')!r:.80}; this controller reads {STOP_SCHEMA}")
+            _fail(f"has schema {quoted(raw.get('schema'))}; this controller reads {STOP_SCHEMA}")
         if sorted(raw) != sorted(_KEYS):
-            unknown = sorted(str(key)[:80] for key in raw if key not in _KEYS)[:5]
+            names = sorted(str(key) for key in raw if key not in _KEYS)[:5]
+            unknown = ", ".join(quoted(name) for name in names)
             missing = [key for key in _KEYS if key not in raw]
-            _fail(f"has the fields {unknown} it may not have and lacks {missing}")
+            _fail(f"has the fields [{unknown}] it may not have and lacks {missing}")
         mode = raw["mode"]
         # A string first: ``[]`` or ``{}`` is unhashable, and set membership would raise.
         if not isinstance(mode, str) or mode not in {m.value for m in StopMode}:
-            _fail(f"mode is not drain or now: {mode!r:.80}")
+            _fail(f"mode is not drain or now: {quoted(mode)}")
         return cls(raw["invocation_id"], StopMode(mode), raw["requested_at"])
 
 
@@ -157,7 +158,9 @@ class StopRead:
 
 def _relative(epic_number: int) -> str:
     if isinstance(epic_number, bool) or not isinstance(epic_number, int) or epic_number < 1:
-        raise SchedulerStateError(f"epic number must be a positive integer, got {epic_number!r}")
+        raise SchedulerStateError(
+            f"epic number must be a positive integer, got {quoted(epic_number)}"
+        )
     return "/".join((AUTOFORGE_DIRNAME, SCHEDULER_DIRNAME, EPICS_DIRNAME, str(epic_number)))
 
 
@@ -180,14 +183,14 @@ def _epic_root(coordination_root: str | Path, epic_number: int) -> SafeRoot | No
 
 
 def _bounded(text: str) -> str:
-    return text if len(text) <= MAX_PROBLEM_CHARS else text[: MAX_PROBLEM_CHARS - 3] + "..."
+    return bounded_redacted(text, MAX_PROBLEM_CHARS)
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict:
     data: dict = {}
     for key, value in pairs:
         if key in data:
-            raise SchedulerStateError(f"has the field {key!r:.80} more than once")
+            raise SchedulerStateError(f"has the field {quoted(key)} more than once")
         data[key] = value
     return data
 
@@ -289,14 +292,6 @@ def _unlink_quietly(root: SafeRoot, name: str) -> None:
         pass
 
 
-def _fsync_dir(root: SafeRoot) -> None:
-    try:
-        os.fsync(root.fd)
-    except OSError as exc:  # pragma: no cover - fsync of a directory descriptor
-        if exc.errno not in (errno.EINVAL, errno.EBADF):
-            raise
-
-
 def request_stop(coordination_root: str | Path, epic_number: int, mode: StopMode) -> StopDelivery:
     """Publish a stop request for EPIC ``epic_number``'s scheduler (D16; see the module).
 
@@ -308,7 +303,7 @@ def request_stop(coordination_root: str | Path, epic_number: int, mode: StopMode
     reported.
     """
     if not isinstance(mode, StopMode):
-        raise SchedulerStateError(f"stop mode must be drain or now, got {mode!r}")
+        raise SchedulerStateError(f"stop mode must be drain or now, got {quoted(mode)}")
     where = str(stop_request_path(coordination_root, epic_number))
     state = load_scheduler_state(coordination_root, epic_number)
     if state is None:
@@ -365,7 +360,7 @@ def request_stop(coordination_root: str | Path, epic_number: int, mode: StopMode
             raise SchedulerStateError(f"cannot publish {where}: {exc}") from exc
         finally:
             _unlink_quietly(root, name)
-        _fsync_dir(root)
+        root.fsync()
     after = load_scheduler_state(coordination_root, epic_number)
     if after is None or after.invocation.invocation_id != invocation.invocation_id:
         return StopDelivery(

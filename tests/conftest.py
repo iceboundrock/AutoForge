@@ -29,6 +29,8 @@ if str(SRC) not in sys.path:
 from autoforge.certificate import Revision, remote_certificate  # noqa: E402
 from autoforge.child_env import credential_looking_word  # noqa: E402
 from autoforge.config import default_config  # noqa: E402
+from autoforge.crash_points import CrashPoint  # noqa: E402
+from autoforge.effects import EffectKind, EffectRecord, Stage  # noqa: E402
 from autoforge.engine import ControllerEngine  # noqa: E402
 from autoforge.errors import (  # noqa: E402
     ConfigurationError,
@@ -2190,7 +2192,7 @@ def attach_origin(eng: ControllerEngine, where=None) -> Origin:
 
 def connect_origin(eng: ControllerEngine, origin: Origin) -> None:
     """Point ``eng``'s own git transport at ``origin`` (an engine built later, e.g. by the CLI)."""
-    eng._git_remote = GitRemote(url=origin.url)
+    eng.git_remote = GitRemote(url=origin.url)
     eng.config.github.command = str(origin.gh)
 
 
@@ -2526,6 +2528,13 @@ def scripted(*steps) -> Callable:
     return handler
 
 
+# Collaborators every engine :func:`make_engine` builds is constructed with, by
+# constructor parameter (``lifecycle_journal``, ``candidate_source``): a fixture
+# that stands one in for all of its test's engines sets it with
+# ``monkeypatch.setitem``, and it goes with the test.
+ENGINE_COLLABORATORS: dict[str, object] = {}
+
+
 def make_engine(
     state_dir,
     script=None,
@@ -2564,6 +2573,7 @@ def make_engine(
         github=gh,
         providers=registry,
         sleep=sleeps.append,
+        **ENGINE_COLLABORATORS,
     )
     eng.new_run(EPIC, ISSUE)
     if isinstance(gh, FakeGitHub):
@@ -2573,6 +2583,83 @@ def make_engine(
     if origin:
         eng.origin = attach_origin(eng)  # type: ignore[attr-defined]
     return eng
+
+
+def at_crash_point(
+    eng: ControllerEngine,
+    point: CrashPoint,
+    then: Callable[[EffectRecord | None], None] | BaseException,
+    *,
+    kind: EffectKind | None = None,
+    stage: Stage | None = None,
+    nth: int = 1,
+) -> list[EffectRecord | None]:
+    """Act once at a named point of ``eng``'s step (#576): the crash tests' one seam.
+
+    ``then`` is called with the record that moves (``None`` at a
+    completion), or raised when it is an exception: the process dies there.
+    ``kind`` and ``stage`` narrow an effect point to such a record's move,
+    and ``nth`` picks which arrival counts. It acts once, so the same engine
+    may go on past the point afterwards. A hook already installed still
+    hears every point first.
+
+    Returns the list the acted-on record is appended to: a test whose point
+    may silently not be reached asserts that it is not empty. One that
+    raises fails its ``pytest.raises`` instead.
+    """
+    earlier = eng.crash_point
+    fired: list[EffectRecord | None] = []
+    arrivals = 0
+
+    def hook(reached: CrashPoint, record: EffectRecord | None) -> None:
+        nonlocal arrivals
+        earlier(reached, record)
+        if fired or reached is not point:
+            return
+        if kind is not None and (record is None or record.kind is not kind):
+            return
+        if stage is not None and (record is None or record.stage is not stage):
+            return
+        arrivals += 1
+        if arrivals < nth:
+            return
+        fired.append(record)
+        if isinstance(then, BaseException):
+            raise then
+        then(record)
+
+    eng.crash_point = hook
+    return fired
+
+
+def die_at(eng: ControllerEngine, point: CrashPoint, **which) -> None:
+    """The process dies (KeyboardInterrupt) the first time ``eng`` reaches ``point``."""
+    at_crash_point(eng, point, KeyboardInterrupt(), **which)
+
+
+def power_loss_at(eng: ControllerEngine, kind: EffectKind, stage: Stage, *, saved: bool) -> None:
+    """The process dies the first time a ``kind`` record moves to ``stage``.
+
+    ``saved``: right after that move was persisted; otherwise with it lost
+    (for ``observed``, the write it records has landed on GitHub).
+    """
+    point = CrashPoint.EFFECT_SAVED if saved else CrashPoint.EFFECT_UNSAVED
+    die_at(eng, point, kind=kind, stage=stage)
+
+
+def effect_moves(eng: ControllerEngine) -> list[tuple[str, str]]:
+    """Every move of an effect record ``eng`` is about to persist, as (kind, stage), in order."""
+    moves: list[tuple[str, str]] = []
+    earlier = eng.crash_point
+
+    def hook(reached: CrashPoint, record: EffectRecord | None) -> None:
+        earlier(reached, record)
+        if reached is CrashPoint.EFFECT_UNSAVED:
+            assert record is not None
+            moves.append((record.kind.value, record.stage.value))
+
+    eng.crash_point = hook
+    return moves
 
 
 def certify_review(eng: ControllerEngine, tree: str = "e" * 40) -> dict:
@@ -2619,7 +2706,7 @@ def certify_review(eng: ControllerEngine, tree: str = "e" * 40) -> dict:
         },
         issued_at=utcnow_iso(),
     )
-    eng._save()
+    eng.save()
     return state.review_certificate
 
 

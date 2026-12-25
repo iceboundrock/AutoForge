@@ -1006,12 +1006,12 @@ the compiled description passed through `rewrite_environment`. Its output
 is redacted before its first line is picked and clipped.
 
 Two checks keep a weaker containment from arriving unannounced (#280).
-`engine.config_file_placement_problem` asks
+`config_placement.config_file_placement_problem` asks
 `sandbox_policy.config_file_problem` whether, under `required` or
 `preferred`, the `--config` file lies in a directory enforced launches
 write and keep: the checkout, every registered worktree, the sandbox
 directories, and every directory a provider's declaration makes writable
-(`engine.provider_written_directories`, which asks each configured
+(`config_placement.provider_written_directories`, which asks each configured
 profile's adapter and every other known provider's,
 `AgentProvider.written_directories` over the launch environment without
 the adapter's per-launch isolation names, `sandbox_policy.declared_writable`
@@ -1374,6 +1374,22 @@ test runs (audit F2), so the guarantee has three parts:
 
 A new place that builds a transport is a new entry of `GUARDS`, with its
 own tripwire.
+
+### The engine's test seams
+
+What a test may replace in the engine is a constructor argument of
+`ControllerEngine` (#576): `runner`, `github`, `providers` and `sleep`, and
+`git_remote` (the remote of the controller's own transport),
+`lifecycle_journal`, `candidate_source` (a factory, called for each launch
+that exports an artifact) and `crash_point`. The last is a hook told of each
+`crash_points.CrashPoint` a step passes; it returns nothing the engine uses,
+so it can stop or race a step but cannot stand in for the save beside it. No
+module of the package passes the last four, which a test holds.
+
+Code that moves out of `ControllerEngine` takes its points and its patched
+names with it (ADR 0016 §8, A2): the new module is handed the hook, and each
+patch moves to the module that now looks the name up.
+`tests/test_engine_seams.py` fails when either is left behind.
 
 ### What the tests do not see
 

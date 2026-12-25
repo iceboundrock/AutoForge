@@ -247,7 +247,6 @@ from .claims import (
 from .config import (
     ACCEPTANCE_ACTIONS_AUTO,
     ACCEPTANCE_ACTIONS_OFF,
-    KNOWN_PROVIDERS,
     PR_BODY_UPDATES_AUTO,
     PR_BODY_UPDATES_OFF,
     SANDBOX_REQUIRED,
@@ -267,6 +266,7 @@ from .config_fingerprint import (
     RecordedConfiguration,
     fingerprint_routing,
 )
+from .crash_points import CrashHook, CrashPoint, no_crash
 from .delivered_result import SILENT_REFUSALS, Carried, EndFacts, KeptReply, ProcessEnd
 from .delivered_result import Refusal as ReplyRefusal
 from .delivered_result import outcome_record as delivered_outcome_record
@@ -529,7 +529,6 @@ from .providers import (
     AgentProvider,
     AgentRequest,
     ProviderRegistry,
-    provider_for,
 )
 from .read_context import (
     MAX_LISTED_ISSUES,
@@ -665,11 +664,10 @@ from .sandbox_policy import (
     LaunchClass,
     LaunchFacts,
     SandboxPlan,
-    absolute_spelling,
     class_summary,
-    config_file_problem,
     describe_launch,
     launch_template,
+    operator_home,
     operator_path_problem,
     summary_facts,
     template_facts,
@@ -1733,12 +1731,6 @@ _REMOTE_REENTRY_RECONCILIATION: dict[Phase, str] = {
 }
 
 
-def _operator_home() -> str:
-    """The operator's home, as the private home is mounted at it (ADR 0005 D8.1)."""
-    home = os.environ.get("HOME") or os.path.expanduser("~")
-    return os.path.normpath(home)
-
-
 # How every surface names a launch the outer sandbox did not enforce
 # (ADR 0005 D1.2): never "sandboxed".
 LOGICAL_ISOLATION_ONLY = "logical isolation only"
@@ -1781,7 +1773,7 @@ def probe_sandbox() -> ProbeResult:
     (:meth:`ControllerEngine.sandbox_capability`), and ``doctor`` asks for
     itself. The backend's own probe (:meth:`SandboxBackend.probe`).
     """
-    return launch_backend().probe(home=_operator_home(), environ=os.environ)
+    return launch_backend().probe(home=operator_home(), environ=os.environ)
 
 
 def sandbox_mode_summary(sandbox: SandboxConfig) -> str:
@@ -1818,125 +1810,6 @@ def sandbox_mode_summary(sandbox: SandboxConfig) -> str:
         "the step, before anything is saved, charged or launched (`autoforge doctor` shows "
         f"whether this one can); {networks}{paths}"
     )
-
-
-def provider_written_directories(cfg: AutoForgeConfig) -> dict[str, str]:
-    """The directories the providers' sandboxed launches write that outlive them (#280).
-
-    What each provider's own declaration makes writable over the environment
-    a launch inherits from this process
-    (:meth:`~autoforge.providers.AgentProvider.written_directories`): a
-    dedicated ``CLAUDE_CONFIG_DIR``, ``PI_CODING_AGENT_DIR`` or OpenCode
-    database directory, each as declared, mapped to the phrase that says
-    what it is and whose launches write it.
-
-    Every profile ``cfg`` configures is asked, and a declaration of one that
-    cannot be read is a ConfigurationError naming it. So is every other
-    known provider, with a profile of its defaults: which providers matter
-    cannot be taken from the file being checked, since an agent that
-    rewrote it could name another, and a launch of another configuration on
-    this host writes those directories too. A provider that cannot be asked
-    without options of its own (an SDK provider, whose roots are the
-    repository's sandbox directories) is passed over there: no profile of
-    its defaults could launch.
-    """
-    home = _operator_home()
-    allowlist = cfg.execution.agent_environment_names()
-    writers: dict[tuple[str, str], dict[str, list[str]]] = {}
-
-    def ask(profile: ProfileConfig, names: list[str]) -> None:
-        written = provider_for(profile).written_directories(profile, allowlist, home)
-        for directory in written:
-            writers.setdefault(directory, {}).setdefault(profile.provider, []).extend(names)
-
-    for name in sorted(cfg.profiles):
-        profile = cfg.profiles[name]
-        try:
-            ask(profile, [name])
-        except (AutoForgeError, OSError) as exc:
-            raise ConfigurationError(
-                f"the sandbox declaration of profile {name!r} (provider {profile.provider}) "
-                f"cannot be read ({exc})"
-            ) from exc
-    configured = {profile.provider for profile in cfg.profiles.values()}
-    for provider in KNOWN_PROVIDERS:
-        if provider not in configured:
-            try:
-                ask(ProfileConfig(name=f"(any {provider} profile)", provider=provider), [])
-            except (AutoForgeError, OSError):
-                continue
-
-    def whose(by_provider: dict[str, list[str]]) -> str:
-        return " and ".join(
-            f"{provider} (profile {', '.join(names)})"
-            if names
-            else f"{provider} (no profile of this file, but another configuration's)"
-            for provider, names in by_provider.items()
-        )
-
-    described: dict[str, list[str]] = {}
-    for (path, what), by in writers.items():
-        described.setdefault(path, []).append(
-            f"{what}, which every sandboxed launch of {whose(by)} writes"
-        )
-    return {path: "; ".join(phrases) for path, phrases in described.items()}
-
-
-def config_file_placement_problem(
-    cfg: AutoForgeConfig, config_file: str, workdir: str | Path = ".", runner=None
-) -> str:
-    """Why ``config_file`` is one an enforced launch could rewrite, as a refusal; "" if not.
-
-    #280. Asked wherever a command loads a configuration file under
-    ``required`` or ``preferred``: the CLI for every command, ``doctor``, a
-    scheduler's worker. What enforced launches write and keep is asked
-    about: the repository's working trees, the checkout ``workdir`` is in
-    and every worktree registered to the repository (an agent launch writes
-    its agent worktree), the repository's sandbox directories (the caches),
-    and every directory a provider's declaration makes writable
-    (:func:`provider_written_directories`), which the launches of every
-    repository write. The controller runs ``github.command`` with the GitHub
-    credential. Under ``disabled`` no launch is enforced and nothing is
-    asked (the same-user residual, docs/security.md). Outside a git
-    repository no launch writes a tree of it, so only the providers'
-    directories are asked about there; a provider declaration that cannot
-    be read, or a registry that cannot be listed, is a refusal, since
-    nothing then shows the file outside what launches write.
-
-    The providers' directories are those this process's environment
-    declares, the environment its own launches inherit: one a provider was
-    given only under another environment, by a command run from another
-    shell, is not known here (docs/security.md).
-
-    ``config_file`` is the path the loader was given, unnormalized: a
-    caller that made it absolute with ``os.path.abspath`` would have
-    collapsed a ``..`` after a link, and the check would examine another
-    file than the one loaded (:func:`~autoforge.sandbox_policy.absolute_spelling`).
-    """
-    if not config_file or not cfg.sandbox.enabled:
-        return ""
-    config_file = absolute_spelling(config_file)
-    mode = cfg.sandbox.mode
-    try:
-        declared = provider_written_directories(cfg)
-    except ConfigurationError as exc:
-        return (
-            f"{exc}, so the configuration file {config_file} is not shown to lie outside the "
-            "directories its launches write"
-        )
-    workspace = GitWorkspace(workdir=workdir, runner=runner or execute)
-    try:
-        root = workspace.root()
-        dirs = workspace.git_dirs()
-    except (AutoForgeError, OSError):
-        return config_file_problem(config_file, (), mode, declared)
-    try:
-        trees = registered_worktree_roots(dirs[-1])
-    except VerificationError as exc:
-        return f"{exc}, so the configuration file {config_file} is not shown to lie outside them"
-    roots = {str(root), *(str(tree) for tree in trees)}
-    roots.update(str(directory / SANDBOX_DIR) for directory in dirs)
-    return config_file_problem(config_file, tuple(sorted(roots)), mode, declared)
 
 
 def _refusal_facts(exc: BaseException) -> dict[str, object]:
@@ -2090,6 +1963,10 @@ class ControllerEngine:
         github: GitHubClient | None = None,
         providers: ProviderRegistry | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        git_remote: GitRemote | None = None,
+        lifecycle_journal: LifecycleJournal = NO_JOURNAL,
+        candidate_source: Callable[[], CandidateSource] | None = None,
+        crash_point: CrashHook = no_crash,
     ) -> None:
         self.config = config
         self._paths = StatePaths.from_state_dir(state_dir or config.state_dir or ".autoforge")
@@ -2121,7 +1998,13 @@ class ControllerEngine:
         # The remote the controller's own git transport talks to (ADR 0004
         # D7.1): ``https://github.com/<repository>.git`` unless a test
         # injects a ``file://`` one. Never ``origin``, never configuration.
-        self._git_remote: GitRemote | None = None
+        self.git_remote = git_remote
+        # ADR 0013 D6: no journal exists (#272), and bwrap needs none (NO_JOURNAL).
+        self.lifecycle_journal = lifecycle_journal
+        # Made for each launch that exports an artifact, for its verify step.
+        self.candidate_source = candidate_source or self._artifact_source
+        # A test's, never the controller's own (:mod:`autoforge.crash_points`).
+        self.crash_point = crash_point
         # The ANALYZE_EXECUTE entry's reads (see :meth:`_reconcile_analyze_entry`)
         # and the candidate its result check accepted; re-derived on every
         # entry, never trusted across one.
@@ -3086,27 +2969,14 @@ class ControllerEngine:
             self._sandbox_probe_runtime = runtime
         return self._sandbox_probe
 
-    def _lifecycle_journal(self) -> LifecycleJournal:
-        """The run's lifecycle journal (ADR 0013 D6): none exists yet (#272).
-
-        bwrap makes no object, so it never writes one; a backend that would
-        is refused before it makes anything (:data:`NO_JOURNAL`).
-        """
-        return NO_JOURNAL
-
-    def _candidate_source(self) -> CandidateSource:
+    def _artifact_source(self) -> CandidateSource:
         """The verify step for an exported artifact, and its save (ADR 0013 D5, D13; #269).
 
-        The strict, bounded import of the artifact against the launch's git
-        input, into the shared store under L1, the candidate re-hashed by
-        the controller's transport (ADR 0004 D7.5), and the outcome saved
-        in the run's candidate receipts before the volume is removed
-        (:class:`~autoforge.candidate_source.ArtifactCandidateSource`). An
-        artifact is read only from the launch's own export directory
-        (:meth:`_export_dir`), and an export that failed is saved as the
-        launch's refusal. bwrap exports nothing, so this is never asked: its
-        candidate is the worktree's ``HEAD``, imported strictly after the
-        launch (ADR 0005 D6.5).
+        :class:`~autoforge.candidate_source.ArtifactCandidateSource` over
+        this run's store, transport, receipts and export directories
+        (:meth:`_export_dir`). bwrap exports nothing, so this is never
+        asked: its candidate is the worktree's ``HEAD``, imported strictly
+        after the launch (ADR 0005 D6.5).
         """
         return ArtifactCandidateSource(
             self.workspace().git_dirs()[-1],
@@ -3217,7 +3087,7 @@ class ControllerEngine:
                     base_sha=head,
                 )
             )
-            self._save()
+            self.save()
         try:
             self._git_transport().fetch([head])
         except GitTransportError as exc:
@@ -3364,7 +3234,7 @@ class ControllerEngine:
             self._sandbox_runtime = runtime
             return self.sandbox_capability()
 
-        enter(launch_backend(), self._lifecycle_journal(), probe)
+        enter(launch_backend(), self.lifecycle_journal, probe)
 
     def _sandbox_enforced(self) -> bool:
         """Whether a launch now is enforced; raise when the mode refuses it (D12.2).
@@ -3524,7 +3394,7 @@ class ControllerEngine:
         facts = LaunchFacts(
             launch_class=launch_class,
             workspace=cwd,
-            home=_operator_home(),
+            home=operator_home(),
             controller_env=dict(os.environ),
             controller_config=overrides_directory(overrides),
             denied_roots=self._denied_roots(Path(cwd)),
@@ -3553,7 +3423,7 @@ class ControllerEngine:
         return LaunchFacts(
             launch_class=LaunchClass.REMOTE_AGENT,
             workspace=str(worktree),
-            home=_operator_home(),
+            home=operator_home(),
             controller_env=dict(os.environ),
             git_entry=str(worktree / ".git"),
             git_dir=str(admin),
@@ -4378,8 +4248,6 @@ class ControllerEngine:
         self.state.settle_delivered_reply()
         save_state(self.state, self.paths.state_file, root=self.state_root())
 
-    _save = save
-
     def _save_plan(self) -> None:
         """Save the plan a verification just turned its result into, and note that it did.
 
@@ -4403,7 +4271,7 @@ class ControllerEngine:
         if applies and state.delivered_reply:
             kept = KeptReply.from_dict(state.delivered_reply)
             state.delivered_reply = replace(kept, applied=True).to_dict()
-        self._save()
+        self.save()
         if applies:
             self._delivered_applied = True
 
@@ -6278,7 +6146,7 @@ class ControllerEngine:
         # D8: authoritative before anything follows from it. A crash after
         # this save finds the allowance spent and both audit records to
         # complete, which the next command does before it executes anything.
-        self._save()
+        self.save()
         return entry, decision
 
     def _recovery_journal(self) -> RecoveryJournal:
@@ -6327,7 +6195,7 @@ class ControllerEngine:
     def _persist_recovery_log(self, seq: int, progress: RunLogProgress) -> None:
         state = self._require_state()
         state.auto_recovery = self._recovery_journal().with_run_log(seq, progress).to_dict()
-        self._save()
+        self.save()
 
     def _log_recovery_decision(self, seq: int) -> None:
         """Write decision ``seq``'s run log record at most once (D8; R1-F4 of PR #480).
@@ -6387,7 +6255,7 @@ class ControllerEngine:
         def persist(updated: EffectRecord) -> None:
             state = self._require_state()
             state.auto_recovery = self._recovery_journal().with_audit(seq, updated).to_dict()
-            self._save()
+            self.save()
 
         entry = self._recovery_journal().entry(seq)
         record = entry.audit
@@ -6800,7 +6668,7 @@ class ControllerEngine:
         state = self._require_state()
         if state.delivered_reply:
             state.delivered_reply = {}
-            self._save()
+            self.save()
         accepted = self._delivered_applied
         stop = outcome.stop.code.value if outcome.stop is not None else outcome.next_phase
         self._log_delivered_settlement(previous, delivered, accepted=accepted, reason=stop)
@@ -6956,7 +6824,7 @@ class ControllerEngine:
             state.block_reason = message
             # #374: the code goes with the stop it names, for a later status.
             state.stop_code = stop.code.value
-            self._save()
+            self.save()
             # #479: the agent's own stop is the step's result.
             self._delivered_applied = True
             hint = ""
@@ -6993,7 +6861,7 @@ class ControllerEngine:
             # this entry, its observation reused (ADR 0004 D4.4). A reply kept
             # from a failed launch (#479) was refused with it: dropped.
             state.delivered_reply = {}
-            self._save()
+            self.save()
             return self._outcome(previous, plan=plan, result=payload, message=str(exc))
         except (VerificationError, ControlResultValidationError) as exc:
             # The agent ran (and may have changed GitHub) but its claims did not
@@ -7008,7 +6876,7 @@ class ControllerEngine:
                 self._record_verification_failure(previous, exc)
             if not self._delivered_applied:
                 state.delivered_reply = {}
-            self._save()
+            self.save()
             # R4-F2 of PR #481: the drop is saved, so the refusal is final and
             # :meth:`_step_once` records the reply not accepted.
             self._delivered_dropped = not self._delivered_applied
@@ -7026,7 +6894,7 @@ class ControllerEngine:
         validate_transition(previous, nxt_phase)
         state.phase = nxt_phase
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(previous, plan=plan, result=payload, message=message)
 
     # -- a blocked FIX that publishes what it fixed (#433) ----------------------------
@@ -7068,7 +6936,7 @@ class ControllerEngine:
             # refusal is final, and :meth:`_step_once` records it (R4-F2).
             if not self._delivered_applied:
                 self._require_state().delivered_reply = {}
-            self._save()
+            self.save()
             self._delivered_dropped = not self._delivered_applied
             raise
         if nxt != Phase.BLOCKED:
@@ -7286,7 +7154,7 @@ class ControllerEngine:
                 run_log=run_log,
                 marked_at=utcnow_iso(),
             )
-            self._save()
+            self.save()
         except BaseException:
             state.validation_attempt = {}
             step_log.close()
@@ -7295,7 +7163,7 @@ class ControllerEngine:
             result = (self._runner or execute)(req)
         except ExecutionError as exc:
             state.validation_attempt = {}
-            self._save()
+            self.save()
             self._log_refused_command(
                 label, profile, list(definition.argv), req.cwd or "", exc, metadata, step_log
             )
@@ -7325,7 +7193,7 @@ class ControllerEngine:
         state.validation_attempt = {}
         if on_record is not None:
             on_record(record)
-        self._save()
+        self.save()
 
     def _validation_execution_record(
         self,
@@ -7700,7 +7568,7 @@ class ControllerEngine:
             return self._block(previous, None, str(exc), code=StopReasonCode.VALIDATION_INTERRUPTED)
         state.validation_records = records
         state.validation_attempt = {}
-        self._save()
+        self.save()
         return None
 
     # -- the gates around existing transitions (ADR 0006 §2.5, #173) -----------
@@ -8011,7 +7879,7 @@ class ControllerEngine:
         validate_transition(Phase.INITIALIZING, nxt)
         state.phase = nxt
         state.current_branch = ""
-        self._save()
+        self.save()
         return self._outcome(
             Phase.INITIALIZING,
             plan=plan,
@@ -8221,7 +8089,7 @@ class ControllerEngine:
         validate_transition(Phase.ANALYZE_EXECUTE, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(
             Phase.ANALYZE_EXECUTE,
             plan=plan,
@@ -9842,7 +9710,7 @@ class ControllerEngine:
         state.stop_code = ""
         state.phase = target
         state.attempt = 0
-        self._save()
+        self.save()
         return UnblockOutcome(
             run_id=state.run_id,
             unblocked=True,
@@ -12357,7 +12225,7 @@ class ControllerEngine:
         validate_transition(Phase.READY_FOR_MERGE, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(
             Phase.READY_FOR_MERGE,
             plan=plan,
@@ -12516,7 +12384,7 @@ class ControllerEngine:
         state.phase = Phase.BLOCKED
         state.block_reason = reason
         state.stop_code = stop.code.value
-        self._save()
+        self.save()
         return self._outcome(previous, plan=plan, message=reason, stop=stop)
 
     def _loop_block_reason(self, reason: str) -> str:
@@ -12807,7 +12675,7 @@ class ControllerEngine:
                 f"{so_far}; inspect the PR on GitHub manually.",
                 code=StopReasonCode.MERGE_INCONCLUSIVE,
             )
-        self._save()
+        self.save()
         raise VerificationError(
             f"{reason}. Not merging; the run stays in {phase.value} (verification attempt "
             f"{state.attempt}/{limit}) — 'resume --allow-merge' to re-check."
@@ -13138,7 +13006,7 @@ class ControllerEngine:
                 validate_transition(Phase.READY_FOR_MERGE, nxt)
                 state.phase = nxt
                 state.attempt = 0
-                self._save()
+                self.save()
                 return self._outcome(
                     phase,
                     plan=plan,
@@ -13454,7 +13322,7 @@ class ControllerEngine:
             ) from exc
         state.premerge_verified_head_sha = sha
         state.premerge_verified_commands = argvs
-        self._save()
+        self.save()
         return ""
 
     def _git_transport(self) -> GitTransport:
@@ -13477,7 +13345,7 @@ class ControllerEngine:
         repository = state.repository
         github = self.github
         try:
-            remote = self._git_remote or GitRemote.https(repository)
+            remote = self.git_remote or GitRemote.https(repository)
         except GitTransportError as exc:
             raise VerificationError(str(exc)) from exc
         return GitTransport(
@@ -13660,7 +13528,7 @@ class ControllerEngine:
         validate_transition(phase, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(
             phase,
             plan=plan,
@@ -14246,7 +14114,7 @@ class ControllerEngine:
         validate_transition(Phase.MERGE, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         how = "already MERGED on GitHub (recovered)" if recovered else "merged by the controller"
         counted = "counted" if newly else "already counted"
         return self._outcome(
@@ -14300,7 +14168,7 @@ class ControllerEngine:
         if refusal:
             return f"; head branch not deleted: {refusal}"
         # The checkpoint: from here on a re-entry finds the merge counted.
-        self._save()
+        self.save()
         failure = ""
         try:
             self.github.delete_branch_ref(repository, branch, default_branch=default_branch)
@@ -14922,7 +14790,7 @@ class ControllerEngine:
         state.current_base_ref = pr.base_ref
         state.current_merge_base_sha = merge_base
         state.current_branch = pr.head_ref or state.current_branch
-        self._save()
+        self.save()
 
     def _review_binding_kept(self) -> bool:
         """Whether this REVIEW entry keeps the revision its round already bound (ADR 0013 D4).
@@ -15409,7 +15277,7 @@ class ControllerEngine:
         # #433: the fixer starts again from the reviewed HEAD, so a partial fix
         # of the round published earlier is not on the PR any more.
         state.partial_fix = {}
-        self._save()
+        self.save()
         return None
 
     def _record_entry_observation(self, observation: EntryObservation) -> None:
@@ -15860,14 +15728,14 @@ class ControllerEngine:
         except VerificationError:
             # The rejection that voided an input is persisted before the
             # step ends, so that 'resume' re-requests it (D4.7).
-            self._save()
+            self.save()
             raise
         if nxt == Phase.BLOCKED:
             return self._block(Phase.UPDATE_EPIC, plan, message)
         validate_transition(Phase.UPDATE_EPIC, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(
             Phase.UPDATE_EPIC,
             plan=plan,
@@ -15961,7 +15829,7 @@ class ControllerEngine:
 
     def _save_replan_txn(self, txn: ReplanTransaction) -> None:
         self._require_state().replan_transaction = txn.to_dict()
-        self._save()
+        self.save()
 
     def _replan_block_text(self, txn: ReplanTransaction, reason: str) -> str:
         """BLOCKED text that always says what happened to the source PR."""
@@ -17038,7 +16906,7 @@ class ControllerEngine:
         validate_transition(Phase.REPLAN_REEXECUTE, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(
             Phase.REPLAN_REEXECUTE,
             message=(
@@ -17267,7 +17135,7 @@ class ControllerEngine:
             # after it returned, therefore never leaves controller state
             # claiming the phase was not yet attempted (#55, PR #89), or the
             # launch uncharged (#434).
-            self._save()
+            self.save()
             # The step's log directory and its ``progress.log`` are published
             # here, after the attempt is persisted and before the launch, so
             # the progress lines can be followed while the agent runs and
@@ -17813,7 +17681,7 @@ class ControllerEngine:
         except StateError:
             return None
         state.delivered_reply = kept.to_dict()
-        self._save()
+        self.save()
         return kept
 
     def _kept_reply(self, phase: Phase) -> KeptReply | None:
@@ -18137,7 +18005,7 @@ class ControllerEngine:
         )
         with LaunchLifecycle(
             backend,
-            self._lifecycle_journal(),
+            self.lifecycle_journal,
             inputs,
             runtime,
             change_producing=change,
@@ -18201,7 +18069,7 @@ class ControllerEngine:
         handle = lifecycle.handle
         if handle is None:  # pragma: no cover - an export needs the environment made
             raise SandboxLaunchRefusedError("the launch exported with no environment made")
-        source = self._candidate_source()
+        source = self.candidate_source()
         verified = source.verify(exported, handle)
         source.save(verified)
         lifecycle.saved()
@@ -18485,6 +18353,7 @@ class ControllerEngine:
         is not readable yet, or a PR head GitHub has not moved yet,
         propagates for 'resume'.
         """
+        self.crash_point(CrashPoint.ANALYZE_COMPLETION, None)
         state = self._require_state()
         effects = state.phase_effects()
         if isinstance(effects.context, AnalyzeContext) and [r.kind for r in effects.records] == [
@@ -18803,7 +18672,7 @@ class ControllerEngine:
                     self._takeover_conflict_text(record, bound=True),
                 )
         state.effect_records = state.effect_records[: record.position]
-        self._save()
+        self.save()
         return None
 
     def _await_pushed_head(
@@ -19045,7 +18914,7 @@ class ControllerEngine:
         validate_transition(Phase.ANALYZE_EXECUTE, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(
             Phase.ANALYZE_EXECUTE,
             plan=plan,
@@ -19283,14 +19152,14 @@ class ControllerEngine:
             nxt, message = self._complete_review()
         except VerificationError as exc:
             self._record_verification_failure(Phase.REVIEW, exc)
-            self._save()
+            self.save()
             raise
         if nxt == Phase.BLOCKED:
             return self._block(Phase.REVIEW, plan, message)
         validate_transition(Phase.REVIEW, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(
             Phase.REVIEW,
             plan=plan,
@@ -19325,6 +19194,7 @@ class ControllerEngine:
         base that moved makes it stale; otherwise its verdict decides. The
         save that consumes the round drops the plan with it.
         """
+        self.crash_point(CrashPoint.REVIEW_COMPLETION, None)
         state = self._require_state()
         effects = state.phase_effects()
         context = effects.context
@@ -20071,14 +19941,14 @@ class ControllerEngine:
             nxt, message = self._complete_fix()
         except VerificationError as exc:
             self._record_verification_failure(Phase.FIX, exc)
-            self._save()
+            self.save()
             raise
         if nxt == Phase.BLOCKED:
             return self._block(Phase.FIX, plan, message)
         validate_transition(Phase.FIX, nxt)
         state.phase = nxt
         state.attempt = 0
-        self._save()
+        self.save()
         return self._outcome(
             Phase.FIX,
             plan=plan,
@@ -20555,6 +20425,7 @@ class ControllerEngine:
         launched on its own would leave that unread. 'unblock' then re-enters
         REVIEW of the actual revision.
         """
+        self.crash_point(CrashPoint.FIX_COMPLETION, None)
         context = self._require_state().phase_effects().context
         partial = context if isinstance(context, FixContext) and context.partial else None
         nxt, message = self._complete_fix_plan()
@@ -22152,8 +22023,10 @@ class ControllerEngine:
     def _persist_effect(self, record: EffectRecord) -> None:
         """D4.1: each stage change of a record is durable before the next step."""
         state = self._require_state()
+        self.crash_point(CrashPoint.EFFECT_UNSAVED, record)
         state.effect_records[record.position] = record.to_dict()
-        self._save()
+        self.save()
+        self.crash_point(CrashPoint.EFFECT_SAVED, record)
 
     def _drive_progress_records(self) -> str:
         """Reconcile, and issue at most once, every pending record; "" or a block reason.
@@ -22392,7 +22265,7 @@ class ControllerEngine:
             section_void=True,
         )
         state.completion_context = voided.to_dict()
-        self._save()
+        self.save()
         raise VerificationError(
             f"the body of EPIC {state.epic_url} changed outside the roadmap markers {when} "
             "(a human may edit the EPIC at any time). The controller did not write over it; "

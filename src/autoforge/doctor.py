@@ -103,6 +103,7 @@ from .config import (
     validate_required_profiles,
 )
 from .config_fingerprint import fingerprint_routing
+from .config_placement import config_file_placement_problem
 from .epic_graph import build_epic_snapshot, evaluate, ready_set
 from .errors import (
     ConfigurationError,
@@ -306,8 +307,6 @@ class Doctor:
         # here as every command refuses it, and since ``self.config`` stays
         # unset, no check runs a command it names (a profile's ``command``,
         # ``github.command``).
-        from .engine import config_file_placement_problem
-
         problem = config_file_placement_problem(cfg, self.config_path or "", self.cwd, self.runner)
         if problem:
             return CheckResult(

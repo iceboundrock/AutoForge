@@ -636,8 +636,8 @@ BOUNDARIES: tuple[Boundary, ...] = (
 # Who may import a module that sits at the top, and where that is written.
 IMPORTERS: Mapping[str, tuple[frozenset[str], str]] = {
     "engine": (
-        frozenset({"cli", "doctor", "doctor_sandbox", "epic_commands", "scheduler", "worker"}),
-        "docs/architecture-audit.md §2.2 and R3: the six known importers of the engine; a "
+        frozenset({"cli", "doctor_sandbox", "epic_commands", "scheduler", "worker"}),
+        "docs/architecture-audit.md §2.2 and R3: the known importers of the engine; a "
         "module the engine calls must not need the engine (ADR 0016: new capabilities are "
         "modules with explicit interfaces)",
     ),
@@ -658,10 +658,6 @@ DEFERRED_IMPORTS: Mapping[tuple[str, str], str] = {
     ("config", "providers"): "a profile is validated by its adapter, and providers imports config",
     ("doctor", "doctor_sandbox"): "doctor's sandbox rows are built from doctor's own row type",
     ("doctor_sandbox", "doctor"): "the other half: CheckResult is doctor's",
-    ("doctor", "engine"): (
-        "config_file_placement_problem lives in the engine (audit F8); it closes no cycle, "
-        "and moving it is #576's"
-    ),
     ("errors", "validation"): "one error formats a PR URL, and validation imports errors",
     ("sandbox_bwrap", "executor"): "bwrap's probes run through the executor, which imports it",
 }

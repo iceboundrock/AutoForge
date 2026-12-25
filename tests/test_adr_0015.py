@@ -369,7 +369,7 @@ def test_adr_0015_a_stop_result_is_applied_in_one_save_with_no_plan(
     eng = make_engine(tmp_state_dir, [block(payload)], github=fake_github, origin=True)
     eng.state.phase = Phase.ANALYZE_EXECUTE
     saves: list[tuple] = []
-    save = eng._save
+    save = eng.save
 
     def recording() -> None:
         state = eng.state
@@ -385,7 +385,7 @@ def test_adr_0015_a_stop_result_is_applied_in_one_save_with_no_plan(
         )
         save()
 
-    monkeypatch.setattr(eng, "_save", recording)
+    monkeypatch.setattr(eng, "save", recording)
     assert eng.step().next_phase == phase
 
     after = [s for s in saves if s[0] == 1]

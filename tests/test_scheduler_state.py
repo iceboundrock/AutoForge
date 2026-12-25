@@ -363,6 +363,48 @@ def test_an_unknown_field_at_any_level_is_refused(common, where):
         load_claim_file(ns)
 
 
+@pytest.mark.parametrize("pad", [60, 74])
+@pytest.mark.parametrize("case", ["duplicate", "schema", "unknown"])
+def test_a_secret_across_the_cut_of_a_quoted_value_leaves_no_fragment(common, case, pad):
+    """The value is cut before the refusal is redacted (PR #659 R1-F1)."""
+    value = "x" * pad + " ghp_" + "Z" * 36
+    ns, raw = _a_full_claim_document(common)
+    if case == "duplicate":
+        ns.claim_file.write_text(f'{{"{value}": 1, "{value}": 2}}', encoding="utf-8")
+    else:
+        _write_raw(ns, {**raw, "schema": value} if case == "schema" else {**raw, value: 1})
+    with pytest.raises(SchedulerStateError) as info:
+        load_claim_file(ns)
+    shown = str(info.value)
+    assert "gh" not in shown.split("x" * pad, 1)[1] and "Z" not in shown
+
+
+def test_a_secret_repr_would_escape_leaves_no_fragment(common):
+    """PR #659 R2-F1: in a container, and in a short text quoted whole."""
+    ns, raw = _a_full_claim_document(common)
+    nested = f"{'x' * 54} password\t={'Z' * 36}"
+    short = f"password\t={'Z' * 16}"
+    admission = {**raw["current"]["admission"], "observed_at": short}
+    for document in (
+        {**raw, "schema": [nested]},
+        {**raw, "schema": {nested: 1}},
+        {**raw, "current": {**raw["current"], "kind": [{"k": nested}]}},
+        {**raw, "current": {**raw["current"], "admission": admission}},
+    ):
+        _write_raw(ns, document)
+        with pytest.raises(SchedulerStateError, match="xxx|ISO 8601") as info:
+            load_claim_file(ns)
+        assert "Z" not in str(info.value)
+
+
+def test_a_deeply_nested_schema_is_refused_not_raised_through(common):
+    ns, _ = _a_full_claim_document(common)
+    for depth in (400, 900, 3000):
+        ns.claim_file.write_text(f'{{"schema": {"[" * depth}{"]" * depth}}}', encoding="utf-8")
+        with pytest.raises(SchedulerStateError):
+            load_claim_file(ns)
+
+
 @pytest.mark.parametrize("schema", ["autoforge.scheduler-claim/2", None, "autoforge.run-binding/1"])
 def test_an_unknown_claim_schema_is_refused_as_such(common, schema):
     ns, raw = _a_full_claim_document(common)

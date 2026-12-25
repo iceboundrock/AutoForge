@@ -43,6 +43,7 @@ from autoforge.change_brief import (
 )
 from autoforge.change_size import measure, parse_diff
 from autoforge.config import default_config
+from autoforge.crash_points import CrashPoint
 from autoforge.effects import (
     MAX_VERIFICATION_CHARS,
     VERIFICATION_END,
@@ -87,10 +88,12 @@ from .conftest import (
     comment_url,
     commit_in,
     connect_origin,
+    die_at,
     fixer,
     git_out,
     implement,
     make_engine,
+    power_loss_at,
     pr_body_update,
     publish_pr_head,
     record_fix_round,
@@ -1123,23 +1126,16 @@ def test_a_fix_is_held_to_the_contract_over_the_whole_pull_request(tmp_state_dir
     assert line["metadata"]["base"] == state.reviewed_merge_base_sha
 
 
-def test_an_adoption_is_not_rebased_onto_an_edit_that_would_hide_the_section(
-    tmp_state_dir, monkeypatch
-):
+def test_an_adoption_is_not_rebased_onto_an_edit_that_would_hide_the_section(tmp_state_dir):
     """R2-F2 on the recovery path: the block planned for one body is appended to a
     later edit of it (ADR 0004 D5.5) only if that edit would still show it."""
-    from autoforge.engine import ControllerEngine
 
     eng, gh = adopting(tmp_state_dir, "Started by hand.")
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
 
-    def crash(self):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(ControllerEngine, "_complete_analyze", crash)
+    die_at(eng, CrashPoint.ANALYZE_COMPLETION)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
-    monkeypatch.undo()
     candidate = git_out("-C", str(eng.provider.calls[0].cwd), "rev-parse", "HEAD")
     eng.close()
     eng2 = make_engine(tmp_state_dir, "never", github=gh)
@@ -1188,14 +1184,7 @@ def dies_before_attempting(eng, kind) -> None:
     """The process dies once a ``kind`` record is journaled, before it is attempted."""
     from autoforge.effects import Stage
 
-    persist = eng._persist_effect
-
-    def dying(record):
-        if record.kind is kind and record.stage is Stage.ATTEMPTED:
-            raise KeyboardInterrupt
-        persist(record)
-
-    eng._persist_effect = dying
+    power_loss_at(eng, kind, Stage.ATTEMPTED, saved=False)
 
 
 def upgraded(eng, gh, tmp_state_dir):

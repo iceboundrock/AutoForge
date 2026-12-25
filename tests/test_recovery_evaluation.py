@@ -80,7 +80,7 @@ from tests.test_engine import (
     _loop_agent,
     _no_stagnation,
     _one_finding_per_round,
-    _power_loss_at,
+    power_loss_at,
     review_payload,
 )
 from tests.test_recovery_package import (
@@ -276,7 +276,7 @@ def _bound(tmp: Path, key: str, value: int, raised: int) -> Stopped:
     eng = make_engine(tmp, _loop_agent(gh, _one_finding_per_round), github=gh, origin=True)
     setattr(eng.config.workflow, key, value)
     _no_stagnation(eng.config)
-    eng._save()
+    eng.save()
     outcomes = eng.run(max_steps=50)
     assert outcomes[-1].next_phase == "BLOCKED", outcomes[-1].message
     stopped = Stopped(
@@ -310,7 +310,7 @@ def _no_code(tmp: Path) -> Stopped:
     stopped = _review_cap(tmp)
     eng = stopped.eng
     eng.state.stop_code = ""
-    eng._save()
+    eng.save()
     return stopped
 
 
@@ -370,7 +370,7 @@ def _power_loss(tmp: Path) -> Stopped:
     gh = FakeGitHub()
     eng = make_engine(tmp, implement, github=gh, origin=True)
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
-    _power_loss_at(eng, EffectKind.PUSH, Stage.OBSERVED, saved=False)
+    power_loss_at(eng, EffectKind.PUSH, Stage.OBSERVED, saved=False)
     with pytest.raises(KeyboardInterrupt):
         eng.step()
     return Stopped(eng, None, "")
@@ -382,7 +382,7 @@ def _local(tmp: Path) -> Stopped:
     eng = make_engine(tmp, [], github=FakeGitHub(), origin=True)
     eng.state.phase = Phase.BLOCKED
     eng.state.block_reason = "the agent asked for a decision"
-    eng._save()
+    eng.save()
     raw, _ = unloadable_state("local-mode", eng.paths.state_file.read_bytes())
     eng.paths.state_file.write_bytes(raw)
     with pytest.raises(StateError) as caught:

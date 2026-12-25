@@ -20,6 +20,7 @@ import pytest
 
 from autoforge.auto_recovery import RecoveryCategory, RecoveryJournal
 from autoforge.auto_recovery import Refusal as RecoveryRefusal
+from autoforge.crash_points import CrashPoint
 from autoforge.delivered_result import (
     ACCEPTABLE_LIMITS,
     REFUSAL_TEXT,
@@ -51,6 +52,7 @@ from .conftest import (
     ISSUE,
     PR,
     analyze_payload,
+    at_crash_point,
     block,
     commit_in,
     implement,
@@ -845,14 +847,14 @@ def test_a_reply_whose_keeping_save_fails_is_still_recorded_and_never_gone_on_fr
     ends with that failure, the launch is recorded in the run log as every
     launch is, and nothing goes on from a reply the state does not hold."""
     eng, _ = _analyzing(tmp_state_dir, fake_github, (implement, IDLE))
-    save = eng._save
+    save = eng.save
 
     def refusing_save():
         if eng.state.delivered_reply:
             raise StateError("no space left on device")
         save()
 
-    monkeypatch.setattr(eng, "_save", refusing_save)
+    monkeypatch.setattr(eng, "save", refusing_save)
     with pytest.raises(StateError, match="no space left on device"):
         eng.step()
     assert (
@@ -1225,7 +1227,7 @@ def _settlements(eng) -> list[dict]:
 
 
 def test_a_review_whose_pr_was_taken_over_after_its_plan_was_saved_was_accepted(
-    tmp_state_dir, fake_github, monkeypatch
+    tmp_state_dir, fake_github
 ):
     """R3-F2 of PR #481, an exceptional path: the delivered review's plan is
     saved, then another run takes the PR over before its comment is sent. The
@@ -1236,13 +1238,11 @@ def test_a_review_whose_pr_was_taken_over_after_its_plan_was_saved_was_accepted(
     from .conftest import SHA_A, implementation_pr_body, review_result
 
     eng, provider = _reviewing(tmp_state_dir, fake_github, block(review_result(1, SHA_A, [])))
-    save_plan = eng._save_plan
 
-    def saved_then_taken_over():
-        save_plan()
+    def taken_over(_):
         fake_github.prs[PR].body = implementation_pr_body(owner_run_id="af-20261103T000000Z-0a1b2c")
 
-    monkeypatch.setattr(eng, "_save_plan", saved_then_taken_over)
+    at_crash_point(eng, CrashPoint.REVIEW_COMPLETION, taken_over)
     outcome = eng.step()
     assert outcome.next_phase == "BLOCKED", outcome.message
     state = load_state(eng.paths.state_file)
@@ -1258,7 +1258,7 @@ def test_a_review_whose_pr_was_taken_over_after_its_plan_was_saved_was_accepted(
 
 @pytest.mark.parametrize("interruption", ["outage", "crash"])
 def test_a_reply_applied_before_an_interruption_is_recorded_by_the_step_completing_its_plan(
-    tmp_state_dir, fake_github, monkeypatch, interruption
+    tmp_state_dir, fake_github, interruption
 ):
     """R3-F2 of PR #481, persisted-plan recovery: the reply's plan (the push
     and the PR) is saved, then the step ends without an outcome: the PR
@@ -1277,11 +1277,7 @@ def test_a_reply_applied_before_an_interruption_is_recorded_by_the_step_completi
             eng.step()
         assert "so the reply was accepted. 'resume' completes that plan" in str(caught.value)
     else:
-
-        def crash():
-            raise _Crash
-
-        monkeypatch.setattr(eng, "_complete_analyze", crash)
+        at_crash_point(eng, CrashPoint.ANALYZE_COMPLETION, _Crash())
         with pytest.raises(_Crash):
             eng.step()
     on_disk = load_state(eng.paths.state_file)

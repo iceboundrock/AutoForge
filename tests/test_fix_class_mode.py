@@ -257,7 +257,7 @@ def _round_2_fix(tmp_state_dir, gh: FakeGitHub, script, *, linked: bool = True):
     eng.state.last_review_comment_url = comment_url(PR, 102)
     eng.state.open_findings = findings
     eng.state.review_history = history
-    eng._save()
+    eng.save()
     return eng
 
 

@@ -25,6 +25,7 @@ import pytest
 
 from autoforge import cli, epic_rebind
 from autoforge.config import default_config
+from autoforge.crash_points import CrashPoint
 from autoforge.effects import operator_comment_body
 from autoforge.engine import ControllerEngine
 from autoforge.epic_rebind import (
@@ -60,6 +61,7 @@ from tests.conftest import (
     PR,
     FakeGitHub,
     Origin,
+    at_crash_point,
     block,
     comment_url,
     connect_origin,
@@ -1118,16 +1120,7 @@ def test_a_run_blocked_with_a_k8_record_on_the_recorded_epic_is_refused(tmp_stat
     eng.state.last_review_result = "clean"
     eng.state.record_merge(PR)
     eng.save()
-    real = eng._persist_effect
-    calls = {"n": 0}
-
-    def crash_once(*a, **k):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise RuntimeError("power loss")
-        return real(*a, **k)
-
-    eng._persist_effect = crash_once
+    at_crash_point(eng, CrashPoint.EFFECT_UNSAVED, RuntimeError("power loss"))
     with pytest.raises(RuntimeError, match="power loss"):
         eng.step()
     gh.add_comment(EPIC, 310, progress_comment_body())  # someone else's, meanwhile

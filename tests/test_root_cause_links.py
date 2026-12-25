@@ -295,7 +295,7 @@ def _round_3(tmp_state_dir, gh: FakeGitHub, script):
     eng.state.current_merge_base_sha = MERGE_BASE
     eng.state.review_round = 2
     eng.state.review_history = _history()
-    eng._save()
+    eng.save()
     return eng
 
 

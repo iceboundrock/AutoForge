@@ -137,6 +137,10 @@ read_context.py     an agent's GitHub read context: rendering, redaction and bou
                     no I/O; the engine collects and writes it (ADR 0004 D10, #165)
 effects.py          ADR 0004 effect records: kinds, stages, attempt bound, drive/reconcile,
                     entry observation, UPDATE_EPIC completion context (#160)
+record_fields.py    the strict field checks persisted records are read back with, and the
+                    one refusal they raise, which cannot return (#576)
+crash_points.py     the named points between two durable steps the engine announces to its
+                    one hook; a test's seam, the controller passes none (#576)
 effect_ops.py       per-kind effect operations: identity read, precondition, write (#160)
 git_transport.py    controller git push: sanitized config, explicit URL, lease, no hooks;
                     the hardened request every local controller git process uses (#160)
@@ -206,6 +210,9 @@ run_namespace.py    the parallel EPIC scheduler's per-issue run identities (RunK
                     standalone state-dir refusal; no lock, claim or GitHub read (#178)
 config_fingerprint.py  the recorded configuration of a REMOTE run (profile routing,
                     agent worktree root) that step/resume/unblock compare (#219)
+config_placement.py whether a --config file lies where an enforced launch could rewrite
+                    it: what sandbox_policy's rule is asked about, gathered from the
+                    repository and every provider's declaration; needs no engine (#280)
 sandbox_pin.py      the sandbox.mode every run is pinned to; step/resume/unblock refuse
                     a weaker one unless --accept-config-change (#280)
 git_workspace.py    the controller's git reader of a working tree: root, git dirs, HEAD,
@@ -255,7 +262,8 @@ epic_commands.py    the `epic` commands' logic (ADR 0008 D9.8, D14.4, D16.4, D17
                     archive` under L0 and L2, and `epic recheck` (#447): under L0 and L2,
                     one closed-gate engine step on an issue settled at READY_FOR_MERGE,
                     which reads its PR and launches nothing; no signal, no GitHub write
-redaction.py        secret redaction for anything that reaches logs
+redaction.py        secret redaction for anything that reaches logs; bounded_redacted
+                    redacts, then cuts, and quoted does so to one value's repr
 runlog.py           per-invocation run logs, redacted
 errors.py           typed error taxonomy
 stop_classification.py  typed stop classification (ADR 0011, #369): outcomes, reason

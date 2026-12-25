@@ -1964,6 +1964,25 @@ a stated reason it has none. The coverage that must keep working:
   held at the transport and effect level, so its risk is a regression in
   the engine's own routing) before G8 (no crash test around
   `disable_auto_merge`, which is harmless to repeat)
+- the seams the crash tests act at (#576, the audit's F1, F2 and R2;
+  `tests/test_engine_seams.py`): one scripted run to `DONE` reaches every
+  `CrashPoint`, and at each the state file holds what the point promises
+  (the stage before the move, the move, or a whole plan of `intended`
+  records); a process that dies at a completion has sent nothing, and the
+  next one sends each effect of the plan once, launches no agent and ends in
+  the successor phase with the plan spent (the implementation PR, the round's
+  comment or the pushed candidate read back, PR #659 R1-F4); every `drive`
+  and `verify` of the engine is given `_persist_effect`, which announces
+  both effect points; and each name of
+  `autoforge.engine` a test replaces is read, on real steps, by each
+  function `LOOKUPS` lists for it, a replan's and an unblock's included
+  (PR #659 R1-F3). Checked by mutation on #576: each of the
+  five points removed, the effect point before a save announced after it,
+  and each of the 14 names looked up elsewhere while the old name stayed
+  bound in `engine.py`; the module failed every time, as it did for the
+  replan's `drive` and the unblock's `validate_transition` alone. What it
+  does not see: a lookup on no path of those runs, and a private
+  patch already listed in `PRIVATE_PATCHES`, whose reach only its own test shows
 - seeded property and state-machine tests (#579;
   `tests/test_recovery_properties.py`). Inventory they were chosen from:
   the repository had seeded randomized tests for the state loader

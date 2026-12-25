@@ -27,9 +27,10 @@ from tests import module_boundaries as mb
 # is not spent again. #643 lowered both: K12's plan, receipt, outcome and
 # operator text moved to ``pr_description``. #624 lowered both: K2's body and
 # closing block are composed in ``effects`` and ``change_brief``, and the
-# replan's claim check, a pure function, left the class.
+# replan's claim check, a pure function, left the class. #576 lowered the
+# methods: the lifecycle journal is a constructor argument.
 ENGINE_CLASS_LINES = 20374
-ENGINE_METHODS = 474
+ENGINE_METHODS = 473
 # How far the class may shrink before the pin must follow it.
 ENGINE_LINES_SLACK = 100
 
@@ -504,7 +505,7 @@ def test_a_new_importer_of_the_engine_or_the_cli_fails(tmp_path):
     first, second = mb.dependency_violations(planted)
     assert first.startswith("doctor.py:4: imports autoforge.cli, which only worker may import")
     assert second.startswith(
-        "premerge.py:1: imports autoforge.engine, which only cli, doctor, doctor_sandbox, "
+        "premerge.py:1: imports autoforge.engine, which only cli, doctor_sandbox, "
         "epic_commands, scheduler, worker may import (docs/architecture-audit.md §2.2 and R3"
     )
     assert "Take what you need as an argument" in second
@@ -901,10 +902,10 @@ from .git_transport import GitRemote, GitTransport
 
 class ControllerEngine:
     def __init__(self):
-        self._git_remote: GitRemote | None = None
+        self.git_remote: GitRemote | None = None
 
     def _git_transport(self) -> GitTransport:
-        remote = self._git_remote or GitRemote.https("owner/repo")
+        remote = self.git_remote or GitRemote.https("owner/repo")
         return GitTransport(remote=remote, check=lambda: isinstance(remote, GitRemote))
 """
 
@@ -1133,13 +1134,13 @@ def test_a_re_export_or_a_module_attribute_is_a_read_too(tmp_path, premerge, spe
     ("old", "new", "said"),
     [
         (
-            "        remote = self._git_remote",
-            "        from .git_transport import GitTransport\n\n        remote = self._git_remote",
+            "        remote = self.git_remote",
+            "        from .git_transport import GitTransport\n\n        remote = self.git_remote",
             "binds GitTransport a second time",
         ),
         (
-            "        remote = self._git_remote",
-            "        GitTransport = self._real\n        remote = self._git_remote",
+            "        remote = self.git_remote",
+            "        GitTransport = self._real\n        remote = self.git_remote",
             "binds GitTransport a second time",
         ),
         (

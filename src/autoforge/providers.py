@@ -1043,7 +1043,7 @@ class AgentProvider:
         and removed afterwards, which nothing the operator keeps is in. What
         a ``--config`` file may not lie in under an enforced mode, since an
         agent could rewrite it there
-        (:func:`autoforge.engine.config_file_placement_problem`). Names and
+        (:func:`autoforge.config_placement.config_file_placement_problem`). Names and
         paths only: nothing is created, and no file is read but an
         executable's first line.
         """

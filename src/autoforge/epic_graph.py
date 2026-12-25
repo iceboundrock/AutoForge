@@ -59,7 +59,7 @@ from typing import Protocol, TypeVar
 
 from .errors import GitHubError, GitHubUnavailableError, SnapshotRefused
 from .github import MAX_BLOCKED_BY, MAX_SUB_ISSUES, BlockerNode, IssueNode
-from .redaction import redact
+from .redaction import bounded_redacted
 from .validation import GitHubIssueRef, parse_issue_url
 
 # The version of the digested document: a change to the fact set is a new one.
@@ -214,11 +214,7 @@ def _issue_label(repository: str | None, number: int | None, home: str) -> str:
 
 
 def _bounded(text: str) -> str:
-    text = redact(text)
-    if len(text) <= MAX_DIAGNOSTIC_CHARS:
-        return text
-    marker = " [... truncated]"
-    return text[: MAX_DIAGNOSTIC_CHARS - len(marker)] + marker
+    return bounded_redacted(text, MAX_DIAGNOSTIC_CHARS)
 
 
 def _refuse(

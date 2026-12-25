@@ -45,6 +45,18 @@ input. Persisted bounds applied *after* redaction (the review-history
 resolution bound in `loop_guard`) depend on that factor, so a new pattern
 must keep it, or raise it together with those bounds and their tests.
 
+Redact before you cut. A secret cut in half has no shape left to recognise,
+so its first half would stay. A diagnostic that needs a length bound goes
+through `redaction.bounded_redacted`, which does both in that order. A
+value quoted inside such a message is cut earlier than the message is, so it
+goes through `redaction.quoted`, never `f"{value!r:.80}"`: the fragment that
+leaves is one the message's own redaction cannot recognise (PR #659 R1-F1).
+`repr` hides a shape as well as a cut does (a tab inside it becomes `\t`),
+so `quoted` redacts every string and key of the value, at any depth, before
+it represents anything (R2-F1). The scheduler's readers (`run_namespace`,
+`scheduler_state`, `scheduler_stop`) quote through it alone: a `!r` or a
+`repr()` there fails `tests/test_redaction.py`.
+
 Do not log the entire process environment.
 
 ## Where a recognised credential starts (#284)

@@ -55,7 +55,7 @@ from .errors import (
 )
 from .locking import issue_run_lock_live
 from .provenance import older_run_advice, refusal_report, shown, shown_path
-from .redaction import redact
+from .redaction import bounded_redacted
 from .run_namespace import StateStatus, issue_namespace, load_issue_namespace
 from .safefs import SafeRoot
 from .scheduler_state import load_claim_file
@@ -68,11 +68,7 @@ MAX_REASON_CHARS = 1000
 
 
 def _bounded(text: str) -> str:
-    text = redact(text)
-    if len(text) <= MAX_REASON_CHARS:
-        return text
-    marker = " [... truncated]"
-    return text[: MAX_REASON_CHARS - len(marker)] + marker
+    return bounded_redacted(text, MAX_REASON_CHARS)
 
 
 def _shown_reason(text: str) -> str:

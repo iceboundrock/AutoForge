@@ -466,6 +466,39 @@ def test_a_refusal_never_quotes_the_binding_whole(common):
     assert "1" + "0" * 50 not in str(info.value)
 
 
+@pytest.mark.parametrize("pad", [60, 74])
+def test_a_secret_across_the_cut_of_a_quoted_value_leaves_no_fragment(common, pad):
+    """The value is cut before the refusal is redacted (PR #659 R1-F1)."""
+    value = "x" * pad + " ghp_" + "Z" * 36
+    duplicate = f'{{"{value}": 1, "{value}": 2}}'.encode()
+    for raw in (duplicate, *(json.dumps(d).encode() for d in _quoting(value))):
+        _planted(common, None, raw=raw)
+        with pytest.raises(NamespaceError) as info:
+            load_issue_namespace(common, 11)
+        shown = str(info.value)
+        assert "gh" not in shown.split("x" * pad, 1)[1] and "Z" not in shown
+
+
+def _quoting(value: str) -> list[dict]:
+    return [_with(("schema",), value), {**_good(), value: 1}]
+
+
+def test_a_secret_repr_would_escape_leaves_no_fragment(common):
+    """PR #659 R2-F1: in a container, and in a short text quoted whole."""
+    nested = f"{'x' * 54} password\t={'Z' * 36}"
+    short = f"password\t={'Z' * 16}"
+    for document in (
+        _with(("schema",), [nested]),
+        _with(("schema",), {"k": {nested: 1}}),
+        _with(("repository", "owner"), short),
+        _with(("created_at",), short),
+    ):
+        _planted(common, document)
+        with pytest.raises(NamespaceError, match="xxx|ISO 8601|owner") as info:
+            load_issue_namespace(common, 11)
+        assert "Z" not in str(info.value)
+
+
 def test_a_binding_that_is_not_a_regular_file_is_refused_unfollowed(common, tmp_path):
     target = tmp_path / "elsewhere.json"
     target.write_text(json.dumps(_good()), encoding="utf-8")

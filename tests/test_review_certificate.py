@@ -542,7 +542,7 @@ def test_unblock_of_an_open_pr_without_an_applicable_certificate_decides_review(
     if legacy:
         # As a state from before Wave 2B migrates: no certificate (D15.4).
         eng.state.review_certificate = {}
-        eng._save()
+        eng.save()
         reason = "no review certificate is held"
     else:
         eng.config.execution.command_timeout_seconds += 1
@@ -564,7 +564,7 @@ def test_unblock_of_an_uncertified_open_pr_at_the_round_cap_is_refused(tmp_state
     gh = FakeGitHub()
     eng, head = blocked_ready(tmp_state_dir, gh, PASSES, max_rounds=1)
     eng.state.review_certificate = {}
-    eng._save()
+    eng.save()
     raw = eng.paths.state_file.read_text()
     result = eng.unblock(REASON)
     assert not result.unblocked
@@ -579,7 +579,7 @@ def test_unblock_of_a_merged_uncounted_pr_needs_no_certificate(tmp_state_dir):
     gh = FakeGitHub()
     eng, head = blocked_ready(tmp_state_dir, gh, PASSES)
     eng.state.review_certificate = {}
-    eng._save()
+    eng.save()
     gh.prs[PR].state = "MERGED"
     result = eng.unblock(REASON)
     assert result.unblocked and result.phase == "READY_FOR_MERGE"
@@ -631,7 +631,7 @@ def test_status_shows_the_certificate_and_whether_it_applies(tmp_state_dir, monk
 def test_status_without_a_certificate_derives_none(tmp_state_dir, monkeypatch, capsys):
     gh = FakeGitHub()
     eng, _ = reviewing(tmp_state_dir, gh, None, PASSES)
-    eng._save()
+    eng.save()
     monkeypatch.setattr(cli, "_engine_for", lambda args, cfg=None: eng)
     assert cli.main(["--state-dir", str(tmp_state_dir), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["review_certificate_status"] is None
@@ -645,7 +645,7 @@ def test_no_prompt_and_no_published_payload_carries_the_certificate(tmp_state_di
     cert = saved(eng).review_certificate
     # The next round's reviewer, with the certificate held.
     eng.state.phase = Phase.REVIEW
-    eng._save()
+    eng.save()
     eng.provider._handler = scripted(clean_reviewer(eng, 2))
     assert eng.step().next_phase == "READY_FOR_MERGE"
     prompt = eng.provider.calls[-1].prompt

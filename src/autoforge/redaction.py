@@ -327,6 +327,52 @@ def redact(text: str | None) -> str:
     return text
 
 
+TRUNCATED = " [... truncated]"
+
+
+def bounded_redacted(text: str, limit: int) -> str:
+    """``text`` redacted, then cut to at most ``limit`` characters, the cut marked.
+
+    In that order, and in one call, because the other order leaks: a secret
+    cut in half has no shape left to recognise, and its first half stays. So
+    ``text`` must not hold a value that was already cut: quote one with
+    :func:`quoted`.
+
+    The result never exceeds ``limit``. A limit with no room for
+    :data:`TRUNCATED` cuts without the mark; a negative one is a
+    :class:`ValueError`.
+    """
+    if limit < 0:
+        raise ValueError(f"a text cannot be bounded to {limit} characters")
+    text = redact(text)
+    if len(text) <= limit:
+        return text
+    if limit < len(TRUNCATED):
+        return text[:limit]
+    return text[: limit - len(TRUNCATED)] + TRUNCATED
+
+
+def quoted(value: object, limit: int = 80) -> str:
+    """The first ``limit`` characters of ``repr(value)``, for a message about untrusted data.
+
+    What ``f"{value!r:.80}"`` is for, without its two leaks: the cut leaves
+    half a credential, and ``repr`` escapes what stands inside one (a tab
+    before the ``=`` becomes ``\\t``), and the message's own redaction
+    recognises neither. So the order here is fixed: :func:`redact_obj`
+    redacts every string and mapping key of the value as it was read, at any
+    depth; then ``repr``; then :func:`redact` once more, for a shape that
+    spans a key and its value; then the cut. A tuple is shown as a list and
+    an object JSON has no name for as its ``str``.
+
+    Never raises for a deeply nested value: it is named, not shown.
+    """
+    try:
+        shown = repr(redact_obj(value))
+    except RecursionError:
+        shown = f"a {type(value).__name__} nested too deeply to quote"
+    return redact(shown)[:limit]
+
+
 def _apply(entry: _Pattern, text: str) -> str:
     """``text`` with one pattern's passes applied, ``after_escape`` second."""
     text = entry.regex.sub(entry.replacement, text)

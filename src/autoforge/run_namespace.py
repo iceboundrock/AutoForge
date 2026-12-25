@@ -67,7 +67,7 @@ from .errors import (
     StateProtocolError,
 )
 from .provenance import refusal_report
-from .redaction import redact
+from .redaction import quoted, redact
 from .safefs import ReadLimitExceeded, SafeRoot, WalkBudgetExceeded, entry_kind
 from .state import (
     STATE_FILENAME,
@@ -161,7 +161,7 @@ def _check_id(value: object, what: str) -> int:
 
 
 def _quoted_names(names: list[str]) -> str:
-    shown = ", ".join(f"{name!r:.80}" for name in names[:MAX_QUOTED_NAMES])
+    shown = ", ".join(quoted(name) for name in names[:MAX_QUOTED_NAMES])
     more = len(names) - MAX_QUOTED_NAMES
     return f"[{shown}]" if more <= 0 else f"[{shown}] and {more} more"
 
@@ -179,7 +179,7 @@ def _check_str(value: object, what: str, max_chars: int) -> str:
 def _check_name(value: object, what: str, max_chars: int) -> str:
     text = _check_str(value, what, max_chars)
     if not _NAME_RE.fullmatch(text) or text in (".", ".."):
-        _fail(what, f"is not a GitHub owner or repository name: {text!r}")
+        _fail(what, f"is not a GitHub owner or repository name: {quoted(text, 200)}")
     return text
 
 
@@ -195,10 +195,10 @@ def _check_timestamp(value: object, what: str) -> str:
     try:
         moment = datetime.fromisoformat(text)
     except ValueError:
-        _fail(what, f"is not an ISO 8601 time: {text!r}")
+        _fail(what, f"is not an ISO 8601 time: {quoted(text)}")
     offset = moment.utcoffset()
     if offset is None or offset.total_seconds() != 0 or "T" not in text:
-        _fail(what, f"must be an ISO 8601 UTC time as utcnow_iso writes it, got {text!r}")
+        _fail(what, f"must be an ISO 8601 UTC time as utcnow_iso writes it, got {quoted(text)}")
     return text
 
 
@@ -305,7 +305,8 @@ def _coordination_root(coordination_root: str | Path) -> Path:
     root = str(coordination_root)
     if not os.path.isabs(root):
         raise NamespaceError(
-            f"coordination root {root!r} must be an absolute path (the resolved git common dir)"
+            f"coordination root {quoted(root, 200)} must be an absolute path "
+            "(the resolved git common dir)"
         )
     return Path(os.path.normpath(root))
 
@@ -389,7 +390,7 @@ class RunBinding:
             if schema != BINDING_SCHEMA:
                 _fail(
                     "binding",
-                    f"has schema {schema!r:.80}; this controller reads only {BINDING_SCHEMA}",
+                    f"has schema {quoted(schema)}; this controller reads only {BINDING_SCHEMA}",
                 )
             data = _exact(raw, _BINDING_KEYS, "binding")
             key = _exact(data["run_key"], ("repository_id", "issue_number"), "binding run_key")
@@ -664,7 +665,7 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
     data: dict = {}
     for key, value in pairs:
         if key in data:
-            raise NamespaceError(f"binding has the field {key!r:.80} more than once")
+            raise NamespaceError(f"binding has the field {quoted(key)} more than once")
         data[key] = value
     return data
 
