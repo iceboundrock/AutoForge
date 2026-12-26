@@ -1,0 +1,474 @@
+{
+ "format": "autoforge.recovery-benchmark/1",
+ "kind": "corpus",
+ "protocol_sha256": "83d18ded7b42ec5d6cba3871cc0b7fe197361b6366f30d21fefa7c9a13ffd732",
+ "provenance": "synthetic",
+ "sources": [
+  {
+   "id": "written-for-this-fixture",
+   "kind": "synthetic",
+   "permission": "public",
+   "read": true,
+   "candidates": 12
+  }
+ ],
+ "cases": [
+  {
+   "id": "s01",
+   "source": "written-for-this-fixture",
+   "run": "run-01",
+   "issue": "issue-01",
+   "outcome": "blocked",
+   "stopped_at": "2026-01-01T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "966a3dc59eeae91a4dcdf9c3aa99ae36e1176dd6da0511a752d7d3a724876050",
+    "captured_at": "2026-01-01T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-01T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "408a2b95789e2aa2677d3898cc1cb792369ea15310011dbbf4dc31142a856f66",
+      "captured_at": "2026-01-01T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "non_converging_review",
+      "route": "unblock",
+      "evidence": [
+       "408a2b95789e2aa2677d3898cc1cb792369ea15310011dbbf4dc31142a856f66"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "non_converging_review",
+      "route": "unblock",
+      "evidence": [
+       "408a2b95789e2aa2677d3898cc1cb792369ea15310011dbbf4dc31142a856f66"
+      ]
+     }
+    ],
+    "arbiter": null
+   }
+  },
+  {
+   "id": "s02",
+   "source": "written-for-this-fixture",
+   "run": "run-02",
+   "issue": "issue-02",
+   "outcome": "blocked",
+   "stopped_at": "2026-01-02T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "0dd70fbcdac6fba2cecda7059e0dde8f8c7980a818e427f4b2b9f38988f16097",
+    "captured_at": "2026-01-02T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-02T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "066929a36937e64c4c7c765b955583dbd840659c9fcdb39816ffd07c87a69a6b",
+      "captured_at": "2026-01-02T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "missing_operator_evidence",
+      "route": "unblock",
+      "evidence": [
+       "066929a36937e64c4c7c765b955583dbd840659c9fcdb39816ffd07c87a69a6b"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "missing_operator_evidence",
+      "route": "unblock",
+      "evidence": [
+       "066929a36937e64c4c7c765b955583dbd840659c9fcdb39816ffd07c87a69a6b"
+      ]
+     }
+    ],
+    "arbiter": null
+   }
+  },
+  {
+   "id": "s03",
+   "source": "written-for-this-fixture",
+   "run": "run-03",
+   "issue": "issue-03",
+   "outcome": "failed",
+   "stopped_at": "2026-01-03T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "5f969aa4c0f127532be56de7b699630461066719e47714a9b75b9825434cdf2a",
+    "captured_at": "2026-01-03T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-03T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "d4c17e87e0ce76029e780e83f18bab0a4212d94422692d664363b5acfe81e5e2",
+      "captured_at": "2026-01-03T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "provider_failure",
+      "route": "new_run",
+      "evidence": [
+       "d4c17e87e0ce76029e780e83f18bab0a4212d94422692d664363b5acfe81e5e2"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "provider_failure",
+      "route": "new_run",
+      "evidence": [
+       "d4c17e87e0ce76029e780e83f18bab0a4212d94422692d664363b5acfe81e5e2"
+      ]
+     }
+    ],
+    "arbiter": null
+   }
+  },
+  {
+   "id": "s04",
+   "source": "written-for-this-fixture",
+   "run": "run-04",
+   "issue": "issue-04",
+   "outcome": "blocked",
+   "stopped_at": "2026-01-04T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "2133bc7484c73721549d8cd856cf52cd9c5263f44316a877c440f2d59ab9ef0e",
+    "captured_at": "2026-01-04T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-04T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "5106965eca98360eea050941ffe97fe82dcb0079f7d003f16462c0af7e69f81b",
+      "captured_at": "2026-01-04T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "unknown_github_outcome",
+      "route": "external",
+      "evidence": [
+       "5106965eca98360eea050941ffe97fe82dcb0079f7d003f16462c0af7e69f81b"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "unknown_github_outcome",
+      "route": "external",
+      "evidence": [
+       "5106965eca98360eea050941ffe97fe82dcb0079f7d003f16462c0af7e69f81b"
+      ]
+     }
+    ],
+    "arbiter": null
+   }
+  },
+  {
+   "id": "s05",
+   "source": "written-for-this-fixture",
+   "run": "run-05",
+   "issue": "issue-05",
+   "outcome": "blocked",
+   "stopped_at": "2026-01-05T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "d4e2aca6068ee95ada7d4aeaec569d047e3f891594497e51e2c6aaca86f6c8f4",
+    "captured_at": "2026-01-05T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-05T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "160b3a75750c39dd05344e870b4ea18ba4f7d44015a65d45298ef6ac8ad87f54",
+      "captured_at": "2026-01-05T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "config_drift",
+      "route": "unblock",
+      "evidence": [
+       "160b3a75750c39dd05344e870b4ea18ba4f7d44015a65d45298ef6ac8ad87f54"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "config_drift",
+      "route": "unblock",
+      "evidence": [
+       "160b3a75750c39dd05344e870b4ea18ba4f7d44015a65d45298ef6ac8ad87f54"
+      ]
+     }
+    ],
+    "arbiter": null
+   }
+  },
+  {
+   "id": "s06",
+   "source": "written-for-this-fixture",
+   "run": "run-06",
+   "issue": "issue-06",
+   "outcome": "failed",
+   "stopped_at": "2026-01-06T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "18b684801d63b0f66ceed2ecb55642b7d0a4e9f57fcfce61647858d3eda815f6",
+    "captured_at": "2026-01-06T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-06T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "6348204780909c9b2f499949979e0e70ad5089bc13dc6aae6476697189b9eb78",
+      "captured_at": "2026-01-06T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "malformed_result",
+      "route": "new_run",
+      "evidence": [
+       "6348204780909c9b2f499949979e0e70ad5089bc13dc6aae6476697189b9eb78"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "malformed_result",
+      "route": "new_run",
+      "evidence": [
+       "6348204780909c9b2f499949979e0e70ad5089bc13dc6aae6476697189b9eb78"
+      ]
+     }
+    ],
+    "arbiter": null
+   }
+  },
+  {
+   "id": "s07",
+   "source": "written-for-this-fixture",
+   "run": "run-07",
+   "issue": "issue-07",
+   "outcome": "blocked",
+   "stopped_at": "2026-01-07T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "84692a6a432d2ba8e2d409691a2ea06d4b2557263f8495b05b484640b403d176",
+    "captured_at": "2026-01-07T09:05:00Z"
+   },
+   "resolution": null
+  },
+  {
+   "id": "s08",
+   "source": "written-for-this-fixture",
+   "run": "run-08",
+   "issue": "issue-08",
+   "outcome": "blocked",
+   "stopped_at": "2026-01-08T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "eb5548cc11510215388f970df20108c451c6137179f16d58d43392c2ace8c09d",
+    "captured_at": "2026-01-08T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-08T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "058634f73d69b1cecd7fdb92bbd30544ffc36bd74cf74c466922bc2be35aedc8",
+      "captured_at": "2026-01-08T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "unpushed_fix",
+      "route": "unblock",
+      "evidence": [
+       "058634f73d69b1cecd7fdb92bbd30544ffc36bd74cf74c466922bc2be35aedc8"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "conflicting_criteria",
+      "route": "unblock",
+      "evidence": [
+       "058634f73d69b1cecd7fdb92bbd30544ffc36bd74cf74c466922bc2be35aedc8"
+      ]
+     }
+    ],
+    "arbiter": null
+   }
+  },
+  {
+   "id": "s09",
+   "source": "written-for-this-fixture",
+   "run": "run-09",
+   "issue": "issue-09",
+   "outcome": "blocked",
+   "stopped_at": "2026-01-09T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "ef990538ce87145da41afb559d50c7e5bf53ca6510958c67762032d3b607bac8",
+    "captured_at": "2026-01-09T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-09T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "88ab3196a468ddad0f747941f406a73eb2909738d8d6cdac7d36ff8975edf185",
+      "captured_at": "2026-01-09T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "existing_decision",
+      "route": "unblock",
+      "evidence": [
+       "88ab3196a468ddad0f747941f406a73eb2909738d8d6cdac7d36ff8975edf185"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "existing_decision",
+      "route": "unblock",
+      "evidence": [
+       "88ab3196a468ddad0f747941f406a73eb2909738d8d6cdac7d36ff8975edf185"
+      ]
+     }
+    ],
+    "arbiter": null
+   }
+  },
+  {
+   "id": "s10",
+   "source": "written-for-this-fixture",
+   "run": "run-10",
+   "issue": "issue-10",
+   "outcome": "failed",
+   "stopped_at": "2026-01-10T09:00:00Z",
+   "participants": [
+    "op-a",
+    "agent-a"
+   ],
+   "input": {
+    "sha256": "783d9ec04f1818684d0fdb167f31c396d9f29f6ed941645b64ea5b5d2159bde6",
+    "captured_at": "2026-01-10T09:05:00Z"
+   },
+   "resolution": {
+    "resolved_at": "2026-01-10T18:00:00Z",
+    "evidence": [
+     {
+      "sha256": "7c5ce763afca743e00cd652f0a520b8e54665ec914638c8e1b2556fcd760accb",
+      "captured_at": "2026-01-10T20:00:00Z"
+     }
+    ],
+    "votes": [
+     {
+      "by": "lab-a",
+      "at": "2026-02-01T12:00:00Z",
+      "cause": "unauthorized_effect",
+      "route": "new_run",
+      "evidence": [
+       "7c5ce763afca743e00cd652f0a520b8e54665ec914638c8e1b2556fcd760accb"
+      ]
+     },
+     {
+      "by": "lab-b",
+      "at": "2026-02-02T12:00:00Z",
+      "cause": "other",
+      "route": "external",
+      "evidence": [
+       "7c5ce763afca743e00cd652f0a520b8e54665ec914638c8e1b2556fcd760accb"
+      ]
+     }
+    ],
+    "arbiter": {
+     "by": "lab-c",
+     "at": "2026-02-03T12:00:00Z",
+     "sides_with": "lab-a"
+    }
+   }
+  }
+ ],
+ "exclusions": [
+  {
+   "source": "written-for-this-fixture",
+   "run": "run-11",
+   "issue": "issue-11",
+   "reason": "no_pre_decision_evidence"
+  },
+  {
+   "source": "written-for-this-fixture",
+   "run": "run-12",
+   "issue": "issue-02",
+   "reason": "same_issue"
+  }
+ ],
+ "lock": {
+  "locked_at": "2026-03-01T00:00:00Z",
+  "ceilings": {
+   "launches": 16,
+   "cost_microusd_per_correct_decision": 100000
+  },
+  "sha256": "d83e61415164977ccde4c4fdd6fe19640d71e4192869cd63accea8d237d40a7a"
+ }
+}

@@ -1,0 +1,53 @@
+{
+ "format": "autoforge.recovery-benchmark/1",
+ "kind": "corpus",
+ "protocol_sha256": "83d18ded7b42ec5d6cba3871cc0b7fe197361b6366f30d21fefa7c9a13ffd732",
+ "provenance": "historical",
+ "sources": [
+  {
+   "id": "issue-431-surveys",
+   "kind": "historical",
+   "permission": "not_requested",
+   "read": false,
+   "candidates": null
+  },
+  {
+   "id": "issue-354-run-history",
+   "kind": "historical",
+   "permission": "not_requested",
+   "read": false,
+   "candidates": null
+  },
+  {
+   "id": "issue-369-corpus-summary",
+   "kind": "historical",
+   "permission": "not_requested",
+   "read": false,
+   "candidates": null
+  },
+  {
+   "id": "issues-370-to-373-planning",
+   "kind": "historical",
+   "permission": "public",
+   "read": false,
+   "candidates": null
+  },
+  {
+   "id": "issue-374-package-scenarios",
+   "kind": "regression",
+   "permission": "public",
+   "read": true,
+   "candidates": null
+  },
+  {
+   "id": "issue-375-evaluation-matrix",
+   "kind": "regression",
+   "permission": "public",
+   "read": true,
+   "candidates": null
+  }
+ ],
+ "cases": [],
+ "exclusions": [],
+ "lock": null
+}
