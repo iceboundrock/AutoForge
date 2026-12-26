@@ -216,8 +216,9 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/claude_fake.py": (),
     "tests/dist_check.py": (),
     "tests/epic_cli.py": ("test_epic_recovery",),
-    "tests/review_eval.py": (),
+    "tests/review_eval.py": ("test_recovery_benchmark",),  # its packet reader and checks
     "tests/review_corpus.py": (),
+    "tests/recovery_benchmark.py": (),
     "tests/fast_targets.py": (),
     # #578's feature map pilot: its data, and its drift check against the repository
     "tests/feature_map.py": (),
@@ -235,6 +236,7 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/suite_comparison.py": (),
     "tests/fixtures/review_eval/": ("test_review_eval",),
     "tests/fixtures/review_corpus/": ("test_review_corpus",),
+    "tests/fixtures/recovery_benchmark/": ("test_recovery_benchmark",),
     # EPIC #338's exit audit: its runs' records, which its section 1 is held to
     "tests/fixtures/suite_performance_audit/": ("test_suite_performance_audit",),
 }

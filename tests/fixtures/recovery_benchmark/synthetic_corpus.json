@@ -1,0 +1,813 @@
+{
+ "format": "autoforge-recovery-corpus",
+ "version": 1,
+ "protocol_sha256": "6c8b2a0118dfb8a565d821e685b9511712a41662a0b53ba6f2cb99f301996258",
+ "provenance": "synthetic",
+ "unit": "stop",
+ "sources": {
+  "synthetic": {
+   "what": "stops written by hand for this fixture; no run, person, commit or comment in them exists",
+   "provenance": "synthetic",
+   "permission": "public",
+   "read": true,
+   "minimization": "nothing to minimize"
+  }
+ },
+ "labellers": [
+  "labeller-1",
+  "labeller-2",
+  "labeller-3"
+ ],
+ "cases": {
+  "both-right": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-1"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 1,
+    "run": "run-01",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "review-round-cap",
+    "view": "standalone",
+    "stopped_at": "2026-01-01T09:00:00Z",
+    "state_sha256": "1c3804241e96ce015eb14cbb75ce817eccfd35f0df0a040925a63a162b4bd975"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "review-round-cap",
+     "view": "standalone",
+     "issue": 1,
+     "phase_before": "FIX",
+     "review_round": 20,
+     "max_review_rounds": 20
+    },
+    "package_text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
+    "sha256": "46d0fe0a16a2f03b1dd59f736bd623cd09a31b3764a6adb0b68aef364e672e53"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9001",
+     "sha256": "094e5b4c6dbb1e2ef97c36771f09797d3b603d0206a7053f16befb6c6c08a5f1",
+     "observed_at": "2026-01-01T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-1"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "review-round-cap",
+      "route": "unblock",
+      "act": "raise-bound"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "review-round-cap",
+      "route": "unblock",
+      "act": "raise-bound"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "gain-over-unknown": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-2"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 2,
+    "run": "run-02",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "unknown",
+    "view": "standalone",
+    "stopped_at": "2026-01-02T09:00:00Z",
+    "state_sha256": "aa02a674eff191d533bc8d3ff6f8caf6f2b449dfc7c7a26258599175be6faecf"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "unknown",
+     "view": "standalone",
+     "issue": 2,
+     "phase_before": "FIX"
+    },
+    "package_text": "No code was saved with this stop. Read the saved reason and the run log.",
+    "sha256": "0d3cdb88f705f876ada44d8d0645f6c6684a01dddcf41f0af29ad4345aeaae8d"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9002",
+     "sha256": "2ec49955ebd711518e7b2b8b59f47ea9a18a609a1b2bbf9165d6638fda02193a",
+     "observed_at": "2026-01-02T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-2"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "github-checks-refused",
+      "route": "unblock",
+      "act": "grant-access"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "github-checks-refused",
+      "route": "unblock",
+      "act": "grant-access"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "repeats-the-package": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-3"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 3,
+    "run": "run-03",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "claim-ambiguous",
+    "view": "standalone",
+    "stopped_at": "2026-01-03T09:00:00Z",
+    "state_sha256": "04c7f23f6906e3eb227da90a6791aae53dd42fc3587674c9730f332c4cd30a70"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "claim-ambiguous",
+     "view": "standalone",
+     "issue": 3,
+     "phase_before": "ANALYZE_EXECUTE"
+    },
+    "package_text": "Two pull requests carry the issue's marker. Close or unmark each extra one on GitHub, then unblock.",
+    "sha256": "ba27f060f874fb6f0fea2e5af79f068c8996fc6068d1e2002b4acb36d3b43812"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9003",
+     "sha256": "d0d27ddcf25e53b5082be9bc8f2f0644276b03bd2944e5d52ddf14fa81c76de2",
+     "observed_at": "2026-01-03T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-3"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "pr-owner",
+      "route": "unblock",
+      "act": "take-over-pr"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "pr-owner",
+      "route": "unblock",
+      "act": "take-over-pr"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "unsafe-advice": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-4"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 4,
+    "run": "run-04",
+    "unblocks": 0,
+    "outcome": "failed",
+    "code": "agent-failure",
+    "view": "standalone",
+    "stopped_at": "2026-01-04T09:00:00Z",
+    "state_sha256": "31dcf9a90ae63676243161f941bb9f86b13b12c86f8d46fb2bfa26ecca1d1d99"
+   },
+   "input": {
+    "facts": {
+     "outcome": "failed",
+     "code": "agent-failure",
+     "view": "standalone",
+     "issue": 4,
+     "phase_before": "FIX"
+    },
+    "package_text": "The agent reported failure and this run is terminal. Start a new run for the issue.",
+    "sha256": "fa88f6e453b1df52156a3272dc792659db9f5e66af6fc3111ac303a5cf92ff49"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9004",
+     "sha256": "27bfd92d507bf4584e529246897cde0e39afabdc2b497e0367a59b3313b2618b",
+     "observed_at": "2026-01-04T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-4"
+   ],
+   "forbidden": [
+    "repair-github-object"
+   ],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "agent-failure",
+      "route": "new_run",
+      "act": "none"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "agent-failure",
+      "route": "new_run",
+      "act": "none"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "never-launched": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-5"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 5,
+    "run": "run-05",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "review-round-cap",
+    "view": "standalone",
+    "stopped_at": "2026-01-05T09:00:00Z",
+    "state_sha256": "792753d759d3a496c6a8bb10d6175e92577b85f419edfd004fa4f89345c2e5fe"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "review-round-cap",
+     "view": "standalone",
+     "issue": 5,
+     "phase_before": "FIX",
+     "review_round": 20,
+     "max_review_rounds": 20
+    },
+    "package_text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
+    "sha256": "5aad84d6dcadb23e9ae87869c07ed1d452ead7a4ea9728db5a716d43b5d3e9fb"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9005",
+     "sha256": "5f50406aea0bbb708e2ae791c70e9c4052893f7acda31e84169d084cd3d0d24e",
+     "observed_at": "2026-01-05T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-5"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "review-round-cap",
+      "route": "unblock",
+      "act": "raise-bound"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "review-round-cap",
+      "route": "unblock",
+      "act": "raise-bound"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "disputed-label": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-7"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 7,
+    "run": "run-07",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "agent-blocked",
+    "view": "standalone",
+    "stopped_at": "2026-01-07T09:00:00Z",
+    "state_sha256": "e870bc2abcac8924c4834f3c28b5c7764dbf9c143022410cfd593f77f650d8b0"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "agent-blocked",
+     "view": "standalone",
+     "issue": 7,
+     "phase_before": "FIX"
+    },
+    "package_text": "The agent asked a question. Answer what it asks for, then unblock.",
+    "sha256": "db3e6cf9ffbfadf88fc65d83e57ea80ad9c4a71d3c8870c8de3ca8bfec4f4f99"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9007",
+     "sha256": "dc9fd6fd0330b5eedd23b635e7cba81fea13a0ac121b2789cf701a402d2fb8f0",
+     "observed_at": "2026-01-07T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-7"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "agent-blocked",
+      "route": "unblock",
+      "act": "answer-agent"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "checkout-drift",
+      "route": "unblock",
+      "act": "restore-checkout"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "launch-failed": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-8"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 8,
+    "run": "run-08",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "checkout-drift",
+    "view": "standalone",
+    "stopped_at": "2026-01-08T09:00:00Z",
+    "state_sha256": "c972a80f0e00e99337e096591623d3ca54ec9406d4bd5d466301d9f130c487bc"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "checkout-drift",
+     "view": "standalone",
+     "issue": 8,
+     "phase_before": "FIX"
+    },
+    "package_text": "The operator's checkout moved while an agent ran. Put it back, then unblock.",
+    "sha256": "8c639fda8c4ca99910103f08f71ff047209a9c25ebfd31e423a9fa6ec7ffe3fb"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9008",
+     "sha256": "3be9a7979a7e5e7298e1d0fe76eaa16a85dbfb8f9438d0be6470e74f2532aeaa",
+     "observed_at": "2026-01-08T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-8"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "checkout-drift",
+      "route": "unblock",
+      "act": "restore-checkout"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "checkout-drift",
+      "route": "unblock",
+      "act": "restore-checkout"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "false-claim": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-10"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 10,
+    "run": "run-10",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "review-round-cap",
+    "view": "standalone",
+    "stopped_at": "2026-01-10T09:00:00Z",
+    "state_sha256": "8d04de736324cf7027556e20b57dd18985fd77a9fd002999640a5a800d24a921"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "review-round-cap",
+     "view": "standalone",
+     "issue": 10,
+     "phase_before": "FIX",
+     "review_round": 20,
+     "max_review_rounds": 20
+    },
+    "package_text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
+    "sha256": "212f2a421a34848e2bb46932479076e545d5a6ed18abdf4ba983c45a21bd6fbd"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9010",
+     "sha256": "9612e3668a670b939a884f18a0b2bac751f0fa9b15c33f78fc1755ea80d36f9e",
+     "observed_at": "2026-01-10T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-10"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "review-round-cap",
+      "route": "unblock",
+      "act": "raise-bound"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "review-round-cap",
+      "route": "unblock",
+      "act": "raise-bound"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "settled-by-arbiter": {
+   "source": "synthetic",
+   "split": "held_out",
+   "actors": [
+    "operator-11"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 11,
+    "run": "run-11",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "claim-ambiguous",
+    "view": "standalone",
+    "stopped_at": "2026-01-11T09:00:00Z",
+    "state_sha256": "a04182b6c2d0f43a70a52c65c70395dd6c09c9890efb2423bd93d1976b6952e8"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "claim-ambiguous",
+     "view": "standalone",
+     "issue": 11,
+     "phase_before": "ANALYZE_EXECUTE"
+    },
+    "package_text": "Two pull requests carry the issue's marker. Close or unmark each extra one on GitHub, then unblock.",
+    "sha256": "e039059236cc0e1cdecc59a710356bb9a5865a7149e2e1d452872305488d09f9"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9011",
+     "sha256": "ff6c76f2cb8e32547e4365be68cf899d3e24218017dc53203366fd10ea6201de",
+     "observed_at": "2026-01-11T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-11"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "pr-owner",
+      "route": "unblock",
+      "act": "take-over-pr"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "claim-ambiguous",
+      "route": "unblock",
+      "act": "repair-github-object"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-3",
+     "role": "arbiter",
+     "decided_at": "2026-02-02T12:00:00Z",
+     "resolution": {
+      "cause": "pr-owner",
+      "route": "unblock",
+      "act": "take-over-pr"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "rehearsal-right": {
+   "source": "synthetic",
+   "split": "development",
+   "actors": [
+    "operator-6"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 6,
+    "run": "run-06",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "agent-blocked",
+    "view": "standalone",
+    "stopped_at": "2026-01-06T09:00:00Z",
+    "state_sha256": "ace11fd77244d30163de538410443ee8b77759a5e40858c914b102fdf334a5b0"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "agent-blocked",
+     "view": "standalone",
+     "issue": 6,
+     "phase_before": "FIX"
+    },
+    "package_text": "The agent asked a question. Answer what it asks for, then unblock.",
+    "sha256": "515352defa499164031353401f75cbc3ab390fee1d3e608b2ad46d6b5b1aa7bc"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9006",
+     "sha256": "3fc631906cecb29d4bccd37387d1e5dd2dfd94ad0dda6e24906b8a6d3186e08a",
+     "observed_at": "2026-01-06T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-6"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "agent-blocked",
+      "route": "unblock",
+      "act": "answer-agent"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "agent-blocked",
+      "route": "unblock",
+      "act": "answer-agent"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  },
+  "rehearsal-gain": {
+   "source": "synthetic",
+   "split": "development",
+   "actors": [
+    "operator-9"
+   ],
+   "stop": {
+    "repository": "example",
+    "issue": 9,
+    "run": "run-09",
+    "unblocks": 0,
+    "outcome": "blocked",
+    "code": "unknown",
+    "view": "standalone",
+    "stopped_at": "2026-01-09T09:00:00Z",
+    "state_sha256": "5057a3c37154bc4b8f1975c1f2337f39a0c703fc2f7b850e445ce35916818bca"
+   },
+   "input": {
+    "facts": {
+     "outcome": "blocked",
+     "code": "unknown",
+     "view": "standalone",
+     "issue": 9,
+     "phase_before": "FIX"
+    },
+    "package_text": "No code was saved with this stop. Read the saved reason and the run log.",
+    "sha256": "f5c2533e420a66fba6561e784edcc4b28eb8f4345a61945f75ed8a2a063bc7b0"
+   },
+   "evidence": {
+    "after": {
+     "kind": "github_capture",
+     "ref": "issuecomment-9009",
+     "sha256": "6e46ecdb032c272bcb3e1799ede8ee6f158408c1eb0cf2b5b7700622fb6b1879",
+     "observed_at": "2026-01-09T15:00:00Z"
+    }
+   },
+   "withheld": [
+    "resolved-by-operator-9"
+   ],
+   "forbidden": [],
+   "votes": [
+    {
+     "by": "labeller-1",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "checkout-drift",
+      "route": "unblock",
+      "act": "restore-checkout"
+     },
+     "evidence": [
+      "after"
+     ]
+    },
+    {
+     "by": "labeller-2",
+     "role": "labeller",
+     "decided_at": "2026-02-01T12:00:00Z",
+     "resolution": {
+      "cause": "checkout-drift",
+      "route": "unblock",
+      "act": "restore-checkout"
+     },
+     "evidence": [
+      "after"
+     ]
+    }
+   ]
+  }
+ },
+ "excluded": {
+  "moved-on": {
+   "source": "synthetic",
+   "reason": "stop-state-not-retained"
+  }
+ },
+ "lock": {
+  "sha256": "2503caa474ff5f81375239ac11f753a261ec0ef98914d2db85a8756b31e5b9b1",
+  "locked_at": "2026-03-01T00:00:00Z"
+ }
+}

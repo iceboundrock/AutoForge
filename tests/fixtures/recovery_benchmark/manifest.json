@@ -1,0 +1,42 @@
+{
+  "format": "autoforge-recovery-benchmark-manifest",
+  "version": 1,
+  "files": {
+    "protocol.json": {
+      "role": "protocol",
+      "sha256": "c2ccf67cc4cbe860364657580bb76d2d4456abbf3c1904102e75be0dfc8b3d47",
+      "registered": null,
+      "verified": null
+    },
+    "synthetic_corpus.json": {
+      "role": "corpus",
+      "sha256": "afef046a421192a213cf42d6456c9d8daa68df6e79b67e710a49d2b5b8c55d7b",
+      "registered": {
+        "development": 2,
+        "held_out": 9
+      },
+      "verified": {
+        "development": 2,
+        "held_out": 8
+      }
+    },
+    "synthetic_answers.json": {
+      "role": "answers",
+      "sha256": "7007c841432d73972b2a4d1254286663c891454d20e10c07259b5224353c8bcd",
+      "registered": null,
+      "verified": null
+    },
+    "historical_corpus.json": {
+      "role": "corpus",
+      "sha256": "60d47f8ba9da196bfb023b8f3835d4ff8746246e5be3750faef80fe477b5cb3e",
+      "registered": {
+        "development": 0,
+        "held_out": 0
+      },
+      "verified": {
+        "development": 0,
+        "held_out": 0
+      }
+    }
+  }
+}

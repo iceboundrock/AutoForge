@@ -306,6 +306,12 @@ read it before adding tests for a listed area.
   `unknown`, `incomplete`, `inconsistent`, `invalid` or `unsupported` with
   its reasons, never zero. `tests/test_run_scorecard.py` runs it on
   synthetic runs and proves it writes nothing.
+- `tests/recovery_benchmark.py` is no test either: the checker and offline
+  scorer of the paired recovery benchmark's preregistration (#668,
+  `docs/recovery-benchmark-preregistration.md`), which a maintainer runs by
+  hand. It launches nothing and writes nothing. Its fixtures in
+  `tests/fixtures/recovery_benchmark/` are pinned by their manifest, and the
+  document pins the manifest: a change to one changes both.
 - `watched_fifo(path)` makes a FIFO and yields the list of times
   something opened it to read (a watchdog releases the reader, so a read
   that follows a planted link records itself instead of hanging the
@@ -679,6 +685,14 @@ the recovery MVP evaluation (#375)    test_recovery_evaluation.py (the matrix of
                                       fork's marked PR and two unjournaled round comments
                                       followed through the next step, another run's comment
                                       never deleted, PR #511 R2)
+the paired recovery benchmark's       test_recovery_benchmark.py (the synthetic pairs against
+preregistration (#668)                numbers worked out by hand; duplicates across splits,
+                                      leaked resolutions, invented labels, mutable evidence and
+                                      mixed denominators refused; nothing changed after the
+                                      lock; an unknown cost never a sum, a repeated package
+                                      text no gain; each decision; zero verified historical
+                                      stops; the manifest, and the document's digests and
+                                      numbers)
 troubleshooting guide (#260)          test_troubleshooting_guide.py (every scenario row names
                                       a test that exists; the guide's links and the links
                                       into it resolve)

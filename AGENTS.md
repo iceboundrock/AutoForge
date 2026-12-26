@@ -329,6 +329,10 @@ docs/recovery-mvp-evaluation.md        EPIC #354's deterministic recovery MVP ev
                                        regressions and their tests, gates D and A, the
                                        maintainer's go, roll-forward, rollback and operator
                                        sign-off as recorded on #375
+docs/recovery-benchmark-preregistration.md
+                                       #668's preregistration of the paired recovery benchmark:
+                                       sampling, splits, label rubric, thresholds, the lock and an
+                                       offline scorer; no trial, zero verified historical stops
 docs/releasing.md                      distribution name, version and tag scheme, changelog, the
                                        maintainer's release procedure, PyPI Trusted Publishing
                                        (`pypi-publish.yml`) and its one-time setup

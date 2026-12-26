@@ -1,0 +1,62 @@
+{
+ "format": "autoforge-recovery-corpus",
+ "version": 1,
+ "protocol_sha256": "6c8b2a0118dfb8a565d821e685b9511712a41662a0b53ba6f2cb99f301996258",
+ "provenance": "historical",
+ "unit": "stop",
+ "sources": {
+  "issue-431-surveys": {
+   "what": "the surveys on #431; the repository holds no copy and names them nowhere",
+   "provenance": "historical",
+   "permission": "not_requested",
+   "read": false,
+   "minimization": "none yet; section 4 of the preregistration applies before any of it is registered"
+  },
+  "issue-354-runs": {
+   "what": "the state directories behind the review report on #354: 51 local runs, 15 applied unblocks and about 36 failed launches as ADR 0011 D7.5 quotes it, unverified",
+   "provenance": "historical",
+   "permission": "not_requested",
+   "read": false,
+   "minimization": "none yet; section 4 of the preregistration applies before any of it is registered"
+  },
+  "issue-369-corpus-summary": {
+   "what": "a stop corpus summary ADR 0011 D7.5 asks a maintainer to post on #369; whether one was posted was not checked",
+   "provenance": "historical",
+   "permission": "not_requested",
+   "read": false,
+   "minimization": "none yet; section 4 of the preregistration applies before any of it is registered"
+  },
+  "issues-370-to-373": {
+   "what": "the planning issues of the recovery gates; ADR 0012 and commit messages are what was read of them, and they hold no saved stop",
+   "provenance": "historical",
+   "permission": "public",
+   "read": true,
+   "minimization": "nothing registered"
+  },
+  "issue-374-scenarios": {
+   "what": "the recovery package's scenarios in tests/test_recovery_package.py, rebuilt on fakes",
+   "provenance": "regression",
+   "permission": "public",
+   "read": true,
+   "minimization": "nothing registered"
+  },
+  "issue-375-matrix": {
+   "what": "the 17 real-engine cases of docs/recovery-mvp-evaluation.md, written against the package they measure",
+   "provenance": "regression",
+   "permission": "public",
+   "read": true,
+   "minimization": "nothing registered"
+  },
+  "named-stops": {
+   "what": "the reported stops the suite rebuilt as fixtures (#291, #314 with #327); the state each run saved is not in the repository",
+   "provenance": "historical",
+   "permission": "not_requested",
+   "read": false,
+   "minimization": "none yet; section 4 of the preregistration applies before any of it is registered"
+  }
+ },
+ "labellers": [],
+ "cases": {},
+ "excluded": {},
+ "lock": null
+}

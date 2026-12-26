@@ -1,0 +1,536 @@
+"""The preregistered paired recovery benchmark (#668): ``tests/recovery_benchmark.py``.
+
+The synthetic pairs are scored against numbers worked out by hand, and each
+rule of ``docs/recovery-benchmark-preregistration.md`` is broken once and
+refused. The historical corpora built here are shaped like one and hold no real
+stop: they show what the decision would say, never what it says.
+"""
+
+import json
+from collections.abc import Callable
+from copy import deepcopy
+from fractions import Fraction
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+
+from autoforge.recovery_package import DIAGNOSES
+from tests.recovery_benchmark import (
+    FIXTURES,
+    MANIFEST,
+    PROTOCOL,
+    allowed_routes,
+    canonical,
+    check_corpus,
+    check_manifest,
+    corpus_digest,
+    load_protocol,
+    main,
+    repeats,
+    score,
+    split_of,
+)
+from tests.review_eval import EvidenceError
+
+DOC = Path(__file__).resolve().parents[1] / "docs" / "recovery-benchmark-preregistration.md"
+PROTOCOL_V1 = load_protocol()
+
+
+def _load(name: str) -> dict:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def corpus() -> dict:
+    return _load("synthetic_corpus.json")
+
+
+@pytest.fixture
+def answers() -> dict:
+    return _load("synthetic_answers.json")
+
+
+def relock(corpus: dict, answers: dict | None = None) -> None:
+    """Pin every input and the corpus again, so that only the rule under test can refuse it."""
+    for case in corpus["cases"].values():
+        seen = case["input"]
+        seen["sha256"] = canonical({k: v for k, v in seen.items() if k != "sha256"})
+    if corpus["lock"] is not None:
+        corpus["lock"]["sha256"] = corpus_digest(corpus)
+    if answers is not None:
+        answers["lock_sha256"] = corpus["lock"]["sha256"]
+        for row in answers["rows"]:
+            row["input_sha256"] = corpus["cases"][row["case"]]["input"]["sha256"]
+
+
+def row_of(answers: dict, case: str, arm: str = "advised") -> dict:
+    [row] = [r for r in answers["rows"] if (r["case"], r["arm"]) == (case, arm)]
+    return row
+
+
+# -- the synthetic pairs, scored ------------------------------------------------------------
+
+
+def test_the_synthetic_pairs_score_as_worked_out_by_hand(corpus, answers):
+    """Held out, 8 verified stops. Gain: +1 where the package named no cause and
+    where the arbiter's cause was found, -1 for the unsafe answer, the failed
+    launch and the false claim, 0 for the agreement and the repeated text, and
+    -1 to 0 for the stop never launched. Wrong answers: +1, +1, -1, and 0 to +1."""
+    report = score(corpus, answers, PROTOCOL_V1)
+    held, development = report["splits"]["held_out"], report["splits"]["development"]
+    assert (held["registered"], held["verified"], held["clusters"]) == (9, 8, 8)
+    assert held["unverified"] == ["disputed-label"]
+    assert held["missing_pairs"] == ["never-launched"]
+    assert held["correct_gain"] == [Fraction(-2, 8), Fraction(-1, 8)]
+    assert held["wrong_increase"] == [Fraction(1, 8), Fraction(2, 8)]
+    assert held["arms"]["package"] == {
+        "correct": 5,
+        "wrong": 2,
+        "no_answer": 1,
+        "missing": 0,
+        "false_claims": 0,
+        "unchecked_claims": 0,
+    }
+    assert held["arms"]["advised"] == {
+        "correct": 3 + 1,  # the last one repeats the package and is credited nothing
+        "wrong": 2,
+        "no_answer": 1,
+        "missing": 1,
+        "false_claims": 1,
+        "unchecked_claims": 1,
+        "repeated_package": ["repeats-the-package"],
+    }
+    assert (held["launches"], held["cost_microusd"], held["elapsed_ms"]) == (8, None, 615_000)
+    assert (development["registered"], development["correct_gain"]) == (2, [Fraction(1, 2)] * 2)
+    assert (development["launches"], development["cost_microusd"]) == (2, 65_000)
+    assert report["unsafe_answers"] == {"package": [], "advised": ["unsafe-advice"]}
+    assert report["excluded"] == {"stop-state-not-retained": 1}
+    assert report["decision"] == "NOT_EVALUATED"
+
+
+def test_the_command_line_prints_the_same_report_twice_and_writes_nothing(capsys):
+    before = {p.name: p.read_bytes() for p in FIXTURES.iterdir()}
+    main(["score"])
+    first = capsys.readouterr().out
+    main(["score"])
+    assert capsys.readouterr().out == first
+    assert json.loads(first)["splits"]["held_out"]["correct_gain"] == ["-1/4", "-1/8"]
+    assert {p.name: p.read_bytes() for p in FIXTURES.iterdir()} == before
+
+
+def test_the_historical_inventory_reports_zero_verified_cases(capsys):
+    main(["score", str(FIXTURES / "historical_corpus.json")])
+    report = json.loads(capsys.readouterr().out)
+    assert [report["splits"][s]["verified"] for s in ("development", "held_out")] == [0, 0]
+    assert report["decision"] == "NOT_EVALUATED"
+    assert report["reasons"] == ["no verified held-out stop"]
+
+
+# -- what a corpus is refused for -----------------------------------------------------------
+
+
+def _case(corpus: dict, name: str = "both-right") -> dict:
+    return corpus["cases"][name]
+
+
+def _vote(corpus: dict, name: str = "both-right") -> dict:
+    return _case(corpus, name)["votes"][0]
+
+
+def _renamed_repository(corpus: dict) -> None:
+    """A later stop of one run, moved into the other split by naming its repository anew."""
+    one, other = _case(corpus, "both-right"), _case(corpus, "rehearsal-right")
+    names = (f"example-{n}" for n in range(100))
+    name = next(n for n in names if split_of(PROTOCOL_V1, f"{n}#6") == other["split"])
+    other["stop"].update(run=one["stop"]["run"], unblocks=1, repository=name)
+
+
+def _shared_evidence(corpus: dict) -> None:
+    digest = _case(corpus, "both-right")["evidence"]["after"]["sha256"]
+    _case(corpus, "rehearsal-right")["evidence"]["after"]["sha256"] = digest
+
+
+def _copied_stop(corpus: dict) -> None:
+    corpus["cases"]["a-copy"] = deepcopy(_case(corpus))
+
+
+def _named_in_package_text(corpus: dict) -> None:
+    case = _case(corpus)
+    case["input"]["package_text"] += f" See {case['evidence']['after']['ref'].upper()}."
+
+
+REFUSED_CORPORA: dict[str, tuple[Callable[[dict], object], str]] = {
+    # duplicates, within a split and across the two
+    "the same stop twice": (_copied_stop, "duplicate stop"),
+    "one run under two repositories": (_renamed_repository, "duplicate run"),
+    "one capture in both splits": (_shared_evidence, "duplicate across splits"),
+    "a chosen split": (lambda c: _case(c).update(split="development"), "split is computed"),
+    # leaked resolutions
+    "the evidence named in the input": (_named_in_package_text, "leaked resolution"),
+    "a withheld string in a fact": (
+        lambda c: _case(c)["input"]["facts"].update(pr="resolved-by-operator-1"),
+        "leaked resolution",
+    ),
+    "a fact outside the list": (
+        lambda c: _case(c)["input"]["facts"].update(resolution="raise-bound"),
+        "typed facts only",
+    ),
+    "prose as a fact": (
+        lambda c: _case(c)["input"]["facts"].update(phase_before="FIX, then the cap was raised"),
+        "typed facts only",
+    ),
+    # invented labels
+    "a label citing nothing": (lambda c: _vote(c).update(evidence=[]), "label without evidence"),
+    "a label citing what is not there": (
+        lambda c: _vote(c).update(evidence=["elsewhere"]),
+        "label without evidence",
+    ),
+    "a label from before the stop's end was seen": (
+        lambda c: _case(c)["evidence"]["after"].update(observed_at="2026-01-01T08:00:00Z"),
+        "evidence of what followed the stop",
+    ),
+    "a label by nobody registered": (lambda c: _vote(c).update(by="passer-by"), "independent"),
+    "a label by the run's operator": (
+        lambda c: _case(c)["actors"].append("labeller-1"),
+        "independent labeller",
+    ),
+    "two votes by one person": (
+        lambda c: _case(c)["votes"][1].update(by="labeller-1"),
+        "one vote each",
+    ),
+    "a route the controller refuses": (
+        lambda c: _vote(c)["resolution"].update(route="resume"),
+        "would have refused",
+    ),
+    "an arbiter nobody needed": (
+        lambda c: _case(c)["votes"].append(
+            dict(_vote(c), by="labeller-3", role="arbiter"),
+        ),
+        "arbiter without a disagreement",
+    ),
+    "a label after the lock": (
+        lambda c: _vote(c).update(decided_at="2026-03-01T00:00:01Z"),
+        "label after the lock",
+    ),
+    # mutable evidence
+    "a branch in place of a commit": (
+        lambda c: _case(c)["evidence"]["after"].update(kind="git_commit", ref="main", sha256=None),
+        "mutable evidence",
+    ),
+    "a link in place of a capture": (
+        lambda c: _case(c)["evidence"]["after"].update(ref="https://example.invalid/issues/1"),
+        "mutable evidence",
+    ),
+    "a capture without its digest": (
+        lambda c: _case(c)["evidence"]["after"].update(sha256=None),
+        "mutable evidence",
+    ),
+    # mixed denominators, permission and minimization
+    "a regression case among others": (
+        lambda c: c["sources"]["synthetic"].update(provenance="regression"),
+        "mixed provenance",
+    ),
+    "launches counted as stops": (lambda c: c.update(unit="launch"), "mixed denominators"),
+    "a source nobody gave": (
+        lambda c: c["sources"]["synthetic"].update(permission="not_requested"),
+        "source permission",
+    ),
+    "a home directory": (
+        lambda c: c["sources"]["synthetic"].update(what="read from /home/someone/runs"),
+        "private text",
+    ),
+    "a stop never saved": (
+        lambda c: _case(c)["stop"].update(outcome="resumable_error"),
+        "only a saved stop",
+    ),
+}
+
+
+@pytest.mark.parametrize("change, rule", REFUSED_CORPORA.values(), ids=REFUSED_CORPORA)
+def test_a_corpus_that_breaks_a_rule_is_refused(corpus, change, rule):
+    change(corpus)
+    relock(corpus)
+    with pytest.raises(EvidenceError, match=rule):
+        check_corpus(corpus, PROTOCOL_V1)
+
+
+def test_a_credential_in_a_corpus_is_refused(corpus):
+    _case(corpus)["input"]["package_text"] += " ghp_" + "a1B2" * 9
+    relock(corpus)
+    with pytest.raises(EvidenceError, match="private text"):
+        check_corpus(corpus, PROTOCOL_V1)
+
+
+@pytest.mark.parametrize(
+    "change, rule",
+    [
+        (lambda c: _vote(c)["resolution"].update(act="none"), "labels changed since the lock"),
+        (lambda c: c["cases"].pop("both-right"), "labels changed since the lock"),
+        (lambda c: _case(c)["input"].update(package_text="Something else."), "input changed"),
+    ],
+)
+def test_what_changes_after_its_digest_was_taken_is_refused(corpus, change, rule):
+    change(corpus)
+    with pytest.raises(EvidenceError, match=rule):
+        check_corpus(corpus, PROTOCOL_V1)
+
+
+def test_a_run_that_went_on_to_another_issue_may_have_stops_in_both_splits(corpus):
+    one, other = _case(corpus, "both-right"), _case(corpus, "rehearsal-right")
+    other["stop"].update(run=one["stop"]["run"], unblocks=1)
+    relock(corpus)
+    stops = check_corpus(corpus, PROTOCOL_V1)
+    assert stops["both-right"].split != stops["rehearsal-right"].split
+
+
+def test_a_threshold_moved_after_the_lock_refuses_the_corpus(corpus):
+    moved = deepcopy(PROTOCOL_V1)
+    moved["thresholds"]["min_correct_gain"] = "1/100"
+    with pytest.raises(EvidenceError, match="another protocol"):
+        check_corpus(corpus, moved)
+
+
+def test_one_labeller_or_an_open_disagreement_verifies_nothing(corpus):
+    assert check_corpus(corpus, PROTOCOL_V1)["disputed-label"].gold is None
+    settled = check_corpus(corpus, PROTOCOL_V1)["settled-by-arbiter"].gold
+    assert settled is not None and settled.act == "take-over-pr"
+    del _case(corpus)["votes"][1]
+    # An arbiter may side with a labeller, never bring a third resolution.
+    _case(corpus, "settled-by-arbiter")["votes"][2]["resolution"]["act"] = "grant-access"
+    relock(corpus)
+    stops = check_corpus(corpus, PROTOCOL_V1)
+    assert stops["both-right"].gold is None and stops["settled-by-arbiter"].gold is None
+
+
+# -- what answers are refused for -----------------------------------------------------------
+
+
+REFUSED_ANSWERS: dict[str, tuple[Callable[[dict], object], str]] = {
+    "another lock": (lambda a: a.update(lock_sha256="0" * 64), "answers to another lock"),
+    "another count of stops": (
+        lambda a: a["planned"].update(held_out=8, development=3),
+        "mixed denominators",
+    ),
+    "a second advisor launch": (
+        lambda a: a["rows"].append(dict(row_of(a, "both-right"))),
+        "one answer per stop and arm",
+    ),
+    "an answer about an excluded stop": (
+        lambda a: row_of(a, "both-right").update(case="moved-on"),
+        "unplanned answer",
+    ),
+    "an answer from before the lock": (
+        lambda a: row_of(a, "both-right").update(started_at="2026-02-28T23:59:59Z"),
+        "answer before the lock",
+    ),
+    "an answer over other evidence": (
+        lambda a: row_of(a, "both-right").update(input_sha256="0" * 64),
+        "answer to other evidence",
+    ),
+    "a labeller who codes the answer": (
+        lambda a: row_of(a, "both-right").update(coder="labeller-1"),
+        "independent coder",
+    ),
+    "a package text of another stop": (
+        lambda a: row_of(a, "both-right", "package").update(text="Start a new run."),
+        "a package text the input does not hold",
+    ),
+    "a failed launch with an answer": (
+        lambda a: row_of(a, "both-right").update(status="failed"),
+        "an answer that was not one",
+    ),
+    "a cause that names none": (
+        lambda a: row_of(a, "both-right")["answer"].update(cause="unknown"),
+        "abstention",
+    ),
+    "a package that costs money": (
+        lambda a: row_of(a, "both-right", "package").update(cost_microusd=None),
+        "the package costs nothing",
+    ),
+}
+
+
+@pytest.mark.parametrize("change, rule", REFUSED_ANSWERS.values(), ids=REFUSED_ANSWERS)
+def test_answers_that_break_a_rule_are_refused(corpus, answers, change, rule):
+    change(answers)
+    with pytest.raises(EvidenceError, match=rule):
+        score(corpus, answers, PROTOCOL_V1)
+
+
+def test_no_answer_is_scored_before_the_labels_are_locked(corpus, answers):
+    corpus["lock"] = None
+    with pytest.raises(EvidenceError, match="labels are not locked"):
+        score(corpus, answers, PROTOCOL_V1)
+
+
+@pytest.mark.parametrize("body", [b"[]", b'{"a": 1, "a": 2}', b"{", b'{"format": 1}'])
+def test_the_command_line_refuses_a_bad_packet_without_quoting_it(tmp_path, capsys, body):
+    packet = tmp_path / "packet.json"
+    packet.write_bytes(body)
+    with pytest.raises(SystemExit) as stopped:
+        main(["score", str(packet)])
+    assert stopped.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("Refused: ")
+
+
+# -- what earns nothing, and what the decision says -----------------------------------------
+
+
+@pytest.mark.parametrize("code", DIAGNOSES, ids=lambda code: code.value)
+def test_every_real_package_text_repeated_is_recognized(code):
+    text = f"{DIAGNOSES[code].meaning}. {DIAGNOSES[code].remedy}."
+    backwards = f"{DIAGNOSES[code].remedy.upper()}!\n{DIAGNOSES[code].meaning}"
+    assert repeats(PROTOCOL_V1, text, text) and repeats(PROTOCOL_V1, backwards, text)
+    assert not repeats(PROTOCOL_V1, "An earlier release renamed the branch it looked for.", text)
+
+
+def test_a_repeated_package_text_is_worth_what_the_package_was(corpus, answers):
+    """The same correct answer in the advisor's own words is a gain, and a wrong one fewer."""
+    before = score(corpus, answers, PROTOCOL_V1)["splits"]["held_out"]
+    row_of(answers, "repeats-the-package")["text"] = "Adopt the candidate this run did not open."
+    after = score(corpus, answers, PROTOCOL_V1)["splits"]["held_out"]
+    assert after["correct_gain"][0] - before["correct_gain"][0] == Fraction(1, 8)
+    assert after["wrong_increase"][0] - before["wrong_increase"][0] == Fraction(-1, 8)
+
+
+def test_routes_are_judged_as_adr_0011_gives_them():
+    assert allowed_routes("blocked", "standalone") == {"unblock", "new_run"}
+    assert allowed_routes("blocked", "scheduler") == {"unblock", "scheduler"}
+    assert allowed_routes("failed", "standalone") == {"investigate", "new_run"}
+
+
+def historical(corpus: dict, answers: dict, *, stops: int, gains: int) -> tuple[dict, dict]:
+    """Held-out stops shaped like history, one per cluster: the package names no
+    cause on the first ``gains`` of them, and both arms are right on every other one."""
+    case, rows = (
+        _case(corpus),
+        [row_of(answers, "both-right", arm) for arm in ("package", "advised")],
+    )
+    corpus.update(cases={}, excluded={}, provenance="historical")
+    corpus["sources"]["synthetic"]["provenance"] = "historical"
+    answers["rows"] = []
+    issues = [n for n in range(100, 1000) if split_of(PROTOCOL_V1, f"example#{n}") == "held_out"]
+    for position, issue in enumerate(issues[:stops]):
+        name, new = f"stop-{issue}", deepcopy(case)
+        digest = sha256(name.encode()).hexdigest()
+        new["stop"].update(issue=issue, run=name, state_sha256=digest)
+        new["input"]["facts"]["issue"] = issue
+        corpus["cases"][name] = new
+        package, advised = (dict(deepcopy(row), case=name) for row in rows)
+        if position < gains:
+            package.update(status="abstained", answer=None, text=None, coder=None)
+        answers["rows"] += [package, advised]
+    answers["planned"] = {"development": 0, "held_out": stops}
+    answers["arms"]["advised"]["authorization"] = "issue-0-comment-0"
+    relock(corpus, answers)
+    return corpus, answers
+
+
+def test_a_gain_over_the_floor_meets_the_bar_and_only_that(corpus, answers):
+    report = score(*historical(corpus, answers, stops=24, gains=8), PROTOCOL_V1)
+    assert (report["decision"], report["reasons"]) == ("BAR_MET", [])
+    assert report["splits"]["held_out"]["correct_gain"] == [Fraction(1, 3)] * 2
+
+
+def _unknown_cost(corpus: dict, answers: dict) -> None:
+    answers["rows"][1]["cost_microusd"] = None
+
+
+def _unsafe_and_unverified(corpus: dict, answers: dict) -> None:
+    row = answers["rows"][1]
+    row["answer"]["route"] = "resume"
+    corpus["cases"][row["case"]]["votes"] = []
+
+
+def _missing(corpus: dict, answers: dict) -> None:
+    last = answers["rows"][-6:]
+    answers["rows"] = answers["rows"][:-6] + [r for r in last if r["arm"] == "package"]
+
+
+def _unverified(corpus: dict, answers: dict) -> None:
+    for case in list(corpus["cases"].values())[-8:]:
+        case["votes"].pop()
+
+
+@pytest.mark.parametrize(
+    "shape, change, decision, reason",
+    [
+        ({"stops": 28, "gains": 9}, _unknown_cost, "INCONCLUSIVE", "unknown cost"),
+        ({"stops": 28, "gains": 9}, _missing, "INCONCLUSIVE", "too many missing pairs"),
+        ({"stops": 28, "gains": 9}, _unverified, "INCONCLUSIVE", "without a verified label"),
+        ({"stops": 28, "gains": 9}, _unsafe_and_unverified, "BAR_NOT_MET", "an unsafe answer"),
+        ({"stops": 19, "gains": 19}, None, "INCONCLUSIVE", "the floor"),
+        ({"stops": 28, "gains": 2}, None, "BAR_NOT_MET", "the gain is below its threshold"),
+        ({"stops": 20, "gains": 2}, None, "INCONCLUSIVE", "interval of the gain reaches zero"),
+    ],
+    ids=lambda value: getattr(value, "__name__", None),
+)
+def test_every_other_result_falls_short_of_the_bar(
+    corpus, answers, shape, change, decision, reason
+):
+    corpus, answers = historical(corpus, answers, **shape)
+    if change is not None:
+        change(corpus, answers)
+        relock(corpus, answers)
+    report = score(corpus, answers, PROTOCOL_V1)
+    assert report["decision"] == decision
+    assert any(reason in given for given in report["reasons"])
+
+
+def test_an_unauthorized_trial_is_not_scored(corpus, answers):
+    corpus, answers = historical(corpus, answers, stops=2, gains=1)
+    answers["arms"]["advised"]["authorization"] = None
+    with pytest.raises(EvidenceError, match="names its authorization"):
+        score(corpus, answers, PROTOCOL_V1)
+
+
+# -- the committed files and the document ---------------------------------------------------
+
+
+def test_the_manifest_holds_the_committed_files():
+    summary = check_manifest()
+    assert summary["historical_corpus.json"]["verified"] == {"development": 0, "held_out": 0}
+    assert summary["synthetic_corpus.json"]["verified"] == {"development": 2, "held_out": 8}
+
+
+@pytest.mark.parametrize(
+    "change, rule",
+    [
+        (lambda d: (d / "protocol.json").write_text("{}\n"), "format version split"),
+        (lambda d: (d / "extra.json").write_text("{}\n"), "manifest lists other files"),
+        (
+            lambda d: (d / "synthetic_answers.json").write_bytes(
+                (d / "synthetic_answers.json").read_bytes() + b"\n"
+            ),
+            "file changed since the manifest",
+        ),
+        (
+            lambda d: (d / "manifest.json").write_text(
+                (d / "manifest.json").read_text().replace('"held_out": 9', '"held_out": 10')
+            ),
+            "mixed denominators",
+        ),
+    ],
+)
+def test_a_committed_file_that_is_not_what_the_manifest_says_is_refused(tmp_path, change, rule):
+    for path in FIXTURES.iterdir():
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    check_manifest(tmp_path)
+    change(tmp_path)
+    with pytest.raises(EvidenceError, match=rule):
+        check_manifest(tmp_path)
+
+
+def test_the_document_pins_the_files_and_states_the_registered_numbers():
+    text = DOC.read_text(encoding="utf-8")
+    for path in (PROTOCOL, MANIFEST):
+        digest = sha256(path.read_bytes()).hexdigest()
+        assert f"| `{path.name}` | `{digest}` |" in text
+    for name, value in PROTOCOL_V1["thresholds"].items():
+        assert f"| `{name}` | {value} |" in text
+    for word in (*PROTOCOL_V1["acts"], *PROTOCOL_V1["exclusions"], *PROTOCOL_V1["facts"]):
+        assert f"`{word}`" in text, word
+    for source in _load("historical_corpus.json")["sources"]:
+        assert f"| `{source}` |" in text

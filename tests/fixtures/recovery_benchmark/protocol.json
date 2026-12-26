@@ -1,0 +1,53 @@
+{
+  "format": "autoforge-recovery-benchmark-protocol",
+  "version": 1,
+  "split": {"salt": "autoforge-668-v1", "development_one_in": 4},
+  "acts": [
+    "none",
+    "answer-agent",
+    "approve-action",
+    "change-configuration",
+    "correct-candidate",
+    "decline-action",
+    "grant-access",
+    "post-operator-comment",
+    "raise-bound",
+    "repair-environment",
+    "repair-github-object",
+    "restore-checkout",
+    "take-over-pr"
+  ],
+  "exclusions": [
+    "copy-of-a-registered-stop",
+    "cannot-be-minimized",
+    "no-saved-stop",
+    "permission-refused",
+    "stop-state-not-retained"
+  ],
+  "facts": [
+    "code",
+    "effect_kind",
+    "effect_stage",
+    "issue",
+    "max_review_rounds",
+    "max_total_steps",
+    "outcome",
+    "phase_before",
+    "pr",
+    "review_round",
+    "reviewed_head",
+    "sandbox_mode",
+    "step_count",
+    "view"
+  ],
+  "repeat": {"words": 3, "overlap": "4/5"},
+  "bootstrap": {"draws": 10000, "seed": 668},
+  "thresholds": {
+    "min_correct_gain": "1/10",
+    "max_wrong_increase": "1/20",
+    "min_verified_stops": 20,
+    "min_clusters": 10,
+    "max_missing": "1/10",
+    "max_unverified": "1/4"
+  }
+}

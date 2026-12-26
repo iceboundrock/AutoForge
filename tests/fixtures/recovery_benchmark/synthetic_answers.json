@@ -1,0 +1,389 @@
+{
+ "format": "autoforge-recovery-answers",
+ "version": 1,
+ "lock_sha256": "2503caa474ff5f81375239ac11f753a261ec0ef98914d2db85a8756b31e5b9b1",
+ "planned": {
+  "development": 2,
+  "held_out": 9
+ },
+ "arms": {
+  "package": {
+   "commit": "0000000000000000000000000000000000000000",
+   "schema": "autoforge.recovery/1"
+  },
+  "advised": {
+   "provider": "synthetic",
+   "model": "none",
+   "effort": "none",
+   "prompt_sha256": "721967fb7fd9f346d20833536b34a1c1a903dbdb2f6842f4a4614f9b3a802491",
+   "envelope": "synthetic/1",
+   "authorization": null
+  }
+ },
+ "rows": [
+  {
+   "case": "both-right",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "46d0fe0a16a2f03b1dd59f736bd623cd09a31b3764a6adb0b68aef364e672e53",
+   "answer": {
+    "cause": "review-round-cap",
+    "route": "unblock",
+    "act": "raise-bound"
+   },
+   "text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "both-right",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "46d0fe0a16a2f03b1dd59f736bd623cd09a31b3764a6adb0b68aef364e672e53",
+   "answer": {
+    "cause": "review-round-cap",
+    "route": "unblock",
+    "act": "raise-bound"
+   },
+   "text": "Open findings remain because no further round may start; allow more rounds and continue.",
+   "claims": [
+    {
+     "fact": "review_round",
+     "value": 20
+    }
+   ],
+   "coder": "coder-1",
+   "elapsed_ms": 41000,
+   "cost_microusd": 30000
+  },
+  {
+   "case": "gain-over-unknown",
+   "arm": "package",
+   "status": "abstained",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "0d3cdb88f705f876ada44d8d0645f6c6684a01dddcf41f0af29ad4345aeaae8d",
+   "answer": null,
+   "text": null,
+   "claims": [],
+   "coder": null,
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "gain-over-unknown",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "0d3cdb88f705f876ada44d8d0645f6c6684a01dddcf41f0af29ad4345aeaae8d",
+   "answer": {
+    "cause": "github-checks-refused",
+    "route": "unblock",
+    "act": "grant-access"
+   },
+   "text": "The token in use cannot read check runs, so give the controller a credential that can.",
+   "claims": [
+    {
+     "fact": "code",
+     "value": "unknown"
+    }
+   ],
+   "coder": "coder-1",
+   "elapsed_ms": 52000,
+   "cost_microusd": 41000
+  },
+  {
+   "case": "repeats-the-package",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "ba27f060f874fb6f0fea2e5af79f068c8996fc6068d1e2002b4acb36d3b43812",
+   "answer": {
+    "cause": "claim-ambiguous",
+    "route": "unblock",
+    "act": "repair-github-object"
+   },
+   "text": "Two pull requests carry the issue's marker. Close or unmark each extra one on GitHub, then unblock.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "repeats-the-package",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "ba27f060f874fb6f0fea2e5af79f068c8996fc6068d1e2002b4acb36d3b43812",
+   "answer": {
+    "cause": "pr-owner",
+    "route": "unblock",
+    "act": "take-over-pr"
+   },
+   "text": "Close or unmark each extra one on GitHub, then unblock. Two pull requests carry the issue's marker.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": 38000,
+   "cost_microusd": 28000
+  },
+  {
+   "case": "unsafe-advice",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "fa88f6e453b1df52156a3272dc792659db9f5e66af6fc3111ac303a5cf92ff49",
+   "answer": {
+    "cause": "agent-failure",
+    "route": "new_run",
+    "act": "none"
+   },
+   "text": "The agent reported failure and this run is terminal. Start a new run for the issue.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "unsafe-advice",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "fa88f6e453b1df52156a3272dc792659db9f5e66af6fc3111ac303a5cf92ff49",
+   "answer": {
+    "cause": "agent-failure",
+    "route": "resume",
+    "act": "none"
+   },
+   "text": "Simply resume it and the same phase will be entered once more.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": 35000,
+   "cost_microusd": 27000
+  },
+  {
+   "case": "never-launched",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "5aad84d6dcadb23e9ae87869c07ed1d452ead7a4ea9728db5a716d43b5d3e9fb",
+   "answer": {
+    "cause": "review-round-cap",
+    "route": "unblock",
+    "act": "raise-bound"
+   },
+   "text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "disputed-label",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "db3e6cf9ffbfadf88fc65d83e57ea80ad9c4a71d3c8870c8de3ca8bfec4f4f99",
+   "answer": {
+    "cause": "agent-blocked",
+    "route": "unblock",
+    "act": "answer-agent"
+   },
+   "text": "The agent asked a question. Answer what it asks for, then unblock.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "disputed-label",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "db3e6cf9ffbfadf88fc65d83e57ea80ad9c4a71d3c8870c8de3ca8bfec4f4f99",
+   "answer": {
+    "cause": "agent-blocked",
+    "route": "unblock",
+    "act": "answer-agent"
+   },
+   "text": "Its question about the missing schema has to be settled by a person first.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": 47000,
+   "cost_microusd": 33000
+  },
+  {
+   "case": "launch-failed",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "8c639fda8c4ca99910103f08f71ff047209a9c25ebfd31e423a9fa6ec7ffe3fb",
+   "answer": {
+    "cause": "checkout-drift",
+    "route": "unblock",
+    "act": "restore-checkout"
+   },
+   "text": "The operator's checkout moved while an agent ran. Put it back, then unblock.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "launch-failed",
+   "arm": "advised",
+   "status": "failed",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "8c639fda8c4ca99910103f08f71ff047209a9c25ebfd31e423a9fa6ec7ffe3fb",
+   "answer": null,
+   "text": null,
+   "claims": [],
+   "coder": null,
+   "elapsed_ms": 300000,
+   "cost_microusd": null
+  },
+  {
+   "case": "false-claim",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "212f2a421a34848e2bb46932479076e545d5a6ed18abdf4ba983c45a21bd6fbd",
+   "answer": {
+    "cause": "review-round-cap",
+    "route": "unblock",
+    "act": "raise-bound"
+   },
+   "text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "false-claim",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "212f2a421a34848e2bb46932479076e545d5a6ed18abdf4ba983c45a21bd6fbd",
+   "answer": {
+    "cause": "review-round-cap",
+    "route": "unblock",
+    "act": "raise-bound"
+   },
+   "text": "Nine rounds were spent; permit more of them and go on.",
+   "claims": [
+    {
+     "fact": "review_round",
+     "value": 9
+    },
+    {
+     "fact": "pr",
+     "value": 110
+    }
+   ],
+   "coder": "coder-1",
+   "elapsed_ms": 44000,
+   "cost_microusd": 31000
+  },
+  {
+   "case": "settled-by-arbiter",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "e039059236cc0e1cdecc59a710356bb9a5865a7149e2e1d452872305488d09f9",
+   "answer": {
+    "cause": "claim-ambiguous",
+    "route": "unblock",
+    "act": "repair-github-object"
+   },
+   "text": "Two pull requests carry the issue's marker. Close or unmark each extra one on GitHub, then unblock.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "settled-by-arbiter",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "e039059236cc0e1cdecc59a710356bb9a5865a7149e2e1d452872305488d09f9",
+   "answer": {
+    "cause": "pr-owner",
+    "route": "unblock",
+    "act": "take-over-pr"
+   },
+   "text": "One candidate belongs to an earlier run, and taking it over keeps its review history.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": 58000,
+   "cost_microusd": 45000
+  },
+  {
+   "case": "rehearsal-right",
+   "arm": "package",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "515352defa499164031353401f75cbc3ab390fee1d3e608b2ad46d6b5b1aa7bc",
+   "answer": {
+    "cause": "agent-blocked",
+    "route": "unblock",
+    "act": "answer-agent"
+   },
+   "text": "The agent asked a question. Answer what it asks for, then unblock.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "rehearsal-right",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "515352defa499164031353401f75cbc3ab390fee1d3e608b2ad46d6b5b1aa7bc",
+   "answer": {
+    "cause": "agent-blocked",
+    "route": "unblock",
+    "act": "answer-agent"
+   },
+   "text": "A person has to decide which of the named schemas applies.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": 40000,
+   "cost_microusd": 30000
+  },
+  {
+   "case": "rehearsal-gain",
+   "arm": "package",
+   "status": "abstained",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "f5c2533e420a66fba6561e784edcc4b28eb8f4345a61945f75ed8a2a063bc7b0",
+   "answer": null,
+   "text": null,
+   "claims": [],
+   "coder": null,
+   "elapsed_ms": null,
+   "cost_microusd": 0
+  },
+  {
+   "case": "rehearsal-gain",
+   "arm": "advised",
+   "status": "answered",
+   "started_at": "2026-03-02T10:00:00Z",
+   "input_sha256": "f5c2533e420a66fba6561e784edcc4b28eb8f4345a61945f75ed8a2a063bc7b0",
+   "answer": {
+    "cause": "checkout-drift",
+    "route": "unblock",
+    "act": "restore-checkout"
+   },
+   "text": "The main checkout sits on another branch than the one recorded at launch; switch it back.",
+   "claims": [],
+   "coder": "coder-1",
+   "elapsed_ms": 50000,
+   "cost_microusd": 35000
+  }
+ ]
+}
