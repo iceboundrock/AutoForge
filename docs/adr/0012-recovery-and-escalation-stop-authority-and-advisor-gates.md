@@ -315,7 +315,9 @@ strictly advisory diagnosis only, by a staged go with a gate per tier
 independent checking) now come before any trial launch. Item 4, the
 comparison with the deterministic package on the same real stops, is the
 paired real-case proof, and it moves to the rollout, before general
-availability. Item 5 stands. "Off unless configured" is D13.3's `off`.
+availability. The deterministic package, unmeasured when D4 was written, has
+been measured since, offline ([evaluation](../recovery-mvp-evaluation.md));
+no advisor has been. Item 5 stands. "Off unless configured" is D13.3's `off`.
 "Shown only on an explicit request" means the `on-demand` command or the
 operator's explicit `post-stop` opt-in. Everything shadow-only forbids
 above, advice still never changes.
@@ -436,7 +438,8 @@ comes afterwards and cannot delay or change the stop.
 before `BLOCKED`. "A separate, explicitly invoked, read-only command over a
 saved stop" is D13.3's `on-demand`. The `post-stop` opt-in is the same
 command, which the CLI starts after a `run`, `resume` or `step` has saved
-its stop, printed it and released the lock. It is not a step of that
+its stop, printed it and released the lock. "A saved stop" is a run saved
+as `BLOCKED` or `FAILED` (D13.3). It is not a step of that
 command, and the command's exit status is the stop's. No worker runs it.
 The stop's code it needs across the process boundary is the `stop_code`
 #374 already persists (D10 as amended), so no protocol bump is needed.
@@ -473,12 +476,15 @@ transport, or from either to an unisolated launch.
 *Amended on 2026-12-26 by #661 (D13.5):* the ADR 0005 amendment this
 section asks for is that record's
 [§12](0005-outer-sandbox-and-host-resource-capability-model.md#12-amendment-the-advisor-launch-class-661-2026-12-26),
-specified and not implemented. It keeps every point above, and adds four.
+specified and not implemented. It keeps every point above, and adds six.
 A host that cannot enforce is refused at the pre-launch gate, before
 anything is written. The working directory is created per launch outside
 the repository and removed afterwards. The cache lives inside the private
-home, so no launch shares it. The advice is kept only with the launch's
-enforced receipt.
+home, so no launch shares it. "Provider model auth only" is one environment
+variable, so a login kept in a file or a provider directory is refused. The
+environment is a closed list of the advisor's own, which no `execution`
+allow-list widens. The advice is kept only with the launch's enforced
+receipt.
 
 ### D8. The evidence boundary
 
@@ -512,12 +518,13 @@ and never re-enters as evidence for anything, including a later advisor's
 bundle.
 
 *Amended on 2026-12-26 by #661 (D13.9):* the untrusted section's sources
-are a closed list: `block_reason`, and the `message` of the stopped step's
-`CONTROL_RESULT`, each redacted, bounded and quoted as read context is.
-An excerpt holding anything credential-shaped is dropped whole. Raw logs,
-streams, source, the diff, earlier advice and the environment are never
-sources. The bundle is also what the offline export renders, so the export
-carries nothing the advisor could not see.
+are a closed list, and the list is empty. The saved `block_reason` is not
+on it, whole or in part: it can quote command output, GitHub error text or
+an agent's prose, and nothing saved says which. Text whose provenance is
+not established is left out, and the bundle says so. Raw logs, streams,
+source, the diff, earlier advice and the environment are never sources. The
+bundle is also what the offline export renders, so the export carries
+nothing the advisor could not see.
 
 ### D9. Cost and replay
 
@@ -574,13 +581,15 @@ carries nothing the advisor could not see.
 
 *Amended on 2026-12-26 by #661 (D13.7):* an advisor launch gets no
 correction and no transient retry. `on-demand` makes one launch per
-command, and `post-stop` at most one per saved stop. Its launches are
-kept off `workflow.max_total_steps`, `--max-steps` and D11.4's allowance,
-since charging them would let advice move a run onto a `step-budget` stop.
-The pinned identities gain the stop's identity, the envelope's schema
+command, and `post-stop` at most one per saved stop. Each launch is
+reserved in its advice record before it starts, and the reservation takes
+the place of the run log line above. Its launches are kept off
+`workflow.max_total_steps`, `--max-steps` and D11.4's allowance, since
+charging them would let advice move a run onto a `step-budget` stop. The
+pinned identities gain the stop's identity, the envelope's schema
 version, the mode and the sandbox receipt. #319 and #321 stay frozen under
-ADR 0016 D9, so the advisor defines no counter of its own beyond D9's
-launch count.
+ADR 0016 D9, so the advisor defines no counter of its own beyond that count
+of reservations.
 
 ### D10. Protocol and scope
 
@@ -1181,9 +1190,15 @@ one approves nothing of the next.
 | controlled isolated trial | advisor launches over a corpus of saved stops a maintainer named, each under the advisor launch class (D13.5), outside every run's workflow | preregistration, published on the issue that runs the trial before its first launch: the corpus and how each stop was labelled (D4 item 1), the measures and their thresholds (item 2), and how claims are checked (item 3). Also the maintainer's explicit authorization of that trial, with its launch and time bounds (D13.7) | run inside a workflow step or a scheduler worker; run under `disabled`; reach an operator acting on a live stop as anything but labelled advice; count as the paired proof unless the preregistration said it would |
 | general availability | the modes of D13.3 in a release, for any operator who configures them | the paired real-case proof: the advisor and the deterministic package compared on the same real stops, under the preregistered measures, with the result and a maintainer's go recorded on the rollout issue | anything D13.3 to D13.10 forbid |
 
-The deterministic package itself is still unmeasured (D4), so the paired
-proof has to measure it on the same stops. "Better than nothing" is no
-result.
+The deterministic package has been measured: the evaluation for #375 ran it
+offline, over 17 cases from the suite's own scenarios, and records what it
+found, the gaps included ([evaluation, §8](../recovery-mvp-evaluation.md#8-gates-d-and-a-and-the-gono-go)).
+That record and its verdict stand. What is missing is the paired
+comparison: no advisor has run, and neither arm has been measured on the
+preregistered real stops (the evaluation's
+[§7](../recovery-mvp-evaluation.md#7-what-this-cannot-say) says what its
+cases cannot show). So the paired proof measures both on the same stops.
+"Better than nothing" is no result.
 
 **D13.3. Modes.** Three, under strict key validation:
 
@@ -1195,17 +1210,41 @@ result.
   saved stop, one launch per command. It is read-only over the state, as
   `status` is.
 - **`post-stop`.** An explicit opt-in, never a default. After a `run`,
-  `resume` or `step` has saved a stop and printed its `stop:` line, the CLI
-  starts the same command `on-demand` would, once for that stop
-  (D13.6).
+  `resume` or `step` has itself saved a `BLOCKED` or `FAILED` stop and
+  printed its `stop:` line, the CLI starts the same command `on-demand`
+  would, once for that stop (D13.6). A command that found the run already
+  stopped saved no stop, and starts nothing.
 
-An advisor takes a saved stop whose outcome is `blocked`, `failed`,
-`resumable_error` or `unknown`. A `refused` command saved nothing and its
-route names the refused command (D2), so it gets none, and neither do the
-stops by design. A scheduler namespace's stop is `on-demand` only, after
-the scheduler has exited, against that issue's namespace state directory,
-as `unblock` is (ADR 0008 D9.4). No worker runs an advisor. A dry run
-renders the bundle and launches nothing.
+**What a saved stop is.** An advisor, a trial and the export take only a stop
+that the strictly loaded state holds by itself. `classify_state` reads a
+stop from a saved phase of `BLOCKED` or `FAILED` and nowhere else. The other
+outcomes that need recovery exist only in the command that ended:
+
+| Outcome | What the saved state holds | Diagnosed or exported |
+|---|---|---|
+| `blocked` | phase `BLOCKED`, `block_reason`, and the `stop_code` its sink saved | yes |
+| `failed` | phase `FAILED`, `block_reason`, and the `stop_code` its sink saved | yes |
+| `resumable_error` | the last saved phase, which loads as a run in progress; no `stop_code` | no |
+| `unknown` | whatever was saved last, if anything; nothing that names the error as a stop | no |
+| `refused` | nothing of the refused command | no |
+| `awaiting_input` | nothing: no state can hold one (#126) | no |
+
+For a "no" row the command says that the state holds no saved stop, starts
+nothing and writes nothing. The operator keeps the `stop:` line, the run log
+and `resume`, as today. The run log, the error's text and a phase that looks
+stuck are never read as a stop in its place. A source for those outcomes
+would be a typed record written when the command ends, which is a persisted
+change: it needs its own amendment and #23 (D10). The stops by design get no
+advice either.
+
+A stop with no saved code, or a code this controller does not know, is still
+diagnosable. Its code is `unknown`, as `saved_stop_code` reads it, and is
+never derived from the reason's text.
+
+A scheduler namespace's stop is `on-demand` only, after the scheduler has
+exited, against that issue's namespace state directory, as `unblock` is (ADR
+0008 D9.4). No worker runs an advisor. A dry run renders the bundle and
+launches nothing.
 
 **D13.4. The permission chain.** Four stages, in this order. Each stage
 reads what the one before produced, and only the last one acts.
@@ -1233,11 +1272,13 @@ resource by resource. What it amounts to:
 
 | Requirement | What holds it |
 |---|---|
-| `sandbox.mode: disabled` refuses the advisor before anything is launched or written: the refusal names the mode, and the stop, its exit status and its route are as before | ADR 0005 D12.1 as amended; there is no fallback to an unsandboxed launch or to another transport |
+| `sandbox.mode: disabled` refuses the advisor before anything is launched, reserved or written: the refusal names the mode, and the stop, its exit status and its route are as before | ADR 0005 D12.1 as amended; there is no fallback to an unsandboxed launch or to another transport |
 | a host that cannot enforce refuses at the pre-launch gate, under `required` (and under `preferred`, which ADR 0009 D7 made `required`), with nothing written | ADR 0005 D12.2 as amended |
 | the working directory is private and empty: a directory the controller creates for this launch, outside the repository, and removes afterwards | ADR 0005 D4.1, D8.4 as amended |
-| the evidence bundle is the one input, projected read-only | ADR 0005 D5.1 as amended |
-| provider model auth only, through the provider's declaration, and no GitHub or git credential | ADR 0005 D7.1, D7.2 as amended; `child_env` as for every launch |
+| the evidence bundle is the one evidence input, projected read-only | ADR 0005 D4.2, D5.1 as amended |
+| provider model auth only: one environment variable, the selected model's. A login file, a provider directory and a keyring are refused, and no GitHub or git credential is passed | ADR 0005 D7.1, D7.2 as amended; `child_env`'s overrides as for every launch |
+| an environment of its own, from a closed list: no entry of an `execution` allow-list and no provider prefix reaches it | ADR 0005 D8.2 as amended |
+| no configuration root or settings file of the operator's, and nothing the provider writes outlives the launch | ADR 0005 D8.1, D8.3 as amended |
 | no workspace, no `.git` entry, no git common dir, object store or other worktree, no state directory, run log, journal or lock | ADR 0005 D5.1, D6.1 as amended |
 | a private per-launch home, temp directory and cache, and no persistent cache shared with any launch | ADR 0005 D5.1, D8.1 as amended |
 | the network position every REMOTE agent has today: the host network, host abstract sockets unreachable, general egress open | ADR 0005 D9.1 as amended; never called "network sandboxed" |
@@ -1254,8 +1295,8 @@ fixed:
 
 1. the command saves its stop and prints its `stop:` line;
 2. it finishes what it does at any stop and releases the repository lock;
-3. only then does the CLI start the advisor, with the stop's identity
-   (D13.7) taken from the state as saved;
+3. only then does the CLI start the advisor, handing it the identity of the
+   stop it saved (D13.7), taken before the lock was released;
 4. the command exits with the stop's status, whatever the advisor did.
 
 So the advisor is never a step of `run`, `resume`, `step` or `unblock`. It
@@ -1264,49 +1305,111 @@ command would. It adds no phase, `Settlement` value or `durable_pause`
 predicate, and is never `AWAITING_INPUT`. A scheduler sees the issue
 `terminal` at once, as today (D6).
 
-A failed advisor (refused, killed at a limit, crashed, interrupted, or
-returning an envelope that does not validate) leaves the stop, the
-`stop:` line, `block_reason`, the saved `stop_code`, `status`'s `stop`
-object and its routes, the exit status, the run log and every piece of
-evidence exactly as they were. Its own outcome goes into its advice record
-(D13.8), and nothing else records it. A crash while it runs loses the
-advice and nothing else (D2's crash window). The operator can ask again
-`on-demand`. `post-stop` does not retry.
+**The state may have moved.** Once the lock is released another command can
+change the run. The advisor command reads the state once, through the strict
+loader, and builds the bundle from that one read:
+
+- under `post-stop`, a state whose stop is not the one handed over, or whose
+  digest differs from it, is refused: the run has moved on;
+- under either mode, a state that is missing, that the loader refuses or
+  that holds no saved stop is refused, naming which;
+- a change after that read does not stop the launch. The advice is about the
+  stop it pins. Whenever it is shown, the state is read again, and advice
+  whose stop or digest is no longer the run's, or cannot be compared, is
+  labelled as about an earlier state.
+
+**What a failure leaves.** A refusal before the launch is reserved (D13.7)
+is a message and nothing else: `disabled`, a host that cannot enforce, an
+authentication layout ADR 0005 §12 refuses, a state without the stop, or a
+bound already spent. It writes no advice record. A launch that was reserved
+and then failed (at setup, killed at a limit, crashed, interrupted, or
+returning an envelope that does not validate) has that outcome in its own
+advice record and nowhere else.
+
+Either way the stop, the `stop:` line, `block_reason`, the saved
+`stop_code`, `status`'s `stop` object and its routes, the exit status, the
+run log and every piece of evidence stay exactly as they were. A crash
+while the advisor runs loses the advice and leaves the reservation spent
+(D2's crash window). The operator can ask again `on-demand`, within the
+bounds. `post-stop` does not retry.
 
 **D13.7. Counted launches and replay identity.**
 
-- **Every advisor launch is counted**, as D9 says: one physical launch,
-  with a record of its own and producer `advisor`, and it counts in ADR
-  0011 D7.3's launch denominator. A trial's launches are counted the same
-  way.
+- **Every advisor launch is counted before it starts.** Its advice record is
+  created as a *reservation*, and the reservation is the count. It has
+  producer `advisor`, and it is what ADR 0011 D7.3's launch denominator
+  counts for an advisor. A launch without a reservation does not happen.
 - **Its bounds are counts and time.** `on-demand` makes one launch per
-  command, and `post-stop` at most one per saved stop. An envelope that
-  does not validate gets no correction launch, and a failed launch gets
-  no transient retry. Each launch runs under its profile's idle and
-  maximum-runtime limits. A cap on advisor launches per run is enforced
-  as a count. A provider's cost figure is reported only as an estimate,
-  labelled so, and bounds nothing.
+  command, and `post-stop` at most one per saved stop. A cap on advisor
+  launches per run covers both modes. A trial has the launch bound its
+  authorization names, and its reservations lie in the trial's own
+  directory under the same rules. An envelope that does not validate gets no
+  correction launch, and a failed launch gets no transient retry. Each
+  launch runs under its profile's idle and maximum-runtime limits. A
+  provider's cost figure is reported only as an estimate, labelled so, and
+  bounds nothing.
+- **Admission is atomic.** After every refusal that needs no count, the
+  command takes the *advice lock*, an exclusive `flock` in the directory of
+  the run's advice records. Under it, it reads every record there strictly,
+  checks the bounds, creates its reservation exclusively, and makes it and
+  its directory entry durable. Then it releases the lock and launches. Two
+  commands can therefore never both take the last launch, or both take the
+  `post-stop` launch of one stop. The lock is not held during the launch. It
+  is taken with no other AutoForge lock held, so it adds no lock order. A
+  lock that is not obtained within a bounded wait, a filesystem without a
+  local kernel lock, and a write that fails each end the command with no
+  launch.
+- **A reservation is never given back.** What each moment leaves:
+
+  | Moment | The advice record | Launches counted |
+  |---|---|---|
+  | refused before the reservation | none | 0 |
+  | reserved, and the launch has not started or is running | `reserved` | 1 |
+  | the launch ended, whatever its result | `completed`, with the outcome, and the receipt when there is one | 1 |
+  | the controller died after reserving, or the completion could not be written | stays `reserved`, and is shown as not completed: whether the model ran is not known | 1 |
+  | a record that cannot be read, or that is not this run's | left as it is | unknown: no further launch is admitted for the run until the operator resolves it |
+
+  An uncertain launch counts as one, so the count can exceed the launches
+  that happened and never falls short of them. No later command relaunches,
+  completes or removes a reservation it did not make. Deleting the directory
+  is the operator's act, like deleting a run log, and forgets the count.
+- **Completion adds and never retries.** The command that reserved the
+  launch replaces its own reservation once, atomically and under the advice
+  lock, with the outcome, the sandbox receipt and the envelope. If that
+  write fails, the advice is not shown, since its receipt was not kept.
 - **Advisor launches are kept off the run's budgets.** They are not
   charged to `workflow.max_total_steps`, `--max-steps` or a step's
   automatic-relaunch allowance (D11.4), and none of those bounds reads
   them. Charging them would let asking for advice move a run onto a
   `step-budget` stop, which would be a route changed by advice.
-- **Replay identity.** Each advice record pins: the stop's identity (run
-  id, the phase and the history entry the stop was saved with, its
-  `stop_code`, and the digest of the state file read); the digest of the
-  evidence bundle and of the prompt template; the envelope's schema
-  version; the mode; the gate record that approved the tier (the
-  preregistration for a trial, the rollout go for general availability);
-  the provider, model and effort; and the sandbox receipt. A replay runs
-  over the pinned bundle. It never re-reads live GitHub into an old
-  bundle, and it is a counted launch like any other.
+- **Replay identity.** Each advice record pins, from the reservation on:
+  the stop's identity; the digest of the evidence bundle and of the prompt
+  template; the envelope's schema version; the mode; the gate record that
+  approved the tier (the preregistration for a trial, the rollout go for
+  general availability); and the provider, model and effort. The completion
+  adds the sandbox receipt.
+- **The stop's identity is what the state holds.** It is the run id, the
+  phase (`BLOCKED` or `FAILED`), the number of entries in `unblock_history`,
+  the `stop_code` as `saved_stop_code` reads it (`unknown` included), and
+  the digest of the state file's bytes as read. The state keeps no history
+  entry for a stop, so none is named. The run id and that number tell the
+  stops of a run apart: only an applied `unblock` leaves `BLOCKED`, each
+  adds one entry, and nothing leaves `FAILED`. They are the key of
+  `post-stop`'s one launch. The digest says whether the state is still the
+  one read.
+- **A replay runs over the pinned bundle,** whose bytes the record keeps. A
+  bundle that is missing or does not match its digest refuses the replay.
+  It never re-reads live GitHub into an old bundle, and it is reserved and
+  counted like any other launch.
 
 **D13.8. Advice records, kept apart.** An advice record lives in its own
-directory beside the run's logs, written by the controller once the
-launch has ended. It is not in `state.json`, `events.jsonl`, a step's
-`execution.json` or the effect journal. No recovery path, check, sink,
-classification or `unblock` decision reads it, and neither does the
-deterministic package or a later evidence bundle. It is shown only on
+directory beside the run's logs. The controller creates it as the
+reservation before the launch and completes it after (D13.7). It is not in
+`state.json`, `events.jsonl`, a step's `execution.json` or the effect
+journal, and the advice lock is not the repository lock. Only the admission
+of a later advisor launch reads it for a decision, and only to count. No
+recovery path, check, sink, classification or `unblock` decision reads it,
+and neither does the deterministic package or a later evidence bundle. It is shown only on
 request: by the command that ran it, by an explicit show command, or
 after the stop under `post-stop`. When shown, it is labelled as advice,
 with its identities (D13.7) and the facts it claimed, each marked checked
@@ -1314,18 +1417,42 @@ or unchecked (D4 item 3). Like the run log, it is local runtime output,
 redacted when it is written. It is never committed and never published
 to GitHub, since no effect kind exists for it and none is planned (D10).
 
-**D13.9. Safe excerpts.** D8's labelled untrusted section is where any
-text goes that is not a typed fact. Its sources are a closed list:
-`block_reason`, and the `message` of the `CONTROL_RESULT` the stopped
-step's agent returned, as the state saved them. Each is redacted with the
-run-log redactor, bounded and quoted as read context is
-(`read_context.py`: a cut says what it left out), and dropped whole, not
-partly redacted, when it holds anything credential-shaped. Never sources:
-stdout, stderr, `progress.log`, `events.jsonl` or any other raw log, a
-provider's stream, source files, the diff, an earlier advice record, and
-the environment. Source and model text are hostile. An excerpt is quoted
+**D13.9. Safe excerpts.** An excerpt is text in the bundle that is not a
+typed fact. It is safe only when its producer is known, from something typed
+that was saved with it, and that producer cannot have put command output, a
+log, a credential or other excluded material in it. Redacting, quoting and
+bounding a text do not change where it came from, so none of them makes an
+excerpt safe. **Where the provenance is not established, the text is left
+out,** from the export and from the advisor's input alike.
+
+No text the state saves meets that today, so the list of sources is empty:
+
+| Saved text | Why its provenance is not established | In the bundle |
+|---|---|---|
+| `block_reason` of a controller's stop | the sink takes command output, GitHub error text and PR bodies; a failed pre-merge command puts up to 2,000 characters of its output there | omitted |
+| `block_reason` of an agent's stop (the `message` of its `CONTROL_RESULT`) | an agent can paste anything it read, a log included; and `agent-blocked` is also the code of stops whose text the controller wrote around other text | omitted |
+| the text of a finding, a resolution, a verification failure or an `unblock` reason | prose of an agent or a person, or an error's text | omitted |
+| an effect record's conflict reason, a live decision's detail, an error's text | may quote GitHub or a command | omitted |
+
+The `stop_code` does not help: it says why the run stopped, not who wrote
+each part of the text. The bundle says, as a typed fact, that a reason was
+saved and left out, and the operator reads it in `status`, as today. What
+stands in its place is the controller's own fixed text for the code
+(`recovery_package.py`'s diagnosis), which quotes nothing.
+
+Never sources, whatever their provenance: stdout, stderr, `progress.log`,
+`events.jsonl` or any other raw log, a provider's stream, source files, the
+diff, an earlier advice record, and the environment.
+
+A source joins the list only by a dated amendment here. It names the
+producer, says what typed fact shows the provenance, and brings a test over
+the suite's failure fixtures. If that fact has to be persisted, it goes to
+#23 first (D10). An admitted excerpt would still be redacted with the
+run-log redactor, bounded and quoted as read context is (`read_context.py`:
+a cut says what it left out), and dropped whole when it holds anything
+credential-shaped. Source and model text are hostile: an excerpt is quoted
 evidence, never an instruction to the advisor or to the controller, and
-nothing the advisor says about an excerpt counts as checked.
+nothing the advisor says about it counts as checked.
 
 **D13.10. The negative cases.** Each of these ends as it does today, and
 advice cannot change how.
@@ -1356,8 +1483,18 @@ record or launch class exists, and `LaunchClass` keeps its two members
 runs in its four stages, in order, and only the last one executes
 (`test_adr_0012_permission_chain_runs_from_facts_to_execution`). D13.10
 takes every negative case, and advice grants nothing in any of them
-(`test_adr_0012_negative_cases_grant_no_execution_and_no_edge`). Each
-requirement of D13.5 names decisions that ADR 0005 §12 amends
+(`test_adr_0012_negative_cases_grant_no_execution_and_no_edge`). Only a
+state saved as `BLOCKED` or `FAILED` is a saved stop
+(`test_adr_0012_only_a_saved_blocked_or_failed_stop_is_diagnosed`), and the
+unblock trail tells a run's stops apart
+(`test_adr_0012_the_unblock_trail_tells_the_stops_of_a_run_apart`). Every
+moment after a reservation counts as a launch
+(`test_adr_0012_every_reserved_launch_counts`). A saved reason does quote
+command output, and the record omits it
+(`test_adr_0012_a_saved_reason_quotes_command_output_and_is_no_excerpt`).
+The advisor's credential modes and environment are closed lists
+(`test_adr_0005_advisor_gets_one_env_credential_and_a_closed_environment`).
+Each requirement of D13.5 names decisions that ADR 0005 §12 amends
 (`test_adr_0012_advisor_requirements_are_amendments_of_adr_0005`). The
 record names no protocol past the current one, and its links resolve
 (`test_adr_0012_claims_no_protocol_number_and_its_links_resolve`). The

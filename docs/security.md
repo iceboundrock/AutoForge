@@ -235,18 +235,28 @@ Once it ships, it is meant to work like this:
 
 - It is off unless you configure it. Once configured, it runs only when
   you ask for it about a stop that is already saved, unless you opt in to
-  running it after each stop. It never delays or changes the stop, its
-  exit status or its route.
+  running it after each stop. Only a run saved as `BLOCKED` or `FAILED` has
+  a stop to ask about. It never delays or changes the stop, its exit status
+  or its route.
+- Each launch is counted before it starts, against a limit of its own. A
+  launch that crashed still counts, and none is retried for you.
 - Its advice grants nothing. Every recovery step is still your command,
   decided again by the controller from its own reads. Nothing the advice
   says is run, applied or posted for you.
 - It runs only inside an enforced outer sandbox. Under `sandbox.mode:
   disabled`, or on a host that cannot enforce, it is refused. Its
   working directory is private and empty, and it reads one
-  controller-built evidence file. It gets no repository, no git, no
-  controller state and no GitHub credential, only its model credential
-  and the host network every agent has. So the redacted evidence and that
-  credential can still leave over the network.
+  controller-built evidence file. That file holds facts the controller
+  recorded, never the text of the stop's reason, which can quote command
+  output. It gets no repository, no git, no controller state and no GitHub
+  credential.
+- It gets one model credential, as an environment variable. A sign-in kept
+  in a file, a provider directory or a keyring is refused, because the
+  advisor could read more there than the credential, or leave something for
+  a later agent. No variable you add to an `execution` allow-list reaches
+  it, and neither do your provider settings.
+- It has the host network every agent has. So the evidence file and that
+  one credential can still leave over the network.
 
 ### Redaction is a baseline
 

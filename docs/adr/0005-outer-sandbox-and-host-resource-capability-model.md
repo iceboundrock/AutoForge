@@ -2321,8 +2321,11 @@ and nothing changes for a REMOTE agent or an export command.
 The class differs from a REMOTE agent in one way that shapes every entry.
 An agent needs a repository to change. An advisor reads one controller-built
 file and answers, so it gets no workspace, no git and no controller state.
-What it can still reach is the network and its own model credential, the
-same residual a REMOTE agent has (D2.1).
+What it can still reach is the network and one model credential, a residual
+a REMOTE agent has too (D2.1). D2.1's other residual, a `dir-rw` provider
+directory shared by every launch that projects it, does not arise: no
+directory outlives an advisor launch (D7.1 below). So an advisor can
+neither read what an earlier launch left nor leave anything for a later one.
 
 - **D3.1.** The advisor launch is covered: it is a launch AutoForge makes
   outside itself, under the same policy compiler. ADR 0012 D13.2's
@@ -2333,13 +2336,17 @@ same residual a REMOTE agent has (D2.1).
   command creates for this launch with a fresh name in the system's
   temporary directory, outside the repository and its common dir, and
   removes after the launch ends, as `doctor`'s minimal launches do (D14.1).
-  It is the one writable projection besides the private mounts.
-- **D4.2.** Two controller-owned sources are projected: the working
-  directory (writable) and the evidence bundle (one regular file,
-  read-only, in a second fresh directory beside it). Both follow C1 to C7
-  as written. Neither lies under a denied root, so neither needs a
-  carve-out. The C4 denied roots are those of a REMOTE agent, and every
-  worktree of the repository is among them.
+  It is the one writable projection besides the private mounts, and what is
+  left in it is never read.
+- **D4.2.** Three controller-owned sources are projected, each made for this
+  launch and removed after it: the working directory (writable), the
+  evidence bundle (one regular file, read-only, in a second fresh directory
+  beside it), and the directory of the launch's own support files
+  (read-only): #165's overrides and what the adapter writes for every
+  launch, such as a staged helper. The support files hold no credential and
+  no evidence. All follow C1 to C7 as written. None lies under a denied
+  root, so none needs a carve-out. The C4 denied roots are those of a
+  REMOTE agent, and every worktree of the repository is among them.
 - **D5.1.** The advisor's column of the resource table, row by row. "Absent"
   means not projected.
 
@@ -2362,8 +2369,8 @@ same residual a REMOTE agent has (D2.1).
   | provider executables and libraries | read-only: the resolved install roots |
   | system runtime | as for a REMOTE agent |
   | operator-declared read-only paths | absent |
-  | provider configuration | projected, as the provider declares and #149 / #132 select |
-  | provider model auth | projected through its declaration (D7.1 below) |
+  | provider configuration | absent: no configuration root or settings file of the operator's; only the launch's own support files, read-only (D8.3 below) |
+  | provider model auth | one environment variable, the selected model's; no login file and no provider directory (D7.1 below) |
   | GitHub and git credentials | absent, refused |
   | SSH (`~/.ssh`, the agent socket) | absent, refused |
   | keyrings, D-Bus, path-named IPC sockets, `/run`, `$XDG_RUNTIME_DIR` | absent |
@@ -2381,70 +2388,107 @@ same residual a REMOTE agent has (D2.1).
   controller reads no commit an advisor made. D6.7's residual, the
   operator's unpushed work being readable in the shared git directory,
   does not arise, because the directory is absent.
-- **D7.1.** The provider's model credential is projected through its
-  declaration, as for an agent: `env`, `file-ro` or `dir-rw`. Nothing
-  else from the provider's state directory is offered. A `dir-rw` item
-  is still the persistent write channel D2.1 names, shared with every
-  launch that projects it. That is accepted for the same reason as for a
-  REVIEW launch: what the advisor's provider loads from there can at
-  worst steer advice, which conveys no permission (ADR 0012 D13.4).
-- **D7.2.** Unchanged and required: a `keyring` item, and a `dir-rw` item
-  on an operator configuration root, refuse the advisor at compile time.
-  The refusal leaves the stop as it was.
-- **D7.4.** The accepted exposure is the same: any tool in the advisor's
-  sandbox can read its model credential.
+- **D7.1.** At most one item is granted: the environment variable that holds
+  the selected model's credential. The advisor's configuration names it, and
+  it must be an `env` item the provider declares. A provider that declares
+  several (OpenCode declares every `*_API_KEY` it is given) has the others
+  left out of the environment, never passed along. By mode:
+
+  | Mode | advisor |
+  |---|---|
+  | `none` | nothing to grant: a model that needs no credential gets none |
+  | `env` | granted: the one named variable |
+  | `file-ro` | refused: AutoForge never reads a login file (D7.2), so it cannot show that the file holds the model credential and nothing else |
+  | `dir-rw` | refused: it holds files unrelated to the credential, and it is a persistent write channel to every later launch that projects it |
+  | `keyring` | refused, as for every launch (D7.2) |
+
+  So a login kept in `~/.claude/.credentials.json`, `$CLAUDE_CONFIG_DIR`,
+  `$PI_CODING_AGENT_DIR` or the directory of `$OPENCODE_DB` cannot run an
+  advisor, and the refusal names the mode and the `env` alternative. A
+  layout is admitted later only by an amendment here that records a
+  mechanism which isolates it: nothing readable but the one credential, and
+  nothing written that outlives the launch.
+- **D7.2.** Unchanged, and stricter by D7.1 above: every refused mode, a
+  named variable that is unset or that the provider does not declare, and
+  an install root that is or contains an operator configuration root each
+  refuse the advisor at compile time. Nothing is written, and the stop is
+  as it was.
+- **D7.4.** The accepted exposure is the same, for that one credential: any
+  tool in the advisor's sandbox can read it.
 - **D8.1.** A private home per launch, and the cache inside it. No
   persistent cache is shared with an agent, another advisor or the
   operator, so nothing an implementer wrote runs inside an advisor's
   provider. This is the cross-launch poisoning that §2.5 keeps REVIEW
   out of.
-- **D8.2.** The environment is the agent environment, rewritten as for
-  every launch (`child_env`). No GitHub or git credential is passed, and
-  no command allow-list applies, since an advisor runs no repository
-  command.
-- **D8.3.** The provider's configuration roots are projected as the
-  provider declares them. MCP servers, plugins and hooks stay off, as for
-  every launch. The adapter asks for the smallest tool surface the
-  provider supports, which is defence in depth and never the boundary
-  (D11.1 below).
-- **D8.4.** The advisor's working directory and its bundle's directory
-  are controller-owned and removed by the command that made them, after
-  the launch. Neither is under `<git common dir>/autoforge/sandbox`. The
-  advice record is written by the controller after the launch, beside the
-  run's logs (ADR 0012 D13.8). No advisor sees it.
+- **D8.2.** The environment is the advisor's own, built from nothing by the
+  closed list below. It is not the agent environment: an operator may have
+  added any variable to that one, an unrelated credential included.
+
+  | Names | advisor |
+  |---|---|
+  | `PATH`, `HOME`, `USER`, `LOGNAME`, `TERM`, `TMPDIR`, `TZ`, `LANG`, `LANGUAGE`, `LC_*`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` | passed, rewritten as D8.2 says |
+  | `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | passed only where the path resolves inside a projection, as D8.2 says |
+  | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `http_proxy`, `https_proxy`, `no_proxy` | passed; a value that holds a credential refuses the launch, naming the variable |
+  | the selected model's credential variable (D7.1 above) | passed |
+  | what `child_env` sets for every launch (`GH_CONFIG_DIR`, the placeholder tokens, `GIT_CONFIG_GLOBAL`, ...) | set by the controller; none holds a credential |
+  | another variable the provider needs, declared for an advisor by its exact name | passed when it is a switch, an endpoint or a path made for this launch; a value that holds a credential refuses the launch |
+  | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` | not passed: an advisor commits nothing |
+  | `execution.env_allowlist`, `execution.env_allowlist_extra`, `execution.agent_env_allowlist_extra`, `execution.command_env_allowlist_extra` | not read: no entry of the operator's reaches an advisor |
+  | a provider's `*` prefix (`ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, ...) | not used: a prefix covers names nobody listed |
+
+  A name on no row is not passed. A provider that needs one refuses the
+  advisor, naming it; the list is never widened at launch.
+- **D8.3.** No configuration root is projected, in any mode: not the
+  provider's operator configuration roots, not a settings file in them
+  (`~/.claude/settings.json` can hold environment variables and hooks), and
+  not a directory dedicated to AutoForge's launches. A provider finds the
+  empty private home, and what it writes there is discarded with it. MCP
+  servers, plugins and hooks stay off, as for every launch. The adapter
+  asks for the smallest tool surface the provider supports, which is
+  defence in depth and never the boundary (D11.1 below).
+- **D8.4.** The advisor's working directory, its bundle's directory and its
+  support files' are controller-owned and removed by the command that made
+  them, after the launch. None is under `<git common dir>/autoforge/sandbox`.
+  The advice record is reserved by the controller before the launch and
+  completed after it, beside the run's logs (ADR 0012 D13.7, D13.8). No
+  advisor sees it.
 - **D9.1.** The network position of a REMOTE agent: the host network
   namespace, host abstract sockets unreachable, general egress open. The
   advisor needs its model API. What the sandbox lets it read can leave
-  over the network (D2.1's out-of-scope egress): the redacted bundle and
-  its model credential. "Network sandboxed" is never claimed.
+  over the network (D2.1's out-of-scope egress): the bundle and its one
+  model credential. "Network sandboxed" is never claimed.
 - **D10.4.** The execution facts of an advisor launch are those of any
   launch: the backend, its version, `enforced`, the teardown fact and the
   network position. They are copied into the advice record as its sandbox
   receipt. Advice whose launch has no `enforced: true` receipt is never
   shown as advice.
-- **D10.8.** A setup failure refuses the advice and nothing else. The
-  stop, its exit status and its route stay as they were (ADR 0012 D13.6),
-  and nothing is retried.
+- **D10.8.** A setup failure ends the advice and nothing else. The stop, its
+  exit status and its route stay as they were (ADR 0012 D13.6). It comes
+  after the launch was reserved, so the reservation stays spent and records
+  it (ADR 0012 D13.7), and nothing is retried.
 - **D11.1.** A provider-native sandbox, a tool restriction or a prompt is
   never the advisor's boundary. The outer sandbox is.
 - **D12.1.** Under `disabled` the advisor is refused before anything is
-  launched or written. Logical isolation is not enough for this class,
-  since an unsandboxed advisor would run as the operator with the
-  operator's whole filesystem. Under `required` every advisor launch is
+  launched, reserved or written: no advice record is made. Logical
+  isolation is not enough for this class, since an unsandboxed advisor would
+  run as the operator with the operator's whole filesystem. Under `required` every advisor launch is
   enforced or refused.
 - **D12.2.** The pre-launch gate runs before an advisor launch. A host
   that cannot enforce refuses it there, naming the missing capability,
-  with nothing written. `preferred` is `required` here, as ADR 0009 D7
-  makes it everywhere. There is no fallback to logical isolation, and no
+  with nothing reserved or written. `preferred` is `required` here, as ADR
+  0009 D7 makes it everywhere. There is no fallback to logical isolation, and no
   fallback to the separately approved read-only transport ADR 0012 D7
   names.
 - **D12.4.** A dry run shows the advisor class's compiled policy beside
   the others and launches nothing. `doctor` reports whether this host
   could enforce it, from the capability result it already has.
-- **D13.1.** A provider declares what an advisor launch needs as data, as
-  for an agent. It emits no mount or sandbox flag. A provider that cannot
-  run on an empty working directory with one read-only input cannot be an
-  advisor, and the adapter says so before any launch.
+- **D13.1.** A provider declares what an advisor launch needs as data, in a
+  declaration of its own: the `env` items it can sign in with and the exact
+  names D8.2 above admits. Its agent declaration is not reused, since that
+  one names login files, directories and settings. It emits no mount or
+  sandbox flag. A provider that cannot run on an empty working directory,
+  an empty home and one read-only input cannot be an advisor, and the
+  adapter says so before any launch.
 - **D13.2.** The controller facts of an advisor launch (its class, the
   working directory, the bundle's path, the denied roots) come from the
   advisor's own module, not from `ControllerEngine`. The engine gains no

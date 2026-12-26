@@ -8,12 +8,18 @@ No launch here: every test compiles a description from real paths under
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from autoforge.config import ProfileConfig, default_config
+from autoforge.config import (
+    DEFAULT_ENV_ALLOWLIST,
+    ENV_ALLOWLIST_REACH,
+    ProfileConfig,
+    default_config,
+)
 from autoforge.config_placement import config_file_placement_problem
 from autoforge.errors import SandboxLaunchRefusedError
 from autoforge.providers import ClaudeCodeProvider, OpenCodeProvider, PiProvider
@@ -1150,4 +1156,35 @@ def test_adr_0005_advisor_column_takes_every_resource_row():
         assert advisor[row].startswith("absent"), row
     assert "none persistent" in advisor["build and tool cache (`XDG_CACHE_HOME`)"]
     assert "evidence bundle, read-only" in advisor["per-launch read context (ADR 0004 D10.2)"]
+    assert advisor["provider configuration"].startswith("absent")
+    assert advisor["provider model auth"].startswith("one environment variable")
     assert "ADVISOR" not in LaunchClass.__members__
+
+
+def test_adr_0005_advisor_gets_one_env_credential_and_a_closed_environment():
+    """ADR 0005 §12 D7.1 and D8.2 (#661, PR #676 R1-F1): of the credential
+    modes a provider can declare, an advisor is granted ``env`` alone, so it
+    reads no provider directory and leaves nothing in one. Its environment
+    decides every name of the default allow-list, and reads none of the
+    ``execution`` allow-lists, which can carry an unrelated credential. A
+    mode, a default name or an allow-list key added later has no answer here
+    until someone decides one."""
+    adr = Path(__file__).resolve().parents[1] / "docs" / "adr"
+    text = (adr / "0005-outer-sandbox-and-host-resource-capability-model.md").read_text()
+    s12 = text[text.index("\n## 12. Amendment: the advisor launch class") :]
+
+    modes = {row[0].strip("`"): row[1] for row in _resource_rows(s12, "Mode | advisor |")}
+    assert set(modes) == {mode.value for mode in AuthMode}
+    assert [mode for mode, answer in modes.items() if answer.startswith("granted")] == ["env"]
+    for mode in (AuthMode.FILE_RO, AuthMode.DIR_RW, AuthMode.KEYRING):
+        assert modes[mode.value].startswith("refused"), mode
+
+    names: dict[str, str] = {}
+    for cell, answer in _resource_rows(s12, "Names | advisor |"):
+        names |= dict.fromkeys(re.findall(r"`([^`]+)`", cell), answer)
+    assert sorted(set(DEFAULT_ENV_ALLOWLIST) - set(names)) == []
+    for name in DEFAULT_ENV_ALLOWLIST:
+        assert names[name].startswith("not passed" if name.startswith("GIT_") else "passed"), name
+    for key in ENV_ALLOWLIST_REACH:
+        assert names[f"execution.{key}"].startswith("not read"), key
+    assert names["ANTHROPIC_*"].startswith("not used")

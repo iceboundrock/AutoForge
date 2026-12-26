@@ -245,8 +245,8 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        amended by #661 (D13, implementation pending):
                                        strictly advisory diagnosis in three tiers, its
                                        modes, the permission chain from facts to the
-                                       controller's execution, counted launches, advice
-                                       records kept apart, and the advisor launch class
+                                       controller's execution, launches reserved before
+                                       they start, advice records kept apart, and the advisor launch class
                                        ADR 0005 §12 specifies;
                                        the container sandbox backend (accepted with
                                        required changes, retired in #628): the

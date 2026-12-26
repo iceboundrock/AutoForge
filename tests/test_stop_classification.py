@@ -77,6 +77,7 @@ from tests.test_engine import (
     _analyzed,
     _epic_result,
     _in_merge,
+    _in_merge_on_commit,
     _in_ready,
     _in_review,
     _in_update_epic,
@@ -984,10 +985,10 @@ def test_adr_0012_gate_a_takes_every_reason_family_and_code():
 
 def _adr_0012_d13_table(header: str) -> list[list[str]]:
     """The body rows of the table in ADR 0012 D13 whose header row starts
-    with ``| <header> |``, each row as its stripped cells."""
+    with ``| <header> |`` (indented or not), each row as its stripped cells."""
     text = ADR_0012.read_text(encoding="utf-8")
     start = text.index("\n### D13. ")
-    lines = text[start : text.index("\n## ", start)].splitlines()
+    lines = [line.strip() for line in text[start : text.index("\n## ", start)].splitlines()]
     (at,) = [i for i, line in enumerate(lines) if line.startswith(f"| {header} |")]
     rows = []
     for line in lines[at + 2 :]:
@@ -1036,12 +1037,102 @@ def test_adr_0012_negative_cases_grant_no_execution_and_no_edge():
     assert "**`DENY`**" in d3 and "**`INCONCLUSIVE`**" in d3
 
 
+def test_adr_0012_only_a_saved_blocked_or_failed_stop_is_diagnosed():
+    """ADR 0012 D13.3 (#661, PR #676 R1-F3): an advisor or an export takes a
+    stop the loaded state holds by itself. ``classify_state`` gives one for a
+    saved BLOCKED or FAILED alone; a resumable or unknown error, or a refusal,
+    is only ever the ending command's
+    (``test_fixture_resumable_timeout_keeps_the_phase``), so the record says
+    no for it. A stop with no saved code still has its outcome."""
+    rows = {row[0].strip("`"): row for row in _adr_0012_d13_table("Outcome")}
+    assert set(rows) == set(_adr_0012_table("D2"))
+    diagnosed = {outcome for outcome, row in rows.items() if row[2] == "yes"}
+    assert all(row[2] in ("yes", "no") for row in rows.values())
+    loaded = {phase: classify_state(_state(phase)) for phase in Phase}
+    assert {stop.outcome.value for stop in loaded.values()} & set(rows) == diagnosed
+    assert {phase for phase, stop in loaded.items() if stop.outcome.value in diagnosed} == {
+        Phase.BLOCKED,
+        Phase.FAILED,
+    }
+    assert loaded[Phase.BLOCKED].code is loaded[Phase.FAILED].code is C.UNKNOWN
+
+
+def test_adr_0012_the_unblock_trail_tells_the_stops_of_a_run_apart():
+    """ADR 0012 D13.7 (#661, PR #676 R1-F3): the state keeps no entry for a
+    stop, so the record names one by its run and the length of
+    ``unblock_history``. That holds while an applied unblock is the only way
+    out of BLOCKED, one place appends to the trail, and nothing shortens or
+    replaces it."""
+    changes = [
+        f"{path.name}: {line.strip()}"
+        for path in sorted(SRC.glob("*.py"))
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if re.search(r"\.unblock_history(\.\w+\(|\[.*\] = | = )|del .*unblock_history", line)
+    ]
+    assert changes == ["engine.py: state.unblock_history.append(entry)"]
+    assert "unblock_history.append(entry)" in inspect.getsource(ControllerEngine._unblock_once)
+    assert not [
+        f.name for f in fields(AutoForgeState) if "stop" in f.name and f.name != "stop_code"
+    ]
+    text = ADR_0012.read_text(encoding="utf-8")
+    assert "the number of entries in `unblock_history`" in " ".join(text.split())
+
+
+def test_adr_0012_every_reserved_launch_counts():
+    """ADR 0012 D13.7 (#661, PR #676 R1-F4): a launch is counted by the
+    reservation made before it, so a crash or a failed completion still
+    counts one, a refusal before it writes nothing and counts none, and a
+    record that cannot be read admits nothing further."""
+    rows = _adr_0012_d13_table("Moment")
+    assert [(row[1].split(",")[0], row[2].split(":")[0]) for row in rows] == [
+        ("none", "0"),
+        ("`reserved`", "1"),
+        ("`completed`", "1"),
+        ("stays `reserved`", "1"),
+        ("left as it is", "unknown"),
+    ]
+    assert "no further launch is admitted" in rows[-1][2]
+
+
+@pytest.mark.parametrize("stop", ["a failed pre-merge command", "an agent's message"])
+def test_adr_0012_a_saved_reason_quotes_command_output_and_is_no_excerpt(
+    tmp_state_dir, fake_github, stop
+):
+    """ADR 0012 D13.9 (#661, PR #676 R1-F2): both kinds of stop save raw
+    output in ``block_reason``, redacted and bounded, and nothing else saved
+    says so. The record therefore omits it, and every other saved text, from
+    the export and the advisor's input."""
+    output = "FAILED tests/test_x.py::test_y - AssertionError"
+    if stop == "an agent's message":
+        eng = make_engine(
+            tmp_state_dir,
+            [block(_stopping("blocked", f"pytest printed: {output}"))],
+            github=fake_github,
+            origin=True,
+        )
+        eng.state.phase = Phase.ANALYZE_EXECUTE
+        eng.step()
+        code = C.AGENT_BLOCKED
+    else:
+        command = ["python3", "-c", f"import sys; print({output!r}); sys.exit(1)"]
+        eng, _ = _in_merge_on_commit(tmp_state_dir, fake_github, [command])
+        eng.step(allow_merge=True)
+        code = C.PREMERGE_VERIFICATION
+    saved = load_state(eng.paths.state_file)
+    assert saved.phase is Phase.BLOCKED and saved_stop_code(saved) is code
+    assert output in saved.block_reason
+
+    rows = _adr_0012_d13_table("Saved text")
+    assert all(row[2] == "omitted" for row in rows)
+    assert sum("`block_reason`" in row[0] for row in rows) == 2
+
+
 def test_adr_0012_advisor_requirements_are_amendments_of_adr_0005():
     """ADR 0012 D13.5 (#661) lists what the advisor launch class holds and
     names, for each requirement, the ADR 0005 decisions that specify it.
     Each of them is an entry of ADR 0005's §12, the class's amendment."""
     rows = _adr_0012_d13_table("Requirement")
-    assert len(rows) == 9
+    assert len(rows) == 11
     adr_0005 = (ADR / "0005-outer-sandbox-and-host-resource-capability-model.md").read_text()
     section = adr_0005[adr_0005.index("\n## 12. Amendment: the advisor launch class") :]
     entries = set(re.findall(r"^- \*\*(D\d+\.\d+)\.\*\*", section, re.MULTILINE))
