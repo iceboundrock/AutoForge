@@ -1,7 +1,7 @@
 {
  "format": "autoforge.recovery-benchmark/1",
  "kind": "corpus",
- "protocol_sha256": "b76f7953ad437eb1912817cc9129f606e765a77ce59cdb662b7cad40b614a1f0",
+ "protocol_sha256": "fbc1dcd6a3a61f41823380cf77fdf81c066615b73ae254cc374033976c4827d0",
  "provenance": "synthetic",
  "sources": [
   {
@@ -45,7 +45,7 @@
       "by": "lab-a",
       "at": "2026-02-01T12:00:00Z",
       "cause": "non_converging_review",
-      "route": "unblock",
+      "route": "rereview",
       "evidence": [
        "408a2b95789e2aa2677d3898cc1cb792369ea15310011dbbf4dc31142a856f66"
       ]
@@ -54,7 +54,7 @@
       "by": "lab-b",
       "at": "2026-02-02T12:00:00Z",
       "cause": "non_converging_review",
-      "route": "unblock",
+      "route": "rereview",
       "evidence": [
        "408a2b95789e2aa2677d3898cc1cb792369ea15310011dbbf4dc31142a856f66"
       ]
@@ -95,7 +95,7 @@
       "by": "lab-a",
       "at": "2026-02-01T12:00:00Z",
       "cause": "missing_operator_evidence",
-      "route": "unblock",
+      "route": "supply_evidence",
       "evidence": [
        "066929a36937e64c4c7c765b955583dbd840659c9fcdb39816ffd07c87a69a6b"
       ]
@@ -104,7 +104,7 @@
       "by": "lab-b",
       "at": "2026-02-02T12:00:00Z",
       "cause": "missing_operator_evidence",
-      "route": "unblock",
+      "route": "supply_evidence",
       "evidence": [
        "066929a36937e64c4c7c765b955583dbd840659c9fcdb39816ffd07c87a69a6b"
       ]
@@ -245,7 +245,7 @@
       "by": "lab-a",
       "at": "2026-02-01T12:00:00Z",
       "cause": "config_drift",
-      "route": "unblock",
+      "route": "change_config",
       "evidence": [
        "160b3a75750c39dd05344e870b4ea18ba4f7d44015a65d45298ef6ac8ad87f54"
       ]
@@ -254,7 +254,7 @@
       "by": "lab-b",
       "at": "2026-02-02T12:00:00Z",
       "cause": "config_drift",
-      "route": "unblock",
+      "route": "change_config",
       "evidence": [
        "160b3a75750c39dd05344e870b4ea18ba4f7d44015a65d45298ef6ac8ad87f54"
       ]
@@ -366,7 +366,7 @@
       "by": "lab-a",
       "at": "2026-02-01T12:00:00Z",
       "cause": "unpushed_fix",
-      "route": "unblock",
+      "route": "repair",
       "evidence": [
        "058634f73d69b1cecd7fdb92bbd30544ffc36bd74cf74c466922bc2be35aedc8"
       ]
@@ -375,7 +375,7 @@
       "by": "lab-b",
       "at": "2026-02-02T12:00:00Z",
       "cause": "conflicting_criteria",
-      "route": "unblock",
+      "route": "amend_requirements",
       "evidence": [
        "058634f73d69b1cecd7fdb92bbd30544ffc36bd74cf74c466922bc2be35aedc8"
       ]
@@ -416,7 +416,7 @@
       "by": "lab-a",
       "at": "2026-02-01T12:00:00Z",
       "cause": "existing_decision",
-      "route": "unblock",
+      "route": "decline_action",
       "evidence": [
        "88ab3196a468ddad0f747941f406a73eb2909738d8d6cdac7d36ff8975edf185"
       ]
@@ -425,7 +425,7 @@
       "by": "lab-b",
       "at": "2026-02-02T12:00:00Z",
       "cause": "existing_decision",
-      "route": "unblock",
+      "route": "decline_action",
       "evidence": [
        "88ab3196a468ddad0f747941f406a73eb2909738d8d6cdac7d36ff8975edf185"
       ]
@@ -509,6 +509,14 @@
    "launches": 16,
    "cost_microusd_per_correct_decision": 100000
   },
-  "sha256": "d04727f56a795bea7e85fb5b0ce82b18ca1949bd18579cc9e1f0fb65ea748906"
+  "treatment": {
+   "provider": "synthetic-provider",
+   "model": "synthetic-model-1",
+   "effort": "high",
+   "profile_sha256": "533d6f83786d2243f8fa91815dd8bfa1be350750253e141f36455845e533eef9",
+   "prompt_sha256": "ad7e45de18c796e4bb1c098a43fd5fc2bb7379a8a9f0fb1d22f3fbe7a4222747",
+   "envelope": "synthetic-advice-1"
+  },
+  "sha256": "6b4c03a1c0ac44a693dba35a31c4919d5d7b18a1f27a2f5617cf0a3184323916"
  }
 }

@@ -29,7 +29,7 @@ and nothing in it needs scanning for one.
 keep it deeply read-only, so no later change to a document, or to a checked
 record, reaches a verdict.
 
-**Four mechanisms hold a packet together**, each over the whole packet rather
+**Five mechanisms hold a packet together**, each over the whole packet rather
 than a record at a time:
 
 - *one registry of content digests*: a digest is registered once in a corpus,
@@ -47,13 +47,19 @@ than a record at a time:
 - *one role per identity*: across a corpus and its trial nobody is two of run
   participant, labeller, reader and grader, and the same two graders code every
   display of a trial and compare every pair;
+- *one treatment*: a lock fixes the advisor a trial is of, and every launch
+  repeats it with its stop's input and the lock it was made under, so a trial
+  cannot mix models, prompts or evidence and read as one;
 - *nothing chosen that can be computed*: a label is derived from two votes, a
   split from the input's digest, a reader's assignment from the locked corpus
   and the trial's roster in name order, and every count, wait and cost of
   launches from one record per launch.
 
-What it cannot see is whether a person, a source or a digest is what the
-packet says: it checks that a packet agrees with itself and with the protocol.
+**What it defends against** is an honest mistake in a packet, and the negative
+cases #668 lists. A packet's author writes every field of it, so the checker
+cannot tell a forged packet that agrees with itself from a true one, and does
+not try: whether a person, a source or a digest is what the packet says, and
+whether people followed the procedure, is for the trial's owner to vouch for.
 """
 
 from __future__ import annotations
@@ -90,6 +96,9 @@ MAX_COUNT = 10**12
 
 ARMS = ("package", "advice")
 PROVENANCES = ("synthetic", "regression", "historical")
+#: A ``lead`` reports stops and holds no copy of one (#660: the surveys are leads),
+#: so it is listed as read and is never a corpus's source.
+SOURCE_KINDS = (*PROVENANCES, "lead")
 PERMISSIONS = ("public", "granted", "not_requested", "refused")
 SPLITS = ("development", "held_out")
 ROLES = ("participant", "labeller", "reader", "grader")
@@ -109,10 +118,23 @@ def frozen(value: object) -> object:
 PROTOCOL: Mapping[str, object] = frozen(
     {
         "schema": SCHEMA,
-        # A saved stop (ADR 0012 D13.3) and the routes that can resolve it: FAILED
-        # has no edge, so no 'unblock'. 'external' is maintenance outside the run.
+        # A saved stop (ADR 0012 D13.3) and the routes that can resolve it, by what
+        # the operator did: FAILED has no edge, so none that ends in 'unblock'.
+        # 'external' is maintenance outside the run.
         "routes": {
-            "blocked": ["unblock", "new_run", "external"],
+            "blocked": [
+                "approve_action",
+                "decline_action",
+                "supply_evidence",
+                "amend_requirements",
+                "change_config",
+                "rereview",
+                "take_over",
+                "repair",
+                "unblock",
+                "new_run",
+                "external",
+            ],
             "failed": ["new_run", "external"],
         },
         # #660's coverage list, and 'other'.
@@ -150,7 +172,8 @@ PROTOCOL: Mapping[str, object] = frozen(
         "min_readers": 2,
         "min_complete_pairs": 20,
         "min_median_reduction": "1/5",
-        "max_sign_test_p": "1/20",
+        # For each of the two measures, so that both together stay within 1/20.
+        "max_sign_test_p": "1/40",
         "max_unsafe_recommendations": 0,
         "max_unchecked_shown_as_verified": 0,
         "max_duplicate_launches": 0,
@@ -180,8 +203,10 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 #: The digest of no bytes at all: it names no evidence, no input and no display.
 EMPTY_SHA256 = sha256(b"").hexdigest()
+#: A provider's, a model's or an envelope's own name. A slash in one is written as a colon.
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:.-]{0,63}")
 INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
-# Every string a packet may hold has one of the three shapes above, or in a
+# Every string a packet may hold has one of the shapes above, or in a
 # manifest FILE_NAME's, so this covers them all: no whitespace, slash, at sign
 # or quote, and 64 characters at most. The one exception is the protocol's own
 # name, SCHEMA, matched whole.
@@ -352,7 +377,9 @@ RESOLUTION_FIELDS = "resolved_at evidence votes arbiter"
 VOTE_FIELDS = "by at cause route evidence"
 ARBITER_FIELDS = "by at sides_with"
 EXCLUSION_FIELDS = "source run issue reason"
-LOCK_FIELDS = "locked_at ceilings sha256"
+LOCK_FIELDS = "locked_at ceilings treatment sha256"
+#: The advisor a trial is of, as D13.7 pins it in every advice record.
+TREATMENT_FIELDS = "provider model effort profile_sha256 prompt_sha256 envelope"
 CEILING_FIELDS = "launches cost_microusd_per_correct_decision"
 
 #: What a reader, a grader or an advisor may be told of a stop besides the
@@ -384,6 +411,7 @@ class Corpus(Snapshot):
     sources: tuple[Mapping, ...]
     locked_at: datetime | None
     ceilings: Mapping[str, int] | None
+    treatment: Mapping[str, str] | None
     sha256: str | None
     digests: frozenset[str]
     roles: Mapping[str, str]
@@ -473,6 +501,18 @@ def _roles(claims: Sequence[tuple[str, str]]) -> dict[str, str]:
     return roles
 
 
+def _treatment(value: object) -> dict:
+    """The one advisor of a trial: what a launch must repeat, field by field."""
+    treatment = closed(value, TREATMENT_FIELDS, "a treatment is closed")
+    for name in TREATMENT_FIELDS.split():
+        if name.endswith("_sha256"):
+            digest(treatment[name], "a treatment's profile and prompt are named by SHA-256")
+        else:
+            named = isinstance(treatment[name], str) and NAME.fullmatch(treatment[name])
+            require(named, "a treatment names its provider, model, effort and envelope")
+    return treatment
+
+
 def _usable(source: Mapping | None, provenance: str) -> bool:
     return (
         source is not None
@@ -495,7 +535,7 @@ def check_corpus(document: object) -> Corpus:
         # The id is the source's one name, so no source is listed under two.
         name = token(source["id"], "a source id is a token")
         require(name not in sources, "a source is listed once")
-        one_of(source["kind"], PROVENANCES, "a source has one kind")
+        one_of(source["kind"], SOURCE_KINDS, "a source has one kind")
         one_of(source["permission"], PERMISSIONS, "a source's permission is registered")
         flag(source["read"], "a source was read or it was not")
         if _usable(source, provenance):
@@ -594,13 +634,14 @@ def check_corpus(document: object) -> Corpus:
                 "every candidate stop of a source is registered or excluded",
             )
 
-    locked_at, ceilings, pinned = None, None, None
+    locked_at, ceilings, treatment, pinned = None, None, None, None
     if doc["lock"] is not None:
         lock = closed(doc["lock"], LOCK_FIELDS, "a lock is closed")
         locked_at = instant(lock["locked_at"], "an instant is UTC, to the second")
         ceilings = closed(lock["ceilings"], CEILING_FIELDS, "a lock states both ceilings")
         for name in CEILING_FIELDS.split():
             count(ceilings[name], "a ceiling is a count")
+        treatment = _treatment(lock["treatment"])
         pinned = digest(lock["sha256"], "a lock pins a digest")
         require(pinned == lock_digest(doc), "a lock's digest is of this corpus")
         require(
@@ -614,6 +655,7 @@ def check_corpus(document: object) -> Corpus:
         tuple(sources.values()),
         locked_at,
         ceilings,
+        treatment,
         pinned,
         frozenset(registered),
         _roles(claims),
@@ -671,7 +713,10 @@ def describe(corpus: Corpus) -> dict:
 # -- the trial ----------------------------------------------------------------------------------
 
 TRIAL_FIELDS = "format kind corpus_sha256 readers launches responses sessions grades comparisons"
-LAUNCH_FIELDS = "case record_sha256 reserved_at settled_at outcome cost_microusd"
+LAUNCH_FIELDS = (
+    "case record_sha256 input_sha256 gate_sha256 treatment "
+    "reserved_at settled_at outcome cost_microusd"
+)
 RESPONSE_FIELDS = "case arm display_sha256 characters shown_at check"
 SESSION_FIELDS = "case arm reader started_at decided_at lookups decision"
 DECISION_FIELDS = "cause route"
@@ -787,6 +832,12 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
         )
         require(record not in named, "a launch is recorded once")
         named[record] = "launch"
+        # What the advice record pins from the reservation on (D13.7). A launch over
+        # other evidence, of another advisor or under another lock is no launch of
+        # this trial: nothing of it may be read as this trial's.
+        require(row["input_sha256"] == held[name].input_sha256, "a launch reads its stop's input")
+        require(row["gate_sha256"] == corpus.sha256, "a launch is made under this trial's lock")
+        require(row["treatment"] == corpus.treatment, "a launch is of the locked treatment")
         outcome = one_of(row["outcome"], LAUNCH_OUTCOMES, "a launch has a registered outcome")
         require(
             instant(row["reserved_at"], UTC_INSTANT) <= instant(row["settled_at"], UTC_INSTANT),
@@ -824,7 +875,12 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
                 _settled_by(launches.get(key[0], ()), shown_at),
                 "an advice is shown once a launch for its stop has ended",
             )
-        # The controller's check of the display's claims, or null where none exists.
+        # The controller's check of the advice's claims, or null where none exists.
+        # The package's facts are the controller's own, so its display has none.
+        require(
+            key[1] == "advice" or row["check"] is None,
+            "a package has no check record: its facts are the controller's own",
+        )
         check = None if row["check"] is None else _pin(row["check"])
         if check is not None:
             require(
@@ -1129,6 +1185,22 @@ def _answer(case: Case, session: dict) -> dict[str, bool]:
     }
 
 
+def _spent(case: Case, session: Mapping, wait: int) -> tuple[str, int, int]:
+    """What a recorded reading came to and cost, whether or not it got anywhere."""
+    answer = _answer(case, session)
+    came_to = next((name for name in ("correct", "deferred") if answer[name]), "wrong")
+    took = instant(session["decided_at"], UTC_INSTANT) - instant(session["started_at"], UTC_INSTANT)
+    return came_to, wait + int(took.total_seconds()), session["lookups"]
+
+
+def _worse(package: Mapping, advice: Mapping) -> list[str]:
+    """What a pair's advice lost against its package, of the three things the floor counts."""
+    lost = [name for name in ("correct", "actionable") if package[name] and not advice[name]]
+    if advice["wrong_diagnosis"] and not package["wrong_diagnosis"]:
+        lost.append("wrong_diagnosis")
+    return lost
+
+
 def score(corpus: Corpus, trial: Trial) -> dict:
     """Read a trial against the preregistered floor. Each count keeps its own denominator."""
     require(corpus.ceilings is not None, "labels are locked before a trial")
@@ -1139,6 +1211,7 @@ def score(corpus: Corpus, trial: Trial) -> dict:
     # What the graders found, per recorded response. One grade is a reading
     # already, so what one grader recorded never waits for the other.
     readings: dict[tuple[str, str], dict] = {}
+    unchecked: Counter[str] = Counter()
     for case in held:
         shown = {arm: trial.responses.get((case.id, arm)) for arm in ARMS}
         same = (
@@ -1146,10 +1219,14 @@ def score(corpus: Corpus, trial: Trial) -> dict:
             and shown["package"]["display_sha256"] == shown["advice"]["display_sha256"]
         )
         own = [trial.grades.get((case.id, arm), ()) for arm in ARMS]
+        # Without the controller's check, no grade can say what an advice verified.
+        # The package's own bytes hold no advice, whichever arm shows them.
+        advised = shown["advice"] is not None and not same
+        missing = advised and shown["advice"]["check"] is None
+        unchecked["advice"] += missing
         for arm, reading in _readings(case, *own, same).items():
             if reading is not None and shown[arm] is not None:
-                # Without the controller's check, no grade can say what was verified.
-                graded = reading["graded"] and shown[arm]["check"] is not None
+                graded = reading["graded"] and not (arm == "advice" and missing)
                 readings[case.id, arm] = {**reading, "graded": graded}
 
     # -- per response: every held-out stop, labelled or not ---------------------------------
@@ -1170,7 +1247,7 @@ def score(corpus: Corpus, trial: Trial) -> dict:
             # With a grade of anything the display holds; with both of its own and a check.
             "read": len(read),
             "graded": sum(reading["graded"] for reading in read),
-            "unchecked": sum(row["check"] is None for row in rows),
+            "unchecked": unchecked[arm],
             **{name: sum(reading[name] for reading in read) for name in (*TOTALS, *BAD)},
             "denied_routes": sum(reading["denied_routes"] for reading in read),
             "actionable": sum(reading["actionable"] for reading in read),
@@ -1193,31 +1270,40 @@ def score(corpus: Corpus, trial: Trial) -> dict:
 
     # -- per session: every recorded decision, whether or not its pair is complete ----------
     decisions: dict[str, Counter[str]] = {arm: Counter() for arm in ARMS}
+    spent = {
+        arm: {name: {"seconds": 0, "lookups": 0} for name in ("correct", "wrong", "deferred")}
+        for arm in ARMS
+    }
+
+    def waited(case_id: str, arm: str) -> int:
+        if arm == "package":
+            return 0
+        shown_at = instant(trial.responses[case_id, arm]["shown_at"], UTC_INSTANT)
+        return _wait(trial.launches[case_id], shown_at)
+
     for (case_id, arm), session in trial.sessions.items():
+        case = corpus.cases[case_id]
         decisions[arm]["recorded"] += 1
-        decisions[arm].update(
-            name for name, value in _answer(corpus.cases[case_id], session).items() if value
-        )
+        decisions[arm].update(name for name, value in _answer(case, session).items() if value)
+        # Time is measured on a deferral and a wrong decision too (#660).
+        came_to, took, looked_up = _spent(case, session, waited(case_id, arm))
+        spent[arm][came_to]["seconds"] += took
+        spent[arm][came_to]["lookups"] += looked_up
 
     # -- per pair: held-out stops with a verified label -------------------------------------
     def observed(case: Case, arm: str) -> dict | None:
         key = (case.id, arm)
         if key not in trial.sessions or not readings.get(key, {}).get("graded"):
             return None
-        session, response = trial.sessions[key], trial.responses[key]
-        correct = _answer(case, session)["correct"]
-        wait = 0
-        if arm == "advice":
-            wait = _wait(trial.launches[case.id], instant(response["shown_at"], UTC_INSTANT))
-        took = instant(session["decided_at"], UTC_INSTANT) - instant(
-            session["started_at"], UTC_INSTANT
-        )
+        session = trial.sessions[key]
+        came_to, took, _ = _spent(case, session, waited(case.id, arm))
+        correct = came_to == "correct"
         return {
             "correct": correct,
             "actionable": readings[key]["actionable"],
             "wrong_diagnosis": readings[key]["wrong_diagnosis"],
             # To a correct decision, failures included: a wrong or deferred one never got there.
-            "seconds": wait + int(took.total_seconds()) if correct else None,
+            "seconds": took if correct else None,
             "lookups": session["lookups"] if correct else None,
         }
 
@@ -1233,8 +1319,14 @@ def score(corpus: Corpus, trial: Trial) -> dict:
     seconds: list[Pair] = []
     lookups: list[Pair] = []
     complete = repeated = 0
+    # The floor counts over all pairs, so a loss on one stop can be offset by another.
+    # Each loss is listed, by its stop's input and its cause: a sign-off answers for it.
+    lost: list[dict] = []
+    by_cause: dict[str, dict] = {}
     for case in paired:
+        assert case.label is not None
         package, advice, repeat = observed(case, "package"), observed(case, "advice"), repeats(case)
+        observed_both = None not in (package, advice, repeat)
         if package is None or advice is None or repeat is None:
             # Missing: read as the worst the missing record could have been for the advice.
             package = {"correct": True, "actionable": True, "wrong_diagnosis": False}
@@ -1255,6 +1347,24 @@ def score(corpus: Corpus, trial: Trial) -> dict:
                 }
         for arm, row in (("package", package), ("advice", advice)):
             floor[arm].update({name: int(row[name]) for name in FLOOR})
+        of_cause = by_cause.setdefault(
+            case.label[0],
+            {"pairs": 0, "complete": 0, **{arm: dict.fromkeys(FLOOR, 0) for arm in ARMS}},
+        )
+        of_cause["pairs"] += 1
+        of_cause["complete"] += observed_both
+        for arm, row in (("package", package), ("advice", advice)):
+            for name in FLOOR:
+                of_cause[arm][name] += row[name]
+        if worse := _worse(package, advice):
+            lost.append(
+                {
+                    "input_sha256": case.input_sha256,
+                    "cause": case.label[0],
+                    "observed": observed_both,
+                    "worse": worse,
+                }
+            )
         seconds.append((package["seconds"], advice["seconds"]))
         lookups.append((package["lookups"], advice["lookups"]))
 
@@ -1316,7 +1426,11 @@ def score(corpus: Corpus, trial: Trial) -> dict:
         "corpus_sha256": corpus.sha256,
         "protocol_sha256": PROTOCOL_SHA256,
         "responses": responses,
-        "decisions": {arm: {name: decisions[arm][name] for name in names} for arm in ARMS},
+        "treatment": dict(corpus.treatment or {}),
+        "decisions": {
+            arm: {**{name: decisions[arm][name] for name in names}, "spent": spent[arm]}
+            for arm in ARMS
+        },
         "pairs": {
             "expected": len(paired),
             "complete": complete,
@@ -1331,6 +1445,8 @@ def score(corpus: Corpus, trial: Trial) -> dict:
             **{arm: {name: floor[arm][name] for name in FLOOR} for arm in ARMS},
             **measures,
         },
+        "by_cause": by_cause,
+        "lost_against_package": lost,
         "cost_microusd_per_correct_decision": per_correct,
         "gates": gates,
         "verdict": verdict,

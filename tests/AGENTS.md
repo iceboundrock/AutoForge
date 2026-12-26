@@ -313,9 +313,12 @@ read it before adding tests for a listed area.
   score CORPUS TRIAL | input CORPUS CASE | digest CORPUS`). A corpus of
   saved stops and a trial's records hold tokens only (identifiers, SHA-256
   digests, instants, closed vocabularies), never prose, and the manifest,
-  whose file names `verify` prints, is screened the same way. It derives
+  whose file names `verify` prints, is screened the same way. It catches
+  honest mistakes and #668's negative cases, not a forged packet: a step of
+  the procedure it does not check is the trial owner's to vouch for. It derives
   labels, splits, reader assignments and launch counts (from one record per
-  launch), refuses a packet that contradicts itself, keeps what it checked
+  launch), refuses a packet that contradicts itself or a launch of another
+  treatment, input or lock than the locked one, keeps what it checked
   as a read-only copy, and reads a trial against the preregistered floor; a
   verdict authorizes nothing. Its `PROTOCOL` is the protocol: changing an entry changes the
   digest that the document, the manifest and every fixture pin, so all of
@@ -705,8 +708,11 @@ preregistration (#668)                numbers worked by hand; the manifest's pin
                                       events, one role per identity, every candidate accounted
                                       for; labels locked before a trial; nothing checked can
                                       change before it is scored; launches, duplicates and cost
-                                      derived from launch records, a retry a duplicate; a display
-                                      without a check record never graded; repeats compared only
+                                      derived from launch records, a retry a duplicate; every
+                                      launch of the locked treatment, input and lock; an advice
+                                      without a check record never graded, a package with none;
+                                      a loss another stop offsets listed by stop and cause; time
+                                      measured on deferrals too; repeats compared only
                                       after coding, by the trial's two graders, who coded
                                       both displays of a complete pair, each in the order of
                                       the displays' digests; safety on every

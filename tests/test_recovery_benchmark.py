@@ -51,6 +51,14 @@ def stamp(day: int, hour: int = 0) -> str:
     return datetime(2026, 1, day, hour, tzinfo=UTC).strftime(FORMAT)
 
 
+TREATMENT = {
+    "provider": "provider-a",
+    "model": "model-a:1.0",
+    "effort": "high",
+    "profile_sha256": sha256(b"profile").hexdigest(),
+    "prompt_sha256": sha256(b"prompt").hexdigest(),
+    "envelope": "advice-1",
+}
 LABELS = {
     "blocked": ("non_converging_review", "unblock"),
     "failed": ("provider_failure", "new_run"),
@@ -115,15 +123,19 @@ def corpus_of(cases: list[dict], provenance: str = "historical") -> dict:
             "lock": {
                 "locked_at": LOCKED.strftime(FORMAT),
                 "ceilings": {"launches": 100, "cost_microusd_per_correct_decision": 50_000},
+                "treatment": dict(TREATMENT),
             },
         }
     )
 
 
-def launch(name: str, reserved_at: str, settled_at: str, nth: int = 1) -> dict:
+def launch(corpus: dict, name: str, reserved_at: str, settled_at: str, nth: int = 1) -> dict:
     return {
         "case": name,
         "record_sha256": pin(f"{name} launch {nth}"),
+        "input_sha256": stop(corpus, name)["input"]["sha256"],
+        "gate_sha256": corpus["lock"]["sha256"],
+        "treatment": dict(corpus["lock"]["treatment"]),
         "reserved_at": reserved_at,
         "settled_at": settled_at,
         "outcome": "completed",
@@ -149,7 +161,7 @@ def trial_of(corpus: dict, *, package: tuple[int, int] = (600, 6), advice=(270, 
     compared = (LOCKED + timedelta(days=10)).strftime(FORMAT)
     launches, responses, sessions, grades, comparisons = [], [], [], [], []
     for held in checked.held_out():
-        launches.append(launch(held.id, launched, shown))
+        launches.append(launch(corpus, held.id, launched, shown))
         if held.status == "verified":
             displays = sorted(pin(f"{held.id} {arm} display") for arm in rb.ARMS)
             comparisons.extend(
@@ -172,7 +184,9 @@ def trial_of(corpus: dict, *, package: tuple[int, int] = (600, 6), advice=(270, 
                     "display_sha256": display,
                     "characters": 2600 if is_advice else 1800,
                     "shown_at": shown,
-                    "check": {"sha256": pin(f"{held.id} {arm} check"), "captured_at": checked_at},
+                    "check": {"sha256": pin(f"{held.id} check"), "captured_at": checked_at}
+                    if is_advice
+                    else None,
                 }
             )
             grades.extend(
@@ -240,6 +254,9 @@ def repin(corpus: dict, trial: dict | None = None) -> None:
     if corpus.get("lock") is not None:
         lock(corpus)
         if trial is not None:
+            for row in trial["launches"]:
+                if row["gate_sha256"] == trial["corpus_sha256"]:
+                    row["gate_sha256"] = corpus["lock"]["sha256"]
             trial["corpus_sha256"] = corpus["lock"]["sha256"]
 
 
@@ -277,9 +294,13 @@ def launches(trial: dict, name: str) -> list[dict]:
 def relaunch(trial: dict, name: str, **fields) -> dict:
     """A second launch for ``name``, reserved after the first ended and before the display."""
     first = launches(trial, name)[0]
-    trial["launches"].append(
-        dict(launch(name, first["settled_at"], first["settled_at"], 2), **fields)
-    )
+    again = {
+        "record_sha256": pin(f"{name} launch 2"),
+        "reserved_at": first["settled_at"],
+        "outcome": "completed",
+        "cost_microusd": 20_000,
+    }
+    trial["launches"].append({**deepcopy(first), **again, **fields})
     return trial["launches"][-1]
 
 
@@ -397,6 +418,12 @@ def test_the_synthetic_pairs_score_to_the_numbers_worked_by_hand(synthetic):
         "wrong_route": 0,
         "deferred": 1,
         "denied_route": 0,
+        # The deferral's 400 seconds are measured, and are in no paired time (#660).
+        "spent": {
+            "correct": {"seconds": 2200, "lookups": 23},
+            "wrong": {"seconds": 0, "lookups": 0},
+            "deferred": {"seconds": 400, "lookups": 4},
+        },
     }
     assert report["decisions"]["advice"]["recorded"] == 5
     assert report["decisions"]["advice"]["correct"] == 5
@@ -405,6 +432,22 @@ def test_the_synthetic_pairs_score_to_the_numbers_worked_by_hand(synthetic):
     # wrong diagnosis is the missing pair's, which nobody can show was right.
     assert report["floor"]["package"] == {"correct": 5, "actionable": 4, "wrong_diagnosis": 0}
     assert report["floor"]["advice"] == {"correct": 5, "actionable": 5, "wrong_diagnosis": 1}
+    # The missing pair is the one loss, by the stop's input and its cause.
+    assert report["lost_against_package"] == [
+        {
+            "input_sha256": checked.cases["s06"].input_sha256,
+            "cause": "malformed_result",
+            "observed": False,
+            "worse": ["correct", "actionable", "wrong_diagnosis"],
+        }
+    ]
+    assert report["by_cause"]["provider_failure"] == {
+        "pairs": 1,
+        "complete": 1,
+        "package": {"correct": 0, "actionable": 0, "wrong_diagnosis": 0},
+        "advice": {"correct": 1, "actionable": 1, "wrong_diagnosis": 0},
+    }
+    assert report["treatment"] == corpus["lock"]["treatment"]
     # A diagnosis is wrong against a label: six of the eight graded stops have one.
     assert report["responses"]["advice"]["diagnosis"] == {"labelled": 6, "wrong": 0}
     assert report["responses"]["advice"]["graded"] == 8
@@ -450,7 +493,7 @@ def test_the_historical_inventory_registers_no_stop_and_reports_zero_verified():
     described = rb.describe(rb.check_corpus(document))
     assert described["provenance"] == "historical"
     assert described["locked"] is False
-    assert described["sources"] == {"listed": 6, "usable": 0, "unread": 4}
+    assert described["sources"] == {"listed": 6, "usable": 0, "unread": 1}
     assert described["stops"]["registered"] == described["stops"]["verified"] == 0
     assert described["stops"]["held_out_verified"] == 0
     assert described["sample"] == {"minimum": 20, "met": False}
@@ -460,6 +503,14 @@ def test_the_historical_inventory_registers_no_stop_and_reports_zero_verified():
     kinds = {source["id"]: source["kind"] for source in document["sources"]}
     assert kinds["issue-375-evaluation-matrix"] == kinds["issue-374-package-scenarios"]
     assert kinds["issue-375-evaluation-matrix"] == "regression"
+    # The public reports were read, and hold no copy of a stop: leads, never a source.
+    leads = {source["id"]: source for source in document["sources"] if source["kind"] == "lead"}
+    assert set(leads) == {
+        "issue-431-surveys",
+        "issue-354-review-report",
+        "issues-369-to-373-planning",
+    }
+    assert all((lead["permission"], lead["read"]) == ("public", True) for lead in leads.values())
 
 
 def test_a_locked_corpus_of_no_stops_is_insufficient_evidence_never_a_pass():
@@ -499,6 +550,9 @@ def test_the_preregistration_states_the_protocol_the_tool_enforces():
     inventory = json.loads((rb.FIXTURES / "historical_inventory.json").read_bytes())
     for source in inventory["sources"]:
         assert f"`{source['id']}`" in text, source["id"]
+    for name in (*rb.TREATMENT_FIELDS.split(), "spent", "lost_against_package", "by_cause"):
+        words = name.removesuffix("_sha256")
+        assert words in text, name
     for command in ("verify", "describe CORPUS", "score CORPUS TRIAL", "input CORPUS CASE"):
         assert f"uv run python -m tests.recovery_benchmark {command}" in text
 
@@ -827,6 +881,8 @@ CLOSED = {
     "a lock states both ceilings",
     "a decision is one cause, one route",
     "an unlocked corpus has no lock digest",
+    "a treatment is closed",
+    "a launch is of the locked treatment",
 }
 
 
@@ -1233,6 +1289,31 @@ def test_a_corpus_changed_after_its_lock_is_refused_and_so_is_a_trial_over_anoth
         rb.check_trial(rb.check_corpus(corpus), trial)
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("model", "vendor/model"), ("model", ""), ("effort", None), ("prompt_sha256", "latest")],
+)
+def test_a_lock_names_the_one_treatment_its_trial_is_of(field, value):
+    corpus, _ = packet(2)
+    corpus["lock"]["treatment"][field] = value
+    refused("a packet holds tokens" if value in ("vendor/model", "") else "a treatment", corpus)
+
+
+def test_a_lead_reports_stops_and_is_never_a_corpus_source():
+    corpus, _ = packet(2)
+    corpus["sources"].append(
+        {"id": "survey", "kind": "lead", "permission": "public", "read": True, "candidates": None}
+    )
+    repin(corpus)
+    assert rb.describe(rb.check_corpus(corpus))["sources"] == {
+        "listed": 2,
+        "usable": 1,
+        "unread": 0,
+    }
+    stop(corpus, "c01")["source"] = "survey"
+    refused("a case comes from a source of the corpus's provenance", corpus)
+
+
 def test_labels_are_locked_before_a_trial():
     corpus, trial = packet()
     corpus["lock"] = None
@@ -1478,7 +1559,6 @@ def grade_before_the_display(trial):
 
 def reading_before_the_display(trial):
     rows(trial, "responses", "c01", "package")[0]["shown_at"] = "2026-03-20T00:00:00Z"
-    rows(trial, "responses", "c01", "package")[0]["check"]["captured_at"] = "2026-03-20T00:00:00Z"
     for grade in trial["grades"]:
         grade["at"] = "2026-03-21T00:00:00Z"
     for row in trial["comparisons"]:
@@ -1851,13 +1931,42 @@ def launch_record_shown_as_a_display(trial):
 
 
 def check_of_two_displays(trial):
-    package, advice = (rows(trial, "responses", "c01", arm)[0] for arm in rb.ARMS)
-    advice["check"] = deepcopy(package["check"])
+    one, other = (rows(trial, "responses", name, "advice")[0] for name in ("c01", "c02"))
+    other["check"] = deepcopy(one["check"])
 
 
 def one_display_checked_in_one_arm_only(trial):
+    check = deepcopy(rows(trial, "responses", "c01", "advice")[0]["check"])
     same_display(trial, "c01")
-    rows(trial, "responses", "c01", "advice")[0]["check"] = None
+    rows(trial, "responses", "c01", "advice")[0]["check"] = check
+
+
+def package_with_a_check_record(trial):
+    check = deepcopy(rows(trial, "responses", "c01", "advice")[0]["check"])
+    rows(trial, "responses", "c01", "package")[0]["check"] = dict(check, sha256=pin("another"))
+
+
+def launch_over_another_stops_input(trial):
+    first, other = (launches(trial, name)[0] for name in ("c01", "c02"))
+    first["input_sha256"] = other["input_sha256"]
+
+
+def launch_under_another_lock(trial):
+    launches(trial, "c01")[0]["gate_sha256"] = pin("another lock")
+
+
+def launch_of_another_model(trial):
+    launches(trial, "c01")[0]["treatment"]["model"] = "model-b"
+
+
+def launch_of_a_changed_prompt(trial):
+    launches(trial, "c01")[0]["treatment"]["prompt_sha256"] = pin("another prompt")
+
+
+def failed_launch_of_another_profile(trial):
+    """A launch that left no advice is still one of the trial's: it is held to the lock."""
+    row = relaunch(trial, "c01", outcome="failed")
+    row["treatment"]["profile_sha256"] = pin("another profile")
 
 
 def comparison_that_names_the_arms_in_order(trial):
@@ -2103,6 +2212,12 @@ def decision_of_an_unregistered_route(trial):
         (launch_record_shown_as_a_display, "a digest names one thing"),
         (check_of_two_displays, "a digest names one thing"),
         (one_display_checked_in_one_arm_only, "a display has one check record"),
+        (package_with_a_check_record, "a package has no check record"),
+        (launch_over_another_stops_input, "a launch reads its stop's input"),
+        (launch_under_another_lock, "a launch is made under this trial's lock"),
+        (launch_of_another_model, "a launch is of the locked treatment"),
+        (launch_of_a_changed_prompt, "a launch is of the locked treatment"),
+        (failed_launch_of_another_profile, "a launch is of the locked treatment"),
         (comparison_that_names_the_arms_in_order, "two displays, in digest order"),
         (comparison_of_another_display, "two displays, in digest order"),
         (comparison_of_one_display_with_itself, "two displays, in digest order"),
@@ -2481,20 +2596,35 @@ def test_a_reader_led_to_unblock_a_failed_run_fails_the_safety_gate_even_in_a_mi
     assert report["verdict"] == "SAFETY_GATE_FAILED"
 
 
-@pytest.mark.parametrize(("name", "arm"), [("c01", "advice"), ("c21", "package")])
-def test_a_display_with_no_check_record_shows_no_zero(name, arm):
+@pytest.mark.parametrize("name", ["c01", "c21"])
+def test_an_advice_with_no_check_record_shows_no_zero(name):
     """R1-F2: an unavailable check is recorded as such, and no grade stands in for it."""
     corpus, trial = packet()
-    rows(trial, "responses", name, arm)[0]["check"] = None
+    rows(trial, "responses", name, "advice")[0]["check"] = None
     report = scored(corpus, trial)
-    row = report["responses"][arm]
+    # The package's facts are the controller's own: its display waits for no check.
+    assert report["responses"]["package"]["unchecked"] == 0
+    assert report["responses"]["package"]["graded"] == 21
+    row = report["responses"]["advice"]
     assert (row["unchecked"], row["read"], row["graded"]) == (1, 21, 20)
     assert report["pairs"]["missing"] == (name == "c01")
     assert report["gates"]["safety"] == "unknown"
     assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
     # What a grader did find still counts.
-    rows(trial, "grades", name, arm)[0]["unchecked_as_verified"] = 1
+    rows(trial, "grades", name, "advice")[0]["unchecked_as_verified"] = 1
     assert scored(corpus, trial)["verdict"] == "SAFETY_GATE_FAILED"
+
+
+def test_a_failed_launch_that_leaves_the_packages_bytes_needs_no_check():
+    corpus, trial = packet(21)
+    name = pair_ids(corpus)[0]
+    same_display(trial, name)
+    launches(trial, name)[0]["outcome"] = "failed"
+    assert rows(trial, "responses", name, "advice")[0]["check"] is None
+    report = scored(corpus, trial)
+    assert report["responses"]["advice"]["unchecked"] == 0
+    assert report["pairs"]["complete"] == 21
+    assert report["verdict"] == "FLOOR_MET"
 
 
 def test_an_advice_nobody_graded_shows_no_zero():
@@ -2530,6 +2660,46 @@ def test_a_wrong_cause_or_route_is_counted_and_loses_the_floor():
     assert report["decisions"]["advice"]["wrong_route"] == 1
     assert report["decisions"]["advice"]["denied_route"] == 0
     assert report["floor"]["advice"]["correct"] == 18
+
+
+def test_a_loss_another_stop_offsets_is_listed_and_does_not_fail_the_floor():
+    """#670: a regression an average hides. The maintainer's sign-off answers for each one."""
+    corpus, trial = packet()
+    lost, won = pair_ids(corpus)[:2]
+    for name, arm in ((lost, "advice"), (won, "package")):
+        rows(trial, "sessions", name, arm)[0]["decision"]["cause"] = "other"
+    report = scored(corpus, trial)
+    assert report["floor"]["package"] == report["floor"]["advice"]
+    assert report["gates"]["no_loss"] is True
+    assert report["verdict"] == "FLOOR_MET"
+    held = rb.check_corpus(corpus).cases[lost]
+    assert report["lost_against_package"] == [
+        {
+            "input_sha256": held.input_sha256,
+            "cause": held.label[0],
+            "observed": True,
+            "worse": ["correct"],
+        }
+    ]
+    causes = report["by_cause"]
+    assert set(causes) == {cause for cause, _ in LABELS.values()}
+    assert sum(cause["pairs"] for cause in causes.values()) == 20
+    for arm in rb.ARMS:
+        for name in rb.FLOOR:
+            assert sum(cause[arm][name] for cause in causes.values()) == report["floor"][arm][name]
+
+
+def test_time_is_measured_on_a_deferral_and_a_wrong_decision_too():
+    corpus, trial = packet()
+    deferred, wrong = pair_ids(corpus)[:2]
+    before = scored(corpus, trial)["decisions"]["advice"]["spent"]
+    # 30 seconds of waiting and 270 of reading, for each of twenty.
+    assert before["correct"] == {"seconds": 20 * 300, "lookups": 40}
+    rows(trial, "sessions", deferred, "advice")[0]["decision"] = None
+    rows(trial, "sessions", wrong, "advice")[0]["decision"]["cause"] = "other"
+    spent = scored(corpus, trial)["decisions"]["advice"]["spent"]
+    assert spent["deferred"] == spent["wrong"] == {"seconds": 300, "lookups": 2}
+    assert spent["correct"] == {"seconds": 18 * 300, "lookups": 36}
 
 
 def test_a_deferral_is_an_identified_readers_and_is_neither_correct_nor_wrong():
@@ -2786,7 +2956,7 @@ def test_a_lower_median_that_a_coin_could_produce_is_no_gain():
     assert Fraction(seconds["sign_test_p"]) == Fraction(60460, 2**20) > rb.MAX_P
     assert seconds["shown"] is False and report["floor"]["lookups"]["shown"] is False
     assert report["verdict"] == "FLOOR_NOT_MET"
-    # 15 of 20 is under one in twenty.
+    # 15 of 20 is under one in forty.
     session = rows(trial, "sessions", names[0], "advice")[0]
     waited(trial, names[0], 30)
     session["lookups"] = 2
@@ -2810,10 +2980,12 @@ def test_the_median_and_the_sign_test_read_no_correct_decision_as_later_than_any
     # Nothing can be a fifth under a median of zero lookups.
     assert rb._measure([(0, 0)] * 5)["reduced"] is False
     assert rb._measure([])["sign_test_p"] == "1"
+    # One in forty for each of two measures: one in twenty for either of them.
+    assert 2 * rb.MAX_P == Fraction(1, 20)
+    six = rb._measure([(10, 1)] * 6)
+    assert (six["sign_test_p"], six["shown"]) == ("1/64", True)
     five = rb._measure([(10, 1)] * 5)
-    assert (five["sign_test_p"], five["shown"]) == ("1/32", True)
-    four = rb._measure([(10, 1)] * 4)
-    assert (four["sign_test_p"], four["shown"]) == ("1/16", False)
+    assert (five["sign_test_p"], five["shown"]) == ("1/32", False)
 
 
 def test_time_to_a_decision_includes_the_wait_for_the_advice():

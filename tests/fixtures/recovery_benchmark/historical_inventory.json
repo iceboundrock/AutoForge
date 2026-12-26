@@ -1,34 +1,34 @@
 {
  "format": "autoforge.recovery-benchmark/1",
  "kind": "corpus",
- "protocol_sha256": "b76f7953ad437eb1912817cc9129f606e765a77ce59cdb662b7cad40b614a1f0",
+ "protocol_sha256": "fbc1dcd6a3a61f41823380cf77fdf81c066615b73ae254cc374033976c4827d0",
  "provenance": "historical",
  "sources": [
   {
    "id": "issue-431-surveys",
-   "kind": "historical",
-   "permission": "not_requested",
-   "read": false,
-   "candidates": null
-  },
-  {
-   "id": "issue-354-run-history",
-   "kind": "historical",
-   "permission": "not_requested",
-   "read": false,
-   "candidates": null
-  },
-  {
-   "id": "issue-369-corpus-summary",
-   "kind": "historical",
-   "permission": "not_requested",
-   "read": false,
-   "candidates": null
-  },
-  {
-   "id": "issues-370-to-373-planning",
-   "kind": "historical",
+   "kind": "lead",
    "permission": "public",
+   "read": true,
+   "candidates": null
+  },
+  {
+   "id": "issue-354-review-report",
+   "kind": "lead",
+   "permission": "public",
+   "read": true,
+   "candidates": null
+  },
+  {
+   "id": "issues-369-to-373-planning",
+   "kind": "lead",
+   "permission": "public",
+   "read": true,
+   "candidates": null
+  },
+  {
+   "id": "surveyed-run-directories",
+   "kind": "historical",
+   "permission": "not_requested",
    "read": false,
    "candidates": null
   },
