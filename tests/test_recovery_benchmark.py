@@ -1499,7 +1499,7 @@ def participant_grades(corpus, trial):
 
 
 def reader_grades(corpus, trial):
-    for grade in rows(trial, "grades", "c01", "package"):
+    for grade in (*trial["grades"], *trial["comparisons"]):
         if grade["grader"] == "gr-a":
             grade["grader"] = "rd-b"
 
@@ -1760,9 +1760,26 @@ def comparison_by_someone_who_graded_nothing(trial):
     compared(trial, "c01")[0]["grader"] = "gr-c"
 
 
+def comparisons_by_graders_of_an_unrelated_stop(trial):
+    """R2-F1: two more people grade the unresolved stop alone, and compare every pair."""
+    others = {"gr-a": "gr-c", "gr-b": "gr-d"}
+    unrelated = [row for row in trial["grades"] if row["case"] == "c21"]
+    for row in (*unrelated, *trial["comparisons"]):
+        row["grader"] = others[row["grader"]]
+
+
+def comparison_by_a_grader_of_one_display_of_the_pair(trial):
+    """R2-F1: every display has two grades, and one comparator coded only the advice."""
+    rows(trial, "grades", "c01", "advice")[0]["grader"] = "gr-c"
+    compared(trial, "c01")[0]["grader"] = "gr-c"
+
+
+def third_grader_of_another_stop(trial):
+    rows(trial, "grades", "c21", "package")[0]["grader"] = "gr-c"
+
+
 def third_comparison(trial):
-    rows(trial, "grades", "c02", "advice")[0]["grader"] = "gr-c"
-    trial["comparisons"].append(dict(compared(trial, "c01")[0], grader="gr-c"))
+    trial["comparisons"].append(dict(compared(trial, "c01")[0], repeats=True))
 
 
 def one_grader_compares_twice(trial):
@@ -1967,14 +1984,20 @@ def decision_of_an_unregistered_route(trial):
         (comparison_of_one_display_with_itself, "two displays, in digest order"),
         (comparison_on_a_stop_with_no_label, "a held-out stop with a verified label"),
         (comparison_by_someone_who_graded_nothing, "a comparison is by a grader of this trial"),
-        (third_comparison, "a pair has two comparisons"),
+        (comparisons_by_graders_of_an_unrelated_stop, "the same two graders code every display"),
+        (
+            comparison_by_a_grader_of_one_display_of_the_pair,
+            "the same two graders code every display",
+        ),
+        (third_grader_of_another_stop, "the same two graders code every display"),
+        (third_comparison, "a grader compares once"),
         (one_grader_compares_twice, "a grader compares once"),
         (repeat_stated_in_a_grade, "a grade is closed"),
         (unknown_stop, "a trial covers the corpus's held-out stops only"),
         (third_arm, "a record is one arm's"),
         (grade_of_another_display, "a grade is bound to the display it judged"),
         (grade_of_no_response, "a grade is of a recorded response"),
-        (third_grade, "a response has two grades"),
+        (third_grade, "the same two graders code every display"),
         (one_grader_twice, "a grader grades once"),
         (route_coded_twice, "a grade codes a route once"),
         (unregistered_route_coded, "a grade codes registered routes"),
@@ -2500,6 +2523,32 @@ def test_a_pair_two_graders_did_not_compare_is_missing_never_no_repeat():
     report = scored(corpus, trial)
     assert (report["pairs"]["complete"], report["pairs"]["missing"]) == (19, 1)
     assert report["floor"]["advice"]["correct"] == 19
+    assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
+
+
+@pytest.mark.parametrize("arms", [("package",), ("advice",), rb.ARMS])
+def test_a_comparison_completes_no_pair_its_grader_did_not_code_both_displays_of(arms):
+    """R2-F1: one of the trial's two graders compared a pair with their grade of it missing."""
+    corpus, trial = packet()
+    assert scored(corpus, trial)["verdict"] == "FLOOR_MET"
+    name = pair_ids(corpus)[0]
+    for arm in arms:
+        trial["grades"].remove(rows(trial, "grades", name, arm)[0])
+    assert len(compared(trial, name)) == 2
+    report = scored(corpus, trial)
+    assert (report["pairs"]["complete"], report["pairs"]["missing"]) == (19, 1)
+    assert report["floor"]["advice"]["correct"] == 19
+    assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
+
+
+def test_two_graders_who_share_the_stops_between_them_complete_no_pair():
+    """R2-F1: one codes the unresolved stop, the other every pair, and both compare them all."""
+    corpus, trial = packet()
+    trial["grades"] = [
+        row for row in trial["grades"] if (row["grader"] == "gr-a") == (row["case"] == "c21")
+    ]
+    report = scored(corpus, trial)
+    assert (report["pairs"]["complete"], report["pairs"]["missing"]) == (0, 20)
     assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
 
 

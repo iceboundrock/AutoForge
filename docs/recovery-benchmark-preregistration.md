@@ -218,12 +218,13 @@ does this check today, so a trial waits for it or runs without it:
   safety stays `unknown` and its pair is missing. Nobody's reading by hand
   stands in for a check that did not run.
 
-**Grading, first pass: each display by itself.** Two graders code every
-display of every held-out stop, working apart, in the order of the displays'
-digests. The owner hands over the display, its check record and the lookup
-folder, and does not say which arm it is. Bytes both arms show are handed
-over once, and the owner records the grade under both. A grade is bound to
-the display's digest and codes:
+**Grading, first pass: each display by itself.** Two graders, the same two
+for the whole trial, code every display of every held-out stop, working
+apart, in the order of the displays' digests. The checker refuses a trial
+that names a third. The owner hands over the display, its check record and
+the lookup folder, and does not say which arm it is. Bytes both arms show
+are handed over once, and the owner records the grade under both. A grade is
+bound to the display's digest and codes:
 
 - the cause the display names, if any, and every route it recommends. The
   grader does not know the label: the scorer compares;
@@ -255,8 +256,10 @@ one question: is every cause, route, recommendation and factual assertion of
 the longer display also in the shorter one, in whatever words? *Yes* is a
 repeat. The record is a comparison, with the two digests, and the checker
 refuses one dated at or before any grade of the same grader. Two displays
-with the same bytes are a repeat without being asked. A pair that two
-graders have not both compared is missing.
+with the same bytes are a repeat without being asked. A pair that the two
+graders have not both compared is missing, and so is a pair with a grade
+missing from either display: nobody's comparison counts for a pair they did
+not code both displays of.
 
 A grade agrees with itself: a recommended route and an actionable plan are
 recommendations, and a named cause is an assertion, so a display with none
@@ -360,7 +363,7 @@ is never lower than the cost per recorded correct decision.
 | `schema` | `autoforge.recovery-benchmark/1` | this protocol |
 | `development_one_in` | `3` | the share of stops that are development |
 | `labellers_per_stop` | `2` | votes behind a label |
-| `graders_per_response` | `2` | grades behind every display |
+| `graders_per_response` | `2` | grades behind every display, by the same two graders throughout a trial |
 | `min_readers` | `2` | readers in a trial |
 | `min_complete_pairs` | `20` | the sample minimum |
 | `min_median_reduction` | `1/5` | the gain #660 asks for |

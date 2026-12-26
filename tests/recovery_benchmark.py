@@ -42,7 +42,8 @@ than a record at a time:
   instant of a corpus is at or before its lock, and every instant of a trial,
   an advisor's launch included, is after it;
 - *one role per identity*: across a corpus and its trial nobody is two of run
-  participant, labeller, reader and grader;
+  participant, labeller, reader and grader, and the same two graders code every
+  display of a trial and compare every pair;
 - *nothing chosen that can be computed*: a label is derived from two votes, a
   split from the input's digest, a reader's assignment from the locked corpus
   and the trial's roster in name order, and every count, wait and cost of
@@ -850,6 +851,9 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
                 "an advice no launch completed leaves the package as it was",
             )
 
+    # Two people grade a whole trial. So a display with both its grades was coded by
+    # both of them, and whoever compares a pair of such displays has coded each one.
+    coded_until: dict[str, datetime] = {}
     grades: dict[tuple[str, str], list[dict]] = {}
     for item in listed(doc["grades"], "a trial's grades are a list"):
         row = closed(item, GRADE_FIELDS, "a grade is closed")
@@ -863,7 +867,10 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
         grader = token(row["grader"], "an identity is a token")
         graded = grades.setdefault(key, [])
         require(all(other["grader"] != grader for other in graded), "a grader grades once")
-        require(len(graded) < GRADERS, "a response has two grades")
+        require(
+            grader in coded_until or len(coded_until) < GRADERS,
+            "the same two graders code every display of a trial",
+        )
         # What the display itself says: the cause it names, and every route it recommends.
         if row["cause"] is not None:
             one_of(row["cause"], CAUSES, "a grade codes a registered cause, or none")
@@ -888,25 +895,24 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
             "unsupported and unchecked ones are assertions",
         )
         flag(row["actionable"], "a plan is actionable or it is not")
+        at = instant(row["at"], UTC_INSTANT)
         require(
-            instant(response["shown_at"], UTC_INSTANT) <= instant(row["at"], UTC_INSTANT),
+            instant(response["shown_at"], UTC_INSTANT) <= at,
             "a grade follows the display it judged",
         )
         check = checks[row["display_sha256"]]
         require(
-            check is None or check[1] <= instant(row["at"], UTC_INSTANT),
+            check is None or check[1] <= at,
             "a grade follows the check of the display it judged",
         )
         claims.append((grader, "grader"))
+        coded_until[grader] = max(at, coded_until.get(grader, at))
         graded.append(row)
 
     # The second pass: a grader who has coded every display by itself is shown a
-    # pair's two, in digest order, and says whether they say the same.
-    coded_until: dict[str, datetime] = {}
-    for graded in grades.values():
-        for row in graded:
-            at = instant(row["at"], UTC_INSTANT)
-            coded_until[row["grader"]] = max(at, coded_until.get(row["grader"], at))
+    # pair's two, in digest order, and says whether they say the same. A comparison
+    # beside a missing grade is kept, and completes no pair: refusing it would hide
+    # what the other grades found.
     comparisons: dict[str, list[dict]] = {}
     for item in listed(doc["comparisons"], "a trial's comparisons are a list"):
         row = closed(item, COMPARISON_FIELDS, "a comparison is closed")
@@ -922,7 +928,6 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
         require(grader in coded_until, "a comparison is by a grader of this trial")
         compared = comparisons.setdefault(name, [])
         require(all(other["grader"] != grader for other in compared), "a grader compares once")
-        require(len(compared) < GRADERS, "a pair has two comparisons")
         require(
             coded_until[grader] < instant(row["at"], UTC_INSTANT),
             "a grader compares displays only after coding all of theirs",

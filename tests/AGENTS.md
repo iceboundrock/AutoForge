@@ -705,7 +705,8 @@ preregistration (#668)                numbers worked by hand; the manifest's pin
                                       change before it is scored; launches, duplicates and cost
                                       derived from launch records, a retry a duplicate; a display
                                       without a check record never graded; repeats compared only
-                                      after coding; safety on every
+                                      after coding, by the trial's two graders, who coded
+                                      both displays of a complete pair; safety on every
                                       response, an advice answering for its package and one
                                       display having one reading; missing records read against
                                       the advice; unknown cost unknown; a repeat of the package
