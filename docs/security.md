@@ -222,6 +222,32 @@ retired in [#628](https://github.com/iceboundrock/AutoForge/issues/628).
 Nothing in this document describes a container launch, and no setting
 starts one.
 
+### No model diagnoses a stop yet
+
+When a run stops, what you get is deterministic: the `stop:` line,
+`autoforge status` and its recovery package, and `unblock --dry-run`. No
+model reads your stop. A strictly advisory diagnosis is planned under
+[EPIC #660](https://github.com/iceboundrock/AutoForge/issues/660). Its
+boundary is recorded, but nothing of it is implemented
+([ADR 0012 D13](adr/0012-recovery-and-escalation-stop-authority-and-advisor-gates.md#d13-strictly-advisory-diagnosis-661-2026-12-26),
+[ADR 0005 §12](adr/0005-outer-sandbox-and-host-resource-capability-model.md#12-amendment-the-advisor-launch-class-661-2026-12-26)).
+Once it ships, it is meant to work like this:
+
+- It is off unless you configure it. Once configured, it runs only when
+  you ask for it about a stop that is already saved, unless you opt in to
+  running it after each stop. It never delays or changes the stop, its
+  exit status or its route.
+- Its advice grants nothing. Every recovery step is still your command,
+  decided again by the controller from its own reads. Nothing the advice
+  says is run, applied or posted for you.
+- It runs only inside an enforced outer sandbox. Under `sandbox.mode:
+  disabled`, or on a host that cannot enforce, it is refused. Its
+  working directory is private and empty, and it reads one
+  controller-built evidence file. It gets no repository, no git, no
+  controller state and no GitHub credential, only its model credential
+  and the host network every agent has. So the redacted evidence and that
+  credential can still leave over the network.
+
 ### Redaction is a baseline
 
 Redaction recognises well-known shapes and variable names and makes no

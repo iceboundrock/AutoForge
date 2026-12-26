@@ -630,7 +630,13 @@ the run scorecard's first slice       test_run_scorecard.py (protocol 23 only, a
                                       write, the same output twice)
 recovery and escalation (#370,        test_stop_classification.py (ADR 0012's stop matrix takes
 ADR 0012)                             every outcome that needs recovery, its gate A table every
-                                      reason family and code, and every test it names exists)
+                                      reason family and code, and every test it names exists;
+                                      D13's permission chain in its four stages, its negative
+                                      cases granting nothing, its launch requirements amended
+                                      in ADR 0005 §12, nothing of it implemented yet, no
+                                      protocol claimed and the links resolving), and
+                                      test_sandbox_policy.py (ADR 0005 §12's advisor column
+                                      takes every row of D5.1's table)
 container sandbox backend (#267,      test_container_backend_record.py (the invariant map takes
 ADR 0013)                             every decision of ADRs 0002, 0004, 0005, 0006 and 0008
                                       once, each amended one carries a dated #267 amendment and

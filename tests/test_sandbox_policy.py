@@ -1111,3 +1111,43 @@ def test_a_profile_whose_declaration_cannot_be_read_refuses_the_file(tmp_path):
         f"so the configuration file {cfg_file} is not shown to lie outside the directories its "
         "launches write"
     )
+
+
+def _resource_rows(section: str, header: str) -> list[list[str]]:
+    """The body rows of the first table in ``section`` whose header row
+    starts with ``| <header>`` (indented or not), each as its stripped cells."""
+    lines = [line.strip() for line in section.splitlines()]
+    at = next(i for i, line in enumerate(lines) if line.startswith(f"| {header}"))
+    rows = []
+    for line in lines[at + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip("|").split("|")])
+    return rows
+
+
+def test_adr_0005_advisor_column_takes_every_resource_row():
+    """ADR 0005 §12 (#661) maps the advisor launch class row by row: its
+    table has exactly D5.1's resources, in D5.1's order, so a resource added
+    to the table later has no advisor mapping until someone decides one. The
+    class keeps no git surface, no controller state and no persistent cache.
+    The class is specified only: ``LaunchClass`` has no member for it yet."""
+    adr = Path(__file__).resolve().parents[1] / "docs" / "adr"
+    text = (adr / "0005-outer-sandbox-and-host-resource-capability-model.md").read_text()
+    d5 = text[text.index("\n**D5.1 (#168).**") : text.index("\n### 2.6 ")]
+    s12 = text[text.index("\n## 12. Amendment: the advisor launch class") :]
+    resources = [row[0] for row in _resource_rows(d5, "Resource | REMOTE agent |")]
+    advisor = dict((row[0], row[1]) for row in _resource_rows(s12, "Resource | advisor |"))
+    assert resources and list(advisor) == resources
+    for row in (
+        "the workspace's `.git` entry",
+        "git objects",
+        "git common dir (`config`, `hooks`, `refs`, `packed-refs`, `info`, "
+        "and every entry not masked)",
+        "the REMOTE controller checkout, `.autoforge/` state and run logs",
+        "GitHub and git credentials",
+    ):
+        assert advisor[row].startswith("absent"), row
+    assert "none persistent" in advisor["build and tool cache (`XDG_CACHE_HOME`)"]
+    assert "evidence bundle, read-only" in advisor["per-launch read context (ADR 0004 D10.2)"]
+    assert "ADVISOR" not in LaunchClass.__members__

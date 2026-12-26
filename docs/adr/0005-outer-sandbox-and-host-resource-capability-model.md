@@ -30,6 +30,11 @@
   D10.6, D12.3, D13.1, D14.1, D15.4, D17.1, §3 and §9, in §11. Each
   entry takes effect when #273 makes that backend selectable; until then
   every enforced launch is bwrap's and the decision holds as written.
+- **Amended by #661 (2026-12-26), specified and not implemented:** for
+  the advisor launch class that [ADR 0012](0012-recovery-and-escalation-stop-authority-and-advisor-gates.md)
+  D7 and D13 require, §12 amends D3.1, D4.1, D4.2, D5.1, D6.1, D7.1, D7.2,
+  D7.4, D8.1 to D8.4, D9.1, D10.4, D10.8, D11.1, D12.1, D12.2, D12.4, D13.1
+  and D13.2. Nothing changes for a REMOTE agent or an export command.
 - **Superseded in part by:** [ADR 0009](0009-removing-local-mode-strict-refusal-protocol-and-sequencing.md), which removed LOCAL
   mode (#388): §1.3 and §2.3 to §2.6 (the LOCAL launch classes, the
   resource table's LOCAL column, the shared cache), §2.8, §2.9, D12.3,
@@ -483,6 +488,8 @@ credentials on purpose and needs the operator's real repository; ADR 0004
 - **Per-provider opt-in.** One boundary with holes per provider is not a
   boundary; parity is part of the contract (§8).
 
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
+
 ### 2.4 Allow-list root and canonicalization (item 4)
 
 **D4.1 (#167).** **The sandbox root is an empty tmpfs, and every visible
@@ -646,6 +653,8 @@ warning at every launch would be noise.
 - **A scan that only warns at every launch.** The same cost for a message
   nobody can act on mid-run.
 
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
+
 ### 2.5 Resource categories and default classification (item 5)
 
 **D5.1 (#168).** The engine maps every launch to this table, with no
@@ -719,6 +728,8 @@ engine.
   and issue N+1's agents, execute.
 
 *Amended by #267 (2026-11-08), for the container backend only: [§11](#11-amendment-the-container-backend-267-2026-11-08).*
+
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
 
 ### 2.6 The git worktree surface (item 6)
 
@@ -955,6 +966,8 @@ checks every object it adds by content.
 - **Sandbox-only candidate addressing.** The redirect works without a
   sandbox, so the hardening belongs in every mode.
 
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
+
 ### 2.7 ProviderAuthProjection (item 7)
 
 **D7.1 (#168).** **A provider declares its model credential as data,** as
@@ -1038,6 +1051,8 @@ accident.
 - **Allowing `dir-rw` on the operator's own provider directory, with a
   warning.** A warning does not stop an agent from writing a hook the
   operator's next interactive session runs outside any sandbox.
+
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
 
 ### 2.8 HOME, XDG, configuration and the sandbox directories (item 8)
 
@@ -1165,6 +1180,8 @@ lifecycle rule for everything the controller creates locally.
 so that an operator sees what never-deleted caches and object directories
 hold.
 
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
+
 ### 2.9 Network position (item 9)
 
 **D9.1 (#167).** **Launches share the host network namespace by default,
@@ -1225,6 +1242,8 @@ network removes the whole loopback attack surface for one flag.
   sandboxed.
 - **`required` refusing only when such a socket is listening.** The same
   race, decided by a deny-list of socket names.
+
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
 
 ### 2.10 Process ownership and composition with ADR 0002 (item 10)
 
@@ -1353,6 +1372,8 @@ launches:
   TCP-exposed container daemon, an X server listening on TCP, a loopback
   service that acts on request (§2.2).
 
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
+
 ### 2.11 Provider-native sandboxes (item 11)
 
 **D11.1 (#167).** **The outer sandbox does not pass `--disable-userns`.** A
@@ -1373,6 +1394,8 @@ cannot unmask a path or remount a read-only bind (measured).
   model.
 - **A configuration knob now.** No operator needs it yet; it can be added as
   an opt-in later, as ADR 0002 §4 argues for its graces.
+
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
 
 ### 2.12 Modes and fallback (item 12)
 
@@ -1463,6 +1486,8 @@ runs nobody watches.
   changed capability, for no safety judgment that depends on it.
 - **A probe in the dry run.** It would make a dry run launch processes and
   vary by host.
+
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
 
 ### 2.13 Request, compile, enforce: placement (item 13)
 
@@ -1567,6 +1592,8 @@ without a namespace.
   (worktree, export, read context), which the executor must not know.
 - **The compiler in the engine.** The rules are provider-neutral and
   workflow-neutral; the backend's tests need them without an engine.
+
+*Amended by #661 (2026-12-26), for the advisor launch class only: [§12](#12-amendment-the-advisor-launch-class-661-2026-12-26).*
 
 ### 2.14 Platform capability levels (item 14)
 
@@ -2278,3 +2305,147 @@ preserved.
 - **§9.** For the container backend, a container runtime dependency, and
   in Docker's case its daemon, are accepted (ADR 0013 D1, D10). Egress
   mediation stays a non-goal (#294).
+
+## 12. Amendment: the advisor launch class (#661, 2026-12-26)
+
+ADR 0012 D7 requires a launch class of its own for an advisor: a model
+launch whose output is advice about a saved stop and nothing else. Until
+now that class existed only as a list in D7. ADR 0012 D13 (#661, for EPIC
+#660) reopened gate D for strictly advisory diagnosis and placed the class
+here, decision by decision, from §2.3 to §2.13. This is a specification.
+Nothing below is implemented: `LaunchClass` keeps its two members, and
+no command launches an advisor. Each entry applies only to the advisor
+class. Every decision this section does not name holds for it as written,
+and nothing changes for a REMOTE agent or an export command.
+
+The class differs from a REMOTE agent in one way that shapes every entry.
+An agent needs a repository to change. An advisor reads one controller-built
+file and answers, so it gets no workspace, no git and no controller state.
+What it can still reach is the network and its own model credential, the
+same residual a REMOTE agent has (D2.1).
+
+- **D3.1.** The advisor launch is covered: it is a launch AutoForge makes
+  outside itself, under the same policy compiler. ADR 0012 D13.2's
+  offline rendering launches nothing and is not covered, since there is
+  nothing to cover.
+- **D4.1.** The root is the empty tmpfs, as for every bwrap launch. The
+  working directory is a private, empty directory that the advisor
+  command creates for this launch with a fresh name in the system's
+  temporary directory, outside the repository and its common dir, and
+  removes after the launch ends, as `doctor`'s minimal launches do (D14.1).
+  It is the one writable projection besides the private mounts.
+- **D4.2.** Two controller-owned sources are projected: the working
+  directory (writable) and the evidence bundle (one regular file,
+  read-only, in a second fresh directory beside it). Both follow C1 to C7
+  as written. Neither lies under a denied root, so neither needs a
+  carve-out. The C4 denied roots are those of a REMOTE agent, and every
+  worktree of the repository is among them.
+- **D5.1.** The advisor's column of the resource table, row by row. "Absent"
+  means not projected.
+
+  | Resource | advisor |
+  |---|---|
+  | workspace | a private, empty directory per launch, writable (D4.1 above) |
+  | the workspace's `.git` entry | absent |
+  | the worktree's own admin dir `<common>/worktrees/<id>` | absent |
+  | git common dir (`config`, `hooks`, `refs`, `packed-refs`, `info`, and every entry not masked) | absent |
+  | git objects | absent |
+  | `<common>/modules` (the main worktree's submodule repositories) | absent |
+  | `<common>/autoforge` (lock, worktrees root, sandbox dirs) | absent |
+  | `<git dir>/autoforge` (LOCAL state) | absent |
+  | other worktrees and their admin dirs | absent |
+  | the REMOTE controller checkout, `.autoforge/` state and run logs | absent |
+  | per-launch read context (ADR 0004 D10.2) | absent; its place is taken by the evidence bundle, read-only (ADR 0012 D8) |
+  | temp (`/tmp`, `TMPDIR`) | private tmpfs, per launch |
+  | home (`HOME`, `XDG_*`) | private tmpfs, per launch, at the operator's home path |
+  | build and tool cache (`XDG_CACHE_HOME`) | inside the per-launch home; none persistent |
+  | provider executables and libraries | read-only: the resolved install roots |
+  | system runtime | as for a REMOTE agent |
+  | operator-declared read-only paths | absent |
+  | provider configuration | projected, as the provider declares and #149 / #132 select |
+  | provider model auth | projected through its declaration (D7.1 below) |
+  | GitHub and git credentials | absent, refused |
+  | SSH (`~/.ssh`, the agent socket) | absent, refused |
+  | keyrings, D-Bus, path-named IPC sockets, `/run`, `$XDG_RUNTIME_DIR` | absent |
+  | `/var`, `/opt`, `/srv`, `/mnt`, `/media`, other homes | absent |
+  | unrelated repositories and files | absent |
+  | `/proc` | a new procfs in a new PID namespace |
+  | `/dev` | minimal: `bwrap --dev` |
+  | `/sys` | read-only |
+  | network | the host network namespace, host abstract sockets unreachable (D9.1 below) |
+
+  The operator's declared read-only paths are absent because they exist
+  for a build's toolchain, and an advisor builds nothing.
+- **D6.1.** The class has no git surface: no worktree, overlay, private
+  object directory or strict import, because there is no candidate. The
+  controller reads no commit an advisor made. D6.7's residual, the
+  operator's unpushed work being readable in the shared git directory,
+  does not arise, because the directory is absent.
+- **D7.1.** The provider's model credential is projected through its
+  declaration, as for an agent: `env`, `file-ro` or `dir-rw`. Nothing
+  else from the provider's state directory is offered. A `dir-rw` item
+  is still the persistent write channel D2.1 names, shared with every
+  launch that projects it. That is accepted for the same reason as for a
+  REVIEW launch: what the advisor's provider loads from there can at
+  worst steer advice, which conveys no permission (ADR 0012 D13.4).
+- **D7.2.** Unchanged and required: a `keyring` item, and a `dir-rw` item
+  on an operator configuration root, refuse the advisor at compile time.
+  The refusal leaves the stop as it was.
+- **D7.4.** The accepted exposure is the same: any tool in the advisor's
+  sandbox can read its model credential.
+- **D8.1.** A private home per launch, and the cache inside it. No
+  persistent cache is shared with an agent, another advisor or the
+  operator, so nothing an implementer wrote runs inside an advisor's
+  provider. This is the cross-launch poisoning that §2.5 keeps REVIEW
+  out of.
+- **D8.2.** The environment is the agent environment, rewritten as for
+  every launch (`child_env`). No GitHub or git credential is passed, and
+  no command allow-list applies, since an advisor runs no repository
+  command.
+- **D8.3.** The provider's configuration roots are projected as the
+  provider declares them. MCP servers, plugins and hooks stay off, as for
+  every launch. The adapter asks for the smallest tool surface the
+  provider supports, which is defence in depth and never the boundary
+  (D11.1 below).
+- **D8.4.** The advisor's working directory and its bundle's directory
+  are controller-owned and removed by the command that made them, after
+  the launch. Neither is under `<git common dir>/autoforge/sandbox`. The
+  advice record is written by the controller after the launch, beside the
+  run's logs (ADR 0012 D13.8). No advisor sees it.
+- **D9.1.** The network position of a REMOTE agent: the host network
+  namespace, host abstract sockets unreachable, general egress open. The
+  advisor needs its model API. What the sandbox lets it read can leave
+  over the network (D2.1's out-of-scope egress): the redacted bundle and
+  its model credential. "Network sandboxed" is never claimed.
+- **D10.4.** The execution facts of an advisor launch are those of any
+  launch: the backend, its version, `enforced`, the teardown fact and the
+  network position. They are copied into the advice record as its sandbox
+  receipt. Advice whose launch has no `enforced: true` receipt is never
+  shown as advice.
+- **D10.8.** A setup failure refuses the advice and nothing else. The
+  stop, its exit status and its route stay as they were (ADR 0012 D13.6),
+  and nothing is retried.
+- **D11.1.** A provider-native sandbox, a tool restriction or a prompt is
+  never the advisor's boundary. The outer sandbox is.
+- **D12.1.** Under `disabled` the advisor is refused before anything is
+  launched or written. Logical isolation is not enough for this class,
+  since an unsandboxed advisor would run as the operator with the
+  operator's whole filesystem. Under `required` every advisor launch is
+  enforced or refused.
+- **D12.2.** The pre-launch gate runs before an advisor launch. A host
+  that cannot enforce refuses it there, naming the missing capability,
+  with nothing written. `preferred` is `required` here, as ADR 0009 D7
+  makes it everywhere. There is no fallback to logical isolation, and no
+  fallback to the separately approved read-only transport ADR 0012 D7
+  names.
+- **D12.4.** A dry run shows the advisor class's compiled policy beside
+  the others and launches nothing. `doctor` reports whether this host
+  could enforce it, from the capability result it already has.
+- **D13.1.** A provider declares what an advisor launch needs as data, as
+  for an agent. It emits no mount or sandbox flag. A provider that cannot
+  run on an empty working directory with one read-only input cannot be an
+  advisor, and the adapter says so before any launch.
+- **D13.2.** The controller facts of an advisor launch (its class, the
+  working directory, the bundle's path, the denied roots) come from the
+  advisor's own module, not from `ControllerEngine`. The engine gains no
+  advisor branch, and the policy compiler gains one launch class.

@@ -980,3 +980,123 @@ def test_adr_0012_gate_a_takes_every_reason_family_and_code():
         codes = {code.value for code, of in REASON_FAMILY.items() if of is family}
         assert codes, family
         assert set(re.findall(r"`([a-z0-9-]+)`", rows[family.value][1])) == codes, family
+
+
+def _adr_0012_d13_table(header: str) -> list[list[str]]:
+    """The body rows of the table in ADR 0012 D13 whose header row starts
+    with ``| <header> |``, each row as its stripped cells."""
+    text = ADR_0012.read_text(encoding="utf-8")
+    start = text.index("\n### D13. ")
+    lines = text[start : text.index("\n## ", start)].splitlines()
+    (at,) = [i for i, line in enumerate(lines) if line.startswith(f"| {header} |")]
+    rows = []
+    for line in lines[at + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+    assert rows
+    return rows
+
+
+def test_adr_0012_permission_chain_runs_from_facts_to_execution():
+    """ADR 0012 D13.4 (#661): facts, then optional advice, then a human's
+    explicit authorization, then the controller's checks and execution. The
+    advice reads the bundle alone and authorizes nothing, and only the last
+    stage writes an effect or a transition."""
+    rows = _adr_0012_d13_table("Stage")
+    assert [row[0] for row in rows] == [
+        "facts",
+        "optional advice",
+        "explicit human authorization",
+        "controller checks and execution",
+    ]
+    assert all(len(row) == 5 for row in rows)
+    facts, advice, human, controller = rows
+    assert advice[2] == "the evidence bundle and nothing else"
+    assert facts[4].startswith("nothing") and advice[4].startswith("nothing")
+    assert "already authorizes under D3" in human[4]
+    assert "typed effects and transitions" in controller[3]
+    assert not [row[0] for row in rows[:3] if "effect" in row[3] or "transition" in row[3]]
+    assert controller[4].startswith("`ALLOW` only on conclusive, positive evidence")
+
+
+def test_adr_0012_negative_cases_grant_no_execution_and_no_edge():
+    """ADR 0012 D13.10 (#661): DENY, INCONCLUSIVE, a write of unknown outcome
+    and FAILED each end as they do today, and advice grants nothing in any of
+    them. The first two are D3's own results."""
+    rows = _adr_0012_d13_table("Case")
+    assert [row[0] for row in rows] == [
+        "`DENY`",
+        "`INCONCLUSIVE`",
+        "unknown write (an effect `intended` or `attempted`)",
+        "`FAILED`",
+    ]
+    assert all(row[2].startswith("nothing:") for row in rows)
+    d3 = ADR_0012.read_text(encoding="utf-8").split("\n### D3. ", 1)[1].split("\n### ", 1)[0]
+    assert "**`DENY`**" in d3 and "**`INCONCLUSIVE`**" in d3
+
+
+def test_adr_0012_advisor_requirements_are_amendments_of_adr_0005():
+    """ADR 0012 D13.5 (#661) lists what the advisor launch class holds and
+    names, for each requirement, the ADR 0005 decisions that specify it.
+    Each of them is an entry of ADR 0005's §12, the class's amendment."""
+    rows = _adr_0012_d13_table("Requirement")
+    assert len(rows) == 9
+    adr_0005 = (ADR / "0005-outer-sandbox-and-host-resource-capability-model.md").read_text()
+    section = adr_0005[adr_0005.index("\n## 12. Amendment: the advisor launch class") :]
+    entries = set(re.findall(r"^- \*\*(D\d+\.\d+)\.\*\*", section, re.MULTILINE))
+    named = set()
+    for row in rows:
+        assert row[1].startswith("ADR 0005 D"), row
+        named |= set(re.findall(r"D\d+\.\d+", row[1].split(";")[0]))
+    assert named and sorted(named - entries) == []
+
+
+def test_adr_0012_advisory_diagnosis_is_not_implemented():
+    """ADR 0012 D13.12 (#661): the amendment is planning only. No advisor
+    module, prompt, configuration section or command exists, and the policy
+    compiler keeps its two launch classes, until the implementing issues
+    land and change this test with the record."""
+    import argparse
+
+    from autoforge.cli import build_parser
+    from autoforge.config import default_config
+    from autoforge.sandbox_policy import LaunchClass
+
+    assert sorted(path.name for path in SRC.rglob("advis*")) == []
+    assert {member.name for member in LaunchClass} == {"REMOTE_AGENT", "EXPORT_COMMAND"}
+    assert not hasattr(default_config(), "advisor")
+    commands: set[str] = set()
+    parsers = [build_parser()]
+    while parsers:
+        for action in parsers.pop()._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                commands |= set(action.choices)
+                parsers += list(action.choices.values())
+    assert "status" in commands
+    assert sorted(c for c in commands if "advis" in c or "diagnos" in c) == []
+
+
+def test_adr_0012_claims_no_protocol_number_and_its_links_resolve():
+    """ADR 0012 D13.11 (#661) plans no persisted change: the record names no
+    protocol past the current one. Every relative link outside a fence, in
+    it and in ADR 0005, whose §12 it points to, resolves."""
+    from autoforge import __protocol_version__
+    from tests.test_container_backend_record import FENCE, LINK, PROTOCOL, _broken
+
+    adr_0005 = ADR / "0005-outer-sandbox-and-host-resource-capability-model.md"
+    text = ADR_0012.read_text(encoding="utf-8")
+    current = int(__protocol_version__)
+    assert [n for n in PROTOCOL.findall(text) if int(n) > current] == []
+    broken, links = [], 0
+    for path in (ADR_0012, adr_0005):
+        fenced = False
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if FENCE.match(line):
+                fenced = not fenced
+                continue
+            for target in [] if fenced else LINK.findall(line):
+                if "://" not in target:
+                    links += 1
+                    broken += [p for p in [_broken(path, target)] if p]
+    assert links and broken == []
