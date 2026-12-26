@@ -482,9 +482,9 @@ anything is written. The working directory is created per launch outside
 the repository and removed afterwards. The cache lives inside the private
 home, so no launch shares it. "Provider model auth only" is one environment
 variable, so a login kept in a file or a provider directory is refused. The
-environment is a closed list of the advisor's own, which no `execution`
-allow-list widens. The advice is kept only with the launch's enforced
-receipt.
+environment is a closed list of exact names of the advisor's own, which no
+prefix and no `execution` allow-list widens. The advice is kept only with
+the launch's enforced receipt.
 
 ### D8. The evidence boundary
 
@@ -1277,7 +1277,7 @@ resource by resource. What it amounts to:
 | the working directory is private and empty: a directory the controller creates for this launch, outside the repository, and removes afterwards | ADR 0005 D4.1, D8.4 as amended |
 | the evidence bundle is the one evidence input, projected read-only | ADR 0005 D4.2, D5.1 as amended |
 | provider model auth only: one environment variable, the selected model's. A login file, a provider directory and a keyring are refused, and no GitHub or git credential is passed | ADR 0005 D7.1, D7.2 as amended; `child_env`'s overrides as for every launch |
-| an environment of its own, from a closed list: no entry of an `execution` allow-list and no provider prefix reaches it | ADR 0005 D8.2 as amended |
+| an environment of its own, from a closed list of exact names: the controller sets the locale and most other values itself, and no prefix entry (`LC_*` included), no entry of an `execution` allow-list and no provider prefix reaches it | ADR 0005 D8.2 as amended |
 | no configuration root or settings file of the operator's, and nothing the provider writes outlives the launch | ADR 0005 D8.1, D8.3 as amended |
 | no workspace, no `.git` entry, no git common dir, object store or other worktree, no state directory, run log, journal or lock | ADR 0005 D5.1, D6.1 as amended |
 | a private per-launch home, temp directory and cache, and no persistent cache shared with any launch | ADR 0005 D5.1, D8.1 as amended |
@@ -1493,7 +1493,9 @@ moment after a reservation counts as a launch
 command output, and the record omits it
 (`test_adr_0012_a_saved_reason_quotes_command_output_and_is_no_excerpt`).
 The advisor's credential modes and environment are closed lists
-(`test_adr_0005_advisor_gets_one_env_credential_and_a_closed_environment`).
+(`test_adr_0005_advisor_gets_one_env_credential_and_a_closed_environment`),
+and no variable reaches an advisor by a prefix
+(`test_adr_0005_advisor_environment_admits_exact_names_only`).
 Each requirement of D13.5 names decisions that ADR 0005 §12 amends
 (`test_adr_0012_advisor_requirements_are_amendments_of_adr_0005`). The
 record names no protocol past the current one, and its links resolve

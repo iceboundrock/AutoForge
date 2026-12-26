@@ -253,8 +253,10 @@ Once it ships, it is meant to work like this:
 - It gets one model credential, as an environment variable. A sign-in kept
   in a file, a provider directory or a keyring is refused, because the
   advisor could read more there than the credential, or leave something for
-  a later agent. No variable you add to an `execution` allow-list reaches
-  it, and neither do your provider settings.
+  a later agent. Its environment is a short list of exact names, and the
+  controller sets most of the values itself, the locale included. No
+  variable reaches it because its name starts like a listed one, and neither
+  do your `execution` allow-list entries or your provider settings.
 - It has the host network every agent has. So the evidence file and that
   one credential can still leave over the network.
 

@@ -2390,9 +2390,11 @@ neither read what an earlier launch left nor leave anything for a later one.
   does not arise, because the directory is absent.
 - **D7.1.** At most one item is granted: the environment variable that holds
   the selected model's credential. The advisor's configuration names it, and
-  it must be an `env` item the provider declares. A provider that declares
-  several (OpenCode declares every `*_API_KEY` it is given) has the others
-  left out of the environment, never passed along. By mode:
+  it must be an `env` item the provider's advisor declaration lists by its
+  exact name (D13.1 below). A provider that lists several has the others
+  left out of the environment, never passed along. OpenCode's agent
+  declaration takes every `*_API_KEY` it is given; its advisor declaration
+  may not. By mode:
 
   | Mode | advisor |
   |---|---|
@@ -2420,24 +2422,53 @@ neither read what an earlier launch left nor leave anything for a later one.
   operator, so nothing an implementer wrote runs inside an advisor's
   provider. This is the cross-launch poisoning that §2.5 keeps REVIEW
   out of.
-- **D8.2.** The environment is the advisor's own, built from nothing by the
-  closed list below. It is not the agent environment: an operator may have
-  added any variable to that one, an unrelated credential included.
+- **D8.2.** The environment is the advisor's own. The controller builds it
+  from nothing, one exact name at a time, and nothing is inherited by
+  pattern. It is not the agent environment: an operator may have added any
+  variable to that one, an unrelated credential included, and its default
+  list has a prefix entry. The first table is everything an advisor gets.
+  "Controller" means the value is made for the launch and the operator's
+  variable of that name is not read. "Operator, checked" means the
+  operator's value is read and passes only in the form stated. The one
+  value passed as it is, unchecked, is the credential's.
 
-  | Names | advisor |
+  | Names | Value from | advisor |
+  |---|---|---|
+  | `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `TMPDIR` | controller | the private mounts, as D8.2 says |
+  | `PATH` | controller | the directories of the provider's executable and its interpreter, then the projected system runtime's own `bin` directories |
+  | `USER`, `LOGNAME` | controller | the account name the user database gives for the launch's user id |
+  | `TERM` | controller | `dumb` |
+  | `TZ` | controller | `UTC` |
+  | `LANG`, `LC_ALL` | controller | `C.UTF-8`, which decides every locale category |
+  | `GH_CONFIG_DIR`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GIT_CONFIG_GLOBAL`, `GIT_TERMINAL_PROMPT`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0`, `GIT_CONFIG_KEY_1`, `GIT_CONFIG_VALUE_1`, `GIT_CONFIG_KEY_2`, `GIT_CONFIG_VALUE_2`, `GIT_CONFIG_KEY_3`, `GIT_CONFIG_VALUE_3`, `CURL_HOME`, `WGETRC`, `WGET2RC`, `ZDOTDIR` | controller | what `child_env` sets for every launch; none holds a credential, and the git configuration file carries no author identity here |
+  | `SHELL` | operator, checked | `child_env`'s choice: the operator's shell only when it is one of `POSIX_SHELLS` by an absolute path, and it resolves inside a projection; otherwise `child_env`'s fallback, `bash` or `/bin/sh` |
+  | `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | operator, checked | the resolved path, when the value is an absolute path that resolves inside a projection; otherwise unset |
+  | `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` | operator, checked | an optional scheme, a host and an optional port; any other value, user information included, refuses the launch, naming the variable |
+  | `NO_PROXY`, `no_proxy` | operator, checked | a comma-separated list of host names, domain suffixes, addresses and address ranges, or a lone star; any other value refuses the launch, naming the variable |
+  | the selected model's credential variable, by its exact name (D7.1 above) | operator | the one credential, passed as it is |
+  | a variable the provider's advisor declaration lists by its exact name (D13.1 below) | declared | a switch has the value the declaration fixes, and a path is one made for this launch; neither reads the operator's variable. An endpoint is the operator's, checked: an `http` or `https` URL of a host, an optional port and an optional path, and any other value refuses the launch, naming the variable |
+
+  Names are matched whole. A trailing star, which `select_environment`
+  reads as a prefix, is refused wherever a name is given to an advisor: in
+  this list, in a provider's advisor declaration and in the advisor's
+  configured credential name. So `LC_PRIVATE_DATA`, or any other variable
+  that only begins like an approved one, never reaches it. A name
+  given in none of the three is not passed. A provider that needs one
+  refuses the advisor, naming it, and the list is never widened at launch.
+
+  The second table says what becomes of each entry another launch would
+  inherit by. "Replaced" is a name the controller sets itself, "checked" is
+  one of the checked names above, and "refused" reaches no advisor.
+
+  | Inherited entry | advisor |
   |---|---|
-  | `PATH`, `HOME`, `USER`, `LOGNAME`, `TERM`, `TMPDIR`, `TZ`, `LANG`, `LANGUAGE`, `LC_*`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` | passed, rewritten as D8.2 says |
-  | `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | passed only where the path resolves inside a projection, as D8.2 says |
-  | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `http_proxy`, `https_proxy`, `no_proxy` | passed; a value that holds a credential refuses the launch, naming the variable |
-  | the selected model's credential variable (D7.1 above) | passed |
-  | what `child_env` sets for every launch (`GH_CONFIG_DIR`, the placeholder tokens, `GIT_CONFIG_GLOBAL`, ...) | set by the controller; none holds a credential |
-  | another variable the provider needs, declared for an advisor by its exact name | passed when it is a switch, an endpoint or a path made for this launch; a value that holds a credential refuses the launch |
-  | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` | not passed: an advisor commits nothing |
-  | `execution.env_allowlist`, `execution.env_allowlist_extra`, `execution.agent_env_allowlist_extra`, `execution.command_env_allowlist_extra` | not read: no entry of the operator's reaches an advisor |
-  | a provider's `*` prefix (`ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, ...) | not used: a prefix covers names nobody listed |
-
-  A name on no row is not passed. A provider that needs one refuses the
-  advisor, naming it; the list is never widened at launch.
+  | `PATH`, `HOME`, `USER`, `LOGNAME`, `TERM`, `TMPDIR`, `TZ`, `LANG`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` | replaced |
+  | `LC_*` | refused: a prefix covers names nobody listed; the controller's `LC_ALL` takes its place |
+  | `LANGUAGE` | refused: it only picks a translation |
+  | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` | refused: an advisor commits nothing |
+  | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `http_proxy`, `https_proxy`, `no_proxy`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | checked |
+  | every entry of `execution.env_allowlist`, `execution.env_allowlist_extra`, `execution.agent_env_allowlist_extra`, `execution.command_env_allowlist_extra` | refused: none of the four lists is read |
+  | a provider's agent prefix (`ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, ...) | refused: a prefix covers names nobody listed |
 - **D8.3.** No configuration root is projected, in any mode: not the
   provider's operator configuration roots, not a settings file in them
   (`~/.claude/settings.json` can hold environment variables and hooks), and
@@ -2484,11 +2515,12 @@ neither read what an earlier launch left nor leave anything for a later one.
   could enforce it, from the capability result it already has.
 - **D13.1.** A provider declares what an advisor launch needs as data, in a
   declaration of its own: the `env` items it can sign in with and the exact
-  names D8.2 above admits. Its agent declaration is not reused, since that
-  one names login files, directories and settings. It emits no mount or
-  sandbox flag. A provider that cannot run on an empty working directory,
-  an empty home and one read-only input cannot be an advisor, and the
-  adapter says so before any launch.
+  names D8.2 above admits, each marked a switch, a path or an endpoint. A
+  prefix, a suffix or any other pattern is refused. Its agent declaration is
+  not reused, since that one names login files, directories, settings and
+  prefixes. It emits no mount or sandbox flag. A provider that cannot run
+  on an empty working directory, an empty home and one read-only input
+  cannot be an advisor, and the adapter says so before any launch.
 - **D13.2.** The controller facts of an advisor launch (its class, the
   working directory, the bundle's path, the denied roots) come from the
   advisor's own module, not from `ControllerEngine`. The engine gains no

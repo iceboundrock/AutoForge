@@ -639,7 +639,8 @@ ADR 0012)                             every outcome that needs recovery, its gat
                                       protocol claimed and the links resolving), and
                                       test_sandbox_policy.py (ADR 0005 §12's advisor column
                                       takes every row of D5.1's table, one env credential, and
-                                      an environment no execution allow-list widens)
+                                      an environment of exact names that no prefix and no
+                                      execution allow-list widens)
 container sandbox backend (#267,      test_container_backend_record.py (the invariant map takes
 ADR 0013)                             every decision of ADRs 0002, 0004, 0005, 0006 and 0008
                                       once, each amended one carries a dated #267 amendment and
