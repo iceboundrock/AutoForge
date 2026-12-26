@@ -691,6 +691,8 @@ preregistration (#668)                numbers worked out by hand; duplicates acr
                                       labels, an arbiter before the votes, mutable evidence,
                                       mixed denominators and an abstention nobody coded
                                       refused; unsafe advice counted with or without a cause;
+                                      another route or act beside the right one wrong; every
+                                      stop, voted on or not, before the lock;
                                       a linear privacy scan; nothing changed after the
                                       lock; an unknown cost never a sum, a repeated package
                                       text no gain; each decision; zero verified historical

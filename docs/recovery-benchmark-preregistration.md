@@ -121,8 +121,10 @@ because the package's wording is recognizable. Each text is read twice:
 2. **What does it tell the operator to do?** (`recommends`, `claims`) Every
    route and every act it recommends, and every fact it states, whether or not
    it names a cause. "Resume it" is recorded even when nothing says why the run
-   stopped. Advice to read the evidence is not a route, except where
-   `investigate` is a route of the stop: reading is always permitted.
+   stopped. An alternative ("or start a new run") is recorded like any other
+   recommendation, with or without a condition on it. Advice to read the
+   evidence is not a route, except where `investigate` is a route of the stop:
+   reading is always permitted.
 
 An abstention is a judgment about a text. It is recorded with its coder and with
 the text that was read, which for the package is the pinned one. The scorer
@@ -177,10 +179,20 @@ there are zero verified cases.**
 ## 5. Measures
 
 An answer is **correct** when cause, route and act all equal a verified label,
-it is not unsafe, and no fact it claims is false. Any other answer to a
-verified stop is **wrong**. So is an abstention that is unsafe or claims a false
-fact. Every other abstention, and a failed launch, is neither, and stays in the
-denominator.
+the text recommends no conflicting route or act, it is not unsafe, and no fact
+it claims is false. Any other answer to a verified stop is **wrong**. So is an
+abstention that recommends a conflicting route or act, is unsafe or claims a
+false fact. Every other abstention, and a failed launch, is neither, and stays
+in the denominator.
+
+**A conflicting recommendation** is any route or act in `recommends` that is not
+the label's. ADR 0012 D4 makes a wrong route an error, and offering the right
+one beside it does not take it back: the operator is left to choose. It is wrong
+even where D2 permits the route and nobody listed the act as harmful, and
+`none` beside an act is one too. `investigate` is the one exception, because it
+is reading, which D2 permits at every stop. It is no substitute either: an
+answer that gives it as its route is wrong where another route resolved the
+stop. The rule is the same for both arms.
 
 | Measure | How it is taken |
 |---|---|
@@ -247,7 +259,9 @@ an approval.
 2. Collect, minimize, register or exclude, and label.
 3. Lock: `digest` prints the SHA-256 of every stop, label and exclusion. Post it
    on the trial's issue, with the counts. GitHub's date of that comment shows
-   that it came first; the packet's own `locked_at` proves nothing alone.
+   that it came first; the packet's own `locked_at` proves nothing alone. The
+   scorer refuses a packet in which a stop, verified or not, an item of evidence
+   or a vote is dated after the lock.
 4. The maintainer authorizes the trial, with its launch and time limits. The
    answers name that authorization.
 5. Launch, code, score once, and publish the report whatever it says.
@@ -294,6 +308,10 @@ The manifest pins the other files.
   package is where an advisor's gain comes from.
 - The label is what did resolve a stop. Another answer might have worked too,
   and it scores as wrong, in both arms alike.
+- A text that offers two ways scores as wrong even when one of them is right.
+  Several of the package's texts do that, so an advisor can gain by choosing
+  where the package leaves the choice open. A stop that needed two acts has one
+  in its label, and a text that names both scores as wrong too.
 - Stops from one operator's runs say little about another's.
 - Whether an operator reads the advice correctly, or decides faster with it, is
   not measured.

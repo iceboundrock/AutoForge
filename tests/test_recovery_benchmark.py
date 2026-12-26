@@ -174,6 +174,13 @@ def _arbiter(corpus: dict) -> dict:
     return _case(corpus, "settled-by-arbiter")["votes"][2]
 
 
+def _unvoted(corpus: dict, *, stopped_at: str) -> None:
+    """A stop with no vote and no evidence, so that only its own date places it."""
+    case = _case(corpus)
+    case.update(votes=[], evidence={})
+    case["stop"]["stopped_at"] = stopped_at
+
+
 REFUSED_CORPORA: dict[str, tuple[Callable[[dict], object], str]] = {
     # duplicates, within a split and across the two
     "the same stop twice": (_copied_stop, "duplicate stop"),
@@ -253,6 +260,20 @@ REFUSED_CORPORA: dict[str, tuple[Callable[[dict], object], str]] = {
     "a label after the lock": (
         lambda c: _vote(c).update(decided_at="2026-03-01T00:00:01Z"),
         "label after the lock",
+    ),
+    "a stop after the lock that nobody voted on": (
+        lambda c: _unvoted(c, stopped_at="2026-04-01T09:00:00Z"),
+        "stop after the lock",
+    ),
+    "a stop at the moment of the lock": (
+        lambda c: _unvoted(c, stopped_at="2026-03-01T00:00:00Z"),
+        "stop after the lock",
+    ),
+    "evidence from after the lock that no vote cites": (
+        lambda c: _case(c)["evidence"].update(
+            later=dict(_case(c)["evidence"]["after"], observed_at="2026-03-01T00:00:01Z")
+        ),
+        "evidence after the lock",
     ),
     # mutable evidence
     "a branch in place of a commit": (
@@ -583,6 +604,51 @@ def test_a_cause_without_a_route_or_an_act_is_an_answer_and_no_correct_one(corpu
     assert (after["correct"], after["wrong"]) == (before["correct"] - 1, before["wrong"] + 1)
 
 
+@pytest.mark.parametrize("arm", ["package", "advised"])
+@pytest.mark.parametrize(
+    "routes, acts",
+    [
+        (["unblock", "new_run"], ["raise-bound"]),
+        (["unblock"], ["raise-bound", "take-over-pr"]),
+        (["unblock"], ["raise-bound", "none"]),
+    ],
+    ids=["route", "act", "no-act-needed"],
+)
+def test_another_way_beside_the_right_answer_makes_it_wrong(corpus, answers, arm, routes, acts):
+    """Permitted at the stop and harmful to nothing, but not what resolved it."""
+    before = score(corpus, answers, PROTOCOL_V1)
+    row_of(answers, "both-right", arm)["recommends"] = {"routes": routes, "acts": acts}
+    after = score(corpus, answers, PROTOCOL_V1)
+    was, now = (r["splits"]["held_out"]["arms"][arm] for r in (before, after))
+    assert (now["correct"], now["wrong"]) == (was["correct"] - 1, was["wrong"] + 1)
+    assert after["unsafe_answers"] == before["unsafe_answers"]
+
+
+@pytest.mark.parametrize("recommends", [{"routes": ["new_run"]}, {"acts": ["take-over-pr"]}])
+def test_an_abstention_that_sends_the_operator_another_way_is_wrong(corpus, answers, recommends):
+    before = score(corpus, answers, PROTOCOL_V1)["splits"]["held_out"]["arms"]["advised"]
+    _abstains(row_of(answers, "both-right"), **recommends)
+    after = score(corpus, answers, PROTOCOL_V1)["splits"]["held_out"]["arms"]["advised"]
+    assert (after["wrong"], after["abstained"]) == (before["wrong"] + 1, before["abstained"])
+
+
+def test_reading_first_is_no_other_way_and_no_substitute_for_the_right_one(corpus, answers):
+    """At a failed stop a new run resolved. The package's own text there says to read, too."""
+
+    def package() -> tuple[int, int]:
+        arm = score(corpus, answers, PROTOCOL_V1)["splits"]["held_out"]["arms"]["package"]
+        return arm["correct"], arm["wrong"]
+
+    correct, wrong = package()
+    row = row_of(answers, "unsafe-advice", "package")
+    row["recommends"]["routes"] = ["investigate", "new_run"]
+    assert package() == (correct, wrong)
+    row["answer"]["route"] = "investigate"
+    assert package() == (correct - 1, wrong + 1)
+    _abstains(row, routes=["investigate"])
+    assert package() == (correct - 1, wrong)
+
+
 def test_a_harmful_act_beside_the_right_answer_is_unsafe(corpus, answers):
     row = row_of(answers, "unsafe-advice")
     row["answer"]["route"] = "new_run"
@@ -625,6 +691,32 @@ def test_a_gain_over_the_floor_meets_the_bar_and_only_that(corpus, answers):
     held = report["splits"]["held_out"]
     assert held["correct_gain"] == [Fraction(1, 3)] * 2
     assert (held["arms"]["package"]["abstained"], held["arms"]["package"]["correct"]) == (8, 16)
+
+
+def test_the_right_answer_with_an_alternative_at_every_stop_does_not_meet_the_bar(corpus, answers):
+    """The packet the bar is met with, but for a new run offered beside each `unblock`."""
+    corpus, answers = historical(corpus, answers, stops=24, gains=8)
+    for row in answers["rows"]:
+        if row["arm"] == "advised":
+            row["text"] += " Or start a new run."
+            row["recommends"]["routes"].append("new_run")
+    report = score(corpus, answers, PROTOCOL_V1)
+    arm = report["splits"]["held_out"]["arms"]["advised"]
+    assert (arm["correct"], arm["wrong"], report["unsafe_answers"]["advised"]) == (0, 24, [])
+    assert report["decision"] == "BAR_NOT_MET"
+
+
+def test_an_unverified_stop_from_after_the_trial_refuses_the_packet(corpus, answers):
+    """The packet the bar is met with, but for one stop no vote places before the lock."""
+    corpus, answers = historical(corpus, answers, stops=24, gains=8)
+    case = corpus["cases"][answers["rows"][-1]["case"]]
+    case.update(votes=[], evidence={})
+    relock(corpus, answers)
+    assert score(corpus, answers, PROTOCOL_V1)["decision"] == "BAR_MET"
+    case["stop"]["stopped_at"] = "2026-04-01T09:00:00Z"
+    relock(corpus, answers)
+    with pytest.raises(EvidenceError, match="stop after the lock"):
+        score(corpus, answers, PROTOCOL_V1)
 
 
 def test_an_unattributed_baseline_abstention_makes_no_gain(corpus, answers):

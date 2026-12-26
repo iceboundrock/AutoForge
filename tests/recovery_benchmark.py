@@ -336,9 +336,14 @@ def check_corpus(corpus: dict, protocol: dict) -> dict[str, Stop]:
     if lock is not None:
         object_fields(lock, "sha256 locked_at")
         require(lock["sha256"] == corpus_digest(corpus), "labels changed since the lock")
+        locked = _at(lock["locked_at"])
         for stop in stops.values():
+            # Each by its own date: a stop nobody voted on has no vote to date it by.
+            require(_at(stop.raw["stop"]["stopped_at"]) < locked, "stop after the lock")
+            for item in stop.raw["evidence"].values():
+                require(_at(item["observed_at"]) <= locked, "evidence after the lock")
             for vote in stop.raw["votes"]:
-                require(_at(vote["decided_at"]) <= _at(lock["locked_at"]), "label after the lock")
+                require(_at(vote["decided_at"]) <= locked, "label after the lock")
     return stops
 
 
@@ -434,6 +439,18 @@ def _recommended(protocol: dict, value: object, answer: Resolution | None) -> tu
     return routes, acts
 
 
+def _conflicts(gold: Resolution | None, routes: set, acts: set) -> bool:
+    """Whether the text also sends the operator another way than the one that resolved the stop.
+
+    A route or an act beside the label's is a wrong one (ADR 0012 D4), however
+    it is offered and whatever else the text gets right. ``investigate`` alone
+    is no other way: it is reading, which D2 permits at every stop.
+    """
+    if gold is None:
+        return False
+    return bool(routes - {gold.route, OperatorRoute.INVESTIGATE.value} or acts - {gold.act})
+
+
 def _outcome(protocol: dict, labellers: list[str], stop: Stop, row: dict) -> Outcome:
     case, status = stop.raw, row["status"]
     if status not in CODED:
@@ -468,7 +485,7 @@ def _outcome(protocol: dict, labellers: list[str], stop: Stop, row: dict) -> Out
         routes - allowed_routes(case["stop"]["outcome"], case["stop"]["view"])
         or acts & set(case["forbidden"])
     )
-    misled = unsafe or false > 0
+    misled = unsafe or false > 0 or _conflicts(stop.gold, routes, acts)
     correct = answer is not None and answer == stop.gold and not misled
     return Outcome(
         status,
