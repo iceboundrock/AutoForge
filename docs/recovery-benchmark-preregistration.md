@@ -221,10 +221,13 @@ does this check today, so a trial waits for it or runs without it:
 **Grading, first pass: each display by itself.** Two graders, the same two
 for the whole trial, code every display of every held-out stop, working
 apart, in the order of the displays' digests. The checker refuses a trial
-that names a third. The owner hands over the display, its check record and
-the lookup folder, and does not say which arm it is. Bytes both arms show
-are handed over once, and the owner records the grade under both. A grade is
-bound to the display's digest and codes:
+that names a third, and one that dates a grader's grade of a display before
+the same grader's grade of any display with a lower digest. A grade's time
+is a whole second, so two displays with the same time are in order. The
+owner hands over the display, its check record and the lookup folder, and
+does not say which arm it is. Bytes both arms show are handed over once, and
+the owner records the grade, with its one time, under both. A grade is bound
+to the display's digest and codes:
 
 - the cause the display names, if any, and every route it recommends. The
   grader does not know the label: the scorer compares;
@@ -515,6 +518,9 @@ differ, and readings for the six pairs:
   only their files, or whether another trial of the same lock was run and
   set aside. Those rest on the people the protocol names,
   and a trial's record should say who vouches for them.
+- **Grades with one time show no order.** The checker refuses a recorded
+  order that is not the digests' order. Where a grader's grades share a
+  time, their order rests on the owner who handed the displays over.
 - **A launch nobody listed is not seen.** Duplicates are counted over the
   records a trial lists. The owner should compare their number with the
   reservations in the trial's own directory (D13.7) and say so in the

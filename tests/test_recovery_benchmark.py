@@ -314,6 +314,23 @@ def same_display(trial: dict, name: str) -> None:
         grade.update(routes=list(coded["routes"]))
 
 
+def coding(trial: dict, grader: str) -> list[list[dict]]:
+    """The grades of ``grader``, one list per display, in the order of the displays' digests."""
+    own: dict[str, list[dict]] = {}
+    for row in trial["grades"]:
+        if row["grader"] == grader:
+            own.setdefault(row["display_sha256"], []).append(row)
+    return [own[display] for display in sorted(own)]
+
+
+def coded_one_by_one(trial: dict, grader: str, *, backwards: bool = False) -> None:
+    """``grader`` codes a display a minute, in digest order or ``backwards``."""
+    displays = coding(trial, grader)
+    for minute, grades in enumerate(reversed(displays) if backwards else displays):
+        for grade in grades:
+            grade["at"] = f"2026-03-10T{minute // 60:02d}:{minute % 60:02d}:00Z"
+
+
 def pair_ids(corpus: dict) -> list[str]:
     """The verified held-out stops, in the order the protocol reads them."""
     return [held.id for held in rb.check_corpus(corpus).pairs()]
@@ -1409,7 +1426,7 @@ def grade_before_the_display(trial):
 def reading_before_the_display(trial):
     rows(trial, "responses", "c01", "package")[0]["shown_at"] = "2026-03-20T00:00:00Z"
     rows(trial, "responses", "c01", "package")[0]["check"]["captured_at"] = "2026-03-20T00:00:00Z"
-    for grade in rows(trial, "grades", "c01", "package"):
+    for grade in trial["grades"]:
         grade["at"] = "2026-03-21T00:00:00Z"
     for row in trial["comparisons"]:
         row["at"] = "2026-03-22T00:00:00Z"
@@ -1435,7 +1452,9 @@ def grade_before_the_check(trial):
 
 def comparison_before_the_last_grade(trial):
     """The second pass opens for a grader once every display is coded, another stop's included."""
-    rows(trial, "grades", "c02", "advice")[0]["at"] = compared(trial, "c01")[0]["at"]
+    comparison = compared(trial, "c01")[0]
+    for grade in coding(trial, comparison["grader"])[-1]:
+        grade["at"] = comparison["at"]
 
 
 def launch_that_ended_before_it_was_reserved(trial):
@@ -1467,6 +1486,58 @@ def test_a_trials_events_follow_each_other(mutate, rule):
     corpus, trial = packet(2)
     mutate(trial)
     refused(rule, corpus, trial)
+
+
+@pytest.mark.parametrize("grader", ["gr-a", "gr-b"])
+def test_a_grader_codes_the_displays_in_the_order_of_their_digests(grader):
+    """R3-F1: every grade after its check and before the comparisons, in reverse order."""
+    corpus, trial = packet()
+    assert len(coding(trial, grader)) == 42
+    coded_one_by_one(trial, grader, backwards=True)
+    refused("a grader codes the displays in the order of their digests", corpus, trial)
+    # The same times on the displays in order, whatever the other grader's are.
+    coded_one_by_one(trial, grader)
+    assert scored(corpus, trial)["verdict"] == "FLOOR_MET"
+    # The order is of the times, not of the rows that record them.
+    trial["grades"].reverse()
+    assert scored(corpus, trial)["verdict"] == "FLOOR_MET"
+
+
+def test_one_display_coded_a_second_out_of_order_is_refused_and_a_tie_is_not():
+    corpus, trial = packet()
+    coded_one_by_one(trial, "gr-a")
+    earlier, later = coding(trial, "gr-a")[20:22]
+    assert earlier[0]["at"] == "2026-03-10T00:20:00Z"
+    later[0]["at"] = "2026-03-10T00:20:00Z"
+    assert scored(corpus, trial)["verdict"] == "FLOOR_MET"
+    later[0]["at"] = "2026-03-10T00:19:59Z"
+    refused("a grader codes the displays in the order of their digests", corpus, trial)
+
+
+def test_a_display_that_was_never_graded_leaves_the_others_in_order():
+    corpus, trial = packet()
+    coded_one_by_one(trial, "gr-a")
+    trial["grades"].remove(coding(trial, "gr-a")[20][0])
+    assert scored(corpus, trial)["verdict"] != "FLOOR_MET"
+    coded_one_by_one(trial, "gr-a", backwards=True)
+    refused("a grader codes the displays in the order of their digests", corpus, trial)
+
+
+def test_a_display_both_arms_show_is_coded_once_in_its_place_in_the_order():
+    corpus, trial = packet()
+    same_display(trial, "c01")
+    coded_one_by_one(trial, "gr-a")
+    shared = next(grades for grades in coding(trial, "gr-a") if len(grades) == 2)
+    assert {(row["case"], row["arm"]) for row in shared} == {("c01", arm) for arm in rb.ARMS}
+    assert len(coding(trial, "gr-a")) == 41
+    checked = rb.check_corpus(corpus)
+    rb.check_trial(checked, trial)
+    # It was handed over once, so its grade has one time under both arms.
+    ordered = deepcopy(trial)
+    shared[1]["at"] = shared[1]["at"].replace(":00Z", ":01Z")
+    refused("a grader codes a display once, whichever arms show it", corpus, trial)
+    coded_one_by_one(ordered, "gr-a", backwards=True)
+    refused("a grader codes the displays in the order of their digests", corpus, ordered)
 
 
 # -- one role per identity, over the whole benchmark --------------------------------------------

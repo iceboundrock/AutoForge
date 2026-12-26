@@ -40,7 +40,8 @@ than a record at a time:
 - *one order of events*: a stop, its captured input, its resolution, the
   evidence of it, the votes, the arbiter and the lock follow each other, every
   instant of a corpus is at or before its lock, and every instant of a trial,
-  an advisor's launch included, is after it;
+  an advisor's launch included, is after it; each grader codes the displays in
+  the order of their digests, and compares only after the last;
 - *one role per identity*: across a corpus and its trial nobody is two of run
   participant, labeller, reader and grader, and the same two graders code every
   display of a trial and compare every pair;
@@ -853,7 +854,8 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
 
     # Two people grade a whole trial. So a display with both its grades was coded by
     # both of them, and whoever compares a pair of such displays has coded each one.
-    coded_until: dict[str, datetime] = {}
+    # When each grader coded each display: once, whichever arms show it.
+    coded_at: dict[str, dict[str, datetime]] = {}
     grades: dict[tuple[str, str], list[dict]] = {}
     for item in listed(doc["grades"], "a trial's grades are a list"):
         row = closed(item, GRADE_FIELDS, "a grade is closed")
@@ -868,7 +870,7 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
         graded = grades.setdefault(key, [])
         require(all(other["grader"] != grader for other in graded), "a grader grades once")
         require(
-            grader in coded_until or len(coded_until) < GRADERS,
+            grader in coded_at or len(coded_at) < GRADERS,
             "the same two graders code every display of a trial",
         )
         # What the display itself says: the cause it names, and every route it recommends.
@@ -906,8 +908,15 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
             "a grade follows the check of the display it judged",
         )
         claims.append((grader, "grader"))
-        coded_until[grader] = max(at, coded_until.get(grader, at))
+        require(
+            coded_at.setdefault(grader, {}).setdefault(row["display_sha256"], at) == at,
+            "a grader codes a display once, whichever arms show it",
+        )
         graded.append(row)
+    # Displays coded within one second carry one time, so a tie is in order.
+    for coded in coded_at.values():
+        times = [at for _, at in sorted(coded.items())]
+        require(times == sorted(times), "a grader codes the displays in the order of their digests")
 
     # The second pass: a grader who has coded every display by itself is shown a
     # pair's two, in digest order, and says whether they say the same. A comparison
@@ -925,11 +934,11 @@ def check_trial(corpus: Corpus, document: object) -> Trial:
             "a comparison names its stop's two displays, in digest order",
         )
         grader = token(row["grader"], "an identity is a token")
-        require(grader in coded_until, "a comparison is by a grader of this trial")
+        require(grader in coded_at, "a comparison is by a grader of this trial")
         compared = comparisons.setdefault(name, [])
         require(all(other["grader"] != grader for other in compared), "a grader compares once")
         require(
-            coded_until[grader] < instant(row["at"], UTC_INSTANT),
+            max(coded_at[grader].values()) < instant(row["at"], UTC_INSTANT),
             "a grader compares displays only after coding all of theirs",
         )
         flag(row["repeats"], "two displays say the same or they do not")
