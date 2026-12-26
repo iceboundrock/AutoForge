@@ -687,8 +687,11 @@ the recovery MVP evaluation (#375)    test_recovery_evaluation.py (the matrix of
                                       never deleted, PR #511 R2)
 the paired recovery benchmark's       test_recovery_benchmark.py (the synthetic pairs against
 preregistration (#668)                numbers worked out by hand; duplicates across splits,
-                                      leaked resolutions, invented labels, mutable evidence and
-                                      mixed denominators refused; nothing changed after the
+                                      leaked resolutions (any stop's, in any input), invented
+                                      labels, an arbiter before the votes, mutable evidence,
+                                      mixed denominators and an abstention nobody coded
+                                      refused; unsafe advice counted with or without a cause;
+                                      a linear privacy scan; nothing changed after the
                                       lock; an unknown cost never a sum, a repeated package
                                       text no gain; each decision; zero verified historical
                                       stops; the manifest, and the document's digests and

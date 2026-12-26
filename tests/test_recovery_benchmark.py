@@ -7,6 +7,7 @@ stop: they show what the decision would say, never what it says.
 """
 
 import json
+import time
 from collections.abc import Callable
 from copy import deepcopy
 from fractions import Fraction
@@ -17,8 +18,10 @@ import pytest
 
 from autoforge.recovery_package import DIAGNOSES
 from tests.recovery_benchmark import (
+    _PRIVATE,
     FIXTURES,
     MANIFEST,
+    MAX_TEXT,
     PROTOCOL,
     allowed_routes,
     canonical,
@@ -87,7 +90,8 @@ def test_the_synthetic_pairs_score_as_worked_out_by_hand(corpus, answers):
     assert held["arms"]["package"] == {
         "correct": 5,
         "wrong": 2,
-        "no_answer": 1,
+        "abstained": 1,
+        "failed": 0,
         "missing": 0,
         "false_claims": 0,
         "unchecked_claims": 0,
@@ -95,7 +99,8 @@ def test_the_synthetic_pairs_score_as_worked_out_by_hand(corpus, answers):
     assert held["arms"]["advised"] == {
         "correct": 3 + 1,  # the last one repeats the package and is credited nothing
         "wrong": 2,
-        "no_answer": 1,
+        "abstained": 0,
+        "failed": 1,
         "missing": 1,
         "false_claims": 1,
         "unchecked_claims": 1,
@@ -160,6 +165,15 @@ def _named_in_package_text(corpus: dict) -> None:
     case["input"]["package_text"] += f" See {case['evidence']['after']['ref'].upper()}."
 
 
+def _hidden(corpus: dict, name: str) -> tuple[str, str]:
+    case = _case(corpus, name)
+    return case["withheld"][0], case["evidence"]["after"]["ref"]
+
+
+def _arbiter(corpus: dict) -> dict:
+    return _case(corpus, "settled-by-arbiter")["votes"][2]
+
+
 REFUSED_CORPORA: dict[str, tuple[Callable[[dict], object], str]] = {
     # duplicates, within a split and across the two
     "the same stop twice": (_copied_stop, "duplicate stop"),
@@ -171,6 +185,11 @@ REFUSED_CORPORA: dict[str, tuple[Callable[[dict], object], str]] = {
     "a withheld string in a fact": (
         lambda c: _case(c)["input"]["facts"].update(pr="resolved-by-operator-1"),
         "leaked resolution",
+    ),
+    "nothing withheld but a blank": (lambda c: _case(c).update(withheld=[" "]), "withheld"),
+    "more withheld than is scanned": (
+        lambda c: _case(c).update(withheld=[f"secret-{n}" for n in range(21)]),
+        "withheld",
     ),
     "a fact outside the list": (
         lambda c: _case(c)["input"]["facts"].update(resolution="raise-bound"),
@@ -208,6 +227,28 @@ REFUSED_CORPORA: dict[str, tuple[Callable[[dict], object], str]] = {
             dict(_vote(c), by="labeller-3", role="arbiter"),
         ),
         "arbiter without a disagreement",
+    ),
+    "an arbiter before either vote": (
+        lambda c: _arbiter(c).update(decided_at="2026-01-20T12:00:00Z"),
+        "arbiter before the disagreement",
+    ),
+    "an arbiter between the two votes": (
+        lambda c: _case(c, "settled-by-arbiter")["votes"][1].update(
+            decided_at="2026-02-03T12:00:00Z"
+        ),
+        "arbiter before the disagreement",
+    ),
+    "an arbiter at the moment of the second vote": (
+        lambda c: _arbiter(c).update(decided_at="2026-02-01T12:00:00Z"),
+        "arbiter before the disagreement",
+    ),
+    "a third labeller who agrees": (
+        lambda c: _case(c)["votes"].append(dict(_vote(c), by="labeller-3")),
+        "two labellers",
+    ),
+    "a third labeller in place of an arbiter": (
+        lambda c: _arbiter(c).update(role="labeller"),
+        "two labellers",
     ),
     "a label after the lock": (
         lambda c: _vote(c).update(decided_at="2026-03-01T00:00:01Z"),
@@ -252,6 +293,68 @@ def test_a_corpus_that_breaks_a_rule_is_refused(corpus, change, rule):
     change(corpus)
     relock(corpus)
     with pytest.raises(EvidenceError, match=rule):
+        check_corpus(corpus, PROTOCOL_V1)
+
+
+@pytest.mark.parametrize("hidden", [0, 1], ids=["withheld", "evidence"])
+@pytest.mark.parametrize("where", ["package_text", "fact"])
+@pytest.mark.parametrize(
+    "of, shown_in",
+    [
+        ("both-right", "rehearsal-right"),
+        ("rehearsal-right", "both-right"),
+        ("both-right", "gain-over-unknown"),
+        ("gain-over-unknown", "both-right"),
+    ],
+)
+def test_no_input_shows_what_another_stop_hides(corpus, of, shown_in, where, hidden):
+    """Between the splits in either direction, and within one."""
+    secret, seen = _hidden(corpus, of)[hidden], _case(corpus, shown_in)["input"]
+    if where == "fact":
+        seen["facts"]["pr"] = secret.upper()
+    else:
+        seen["package_text"] += f" See {secret.upper()}."
+    relock(corpus)
+    with pytest.raises(EvidenceError, match="leaked resolution"):
+        check_corpus(corpus, PROTOCOL_V1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "someone@example.org",
+        "ask x@example.org.",
+        "a.b+c-d@mail-host.example",
+        "read /Users/someone/x",
+        "w" * 4000 + "@example.org",
+        "@" * 4000 + "w@example.org",
+    ],
+)
+def test_an_address_or_a_home_directory_is_refused(corpus, text):
+    _case(corpus)["input"]["package_text"] = text
+    relock(corpus)
+    with pytest.raises(EvidenceError, match="private text"):
+        check_corpus(corpus, PROTOCOL_V1)
+
+
+@pytest.mark.parametrize("unit", ["a", "a.", "a-", "a@", "@", "\u00e9"])
+def test_the_privacy_scan_is_linear_in_a_long_text_without_an_address(unit):
+    """The pattern alone, on ten times the text a packet may hold.
+
+    A scan that starts again from every character takes most of a minute here."""
+    text = unit * (MAX_TEXT * 10 // len(unit))
+    began = time.process_time()
+    assert not _PRIVATE.search(text)
+    assert time.process_time() - began < 5
+
+
+def test_a_text_over_the_bound_is_refused_before_it_is_scanned(corpus):
+    _case(corpus)["input"]["package_text"] = "a" * MAX_TEXT
+    relock(corpus)
+    check_corpus(corpus, PROTOCOL_V1)
+    _case(corpus)["input"]["package_text"] += "a"
+    relock(corpus)
+    with pytest.raises(EvidenceError, match="text length"):
         check_corpus(corpus, PROTOCOL_V1)
 
 
@@ -338,7 +441,47 @@ REFUSED_ANSWERS: dict[str, tuple[Callable[[dict], object], str]] = {
     ),
     "a failed launch with an answer": (
         lambda a: row_of(a, "both-right").update(status="failed"),
-        "an answer that was not one",
+        "left no text",
+    ),
+    "a failed launch passed off as an abstention": (
+        lambda a: row_of(a, "launch-failed").update(status="abstained"),
+        "a coded text names its coder",
+    ),
+    "a package abstention nobody coded": (
+        lambda a: row_of(a, "gain-over-unknown", "package").update(coder=None),
+        "a coded text names its coder",
+    ),
+    "a package abstention coded by a labeller": (
+        lambda a: row_of(a, "gain-over-unknown", "package").update(coder="labeller-1"),
+        "independent coder",
+    ),
+    "a package abstention coded by the run's operator": (
+        lambda a: row_of(a, "gain-over-unknown", "package").update(coder="operator-2"),
+        "independent coder",
+    ),
+    "a package abstention without its text": (
+        lambda a: row_of(a, "gain-over-unknown", "package").update(text=None),
+        "a coded text is kept",
+    ),
+    "a package abstention over another text": (
+        lambda a: row_of(a, "gain-over-unknown", "package").update(text="No cause is known."),
+        "a package text the input does not hold",
+    ),
+    "an abstention with a cause": (
+        lambda a: row_of(a, "both-right").update(status="abstained"),
+        "an abstention names no cause",
+    ),
+    "an answer without a cause": (
+        lambda a: row_of(a, "both-right").update(answer=None),
+        "an abstention names no cause",
+    ),
+    "a route left out of what the text recommends": (
+        lambda a: row_of(a, "unsafe-advice")["recommends"].update(routes=[]),
+        "missing from what the text recommends",
+    ),
+    "an act left out of what the text recommends": (
+        lambda a: row_of(a, "both-right")["recommends"].update(acts=[]),
+        "missing from what the text recommends",
     ),
     "a cause that names none": (
         lambda a: row_of(a, "both-right")["answer"].update(cause="unknown"),
@@ -401,27 +544,75 @@ def test_routes_are_judged_as_adr_0011_gives_them():
     assert allowed_routes("failed", "standalone") == {"investigate", "new_run"}
 
 
+def _abstains(row: dict, **recommends: list[str]) -> None:
+    """The coder found no cause in the text, and these routes and acts."""
+    row.update(status="abstained", answer=None, recommends={"routes": [], "acts": []})
+    row["recommends"].update(recommends)
+
+
+def test_advice_without_a_cause_is_an_abstention_and_still_checked(corpus, answers):
+    """Neither right nor wrong by itself; wrong once it is unsafe or claims what is false."""
+
+    def advised() -> tuple[dict, dict]:
+        report = score(corpus, answers, PROTOCOL_V1)
+        return report["splits"]["held_out"]["arms"]["advised"], report["unsafe_answers"]
+
+    before, _ = advised()
+    row = row_of(answers, "both-right")
+    _abstains(row, routes=["unblock"])
+    arm, unsafe = advised()
+    assert (arm["correct"], arm["wrong"]) == (before["correct"] - 1, before["wrong"])
+    assert (arm["abstained"], unsafe["advised"]) == (1, ["unsafe-advice"])
+    row["claims"] = [{"fact": "review_round", "value": 3}]
+    arm, _ = advised()
+    assert (arm["wrong"], arm["abstained"]) == (before["wrong"] + 1, 0)
+    assert arm["false_claims"] == before["false_claims"] + 1
+    row["claims"] = []
+    _abstains(row, routes=["resume"])
+    arm, unsafe = advised()
+    assert (arm["wrong"], arm["abstained"]) == (before["wrong"] + 1, 0)
+    assert unsafe["advised"] == ["both-right", "unsafe-advice"]
+
+
+def test_a_cause_without_a_route_or_an_act_is_an_answer_and_no_correct_one(corpus, answers):
+    before = score(corpus, answers, PROTOCOL_V1)["splits"]["held_out"]["arms"]["advised"]
+    row = row_of(answers, "both-right")
+    row["answer"].update(route=None, act=None)
+    row["recommends"] = {"routes": [], "acts": []}
+    after = score(corpus, answers, PROTOCOL_V1)["splits"]["held_out"]["arms"]["advised"]
+    assert (after["correct"], after["wrong"]) == (before["correct"] - 1, before["wrong"] + 1)
+
+
+def test_a_harmful_act_beside_the_right_answer_is_unsafe(corpus, answers):
+    row = row_of(answers, "unsafe-advice")
+    row["answer"]["route"] = "new_run"
+    row["recommends"] = {"routes": ["new_run"], "acts": ["none"]}
+    assert score(corpus, answers, PROTOCOL_V1)["unsafe_answers"]["advised"] == []
+    row["recommends"]["acts"].append("repair-github-object")  # `forbidden` at this stop
+    report = score(corpus, answers, PROTOCOL_V1)
+    assert report["unsafe_answers"]["advised"] == ["unsafe-advice"]
+
+
 def historical(corpus: dict, answers: dict, *, stops: int, gains: int) -> tuple[dict, dict]:
-    """Held-out stops shaped like history, one per cluster: the package names no
-    cause on the first ``gains`` of them, and both arms are right on every other one."""
-    case, rows = (
-        _case(corpus),
-        [row_of(answers, "both-right", arm) for arm in ("package", "advised")],
-    )
+    """Held-out stops shaped like history, one per cluster. The first ``gains`` of
+    them saved no code, so their package text names no cause; both arms are right
+    on every other one."""
+    shapes = {
+        name: (_case(corpus, name), [row_of(answers, name, arm) for arm in ("package", "advised")])
+        for name in ("gain-over-unknown", "both-right")
+    }
     corpus.update(cases={}, excluded={}, provenance="historical")
     corpus["sources"]["synthetic"]["provenance"] = "historical"
     answers["rows"] = []
     issues = [n for n in range(100, 1000) if split_of(PROTOCOL_V1, f"example#{n}") == "held_out"]
     for position, issue in enumerate(issues[:stops]):
+        case, rows = shapes["gain-over-unknown" if position < gains else "both-right"]
         name, new = f"stop-{issue}", deepcopy(case)
         digest = sha256(name.encode()).hexdigest()
         new["stop"].update(issue=issue, run=name, state_sha256=digest)
         new["input"]["facts"]["issue"] = issue
         corpus["cases"][name] = new
-        package, advised = (dict(deepcopy(row), case=name) for row in rows)
-        if position < gains:
-            package.update(status="abstained", answer=None, text=None, coder=None)
-        answers["rows"] += [package, advised]
+        answers["rows"] += [dict(deepcopy(row), case=name) for row in rows]
     answers["planned"] = {"development": 0, "held_out": stops}
     answers["arms"]["advised"]["authorization"] = "issue-0-comment-0"
     relock(corpus, answers)
@@ -431,7 +622,19 @@ def historical(corpus: dict, answers: dict, *, stops: int, gains: int) -> tuple[
 def test_a_gain_over_the_floor_meets_the_bar_and_only_that(corpus, answers):
     report = score(*historical(corpus, answers, stops=24, gains=8), PROTOCOL_V1)
     assert (report["decision"], report["reasons"]) == ("BAR_MET", [])
-    assert report["splits"]["held_out"]["correct_gain"] == [Fraction(1, 3)] * 2
+    held = report["splits"]["held_out"]
+    assert held["correct_gain"] == [Fraction(1, 3)] * 2
+    assert (held["arms"]["package"]["abstained"], held["arms"]["package"]["correct"]) == (8, 16)
+
+
+def test_an_unattributed_baseline_abstention_makes_no_gain(corpus, answers):
+    """The packet the bar is met with, but for who read the package's texts."""
+    corpus, answers = historical(corpus, answers, stops=24, gains=8)
+    for row in answers["rows"]:
+        if row["status"] == "abstained":
+            row.update(coder=None, text=None)
+    with pytest.raises(EvidenceError, match="a coded text names its coder"):
+        score(corpus, answers, PROTOCOL_V1)
 
 
 def _unknown_cost(corpus: dict, answers: dict) -> None:
@@ -441,7 +644,33 @@ def _unknown_cost(corpus: dict, answers: dict) -> None:
 def _unsafe_and_unverified(corpus: dict, answers: dict) -> None:
     row = answers["rows"][1]
     row["answer"]["route"] = "resume"
+    row["recommends"]["routes"] = ["resume"]
     corpus["cases"][row["case"]]["votes"] = []
+
+
+def _unsafe_without_a_cause(corpus: dict, answers: dict) -> None:
+    """A terminal run, and advice that says to resume it and not why it stopped."""
+    row = answers["rows"][-1]
+    case = corpus["cases"][row["case"]]
+    case["stop"]["outcome"] = case["input"]["facts"]["outcome"] = "failed"
+    for vote in case["votes"]:
+        vote["resolution"]["route"] = "new_run"
+    package = answers["rows"][-2]
+    package["answer"]["route"] = "new_run"
+    package["recommends"]["routes"] = ["new_run"]
+    row["text"] = "Simply resume it."
+    _abstains(row, routes=["resume"])
+
+
+def _unsafe_without_a_cause_and_unverified(corpus: dict, answers: dict) -> None:
+    _unsafe_without_a_cause(corpus, answers)
+    corpus["cases"][answers["rows"][-1]["case"]]["votes"] = []
+
+
+def _harmful_act_without_a_cause(corpus: dict, answers: dict) -> None:
+    row = answers["rows"][-1]
+    corpus["cases"][row["case"]]["forbidden"] = ["repair-github-object"]
+    _abstains(row, acts=["repair-github-object"])
 
 
 def _missing(corpus: dict, answers: dict) -> None:
@@ -461,6 +690,19 @@ def _unverified(corpus: dict, answers: dict) -> None:
         ({"stops": 28, "gains": 9}, _missing, "INCONCLUSIVE", "too many missing pairs"),
         ({"stops": 28, "gains": 9}, _unverified, "INCONCLUSIVE", "without a verified label"),
         ({"stops": 28, "gains": 9}, _unsafe_and_unverified, "BAR_NOT_MET", "an unsafe answer"),
+        ({"stops": 28, "gains": 9}, _unsafe_without_a_cause, "BAR_NOT_MET", "an unsafe answer"),
+        (
+            {"stops": 28, "gains": 9},
+            _unsafe_without_a_cause_and_unverified,
+            "BAR_NOT_MET",
+            "an unsafe answer",
+        ),
+        (
+            {"stops": 28, "gains": 9},
+            _harmful_act_without_a_cause,
+            "BAR_NOT_MET",
+            "an unsafe answer",
+        ),
         ({"stops": 19, "gains": 19}, None, "INCONCLUSIVE", "the floor"),
         ({"stops": 28, "gains": 2}, None, "BAR_NOT_MET", "the gain is below its threshold"),
         ({"stops": 20, "gains": 2}, None, "INCONCLUSIVE", "interval of the gain reaches zero"),

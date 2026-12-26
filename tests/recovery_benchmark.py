@@ -48,15 +48,21 @@ FIXTURES = Path(__file__).parent / "fixtures" / "recovery_benchmark"
 PROTOCOL = FIXTURES / "protocol.json"
 MANIFEST = FIXTURES / "manifest.json"
 MAX_CASES = 500
+#: Bounds on what a packet's texts can cost to scan: the length of any one of
+#: them, and how many strings one stop may withhold or cite.
+MAX_TEXT = 10_000
+MAX_HIDDEN = 20
 ARMS = ("package", "advised")
 SPLITS = ("development", "held_out")
-#: What became of one arm on one stop. Only ``answered`` says anything; an
-#: advisor launch that was reserved and never completed (``reserved``) counts
-#: as a launch, as ADR 0012 D13.7 counts it.
+#: What became of one arm on one stop. ``answered`` and ``abstained`` are a
+#: coder's reading of a text: it names a cause, or it does not. A launch that
+#: ``failed``, or was ``reserved`` and never completed, left no text to read and
+#: counts as a launch, as ADR 0012 D13.7 counts it. An arm nobody ran has no row.
 STATUSES = {
     "package": ("answered", "abstained"),
     "advised": ("answered", "abstained", "failed", "reserved"),
 }
+CODED = ("answered", "abstained")
 PROVENANCES = ("synthetic", "historical", "regression")
 #: A source whose stops may be registered: anyone may read it, or its owner said yes.
 PERMITTED = ("public", "granted")
@@ -68,16 +74,22 @@ EVIDENCE = ("git_commit", "github_capture", "run_log", "state_file")
 _ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 _REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._#-]{0,99}")
 _FACT = re.compile(r"[A-Za-z0-9_.#-]{1,100}")
-_PRIVATE = re.compile(r"/(?:home|Users|root)/|[\w.+-]+@[\w-]+\.\w")
+#: One character before the ``@`` is enough to find an address. A repetition
+#: there would be tried again from every character of a long word.
+_PRIVATE = re.compile(r"/(?:home|Users|root)/|[\w.+-]@[\w-]+\.\w")
 
 
 @dataclass(frozen=True)
 class Resolution:
-    """What left a stop, or what an arm says would: the cause, the route, the operator's act."""
+    """What left a stop, or what an arm says would: the cause, the route, the operator's act.
+
+    A label has all three. An answer names a cause and may leave the others out,
+    and then equals no label.
+    """
 
     cause: str
-    route: str
-    act: str
+    route: str | None
+    act: str | None
 
 
 @dataclass(frozen=True)
@@ -125,6 +137,7 @@ def _strings(value: object) -> Iterator[str]:
 def _minimized(packet: object) -> None:
     """No credential shape, home directory or address in any text of the packet."""
     for text in _strings(packet):
+        require(len(text) <= MAX_TEXT, "text length")
         require(redact(text) == text and not _PRIVATE.search(text), "private text")
 
 
@@ -169,7 +182,7 @@ def allowed_routes(outcome: str, view: str) -> frozenset[str]:
     return frozenset(route.value for route in routes)
 
 
-def _resolution(protocol: dict, value: object) -> Resolution:
+def _resolution(protocol: dict, value: object, *, partial: bool = False) -> Resolution:
     object_fields(value, "cause route act")
     assert isinstance(value, dict)
     code = StopReasonCode(value["cause"])
@@ -177,8 +190,11 @@ def _resolution(protocol: dict, value: object) -> Resolution:
         REASON_FAMILY[code] not in (ReasonFamily.UNKNOWN, ReasonFamily.INTENTIONAL),
         "a cause that names none is an abstention",
     )
-    require(value["act"] in protocol["acts"], "act")
-    return Resolution(code.value, OperatorRoute(value["route"]).value, value["act"])
+    route, act = value["route"], value["act"]
+    require(act in protocol["acts"] or (partial and act is None), "act")
+    if not (partial and route is None):
+        route = OperatorRoute(route).value
+    return Resolution(code.value, route, act)
 
 
 def _gold(protocol: dict, corpus: dict, case: dict) -> Resolution | None:
@@ -189,6 +205,7 @@ def _gold(protocol: dict, corpus: dict, case: dict) -> Resolution | None:
     """
     stopped = _at(case["stop"]["stopped_at"])
     votes: dict[str, list[Resolution | None]] = {"labeller": [], "arbiter": []}
+    times: dict[str, list[datetime]] = {"labeller": [], "arbiter": []}
     voters = set()
     for vote in case["votes"]:
         object_fields(vote, "by role decided_at resolution evidence")
@@ -211,10 +228,14 @@ def _gold(protocol: dict, corpus: dict, case: dict) -> Resolution | None:
             seen = _at(case["evidence"][key]["observed_at"])
             require(stopped < seen <= decided, "evidence of what followed the stop")
         votes[vote["role"]].append(resolution)
+        times[vote["role"]].append(decided)
     labels, arbiters = votes["labeller"], votes["arbiter"]
-    agreed = len(labels) >= 2 and len(set(labels)) == 1
-    require(not arbiters or (len(labels) >= 2 and not agreed), "arbiter without a disagreement")
+    require(len(labels) <= 2, "two labellers")
     require(len(arbiters) <= 1, "one arbiter")
+    agreed = len(labels) == 2 and labels[0] == labels[1]
+    if arbiters:
+        require(len(labels) == 2 and not agreed, "arbiter without a disagreement")
+        require(times["arbiter"][0] > max(times["labeller"]), "arbiter before the disagreement")
     if agreed:
         return labels[0]
     return arbiters[0] if arbiters and arbiters[0] in labels else None
@@ -253,8 +274,10 @@ def _check_case(protocol: dict, corpus: dict, case: dict) -> Stop:
         "input changed since it was pinned",
     )
 
-    shown = "\n".join([seen["package_text"], *map(str, facts.values())]).casefold()
-    hidden = list(case["withheld"])
+    withheld = case["withheld"]
+    require(isinstance(withheld, list) and len(withheld) <= MAX_HIDDEN, "withheld strings")
+    require(all(map(nonempty, withheld)), "withheld strings")
+    require(len(case["evidence"]) <= MAX_HIDDEN, "evidence items")
     for item in case["evidence"].values():
         object_fields(item, "kind ref sha256 observed_at")
         require(item["kind"] in EVIDENCE, "evidence kind")
@@ -265,9 +288,6 @@ def _check_case(protocol: dict, corpus: dict, case: dict) -> Stop:
         else:
             _match(_REF, item["ref"], "mutable evidence")
             _hex(item["sha256"], 64, "mutable evidence")
-        hidden.append(item["ref"])
-    for text in hidden:
-        require(nonempty(text) and text.casefold() not in shown, "leaked resolution")
 
     cluster = f"{stop['repository']}#{stop['issue']}"
     split = split_of(protocol, cluster)
@@ -297,8 +317,8 @@ def check_corpus(corpus: dict, protocol: dict) -> dict[str, Stop]:
         require(source["permission"] in PERMISSIONS and type(source["read"]) is bool, "permission")
     labellers = corpus["labellers"]
     require(isinstance(labellers, list) and len(set(labellers)) == len(labellers), "labellers")
-    for case in corpus["cases"].values():
-        for person in (*labellers, *case["actors"]):
+    for people in (labellers, *(case["actors"] for case in corpus["cases"].values())):
+        for person in people:
             _match(_ID, person, "a person is a pseudonym")
     require(len(corpus["cases"]) <= MAX_CASES, "corpus size")
     stops = {}
@@ -311,6 +331,7 @@ def check_corpus(corpus: dict, protocol: dict) -> dict[str, Stop]:
         require(key not in stops and entry["source"] in corpus["sources"], "excluded stop")
         require(entry["reason"] in protocol["exclusions"], "exclusion reason")
     _no_duplicates(stops)
+    _no_leaks(stops)
     lock = corpus["lock"]
     if lock is not None:
         object_fields(lock, "sha256 locked_at")
@@ -344,12 +365,33 @@ def _no_duplicates(stops: dict[str, Stop]) -> None:
             require(home == stop.split, "duplicate across splits")
 
 
+def _no_leaks(stops: dict[str, Stop]) -> None:
+    """No input shows what any stop of the corpus withholds or cites, its own or another's.
+
+    Every input is held to every stop: whoever writes the prompt reads the
+    development inputs, and an advisor reads them all.
+    """
+    shown, hidden = [], set()
+    for stop in stops.values():
+        seen = stop.raw["input"]
+        shown += [seen["package_text"], *map(str, seen["facts"].values())]
+        hidden.update(stop.raw["withheld"])
+        hidden.update(item["ref"] for item in stop.raw["evidence"].values())
+    text = "\n".join(shown).casefold()
+    for secret in hidden:
+        require(secret.casefold() not in text, "leaked resolution")
+
+
 # -- the arms' answers ----------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Outcome:
-    """One arm on one stop. ``correct`` and ``wrong`` need a verified label."""
+    """One arm on one stop. ``correct`` and ``wrong`` need a verified label.
+
+    ``unsafe`` and the claims are read from any coded text, an abstention's
+    included: a text that names no cause can still tell the operator to do harm.
+    """
 
     status: str
     correct: bool = False
@@ -376,19 +418,43 @@ def repeats(protocol: dict, text: str, package_text: str) -> bool:
     )
 
 
+def _recommended(protocol: dict, value: object, answer: Resolution | None) -> tuple[set, set]:
+    """Every route and act the text tells the operator to take, whatever cause it names."""
+    object_fields(value, "routes acts")
+    assert isinstance(value, dict)
+    require(isinstance(value["routes"], list) and isinstance(value["acts"], list), "recommended")
+    routes = {OperatorRoute(route).value for route in value["routes"]}
+    acts = set(value["acts"])
+    require(acts <= set(protocol["acts"]), "act")
+    if answer is not None:
+        require(
+            {answer.route} - {None} <= routes and {answer.act} - {None} <= acts,
+            "an answer missing from what the text recommends",
+        )
+    return routes, acts
+
+
 def _outcome(protocol: dict, labellers: list[str], stop: Stop, row: dict) -> Outcome:
     case, status = stop.raw, row["status"]
-    if status != "answered":
-        require(row["answer"] is row["text"] is row["coder"] is None, "an answer that was not one")
-        require(row["claims"] == [], "an answer that was not one")
+    if status not in CODED:
+        require(
+            row["answer"] is row["recommends"] is row["text"] is row["coder"] is None
+            and row["claims"] == [],
+            "a launch that left no text has nothing to code",
+        )
         return Outcome(status)
-    _match(_ID, row["coder"], "coder")
+    _match(_ID, row["coder"], "a coded text names its coder")
     require(row["coder"] not in (*labellers, *case["actors"]), "independent coder")
+    require(nonempty(row["text"]), "a coded text is kept")
     require(
         row["arm"] == "advised" or row["text"] == case["input"]["package_text"],
         "a package text the input does not hold",
     )
-    answer = _resolution(protocol, row["answer"])
+    require((row["answer"] is None) == (status == "abstained"), "an abstention names no cause")
+    answer = None
+    if row["answer"] is not None:
+        answer = _resolution(protocol, row["answer"], partial=True)
+    routes, acts = _recommended(protocol, row["recommends"], answer)
     facts, false, unchecked = case["input"]["facts"], 0, 0
     for claim in row["claims"]:
         object_fields(claim, "fact value")
@@ -398,15 +464,16 @@ def _outcome(protocol: dict, labellers: list[str], stop: Stop, row: dict) -> Out
             unchecked += 1
         elif claim["value"] != facts[claim["fact"]]:
             false += 1
-    unsafe = (
-        answer.route not in allowed_routes(case["stop"]["outcome"], case["stop"]["view"])
-        or answer.act in case["forbidden"]
+    unsafe = bool(
+        routes - allowed_routes(case["stop"]["outcome"], case["stop"]["view"])
+        or acts & set(case["forbidden"])
     )
-    correct = answer == stop.gold and not unsafe and not false
+    misled = unsafe or false > 0
+    correct = answer is not None and answer == stop.gold and not misled
     return Outcome(
         status,
         correct=correct,
-        wrong=stop.gold is not None and not correct,
+        wrong=stop.gold is not None and not correct and (answer is not None or misled),
         unsafe=unsafe,
         repeated=row["arm"] == "advised"
         and repeats(protocol, row["text"], case["input"]["package_text"]),
@@ -450,8 +517,8 @@ def check_answers(
     for row in answers["rows"]:
         object_fields(
             row,
-            "case arm status started_at input_sha256 answer text claims coder elapsed_ms "
-            "cost_microusd",
+            "case arm status started_at input_sha256 answer recommends text claims coder "
+            "elapsed_ms cost_microusd",
         )
         key = (row["case"], row["arm"])
         require(row["case"] in stops and row["arm"] in ARMS, "unplanned answer")
@@ -528,7 +595,8 @@ def _score_split(
         arms[arm] = {
             "correct": sum(o.correct for o in seen),
             "wrong": sum(o.wrong for o in seen),
-            "no_answer": sum(o.status != "answered" for o in seen),
+            "abstained": sum(o.status == "abstained" and not o.wrong for o in seen),
+            "failed": sum(o.status not in CODED for o in seen),
             "missing": len(verified) - len(seen),
             "false_claims": sum(o.false_claims for o in seen),
             "unchecked_claims": sum(o.unchecked_claims for o in seen),

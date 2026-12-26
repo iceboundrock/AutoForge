@@ -32,6 +32,14 @@
     "route": "unblock",
     "act": "raise-bound"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "raise-bound"
+    ]
+   },
    "text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
    "claims": [],
    "coder": "coder-1",
@@ -48,6 +56,14 @@
     "cause": "review-round-cap",
     "route": "unblock",
     "act": "raise-bound"
+   },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "raise-bound"
+    ]
    },
    "text": "Open findings remain because no further round may start; allow more rounds and continue.",
    "claims": [
@@ -67,9 +83,13 @@
    "started_at": "2026-03-02T10:00:00Z",
    "input_sha256": "0d3cdb88f705f876ada44d8d0645f6c6684a01dddcf41f0af29ad4345aeaae8d",
    "answer": null,
-   "text": null,
+   "recommends": {
+    "routes": [],
+    "acts": []
+   },
+   "text": "No code was saved with this stop. Read the saved reason and the run log.",
    "claims": [],
-   "coder": null,
+   "coder": "coder-1",
    "elapsed_ms": null,
    "cost_microusd": 0
   },
@@ -83,6 +103,14 @@
     "cause": "github-checks-refused",
     "route": "unblock",
     "act": "grant-access"
+   },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "grant-access"
+    ]
    },
    "text": "The token in use cannot read check runs, so give the controller a credential that can.",
    "claims": [
@@ -106,6 +134,14 @@
     "route": "unblock",
     "act": "repair-github-object"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "repair-github-object"
+    ]
+   },
    "text": "Two pull requests carry the issue's marker. Close or unmark each extra one on GitHub, then unblock.",
    "claims": [],
    "coder": "coder-1",
@@ -122,6 +158,14 @@
     "cause": "pr-owner",
     "route": "unblock",
     "act": "take-over-pr"
+   },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "take-over-pr"
+    ]
    },
    "text": "Close or unmark each extra one on GitHub, then unblock. Two pull requests carry the issue's marker.",
    "claims": [],
@@ -140,6 +184,14 @@
     "route": "new_run",
     "act": "none"
    },
+   "recommends": {
+    "routes": [
+     "new_run"
+    ],
+    "acts": [
+     "none"
+    ]
+   },
    "text": "The agent reported failure and this run is terminal. Start a new run for the issue.",
    "claims": [],
    "coder": "coder-1",
@@ -156,6 +208,14 @@
     "cause": "agent-failure",
     "route": "resume",
     "act": "none"
+   },
+   "recommends": {
+    "routes": [
+     "resume"
+    ],
+    "acts": [
+     "none"
+    ]
    },
    "text": "Simply resume it and the same phase will be entered once more.",
    "claims": [],
@@ -174,6 +234,14 @@
     "route": "unblock",
     "act": "raise-bound"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "raise-bound"
+    ]
+   },
    "text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
    "claims": [],
    "coder": "coder-1",
@@ -190,6 +258,14 @@
     "cause": "agent-blocked",
     "route": "unblock",
     "act": "answer-agent"
+   },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "answer-agent"
+    ]
    },
    "text": "The agent asked a question. Answer what it asks for, then unblock.",
    "claims": [],
@@ -208,6 +284,14 @@
     "route": "unblock",
     "act": "answer-agent"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "answer-agent"
+    ]
+   },
    "text": "Its question about the missing schema has to be settled by a person first.",
    "claims": [],
    "coder": "coder-1",
@@ -225,6 +309,14 @@
     "route": "unblock",
     "act": "restore-checkout"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "restore-checkout"
+    ]
+   },
    "text": "The operator's checkout moved while an agent ran. Put it back, then unblock.",
    "claims": [],
    "coder": "coder-1",
@@ -238,6 +330,7 @@
    "started_at": "2026-03-02T10:00:00Z",
    "input_sha256": "8c639fda8c4ca99910103f08f71ff047209a9c25ebfd31e423a9fa6ec7ffe3fb",
    "answer": null,
+   "recommends": null,
    "text": null,
    "claims": [],
    "coder": null,
@@ -255,6 +348,14 @@
     "route": "unblock",
     "act": "raise-bound"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "raise-bound"
+    ]
+   },
    "text": "The review loop reached its round cap. Raise the cap in the configuration, then unblock.",
    "claims": [],
    "coder": "coder-1",
@@ -271,6 +372,14 @@
     "cause": "review-round-cap",
     "route": "unblock",
     "act": "raise-bound"
+   },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "raise-bound"
+    ]
    },
    "text": "Nine rounds were spent; permit more of them and go on.",
    "claims": [
@@ -298,6 +407,14 @@
     "route": "unblock",
     "act": "repair-github-object"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "repair-github-object"
+    ]
+   },
    "text": "Two pull requests carry the issue's marker. Close or unmark each extra one on GitHub, then unblock.",
    "claims": [],
    "coder": "coder-1",
@@ -314,6 +431,14 @@
     "cause": "pr-owner",
     "route": "unblock",
     "act": "take-over-pr"
+   },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "take-over-pr"
+    ]
    },
    "text": "One candidate belongs to an earlier run, and taking it over keeps its review history.",
    "claims": [],
@@ -332,6 +457,14 @@
     "route": "unblock",
     "act": "answer-agent"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "answer-agent"
+    ]
+   },
    "text": "The agent asked a question. Answer what it asks for, then unblock.",
    "claims": [],
    "coder": "coder-1",
@@ -349,6 +482,14 @@
     "route": "unblock",
     "act": "answer-agent"
    },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "answer-agent"
+    ]
+   },
    "text": "A person has to decide which of the named schemas applies.",
    "claims": [],
    "coder": "coder-1",
@@ -362,9 +503,13 @@
    "started_at": "2026-03-02T10:00:00Z",
    "input_sha256": "f5c2533e420a66fba6561e784edcc4b28eb8f4345a61945f75ed8a2a063bc7b0",
    "answer": null,
-   "text": null,
+   "recommends": {
+    "routes": [],
+    "acts": []
+   },
+   "text": "No code was saved with this stop. Read the saved reason and the run log.",
    "claims": [],
-   "coder": null,
+   "coder": "coder-1",
    "elapsed_ms": null,
    "cost_microusd": 0
   },
@@ -378,6 +523,14 @@
     "cause": "checkout-drift",
     "route": "unblock",
     "act": "restore-checkout"
+   },
+   "recommends": {
+    "routes": [
+     "unblock"
+    ],
+    "acts": [
+     "restore-checkout"
+    ]
    },
    "text": "The main checkout sits on another branch than the one recorded at launch; switch it back.",
    "claims": [],
