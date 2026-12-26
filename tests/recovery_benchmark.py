@@ -100,6 +100,8 @@ class Stop:
     cluster: str
     gold: Resolution | None
     raw: dict
+    #: Everyone any registered stop of this stop's run names, not this stop alone.
+    actors: frozenset[str]
 
 
 def _hex(value: object, size: int, rule: str) -> str:
@@ -197,7 +199,20 @@ def _resolution(protocol: dict, value: object, *, partial: bool = False) -> Reso
     return Resolution(code.value, route, act)
 
 
-def _gold(protocol: dict, corpus: dict, case: dict) -> Resolution | None:
+def _run_actors(corpus: dict) -> dict[str, frozenset[str]]:
+    """Who ran or worked on each run, over all its registered stops, whatever their issue or split.
+
+    Someone who took part in a run is independent at none of its stops, and one
+    stop's own list need not name them.
+    """
+    actors: dict[str, frozenset[str]] = {}
+    for case in corpus["cases"].values():
+        run = case["stop"]["run"]
+        actors[run] = actors.get(run, frozenset()) | frozenset(case["actors"])
+    return actors
+
+
+def _gold(protocol: dict, corpus: dict, case: dict, actors: frozenset[str]) -> Resolution | None:
     """The label two people reached independently, or an arbiter settled between two; else none.
 
     Derived from the votes, never stated by the packet, so no label can be
@@ -210,7 +225,7 @@ def _gold(protocol: dict, corpus: dict, case: dict) -> Resolution | None:
     for vote in case["votes"]:
         object_fields(vote, "by role decided_at resolution evidence")
         by, decided = vote["by"], _at(vote["decided_at"])
-        require(by in corpus["labellers"] and by not in case["actors"], "independent labeller")
+        require(by in corpus["labellers"] and by not in actors, "independent labeller")
         require(by not in voters, "one vote each")
         voters.add(by)
         require(vote["role"] in votes and decided > stopped, "vote")
@@ -241,10 +256,11 @@ def _gold(protocol: dict, corpus: dict, case: dict) -> Resolution | None:
     return arbiters[0] if arbiters and arbiters[0] in labels else None
 
 
-def _check_case(protocol: dict, corpus: dict, case: dict) -> Stop:
+def _check_case(protocol: dict, corpus: dict, case: dict, actors: frozenset[str]) -> Stop:
     object_fields(case, "source split actors stop input evidence withheld forbidden votes")
     source = corpus["sources"].get(case["source"])
     require(source is not None and source["permission"] in PERMITTED, "source permission")
+    require(source["read"], "a stop of a source nobody read")
     require(source["provenance"] == corpus["provenance"], "mixed provenance")
     require(isinstance(case["actors"], list) and case["actors"], "actors")
     stop = case["stop"]
@@ -292,7 +308,7 @@ def _check_case(protocol: dict, corpus: dict, case: dict) -> Stop:
     cluster = f"{stop['repository']}#{stop['issue']}"
     split = split_of(protocol, cluster)
     require(case["split"] == split, "split is computed, not chosen")
-    return Stop(split, cluster, _gold(protocol, corpus, case), case)
+    return Stop(split, cluster, _gold(protocol, corpus, case, actors), case, actors)
 
 
 def check_corpus(corpus: dict, protocol: dict) -> dict[str, Stop]:
@@ -321,10 +337,10 @@ def check_corpus(corpus: dict, protocol: dict) -> dict[str, Stop]:
         for person in people:
             _match(_ID, person, "a person is a pseudonym")
     require(len(corpus["cases"]) <= MAX_CASES, "corpus size")
-    stops = {}
+    stops, actors = {}, _run_actors(corpus)
     for key, case in sorted(corpus["cases"].items()):
         _match(_ID, key, "case id")
-        stops[key] = _check_case(protocol, corpus, case)
+        stops[key] = _check_case(protocol, corpus, case, actors[case["stop"]["run"]])
     for key, entry in corpus["excluded"].items():
         _match(_ID, key, "case id")
         object_fields(entry, "source reason")
@@ -461,7 +477,7 @@ def _outcome(protocol: dict, labellers: list[str], stop: Stop, row: dict) -> Out
         )
         return Outcome(status)
     _match(_ID, row["coder"], "a coded text names its coder")
-    require(row["coder"] not in (*labellers, *case["actors"]), "independent coder")
+    require(row["coder"] not in (*labellers, *stop.actors), "independent coder")
     require(nonempty(row["text"]), "a coded text is kept")
     require(
         row["arm"] == "advised" or row["text"] == case["input"]["package_text"],

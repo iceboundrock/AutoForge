@@ -101,12 +101,19 @@ Before the lock, someone other than the coder also lists the acts that would do
 harm at this stop (`forbidden`), such as closing the PR the issue needs.
 
 **Who.** Two labellers, and no more, work without seeing each other's vote, the
-package's text or any advice. Neither is the run's operator or agent. Equal
-votes verify the label. If they differ, a third person may side with one of
-them, and decides after both have voted; that person cannot introduce a third
-resolution. Anything else leaves the stop unverified: it is reported and enters
-no rate. A label is derived from the votes and cannot be stated. A third
-labeller, or a decision dated before or at either vote, refuses the packet.
+package's text or any advice. Neither is the run's operator or agent, at this
+stop or at any other of the run. Equal votes verify the label. If they differ,
+a third person, as independent as the two, may side with one of them, and
+decides after both have voted; that person cannot introduce a third resolution.
+Anything else leaves the stop unverified: it is reported and enters no rate. A
+label is derived from the votes and cannot be stated. A third labeller, or a
+decision dated before or at either vote, refuses the packet.
+
+**Who took part.** Each stop lists the people and agents who ran or worked on
+its run (`actors`). The scorer joins the lists of all registered stops of a run,
+across issues and splits, and refuses a labeller, an arbiter or a coder whom any
+of them names. Name someone who took part only at an excluded stop too: an
+excluded stop has no list of its own.
 
 **Coding the answers.** An advisor returns cause, route and act in its
 envelope. A coder who labelled none of the stops, and neither ran nor worked on
@@ -163,8 +170,10 @@ refuses one without them. It is kept apart from two things nobody could read:
 ### Inventory
 
 What #668 asks to inventory, and what each source can give today.
-`historical_corpus.json` holds the same list. It registers **zero stops, so
-there are zero verified cases.**
+`historical_corpus.json` holds the same list. A source nobody has read may stay
+in it, but a stop is registered only from a source that was read and may be
+used, and the scorer refuses any other. It registers **zero stops, so there are
+zero verified cases.**
 
 | Source | What is known of it here | Permission | Use |
 |---|---|---|---|

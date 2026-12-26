@@ -688,7 +688,9 @@ the recovery MVP evaluation (#375)    test_recovery_evaluation.py (the matrix of
 the paired recovery benchmark's       test_recovery_benchmark.py (the synthetic pairs against
 preregistration (#668)                numbers worked out by hand; duplicates across splits,
                                       leaked resolutions (any stop's, in any input), invented
-                                      labels, an arbiter before the votes, mutable evidence,
+                                      labels, a labeller, arbiter or coder any stop of the
+                                      run names, a stop of an unread source, an
+                                      arbiter before the votes, mutable evidence,
                                       mixed denominators and an abstention nobody coded
                                       refused; unsafe advice counted with or without a cause;
                                       another route or act beside the right one wrong; every

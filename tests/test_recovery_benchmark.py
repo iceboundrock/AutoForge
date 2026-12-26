@@ -298,6 +298,10 @@ REFUSED_CORPORA: dict[str, tuple[Callable[[dict], object], str]] = {
         lambda c: c["sources"]["synthetic"].update(permission="not_requested"),
         "source permission",
     ),
+    "a source nobody read": (
+        lambda c: c["sources"]["synthetic"].update(read=False),
+        "a source nobody read",
+    ),
     "a home directory": (
         lambda c: c["sources"]["synthetic"].update(what="read from /home/someone/runs"),
         "private text",
@@ -406,6 +410,68 @@ def test_a_run_that_went_on_to_another_issue_may_have_stops_in_both_splits(corpu
     relock(corpus)
     stops = check_corpus(corpus, PROTOCOL_V1)
     assert stops["both-right"].split != stops["rehearsal-right"].split
+
+
+def _join_run(corpus: dict, name: str, other: str, person: str) -> None:
+    """``other`` becomes a later stop of ``name``'s run, and alone names ``person`` in it."""
+    later = _case(corpus, other)
+    later["stop"].update(run=_case(corpus, name)["stop"]["run"], unblocks=1)
+    later["actors"].append(person)
+    later["votes"] = [vote for vote in later["votes"] if vote["by"] != person]
+
+
+#: Two stops that become one run's: across the splits in either direction, and within one.
+ONE_RUN = [
+    ("both-right", "rehearsal-right"),
+    ("rehearsal-right", "both-right"),
+    ("both-right", "gain-over-unknown"),
+]
+
+
+@pytest.mark.parametrize("name, other", ONE_RUN)
+def test_nobody_who_took_part_in_a_run_labels_another_stop_of_it(corpus, name, other):
+    _join_run(corpus, name, other, "labeller-1")
+    relock(corpus)
+    with pytest.raises(EvidenceError, match="independent labeller"):
+        check_corpus(corpus, PROTOCOL_V1)
+    # The same person, in a run of its own: independent of this one.
+    _case(corpus, other)["stop"]["run"] = "run-of-its-own"
+    relock(corpus)
+    assert check_corpus(corpus, PROTOCOL_V1)[name].gold is not None
+
+
+@pytest.mark.parametrize("other", ["both-right", "rehearsal-right"])
+def test_nobody_who_took_part_in_a_run_settles_another_stop_of_it(corpus, other):
+    _join_run(corpus, "settled-by-arbiter", other, "labeller-3")
+    relock(corpus)
+    with pytest.raises(EvidenceError, match="independent labeller"):
+        check_corpus(corpus, PROTOCOL_V1)
+
+
+@pytest.mark.parametrize("arm", ["package", "advised"])
+@pytest.mark.parametrize("name, other", ONE_RUN)
+def test_nobody_who_took_part_in_a_run_codes_another_stop_of_it(corpus, answers, name, other, arm):
+    """One arm of ``name`` is still theirs; everything else of the run has another coder."""
+    _join_run(corpus, name, other, "coder-1")
+    for row in answers["rows"]:
+        if row["case"] in (name, other):
+            row["coder"] = "coder-2"
+    relock(corpus, answers)
+    score(corpus, answers, PROTOCOL_V1)
+    row_of(answers, name, arm)["coder"] = "coder-1"
+    with pytest.raises(EvidenceError, match="independent coder"):
+        score(corpus, answers, PROTOCOL_V1)
+
+
+def test_an_unread_source_stays_in_the_inventory_until_a_stop_is_registered_from_it(corpus):
+    corpus["sources"]["unread"] = dict(corpus["sources"]["synthetic"], read=False)
+    corpus["excluded"]["moved-on"].update(source="unread", reason="permission-refused")
+    relock(corpus)
+    check_corpus(corpus, PROTOCOL_V1)
+    _case(corpus)["source"] = "unread"
+    relock(corpus)
+    with pytest.raises(EvidenceError, match="a source nobody read"):
+        check_corpus(corpus, PROTOCOL_V1)
 
 
 def test_a_threshold_moved_after_the_lock_refuses_the_corpus(corpus):
@@ -716,6 +782,29 @@ def test_an_unverified_stop_from_after_the_trial_refuses_the_packet(corpus, answ
     case["stop"]["stopped_at"] = "2026-04-01T09:00:00Z"
     relock(corpus, answers)
     with pytest.raises(EvidenceError, match="stop after the lock"):
+        score(corpus, answers, PROTOCOL_V1)
+
+
+def test_a_label_by_someone_another_stop_of_the_run_names_refuses_the_packet(corpus, answers):
+    """The packet the bar is met with, but for two stops of one run and who took part in it."""
+    corpus, answers = historical(corpus, answers, stops=24, gains=8)
+    first, second = list(corpus["cases"].values())[-2:]
+    second["stop"].update(run=first["stop"]["run"], unblocks=1)
+    first["votes"] = []
+    relock(corpus, answers)
+    assert score(corpus, answers, PROTOCOL_V1)["decision"] == "BAR_MET"
+    first["actors"].append(second["votes"][0]["by"])
+    relock(corpus, answers)
+    with pytest.raises(EvidenceError, match="independent labeller"):
+        score(corpus, answers, PROTOCOL_V1)
+
+
+def test_stops_of_an_unread_source_refuse_the_packet(corpus, answers):
+    """The packet the bar is met with, but for whether anyone read where it came from."""
+    corpus, answers = historical(corpus, answers, stops=24, gains=8)
+    corpus["sources"]["synthetic"]["read"] = False
+    relock(corpus, answers)
+    with pytest.raises(EvidenceError, match="a source nobody read"):
         score(corpus, answers, PROTOCOL_V1)
 
 
