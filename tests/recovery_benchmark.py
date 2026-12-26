@@ -42,7 +42,15 @@ from autoforge.stop_classification import (
     StopOutcome,
     StopReasonCode,
 )
-from tests.review_eval import EvidenceError, _read_packet, nonempty, object_fields, require
+from tests.review_eval import (
+    EvidenceError,
+    _parse_packet,
+    _read_bytes,
+    _read_packet,
+    nonempty,
+    object_fields,
+    require,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "recovery_benchmark"
 PROTOCOL = FIXTURES / "protocol.json"
@@ -751,13 +759,12 @@ def check_manifest(directory: Path = FIXTURES) -> dict:
     summary = {}
     for name, entry in sorted(manifest["files"].items()):
         object_fields(entry, "role sha256 registered verified")
-        require(
-            sha256((directory / name).read_bytes()).hexdigest() == entry["sha256"],
-            "file changed since the manifest",
-        )
+        # One bounded read: the bytes that are parsed are the bytes the digest is of.
+        body = _read_bytes(directory / name)
+        require(sha256(body).hexdigest() == entry["sha256"], "file changed since the manifest")
         counts: tuple[dict | None, dict | None] = (None, None)
         if entry["role"] == "corpus":
-            stops = list(check_corpus(_read_packet(directory / name), protocol).values())
+            stops = list(check_corpus(_parse_packet(body), protocol).values())
             verified = [stop for stop in stops if stop.gold is not None]
             counts = (_by_split(stops), _by_split(verified))
         require(entry["role"] in ("protocol", "corpus", "answers"), "file role")

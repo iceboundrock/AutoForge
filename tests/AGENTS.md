@@ -698,7 +698,8 @@ preregistration (#668)                numbers worked out by hand; duplicates acr
                                       a linear privacy scan; nothing changed after the
                                       lock; an unknown cost never a sum, a repeated package
                                       text no gain; each decision; zero verified historical
-                                      stops; the manifest, and the document's digests and
+                                      stops; the manifest, no listed file a link, a FIFO or
+                                      past the read bound; the document's digests and
                                       numbers)
 troubleshooting guide (#260)          test_troubleshooting_guide.py (every scenario row names
                                       a test that exists; the guide's links and the links

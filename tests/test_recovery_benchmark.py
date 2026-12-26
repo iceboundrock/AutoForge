@@ -6,6 +6,7 @@ refused. The historical corpora built here are shaped like one and hold no real
 stop: they show what the decision would say, never what it says.
 """
 
+import errno
 import json
 import time
 from collections.abc import Callable
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from autoforge.recovery_package import DIAGNOSES
+from tests.conftest import watched_fifo
 from tests.recovery_benchmark import (
     _PRIVATE,
     FIXTURES,
@@ -34,7 +36,7 @@ from tests.recovery_benchmark import (
     score,
     split_of,
 )
-from tests.review_eval import EvidenceError
+from tests.review_eval import MAX_PACKET_BYTES, EvidenceError
 
 DOC = Path(__file__).resolve().parents[1] / "docs" / "recovery-benchmark-preregistration.md"
 PROTOCOL_V1 = load_protocol()
@@ -944,6 +946,50 @@ def test_a_committed_file_that_is_not_what_the_manifest_says_is_refused(tmp_path
     change(tmp_path)
     with pytest.raises(EvidenceError, match=rule):
         check_manifest(tmp_path)
+
+
+@pytest.fixture
+def committed(tmp_path) -> Path:
+    """A copy of the committed files, which verifies."""
+    directory = tmp_path / "files"
+    directory.mkdir()
+    for path in FIXTURES.iterdir():
+        (directory / path.name).write_bytes(path.read_bytes())
+    check_manifest(directory)
+    return directory
+
+
+# An answers file is read for its digest alone, a corpus is parsed too.
+LISTED = pytest.mark.parametrize("name", ["synthetic_answers.json", "synthetic_corpus.json"])
+
+
+@LISTED
+def test_a_listed_file_that_is_a_link_is_refused_whatever_it_leads_to(tmp_path, committed, name):
+    (committed / name).rename(tmp_path / name)
+    (committed / name).symlink_to(tmp_path / name)  # the very bytes the manifest pins
+    with pytest.raises(OSError) as refused:
+        check_manifest(committed)
+    assert refused.value.errno == errno.ELOOP
+
+
+@LISTED
+def test_a_listed_file_that_is_no_regular_file_is_refused_without_a_wait(committed, name):
+    (committed / name).unlink()
+    # A blocking read is let go by the watchdog and then fails on the digest instead.
+    with watched_fifo(committed / name), pytest.raises(EvidenceError, match="regular packet"):
+        check_manifest(committed)
+    (committed / name).unlink()
+    (committed / name).mkdir()
+    with pytest.raises(EvidenceError, match="regular packet"):
+        check_manifest(committed)
+
+
+@LISTED
+def test_a_listed_file_past_the_bound_is_refused_before_its_digest(committed, name):
+    with (committed / name).open("r+b") as stream:
+        stream.truncate(MAX_PACKET_BYTES + 1)  # sparse
+    with pytest.raises(EvidenceError, match="packet size"):
+        check_manifest(committed)
 
 
 def test_the_document_pins_the_files_and_states_the_registered_numbers():

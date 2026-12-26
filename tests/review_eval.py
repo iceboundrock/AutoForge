@@ -1288,7 +1288,7 @@ def _unique_object(pairs):
     return value
 
 
-def _read_packet(path: Path) -> dict:
+def _read_bytes(path: Path) -> bytes:
     # Never follow a final symlink or wait on a FIFO supplied as a packet.
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
@@ -1298,7 +1298,15 @@ def _read_packet(path: Path) -> dict:
     finally:
         os.close(fd)
     require(len(body) <= MAX_PACKET_BYTES, "packet size")
+    return body
+
+
+def _parse_packet(body: bytes) -> dict:
     return json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object)
+
+
+def _read_packet(path: Path) -> dict:
+    return _parse_packet(_read_bytes(path))
 
 
 def main() -> None:
