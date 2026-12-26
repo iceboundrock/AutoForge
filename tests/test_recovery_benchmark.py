@@ -607,11 +607,64 @@ def test_a_manifest_holds_one_trial_of_a_corpus(tmp_path):
 def test_a_fixture_outside_the_manifests_directory_is_never_named(tmp_path):
     directory = planted(tmp_path)
     manifest = json.loads((directory / "manifest.json").read_bytes())
-    for name in ("../synthetic_corpus.json", "/etc/hostname", "sub/synthetic_corpus.json", ".json"):
+    for name, rule in (
+        ("../synthetic_corpus.json", "a packet holds tokens, never prose"),
+        ("/etc/hostname", "a packet holds tokens, never prose"),
+        ("sub/synthetic_corpus.json", "a packet holds tokens, never prose"),
+        (".json", "a packet holds tokens, never prose"),
+        # A token is not yet a file name.
+        ("Synthetic_corpus.json", "a packet file is a plain name"),
+        ("synthetic..json", "a packet file is a plain name"),
+        ("synthetic_corpus.txt", "a packet file is a plain name"),
+        (None, "a packet file is a plain name"),
+    ):
         manifest["fixtures"][0]["file"] = name
         (directory / "manifest.json").write_text(json.dumps(manifest))
-        with pytest.raises(rb.PacketError, match="a packet file is a plain name"):
+        with pytest.raises(rb.PacketError) as caught:
             rb.verify(directory / "manifest.json")
+        assert str(caught.value) == rule, name
+        # The reader holds a name to the same rule whoever hands it over.
+        with rb.open_root(directory) as root, pytest.raises(rb.PacketError, match="plain name"):
+            rb.read_bytes(root, name)
+
+
+@pytest.mark.parametrize("shape", ["ghp_" + "a1b2" * 9, "sk-" + "a1b2" * 10])
+def test_a_credential_shaped_fixture_name_is_refused_and_never_printed(tmp_path, capsys, shape):
+    """``verify`` reports each fixture under its file name, so a manifest is screened first."""
+    directory = planted(tmp_path)
+    path = directory / "manifest.json"
+    original = json.loads(path.read_bytes())
+
+    def pinned_as(name: str) -> dict:
+        manifest = deepcopy(original)
+        manifest["fixtures"][0]["file"] = manifest["fixtures"][1]["corpus"] = name
+        shutil.copy(directory / "synthetic_corpus.json", directory / name)
+        return manifest
+
+    name = f"{shape}.json"
+    assert rb.FILE_NAME.fullmatch(name)
+    # Nothing else is wrong with the manifest: under a plain name as long as any
+    # may be, the same bytes and pins are verified and reported.
+    plain = "c" * 59 + ".json"
+    path.write_text(json.dumps(pinned_as(plain)))
+    assert rb.main(["verify", str(path)]) == 0
+    assert plain in json.loads(capsys.readouterr().out)["fixtures"]
+
+    named = pinned_as(name)
+    corpus_only, extra_key = deepcopy(original), deepcopy(original)
+    corpus_only["fixtures"][1]["corpus"] = name
+    extra_key["fixtures"][0][name] = None
+    for manifest in (named, corpus_only, extra_key):
+        path.write_text(json.dumps(manifest))
+        assert rb.main(["verify", str(path)]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "refused: a packet holds no credential\n"
+    # Refused before the file it names is looked for.
+    (directory / name).unlink()
+    path.write_text(json.dumps(named))
+    with pytest.raises(rb.PacketError, match="a packet holds no credential"):
+        rb.verify(path)
 
 
 def test_the_tool_writes_nothing_and_says_the_same_thing_twice(tmp_path, capsys):

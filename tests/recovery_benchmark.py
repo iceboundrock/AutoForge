@@ -18,9 +18,11 @@ authorizes no trial, launch, rollout or controller action (ADR 0012 D13.2).
 
 **A packet holds no prose.** Every string in a corpus or a trial is a short
 token: an identifier, a SHA-256, a UTC instant or a word of a closed
-vocabulary. Evidence, displays and labels' sources are named by content digest
-and stay where their owner keeps them, so a packet cannot carry a private
-trace, a log or an instruction, and nothing in it needs scanning for one.
+vocabulary. A manifest is held to the same, its fixtures' file names included:
+``verify`` prints those, so none may be credential-shaped. Evidence, displays
+and labels' sources are named by content digest and stay where their owner
+keeps them, so a packet cannot carry a private trace, a log or an instruction,
+and nothing in it needs scanning for one.
 
 **What was checked is what is scored.** :func:`check_corpus` and
 :func:`check_trial` read a private copy of the document they are given and
@@ -179,11 +181,12 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 #: The digest of no bytes at all: it names no evidence, no input and no display.
 EMPTY_SHA256 = sha256(b"").hexdigest()
 INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
-# Every string a packet may hold has one of the three shapes above, so this is
-# their union: no whitespace, slash, at sign or quote, and 64 characters at most.
-# The one exception is the protocol's own name, SCHEMA, matched whole.
+# Every string a packet may hold has one of the three shapes above, or in a
+# manifest FILE_NAME's, so this covers them all: no whitespace, slash, at sign
+# or quote, and 64 characters at most. The one exception is the protocol's own
+# name, SCHEMA, matched whole.
 LEAF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:.-]{0,63}")
-FILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,59}\.json")
+FILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,58}\.json")
 
 
 class PacketError(ValueError):
@@ -1411,8 +1414,9 @@ def sealing_digest(document: object) -> str:
 def verify(manifest: Path = MANIFEST) -> dict:
     """Check every fixture a manifest pins, each by itself: no count is summed across them."""
     with open_root(manifest.parent) as root:
+        # Held to tokens like every packet, before a name in it is opened or reported.
         doc = closed(
-            parse(read_bytes(root, manifest.name)),
+            owned(parse(read_bytes(root, manifest.name))),
             "format kind protocol_sha256 fixtures",
             "a manifest is closed",
         )

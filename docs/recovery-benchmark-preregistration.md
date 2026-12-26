@@ -53,7 +53,9 @@ redactor recognizes as a credential. A packet therefore has no
 field for a log, a path, an address or a sentence, and this document's
 examples never need a private trace. An identifier of up to 40 characters
 can still spell hyphenated words or hold a hex string. The tool prints
-counts, vocabulary words, digests and a commit, never an identifier.
+counts, vocabulary words, digests and a commit, never an identifier. The
+fixture manifest is held to the same rule before anything in it is used,
+because `verify` also prints each fixture's file name.
 Identities are pseudonyms; who is behind one is the trial's owner to know.
 The **trial's owner** is whoever runs a trial for the maintainer: they hold
 the evidence, hand it out as section 3 says, and judge nothing.

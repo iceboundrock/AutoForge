@@ -312,8 +312,9 @@ read it before adding tests for a listed area.
   (`uv run python -m tests.recovery_benchmark verify | describe CORPUS |
   score CORPUS TRIAL | input CORPUS CASE | digest CORPUS`). A corpus of
   saved stops and a trial's records hold tokens only (identifiers, SHA-256
-  digests, instants, closed vocabularies), never prose. It derives labels,
-  splits, reader assignments and launch counts (from one record per
+  digests, instants, closed vocabularies), never prose, and the manifest,
+  whose file names `verify` prints, is screened the same way. It derives
+  labels, splits, reader assignments and launch counts (from one record per
   launch), refuses a packet that contradicts itself, keeps what it checked
   as a read-only copy, and reads a trial against the preregistered floor; a
   verdict authorizes nothing. Its `PROTOCOL` is the protocol: changing an entry changes the
@@ -697,7 +698,8 @@ the recovery MVP evaluation (#375)    test_recovery_evaluation.py (the matrix of
 the paired recovery benchmark's       test_recovery_benchmark.py (the synthetic pairs scored to
 preregistration (#668)                numbers worked by hand; the manifest's pins, the document's
                                       protocol table and digests; one bounded reader, no write;
-                                      tokens only, any wrong type a refusal; duplicates across
+                                      tokens only, the manifest's file names too, any wrong
+                                      type a refusal; duplicates across
                                       splits, leaked resolutions, invented labels, mutable
                                       evidence and mixed denominators refused; one order of
                                       events, one role per identity, every candidate accounted
