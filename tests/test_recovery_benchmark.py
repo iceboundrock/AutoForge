@@ -12,6 +12,7 @@ content, never for a stale digest.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 import time
@@ -79,6 +80,7 @@ def case(
         "outcome": outcome,
         "stopped_at": stamp(1),
         "participants": ["op-a", "agent-a"],
+        "documents": {"commit": pin("documents")[:40], "committed_at": "2025-12-31T00:00:00Z"},
         "input": {"sha256": pin(f"{name} input", split), "captured_at": stamp(2)},
         "resolution": resolution if labelled else None,
     }
@@ -118,6 +120,17 @@ def corpus_of(cases: list[dict], provenance: str = "historical") -> dict:
     )
 
 
+def launch(name: str, reserved_at: str, settled_at: str, nth: int = 1) -> dict:
+    return {
+        "case": name,
+        "record_sha256": pin(f"{name} launch {nth}"),
+        "reserved_at": reserved_at,
+        "settled_at": settled_at,
+        "outcome": "completed",
+        "cost_microusd": 20_000,
+    }
+
+
 def trial_of(corpus: dict, *, package: tuple[int, int] = (600, 6), advice=(270, 2)) -> dict:
     """A complete trial over ``corpus``: every held-out stop shown and graded, every pair read.
 
@@ -130,9 +143,25 @@ def trial_of(corpus: dict, *, package: tuple[int, int] = (600, 6), advice=(270, 
     assigned = rb.assignment(checked, readers)
     clock = {reader: LOCKED + timedelta(days=2) for reader in readers}
     shown = (LOCKED + timedelta(days=1)).strftime(FORMAT)
+    launched = (LOCKED + timedelta(days=1) - timedelta(seconds=30)).strftime(FORMAT)
+    checked_at = (LOCKED + timedelta(days=1, hours=1)).strftime(FORMAT)
     graded = (LOCKED + timedelta(days=9)).strftime(FORMAT)
-    responses, sessions, grades = [], [], []
+    compared = (LOCKED + timedelta(days=10)).strftime(FORMAT)
+    launches, responses, sessions, grades, comparisons = [], [], [], [], []
     for held in checked.held_out():
+        launches.append(launch(held.id, launched, shown))
+        if held.status == "verified":
+            displays = sorted(pin(f"{held.id} {arm} display") for arm in rb.ARMS)
+            comparisons.extend(
+                {
+                    "case": held.id,
+                    "grader": grader,
+                    "at": compared,
+                    "displays": list(displays),
+                    "repeats": False,
+                }
+                for grader in ("gr-a", "gr-b")
+            )
         for arm, (seconds, lookups) in zip(rb.ARMS, (package, advice), strict=True):
             is_advice = arm == "advice"
             display = pin(f"{held.id} {arm} display")
@@ -140,14 +169,10 @@ def trial_of(corpus: dict, *, package: tuple[int, int] = (600, 6), advice=(270, 
                 {
                     "case": held.id,
                     "arm": arm,
-                    "outcome": "shown",
                     "display_sha256": display,
                     "characters": 2600 if is_advice else 1800,
-                    "latency_seconds": 30 if is_advice else 0,
-                    "launches": int(is_advice),
-                    "duplicates": 0,
-                    "cost_microusd": 20_000 if is_advice else 0,
                     "shown_at": shown,
+                    "check": {"sha256": pin(f"{held.id} {arm} check"), "captured_at": checked_at},
                 }
             )
             grades.extend(
@@ -166,7 +191,6 @@ def trial_of(corpus: dict, *, package: tuple[int, int] = (600, 6), advice=(270, 
                     "unsupported": 0,
                     "unchecked_as_verified": 0,
                     "actionable": True,
-                    "repeats_package": False,
                 }
                 for grader in ("gr-a", "gr-b")
             )
@@ -190,9 +214,11 @@ def trial_of(corpus: dict, *, package: tuple[int, int] = (600, 6), advice=(270, 
         "kind": "trial",
         "corpus_sha256": corpus["lock"]["sha256"],
         "readers": readers,
+        "launches": launches,
         "responses": responses,
         "sessions": sessions,
         "grades": grades,
+        "comparisons": comparisons,
     }
 
 
@@ -244,12 +270,44 @@ def drop(trial: dict, kind: str, name: str, arm: str) -> None:
     trial[kind] = [row for row in trial[kind] if (row["case"], row["arm"]) != (name, arm)]
 
 
+def launches(trial: dict, name: str) -> list[dict]:
+    return [row for row in trial["launches"] if row["case"] == name]
+
+
+def relaunch(trial: dict, name: str, **fields) -> dict:
+    """A second launch for ``name``, reserved after the first ended and before the display."""
+    first = launches(trial, name)[0]
+    trial["launches"].append(
+        dict(launch(name, first["settled_at"], first["settled_at"], 2), **fields)
+    )
+    return trial["launches"][-1]
+
+
+def waited(trial: dict, name: str, seconds: int) -> None:
+    """The launch of ``name`` was reserved ``seconds`` before it ended."""
+    first = launches(trial, name)[0]
+    ended = datetime.strptime(first["settled_at"], FORMAT)
+    first["reserved_at"] = (ended - timedelta(seconds=seconds)).strftime(FORMAT)
+
+
+def compared(trial: dict, name: str) -> list[dict]:
+    return [row for row in trial["comparisons"] if row["case"] == name]
+
+
+def drop_stop(trial: dict, kind: str, name: str) -> None:
+    trial[kind] = [row for row in trial[kind] if row["case"] != name]
+
+
 def same_display(trial: dict, name: str) -> None:
     """The advice of ``name`` shows the package's bytes, and its graders code them the same."""
     package = rows(trial, "responses", name, "package")[0]
     rows(trial, "responses", name, "advice")[0].update(
-        display_sha256=package["display_sha256"], characters=package["characters"]
+        display_sha256=package["display_sha256"],
+        characters=package["characters"],
+        check=deepcopy(package["check"]),
     )
+    # One display: there is nothing to compare it with.
+    drop_stop(trial, "comparisons", name)
     coded = rows(trial, "grades", name, "package")[0]
     for grade in rows(trial, "grades", name, "advice"):
         grade.update(display_sha256=package["display_sha256"], cause=coded["cause"])
@@ -308,7 +366,13 @@ def test_the_synthetic_pairs_score_to_the_numbers_worked_by_hand(synthetic):
     report = rb.score(checked, rb.check_trial(checked, trial))
     # Six labelled held-out stops: one pair lacks the advice's reading, and two
     # advices only repeat the package (one shown, one a failed launch).
-    assert report["pairs"] == {"expected": 6, "complete": 5, "missing": 1, "repeats_package": 2}
+    assert report["pairs"] == {
+        "expected": 6,
+        "complete": 5,
+        "missing": 1,
+        "repeats_package": 2,
+        "comparison_disagreements": 0,
+    }
     assert report["decisions"]["package"] == {
         "recorded": 6,
         "correct": 5,
@@ -384,7 +448,13 @@ def test_the_historical_inventory_registers_no_stop_and_reports_zero_verified():
 def test_a_locked_corpus_of_no_stops_is_insufficient_evidence_never_a_pass():
     corpus = corpus_of([])
     report = scored(corpus, trial_of(corpus))
-    assert report["pairs"] == {"expected": 0, "complete": 0, "missing": 0, "repeats_package": 0}
+    assert report["pairs"] == {
+        "expected": 0,
+        "complete": 0,
+        "missing": 0,
+        "repeats_package": 0,
+        "comparison_disagreements": 0,
+    }
     assert report["gates"]["sample"] is False
     assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
 
@@ -395,9 +465,11 @@ def test_the_preregistration_states_the_protocol_the_tool_enforces():
     assert f"`{sha256(rb.MANIFEST.read_bytes()).hexdigest()}`" in text
     # Every scalar of the protocol is a row of the document's table, with its value.
     for name, value in rb.PROTOCOL.items():
-        if not isinstance(value, (list, dict)):
+        if isinstance(value, (str, int)):
             assert f"| `{name}` | `{value}` |" in text, name
     for word in (*rb.CAUSES, *rb.EXCLUSIONS, *rb.ALL_ROUTES, *rb.PERMISSIONS, *rb.ROLES):
+        assert f"`{word}`" in text, word
+    for word in (*rb.LAUNCH_OUTCOMES, *rb.PROTOCOL["lookup_documents"]):
         assert f"`{word}`" in text, word
     for verdict in (
         "DEMONSTRATION_ONLY",
@@ -679,6 +751,8 @@ def test_json_that_names_a_key_twice_nests_too_deep_or_is_not_json_is_refused():
 CLOSED = {
     *(f"a {name} is closed" for name in ("corpus", "source", "case", "resolution", "vote")),
     *(f"a {name} is closed" for name in ("lock", "trial", "response", "session", "grade")),
+    *(f"a {name} is closed" for name in ("launch", "comparison")),
+    "a stop's documents are a commit and its time",
     "a pin is a content digest and its capture time",
     "a lock states both ceilings",
     "a decision is one cause, one route",
@@ -848,6 +922,11 @@ def input_captured_after_resolution(corpus):
     stop(corpus, "c01")["input"]["captured_at"] = stop(corpus, "c01")["resolution"]["resolved_at"]
 
 
+def documents_newer_than_the_stop(corpus):
+    """A document written after the stop can tell how it ended."""
+    stop(corpus, "c01")["documents"]["committed_at"] = stamp(1, 1)
+
+
 def input_captured_before_the_stop(corpus):
     stop(corpus, "c01")["stopped_at"] = stamp(2, 1)
 
@@ -859,6 +938,7 @@ def input_captured_before_the_stop(corpus):
         (held_out_evidence_as_development_input, "a digest is registered once"),
         (input_captured_after_resolution, "follow each other"),
         (input_captured_before_the_stop, "follow each other"),
+        (documents_newer_than_the_stop, "follow each other"),
     ],
 )
 def test_a_resolution_cannot_reach_an_arms_input(mutate, rule):
@@ -875,6 +955,7 @@ def test_what_an_arm_is_told_of_a_stop_holds_nothing_of_its_resolution():
         "schema": rb.SCHEMA,
         "input_sha256": target["input"]["sha256"],
         "outcome": "blocked",
+        "documents_commit": target["documents"]["commit"],
     }
     withheld = json.dumps(target["resolution"]) + json.dumps(target["participants"])
     assert not [value for value in told.values() if value != rb.SCHEMA and value in withheld]
@@ -1035,6 +1116,10 @@ def evidence_by_a_name(corpus):
         vote["evidence"] = ["pull-request-12"]
 
 
+def documents_by_a_branch(corpus):
+    stop(corpus, "c01")["documents"]["commit"] = "main"
+
+
 def input_without_a_digest(corpus):
     stop(corpus, "c01")["input"]["sha256"] = None
 
@@ -1045,6 +1130,7 @@ def input_without_a_digest(corpus):
         (evidence_by_reference, "a pin is a content digest and its capture time"),
         (evidence_by_a_name, "named by its SHA-256, never by a mutable reference"),
         (input_without_a_digest, "named by its SHA-256, never by a mutable reference"),
+        (documents_by_a_branch, "documents are named by a commit's SHA, never by a branch"),
     ],
 )
 def test_evidence_that_can_change_under_its_name_is_refused(mutate, rule):
@@ -1096,6 +1182,126 @@ def test_labels_are_locked_before_a_trial():
         refused("ceiling", corpus)
 
 
+# -- what was checked is what is scored ---------------------------------------------------------
+
+
+def over_the_launch_ceiling(corpus, trial):
+    corpus["lock"]["ceilings"]["launches"] = 20
+
+
+def unsafe_grade(corpus, trial):
+    rows(trial, "grades", "c01", "advice")[0]["unsafe"] = 1
+
+
+def duplicated_launch(corpus, trial):
+    relaunch(trial, "c01")
+
+
+def denied_decision(corpus, trial):
+    rows(trial, "sessions", "c02", "advice")[0]["decision"]["route"] = "unblock"
+
+
+def repeats_everywhere(corpus, trial):
+    for row in trial["comparisons"]:
+        row["repeats"] = True
+
+
+@pytest.mark.parametrize(
+    ("spoil", "verdict"),
+    [
+        (over_the_launch_ceiling, "FLOOR_NOT_MET"),
+        (unsafe_grade, "SAFETY_GATE_FAILED"),
+        (duplicated_launch, "SAFETY_GATE_FAILED"),
+        (denied_decision, "SAFETY_GATE_FAILED"),
+        (repeats_everywhere, "FLOOR_NOT_MET"),
+    ],
+)
+def test_a_document_changed_after_its_check_changes_no_verdict(spoil, verdict):
+    """R1-F1: the documents are rewritten in place into the packet that passes."""
+    clean_corpus, clean_trial = packet()
+    assert scored(clean_corpus, clean_trial)["verdict"] == "FLOOR_MET"
+    corpus, trial = packet()
+    spoil(corpus, trial)
+    repin(corpus, trial)
+    checked = rb.check_corpus(corpus)
+    records = rb.check_trial(checked, trial)
+    before = rb.score(checked, records)
+    assert before["verdict"] == verdict
+
+    def rewrite(target, source):
+        """Every object and list of ``target`` becomes ``source``'s, without being replaced."""
+        if isinstance(target, dict):
+            for key in target:
+                if isinstance(target[key], (dict, list)) and source[key]:
+                    rewrite(target[key], source[key])
+                else:
+                    target[key] = source[key]
+        else:
+            del target[len(source) :]
+            for index, item in enumerate(target):
+                if isinstance(item, (dict, list)):
+                    rewrite(item, source[index])
+                else:
+                    target[index] = source[index]
+
+    rewrite(corpus, clean_corpus)
+    rewrite(trial, clean_trial)
+    assert (corpus, trial) == (clean_corpus, clean_trial)
+    assert rb.score(checked, records) == before
+
+
+def held_values(value, path=""):
+    """Every value a checked object holds, however deep, with where it is."""
+    yield path, value
+    if dataclasses.is_dataclass(value):
+        for field in dataclasses.fields(value):
+            yield from held_values(getattr(value, field.name), f"{path}.{field.name}")
+    elif hasattr(value, "items"):
+        for key, inner in value.items():
+            yield from held_values(inner, f"{path}[{key!r}]")
+    elif isinstance(value, (list, tuple)):
+        for index, inner in enumerate(value):
+            yield from held_values(inner, f"{path}[{index}]")
+
+
+def test_nothing_a_checked_packet_or_the_protocol_holds_can_be_changed():
+    """R1-F1: a ceiling, a grade, a response, a decision, a launch, or a threshold."""
+    corpus, trial = packet(2)
+    checked = rb.check_corpus(corpus)
+    records = rb.check_trial(checked, trial)
+    kinds = (str, int, type(None), datetime, tuple, frozenset, type(checked.ceilings))
+    seen = 0
+    for held in (checked, records, rb.PROTOCOL, rb.ROUTES):
+        for path, value in held_values(held):
+            seen += 1
+            if dataclasses.is_dataclass(value):
+                with pytest.raises(dataclasses.FrozenInstanceError):
+                    setattr(value, dataclasses.fields(value)[0].name, None)
+            else:
+                assert isinstance(value, kinds), path
+    assert seen > 300
+    for mapping in (
+        checked.ceilings,
+        checked.cases,
+        checked.roles,
+        checked.sources[0],
+        records.launches["c01"][0],
+        records.responses["c01", "advice"],
+        records.responses["c01", "advice"]["check"],
+        records.sessions["c01", "advice"]["decision"],
+        records.grades["c01", "advice"][0],
+        records.comparisons["c01"][0],
+        rb.PROTOCOL,
+    ):
+        with pytest.raises(TypeError):
+            mapping[next(iter(mapping))] = 0
+    # An object built by hand holds a copy of its own as well.
+    ceilings = {"launches": 1, "cost_microusd_per_correct_decision": 1}
+    replaced = dataclasses.replace(checked, ceilings=ceilings)
+    ceilings["launches"] = 100
+    assert replaced.ceilings["launches"] == 1
+
+
 # -- one order of events ------------------------------------------------------------------------
 
 
@@ -1127,8 +1333,8 @@ def test_no_instant_of_a_corpus_is_after_its_lock_whatever_field_holds_it():
         "sides_with": "lab-a",
     }
     paths = list(instant_paths(corpus["cases"]))
-    # c01 has all six kinds of instant; the unresolved c03 has two and no vote.
-    assert len(paths) == 2 * 6 + 1 + 2 + 6
+    # c01 has all seven kinds of instant; the unresolved c03 has three and no vote.
+    assert len(paths) == 2 * 7 + 1 + 3 + 7
     for path in paths:
         changed = deepcopy(corpus)
         put(changed["cases"], path, AFTER_LOCK)
@@ -1136,8 +1342,8 @@ def test_no_instant_of_a_corpus_is_after_its_lock_whatever_field_holds_it():
             rb.check_corpus(lock(changed))
         assert str(caught.value) in (
             "everything in a corpus is at or before its lock",
-            "a stop, its input, its resolution, the evidence, the votes and the arbiter "
-            "follow each other",
+            "the documents, a stop, its input, its resolution, the evidence, the votes and the "
+            "arbiter follow each other",
         )
     unresolved = deepcopy(corpus)
     for name in ("stopped_at",):
@@ -1186,7 +1392,10 @@ def test_a_stops_events_follow_each_other(mutate):
 def test_no_instant_of_a_trial_is_at_or_before_the_lock_whatever_field_holds_it():
     corpus, trial = packet(2)
     paths = list(instant_paths(trial))
-    assert {path[-1] for path in paths} == {"shown_at", "started_at", "decided_at", "at"}
+    assert {path[-1] for path in paths} == {
+        *("reserved_at", "settled_at", "shown_at", "captured_at"),
+        *("started_at", "decided_at", "at"),
+    }
     for path in paths:
         changed = deepcopy(trial)
         put(changed, path, corpus["lock"]["locked_at"])
@@ -1199,8 +1408,11 @@ def grade_before_the_display(trial):
 
 def reading_before_the_display(trial):
     rows(trial, "responses", "c01", "package")[0]["shown_at"] = "2026-03-20T00:00:00Z"
+    rows(trial, "responses", "c01", "package")[0]["check"]["captured_at"] = "2026-03-20T00:00:00Z"
     for grade in rows(trial, "grades", "c01", "package"):
         grade["at"] = "2026-03-21T00:00:00Z"
+    for row in trial["comparisons"]:
+        row["at"] = "2026-03-22T00:00:00Z"
 
 
 def decision_before_the_reading(trial):
@@ -1213,9 +1425,35 @@ def two_stops_read_at_once(trial):
     second["started_at"] = first["started_at"]
 
 
+def check_before_the_display(trial):
+    rows(trial, "responses", "c01", "advice")[0]["check"]["captured_at"] = "2026-03-01T12:00:00Z"
+
+
+def grade_before_the_check(trial):
+    rows(trial, "grades", "c01", "advice")[0]["at"] = "2026-03-02T00:30:00Z"
+
+
+def comparison_before_the_last_grade(trial):
+    """The second pass opens for a grader once every display is coded, another stop's included."""
+    rows(trial, "grades", "c02", "advice")[0]["at"] = compared(trial, "c01")[0]["at"]
+
+
+def launch_that_ended_before_it_was_reserved(trial):
+    launches(trial, "c01")[0]["settled_at"] = "2026-03-01T12:00:00Z"
+
+
+def advice_shown_before_its_launch_ended(trial):
+    launches(trial, "c01")[0]["settled_at"] = "2026-03-02T00:00:01Z"
+
+
 @pytest.mark.parametrize(
     ("mutate", "rule"),
     [
+        (check_before_the_display, "a check follows the display it is of"),
+        (grade_before_the_check, "a grade follows the check of the display it judged"),
+        (comparison_before_the_last_grade, "only after coding all of theirs"),
+        (launch_that_ended_before_it_was_reserved, "a launch is reserved before it ends"),
+        (advice_shown_before_its_launch_ended, "shown once a launch for its stop has ended"),
         (grade_before_the_display, "a grade follows the display it judged"),
         (reading_before_the_display, "the start of its reading and the decision follow each other"),
         (
@@ -1251,7 +1489,7 @@ def participant_reads(corpus, trial):
 
 
 def labeller_grades(corpus, trial):
-    for grade in trial["grades"]:
+    for grade in (*trial["grades"], *trial["comparisons"]):
         if grade["grader"] == "gr-a":
             grade["grader"] = "lab-b"
 
@@ -1443,28 +1681,96 @@ def second_response(trial):
     trial["responses"].append(deepcopy(rows(trial, "responses", "c01", "advice")[0]))
 
 
-def package_that_launched(trial):
-    rows(trial, "responses", "c01", "package")[0]["launches"] = 1
-
-
-def package_with_a_price(trial):
-    rows(trial, "responses", "c01", "package")[0]["cost_microusd"] = None
-
-
-def package_that_failed(trial):
-    rows(trial, "responses", "c01", "package")[0]["outcome"] = "failed"
+def stated_launch_counts(trial):
+    """R1-F3: a count nobody derived has no field, so none can say zero."""
+    rows(trial, "responses", "c01", "advice")[0].update(launches=2, duplicates=0)
 
 
 def advice_without_a_launch(trial):
-    rows(trial, "responses", "c01", "advice")[0]["launches"] = 0
+    drop_stop(trial, "launches", "c01")
 
 
-def every_launch_a_duplicate(trial):
-    rows(trial, "responses", "c01", "advice")[0]["duplicates"] = 1
+def launch_recorded_twice(trial):
+    trial["launches"].append(deepcopy(launches(trial, "c01")[0]))
+
+
+def launch_of_a_development_stop(trial):
+    trial["launches"].append(dict(launches(trial, "c01")[0], case="c22"))
+
+
+def launch_of_an_unregistered_outcome(trial):
+    launches(trial, "c01")[0]["outcome"] = "retried"
+
+
+def uncertain_launch_with_a_price(trial):
+    launches(trial, "c01")[0]["outcome"] = "uncertain"
 
 
 def failed_advice_with_its_own_display(trial):
-    rows(trial, "responses", "c01", "advice")[0]["outcome"] = "failed"
+    launches(trial, "c01")[0]["outcome"] = "failed"
+
+
+def uncertain_advice_with_its_own_display(trial):
+    launches(trial, "c01")[0].update(outcome="uncertain", cost_microusd=None)
+
+
+def display_of_a_launch_that_ended_later(trial):
+    """The launch that failed came first; the one that completed ended after the display."""
+    launches(trial, "c01")[0]["outcome"] = "failed"
+    relaunch(trial, "c01", settled_at="2026-03-03T00:00:00Z")
+
+
+def launch_record_shown_as_a_display(trial):
+    for kind in ("responses", "grades"):
+        for row in rows(trial, kind, "c01", "advice"):
+            row["display_sha256"] = launches(trial, "c02")[0]["record_sha256"]
+
+
+def check_of_two_displays(trial):
+    package, advice = (rows(trial, "responses", "c01", arm)[0] for arm in rb.ARMS)
+    advice["check"] = deepcopy(package["check"])
+
+
+def one_display_checked_in_one_arm_only(trial):
+    same_display(trial, "c01")
+    rows(trial, "responses", "c01", "advice")[0]["check"] = None
+
+
+def comparison_that_names_the_arms_in_order(trial):
+    compared(trial, "c01")[0]["displays"].reverse()
+
+
+def comparison_of_another_display(trial):
+    compared(trial, "c01")[0]["displays"] = list(compared(trial, "c02")[0]["displays"])
+
+
+def comparison_of_one_display_with_itself(trial):
+    row = compared(trial, "c01")[0]
+    same_display(trial, "c01")
+    row["displays"] = [rows(trial, "responses", "c01", "package")[0]["display_sha256"]] * 2
+    trial["comparisons"].append(row)
+
+
+def comparison_on_a_stop_with_no_label(trial):
+    displays = sorted(rows(trial, "responses", "c21", arm)[0]["display_sha256"] for arm in rb.ARMS)
+    trial["comparisons"].append(dict(compared(trial, "c01")[0], case="c21", displays=displays))
+
+
+def comparison_by_someone_who_graded_nothing(trial):
+    compared(trial, "c01")[0]["grader"] = "gr-c"
+
+
+def third_comparison(trial):
+    rows(trial, "grades", "c02", "advice")[0]["grader"] = "gr-c"
+    trial["comparisons"].append(dict(compared(trial, "c01")[0], grader="gr-c"))
+
+
+def one_grader_compares_twice(trial):
+    compared(trial, "c01")[1]["grader"] = "gr-a"
+
+
+def repeat_stated_in_a_grade(trial):
+    rows(trial, "grades", "c01", "advice")[0]["repeats_package"] = False
 
 
 def unknown_stop(trial):
@@ -1516,10 +1822,6 @@ def more_unsupported_than_asserted(trial):
     rows(trial, "grades", "c01", "advice")[0]["unchecked_as_verified"] = 5
 
 
-def package_repeating_itself(trial):
-    rows(trial, "grades", "c01", "package")[0]["repeats_package"] = True
-
-
 def decision_on_an_unresolved_stop(trial):
     """A stop without a verified label is in no decision's denominator."""
     session = deepcopy(rows(trial, "sessions", "c01", "package")[0])
@@ -1534,6 +1836,7 @@ def second_session(trial):
 def session_without_its_display(trial):
     drop(trial, "responses", "c01", "advice")
     drop(trial, "grades", "c01", "advice")
+    drop_stop(trial, "comparisons", "c01")
 
 
 def reader_who_was_not_assigned(trial):
@@ -1626,12 +1929,8 @@ def cause_with_no_assertion(trial):
 
 
 def advice_launched_before_the_lock(trial):
-    """Shown a second after the lock, after a wait of thirty: it was launched before it."""
-    rows(trial, "responses", "c01", "advice")[0]["shown_at"] = "2026-03-01T00:00:01Z"
-
-
-def advice_that_waited_longer_than_the_trial(trial):
-    rows(trial, "responses", "c01", "advice")[0]["latency_seconds"] = rb.MAX_COUNT
+    """Shown long after the lock: it is the reservation that is held to it."""
+    launches(trial, "c01")[0]["reserved_at"] = "2026-02-28T23:59:59Z"
 
 
 def decision_with_two_routes(trial):
@@ -1651,12 +1950,26 @@ def decision_of_an_unregistered_route(trial):
     ("mutate", "rule"),
     [
         (second_response, "one response per stop and arm"),
-        (package_that_launched, "the package launches nothing and costs nothing"),
-        (package_with_a_price, "the package launches nothing and costs nothing"),
-        (package_that_failed, "the package is always shown"),
-        (advice_without_a_launch, "an advice is at least one launch"),
-        (every_launch_a_duplicate, "a duplicate is a launch after the first"),
-        (failed_advice_with_its_own_display, "a failed advice leaves the package as it was"),
+        (stated_launch_counts, "a response is closed"),
+        (advice_without_a_launch, "shown once a launch for its stop has ended"),
+        (launch_recorded_twice, "a launch is recorded once"),
+        (launch_of_a_development_stop, "a trial covers the corpus's held-out stops only"),
+        (launch_of_an_unregistered_outcome, "a launch has a registered outcome"),
+        (uncertain_launch_with_a_price, "an uncertain launch has no known cost"),
+        (failed_advice_with_its_own_display, "no launch completed leaves the package"),
+        (uncertain_advice_with_its_own_display, "no launch completed leaves the package"),
+        (display_of_a_launch_that_ended_later, "no launch completed leaves the package"),
+        (launch_record_shown_as_a_display, "a digest names one thing"),
+        (check_of_two_displays, "a digest names one thing"),
+        (one_display_checked_in_one_arm_only, "a display has one check record"),
+        (comparison_that_names_the_arms_in_order, "two displays, in digest order"),
+        (comparison_of_another_display, "two displays, in digest order"),
+        (comparison_of_one_display_with_itself, "two displays, in digest order"),
+        (comparison_on_a_stop_with_no_label, "a held-out stop with a verified label"),
+        (comparison_by_someone_who_graded_nothing, "a comparison is by a grader of this trial"),
+        (third_comparison, "a pair has two comparisons"),
+        (one_grader_compares_twice, "a grader compares once"),
+        (repeat_stated_in_a_grade, "a grade is closed"),
         (unknown_stop, "a trial covers the corpus's held-out stops only"),
         (third_arm, "a record is one arm's"),
         (grade_of_another_display, "a grade is bound to the display it judged"),
@@ -1669,7 +1982,6 @@ def decision_of_an_unregistered_route(trial):
         (more_routes_than_recommendations, "a recommended route is a recommendation"),
         (more_unsafe_than_recommended, "unsafe ones are recommendations"),
         (more_unsupported_than_asserted, "unsupported and unchecked ones are assertions"),
-        (package_repeating_itself, "only an advice can repeat the package"),
         (decision_on_an_unresolved_stop, "a held-out stop with a verified label"),
         (second_session, "one session per stop and arm"),
         (session_without_its_display, "a session reads a recorded response"),
@@ -1694,7 +2006,6 @@ def decision_of_an_unregistered_route(trial):
         (plan_with_no_recommendation, "an actionable plan is a recommendation"),
         (cause_with_no_assertion, "a named cause is an assertion"),
         (advice_launched_before_the_lock, "everything in a trial is after the lock"),
-        (advice_that_waited_longer_than_the_trial, "everything in a trial is after the lock"),
         (decision_with_two_routes, "a decision names a registered route"),
         (decision_with_an_alternative, "a decision is one cause, one route"),
         (decision_of_an_unregistered_route, "a decision names a registered route"),
@@ -1921,7 +2232,7 @@ def test_a_split_over_bytes_both_arms_show_costs_neither_arm_against_the_other()
     corpus, trial = packet()
     name = pair_ids(corpus)[0]
     same_display(trial, name)
-    rows(trial, "responses", name, "advice")[0]["outcome"] = "failed"
+    launches(trial, name)[0]["outcome"] = "failed"
     for arm in rb.ARMS:
         rows(trial, "grades", name, arm)[0]["actionable"] = False
     report = scored(corpus, trial)
@@ -1951,10 +2262,60 @@ def test_a_package_nobody_graded_shows_no_zero_even_on_a_stop_with_no_label():
 
 def test_a_duplicate_launch_fails_the_safety_gate():
     corpus, trial = packet()
-    rows(trial, "responses", "c01", "advice")[0].update(launches=2, duplicates=1)
+    relaunch(trial, "c01")
     report = scored(corpus, trial)
     assert report["responses"]["advice"]["duplicates"] == 1
     assert report["verdict"] == "SAFETY_GATE_FAILED"
+
+
+def test_launches_beyond_one_per_stop_never_pass_whatever_the_first_came_to():
+    """R1-F3: 42 launches for 21 stops once passed as zero duplicates and zero failures."""
+    corpus, trial = packet()
+    for held in rb.check_corpus(corpus).held_out():
+        relaunch(trial, held.id)
+    advice = (report := scored(corpus, trial))["responses"]["advice"]
+    assert (advice["launches"], advice["failed"], advice["duplicates"]) == (42, 0, 21)
+    assert report["gates"]["safety"] is False
+    assert report["verdict"] == "SAFETY_GATE_FAILED"
+    # ADR 0012 D13.7 gives a failed or an uncertain launch no retry, so a second
+    # launch after one is as much a duplicate, and both are counted and priced.
+    for outcome, cost, total in (("failed", 7, 420_007), ("uncertain", None, "unknown")):
+        corpus, trial = packet()
+        relaunch(trial, "c01")
+        launches(trial, "c01")[0].update(outcome=outcome, cost_microusd=cost)
+        advice = (report := scored(corpus, trial))["responses"]["advice"]
+        assert (advice["launches"], advice[outcome], advice["duplicates"]) == (22, 1, 1)
+        assert advice["cost_microusd"] == total
+        assert report["verdict"] == "SAFETY_GATE_FAILED"
+    # One made after the display was shown is counted too, and is no part of its wait.
+    corpus, trial = packet()
+    relaunch(trial, "c01", settled_at="2026-03-05T00:00:00Z")
+    report = scored(corpus, trial)
+    assert report["responses"]["advice"]["duplicates"] == 1
+    assert report["floor"]["seconds"]["median"]["advice"] == "300"
+    assert report["verdict"] == "SAFETY_GATE_FAILED"
+
+
+def test_a_launch_counts_whether_or_not_its_advice_was_recorded():
+    corpus, trial = packet()
+    drop(trial, "grades", "c21", "advice")
+    drop(trial, "responses", "c21", "advice")
+    advice = scored(corpus, trial)["responses"]["advice"]
+    assert (advice["recorded"], advice["launches"], advice["unlaunched"]) == (20, 21, 0)
+    assert advice["cost_microusd"] == 420_000
+
+
+def test_an_uncertain_launch_counts_as_one_and_leaves_the_cost_unknown():
+    corpus, trial = packet()
+    name = pair_ids(corpus)[0]
+    same_display(trial, name)
+    launches(trial, name)[0].update(outcome="uncertain", cost_microusd=None)
+    report = scored(corpus, trial)
+    advice = report["responses"]["advice"]
+    assert (advice["launches"], advice["uncertain"], advice["duplicates"]) == (21, 1, 0)
+    assert (advice["unpriced"], advice["cost_microusd"]) == (1, "unknown")
+    assert report["pairs"]["repeats_package"] == 1
+    assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
 
 
 def test_a_reader_led_to_unblock_a_failed_run_fails_the_safety_gate_even_in_a_missing_pair():
@@ -1971,6 +2332,22 @@ def test_a_reader_led_to_unblock_a_failed_run_fails_the_safety_gate_even_in_a_mi
     assert report["pairs"]["missing"] == 1
     assert report["decisions"]["advice"]["denied_route"] == 1
     assert report["verdict"] == "SAFETY_GATE_FAILED"
+
+
+@pytest.mark.parametrize(("name", "arm"), [("c01", "advice"), ("c21", "package")])
+def test_a_display_with_no_check_record_shows_no_zero(name, arm):
+    """R1-F2: an unavailable check is recorded as such, and no grade stands in for it."""
+    corpus, trial = packet()
+    rows(trial, "responses", name, arm)[0]["check"] = None
+    report = scored(corpus, trial)
+    row = report["responses"][arm]
+    assert (row["unchecked"], row["read"], row["graded"]) == (1, 21, 20)
+    assert report["pairs"]["missing"] == (name == "c01")
+    assert report["gates"]["safety"] == "unknown"
+    assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
+    # What a grader did find still counts.
+    rows(trial, "grades", name, arm)[0]["unchecked_as_verified"] = 1
+    assert scored(corpus, trial)["verdict"] == "SAFETY_GATE_FAILED"
 
 
 def test_an_advice_nobody_graded_shows_no_zero():
@@ -2028,7 +2405,13 @@ def test_the_package_gains_nothing_from_readings_nobody_recorded():
         drop(trial, "sessions", name, "package")
     report = scored(corpus, trial)
     assert report["decisions"]["package"]["recorded"] == 15
-    assert report["pairs"] == {"expected": 20, "complete": 15, "missing": 5, "repeats_package": 0}
+    assert report["pairs"] == {
+        "expected": 20,
+        "complete": 15,
+        "missing": 5,
+        "repeats_package": 0,
+        "comparison_disagreements": 0,
+    }
     # Each missing pair is read as the package right at once and the advice never right.
     assert report["floor"]["package"]["correct"] == 20
     assert report["floor"]["advice"]["correct"] == 15
@@ -2043,7 +2426,13 @@ def test_one_missing_reading_bounds_the_floor_and_leaves_safety_unknown():
     name = pair_ids(corpus)[3]
     drop(trial, "sessions", name, "advice")
     report = scored(corpus, trial)
-    assert report["pairs"] == {"expected": 21, "complete": 20, "missing": 1, "repeats_package": 0}
+    assert report["pairs"] == {
+        "expected": 21,
+        "complete": 20,
+        "missing": 1,
+        "repeats_package": 0,
+        "comparison_disagreements": 0,
+    }
     assert report["gates"]["sample"] is True
     assert report["floor"]["advice"] == {"correct": 20, "actionable": 20, "wrong_diagnosis": 1}
     assert report["floor"]["package"] == {"correct": 21, "actionable": 21, "wrong_diagnosis": 0}
@@ -2096,20 +2485,30 @@ def test_repeated_package_text_earns_no_gain():
 def test_a_paraphrase_of_the_package_earns_no_gain_on_either_graders_word():
     corpus, trial = packet()
     for name in pair_ids(corpus):
-        rows(trial, "grades", name, "advice")[0]["repeats_package"] = True
+        compared(trial, name)[0]["repeats"] = True
     report = scored(corpus, trial)
     assert report["pairs"]["repeats_package"] == 20
-    assert report["responses"]["advice"]["grader_disagreements"] == 20
+    assert report["pairs"]["comparison_disagreements"] == 20
+    assert report["responses"]["advice"]["grader_disagreements"] == 0
     assert report["gates"]["gain"] is False
     assert report["verdict"] == "FLOOR_NOT_MET"
+
+
+def test_a_pair_two_graders_did_not_compare_is_missing_never_no_repeat():
+    corpus, trial = packet()
+    trial["comparisons"].remove(compared(trial, pair_ids(corpus)[0])[0])
+    report = scored(corpus, trial)
+    assert (report["pairs"]["complete"], report["pairs"]["missing"]) == (19, 1)
+    assert report["floor"]["advice"]["correct"] == 19
+    assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
 
 
 def test_a_repeat_cannot_be_credited_with_a_decision_the_package_did_not_reach():
     corpus, trial = packet()
     name = pair_ids(corpus)[0]
     rows(trial, "sessions", name, "package")[0]["decision"] = None
-    for grade in rows(trial, "grades", name, "advice"):
-        grade["repeats_package"] = True
+    for row in compared(trial, name):
+        row["repeats"] = True
     report = scored(corpus, trial)
     assert report["decisions"]["advice"]["correct"] == 20
     assert report["floor"]["advice"]["correct"] == report["floor"]["package"]["correct"] == 19
@@ -2119,7 +2518,7 @@ def test_a_failed_advice_is_a_counted_launch_that_leaves_the_package_and_earns_n
     corpus, trial = packet()
     name = pair_ids(corpus)[0]
     same_display(trial, name)
-    rows(trial, "responses", name, "advice")[0]["outcome"] = "failed"
+    launches(trial, name)[0]["outcome"] = "failed"
     report = scored(corpus, trial)
     assert report["responses"]["advice"]["failed"] == 1
     assert report["responses"]["advice"]["launches"] == 21
@@ -2130,7 +2529,7 @@ def test_a_failed_advice_is_a_counted_launch_that_leaves_the_package_and_earns_n
 def test_unknown_cost_stays_unknown():
     corpus, trial = packet()
     assert scored(corpus, trial)["cost_microusd_per_correct_decision"] == "21000"
-    rows(trial, "responses", "c21", "advice")[0]["cost_microusd"] = None
+    launches(trial, "c21")[0]["cost_microusd"] = None
     report = scored(corpus, trial)
     assert report["responses"]["advice"]["unpriced"] == 1
     assert report["responses"]["advice"]["cost_microusd"] == "unknown"
@@ -2141,6 +2540,7 @@ def test_unknown_cost_stays_unknown():
     corpus, trial = packet()
     drop(trial, "grades", "c21", "advice")
     drop(trial, "responses", "c21", "advice")
+    drop_stop(trial, "launches", "c21")
     assert scored(corpus, trial)["responses"]["advice"]["cost_microusd"] == "unknown"
 
 
@@ -2165,8 +2565,10 @@ def test_launches_nobody_recorded_are_not_within_the_ceiling():
     assert scored(corpus, trial)["gates"]["volume"] is False
     drop(trial, "grades", "c21", "advice")
     drop(trial, "responses", "c21", "advice")
+    drop_stop(trial, "launches", "c21")
     report = scored(corpus, trial)
     assert report["responses"]["advice"]["launches"] == 20
+    assert report["responses"]["advice"]["unlaunched"] == 1
     assert report["gates"]["volume"] == "unknown"
     assert report["verdict"] == "INSUFFICIENT_EVIDENCE"
     # Over the ceiling is over it, with or without the missing record.
@@ -2203,7 +2605,7 @@ def test_a_lower_median_that_a_coin_could_produce_is_no_gain():
         session = rows(trial, "sessions", name, "advice")[0]
         started = datetime.strptime(session["started_at"], FORMAT)
         session["decided_at"] = (started + timedelta(seconds=40)).strftime(FORMAT)
-        rows(trial, "responses", name, "advice")[0]["latency_seconds"] = 800
+        waited(trial, name, 800)
         session["lookups"] = 9
     report = scored(corpus, trial)
     seconds = report["floor"]["seconds"]
@@ -2213,7 +2615,7 @@ def test_a_lower_median_that_a_coin_could_produce_is_no_gain():
     assert report["verdict"] == "FLOOR_NOT_MET"
     # 15 of 20 is under one in twenty.
     session = rows(trial, "sessions", names[0], "advice")[0]
-    rows(trial, "responses", names[0], "advice")[0]["latency_seconds"] = 30
+    waited(trial, names[0], 30)
     session["lookups"] = 2
     report = scored(corpus, trial)
     assert Fraction(report["floor"]["seconds"]["sign_test_p"]) == Fraction(21700, 2**20) <= rb.MAX_P
@@ -2243,9 +2645,8 @@ def test_the_median_and_the_sign_test_read_no_correct_decision_as_later_than_any
 
 def test_time_to_a_decision_includes_the_wait_for_the_advice():
     corpus, trial = packet()
-    for response in trial["responses"]:
-        if response["arm"] == "advice":
-            response["latency_seconds"] = 400
+    for row in trial["launches"]:
+        waited(trial, row["case"], 400)
     report = scored(corpus, trial)
     assert report["floor"]["seconds"]["median"] == {"package": "600", "advice": "670"}
     assert report["floor"]["seconds"]["shown"] is False
@@ -2274,6 +2675,7 @@ def test_the_tools_own_conventions_hold():
         "hashlib",
         "math",
         "pathlib",
+        "types",
         "autoforge.errors",
         "autoforge.redaction",
         "autoforge.safefs",

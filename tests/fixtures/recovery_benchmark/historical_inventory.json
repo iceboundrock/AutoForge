@@ -1,7 +1,7 @@
 {
  "format": "autoforge.recovery-benchmark/1",
  "kind": "corpus",
- "protocol_sha256": "83d18ded7b42ec5d6cba3871cc0b7fe197361b6366f30d21fefa7c9a13ffd732",
+ "protocol_sha256": "b76f7953ad437eb1912817cc9129f606e765a77ce59cdb662b7cad40b614a1f0",
  "provenance": "historical",
  "sources": [
   {

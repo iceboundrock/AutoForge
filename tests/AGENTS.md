@@ -313,9 +313,10 @@ read it before adding tests for a listed area.
   score CORPUS TRIAL | input CORPUS CASE | digest CORPUS`). A corpus of
   saved stops and a trial's records hold tokens only (identifiers, SHA-256
   digests, instants, closed vocabularies), never prose. It derives labels,
-  splits and reader assignments, refuses a packet that contradicts itself,
-  and reads a trial against the preregistered floor; a verdict authorizes
-  nothing. Its `PROTOCOL` is the protocol: changing an entry changes the
+  splits, reader assignments and launch counts (from one record per
+  launch), refuses a packet that contradicts itself, keeps what it checked
+  as a read-only copy, and reads a trial against the preregistered floor; a
+  verdict authorizes nothing. Its `PROTOCOL` is the protocol: changing an entry changes the
   digest that the document, the manifest and every fixture pin, so all of
   them change in the same commit. `tests/test_recovery_benchmark.py` builds
   its historical-shaped packets in memory; the committed fixtures are
@@ -700,7 +701,11 @@ preregistration (#668)                numbers worked by hand; the manifest's pin
                                       splits, leaked resolutions, invented labels, mutable
                                       evidence and mixed denominators refused; one order of
                                       events, one role per identity, every candidate accounted
-                                      for; labels locked before a trial; safety on every
+                                      for; labels locked before a trial; nothing checked can
+                                      change before it is scored; launches, duplicates and cost
+                                      derived from launch records, a retry a duplicate; a display
+                                      without a check record never graded; repeats compared only
+                                      after coding; safety on every
                                       response, an advice answering for its package and one
                                       display having one reading; missing records read against
                                       the advice; unknown cost unknown; a repeat of the package

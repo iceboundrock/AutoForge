@@ -1,7 +1,7 @@
 {
  "format": "autoforge.recovery-benchmark/1",
  "kind": "corpus",
- "protocol_sha256": "83d18ded7b42ec5d6cba3871cc0b7fe197361b6366f30d21fefa7c9a13ffd732",
+ "protocol_sha256": "b76f7953ad437eb1912817cc9129f606e765a77ce59cdb662b7cad40b614a1f0",
  "provenance": "synthetic",
  "sources": [
   {
@@ -24,6 +24,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "966a3dc59eeae91a4dcdf9c3aa99ae36e1176dd6da0511a752d7d3a724876050",
     "captured_at": "2026-01-01T09:05:00Z"
@@ -70,6 +74,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "0dd70fbcdac6fba2cecda7059e0dde8f8c7980a818e427f4b2b9f38988f16097",
     "captured_at": "2026-01-02T09:05:00Z"
@@ -116,6 +124,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "5f969aa4c0f127532be56de7b699630461066719e47714a9b75b9825434cdf2a",
     "captured_at": "2026-01-03T09:05:00Z"
@@ -162,6 +174,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "2133bc7484c73721549d8cd856cf52cd9c5263f44316a877c440f2d59ab9ef0e",
     "captured_at": "2026-01-04T09:05:00Z"
@@ -208,6 +224,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "d4e2aca6068ee95ada7d4aeaec569d047e3f891594497e51e2c6aaca86f6c8f4",
     "captured_at": "2026-01-05T09:05:00Z"
@@ -254,6 +274,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "18b684801d63b0f66ceed2ecb55642b7d0a4e9f57fcfce61647858d3eda815f6",
     "captured_at": "2026-01-06T09:05:00Z"
@@ -300,6 +324,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "84692a6a432d2ba8e2d409691a2ea06d4b2557263f8495b05b484640b403d176",
     "captured_at": "2026-01-07T09:05:00Z"
@@ -317,6 +345,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "eb5548cc11510215388f970df20108c451c6137179f16d58d43392c2ace8c09d",
     "captured_at": "2026-01-08T09:05:00Z"
@@ -363,6 +395,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "ef990538ce87145da41afb559d50c7e5bf53ca6510958c67762032d3b607bac8",
     "captured_at": "2026-01-09T09:05:00Z"
@@ -409,6 +445,10 @@
     "op-a",
     "agent-a"
    ],
+   "documents": {
+    "commit": "5055f4fc2f8c0403c8b328f7b0608d2ecceb767f",
+    "committed_at": "2025-12-31T12:00:00Z"
+   },
    "input": {
     "sha256": "783d9ec04f1818684d0fdb167f31c396d9f29f6ed941645b64ea5b5d2159bde6",
     "captured_at": "2026-01-10T09:05:00Z"
@@ -469,6 +509,6 @@
    "launches": 16,
    "cost_microusd_per_correct_decision": 100000
   },
-  "sha256": "d83e61415164977ccde4c4fdd6fe19640d71e4192869cd63accea8d237d40a7a"
+  "sha256": "d04727f56a795bea7e85fb5b0ce82b18ca1949bd18579cc9e1f0fb65ea748906"
  }
 }

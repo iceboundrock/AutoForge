@@ -1,27 +1,27 @@
 {
  "format": "autoforge.recovery-benchmark/1",
  "kind": "manifest",
- "protocol_sha256": "83d18ded7b42ec5d6cba3871cc0b7fe197361b6366f30d21fefa7c9a13ffd732",
+ "protocol_sha256": "b76f7953ad437eb1912817cc9129f606e765a77ce59cdb662b7cad40b614a1f0",
  "fixtures": [
   {
    "file": "synthetic_corpus.json",
    "kind": "corpus",
    "provenance": "synthetic",
-   "sha256": "8addd252c1a014ea6e95e42ec7572eca6d5743b1c7475f84fd61ff023aa64332",
+   "sha256": "93d27a813325ee522815df083926e6db1e95d12026c01053887bff74e9480faf",
    "corpus": null
   },
   {
    "file": "synthetic_trial.json",
    "kind": "trial",
    "provenance": "synthetic",
-   "sha256": "6e95b82a6cc7d3e4ab97b44f8f9d80c58bdd5db1b4ed35f8d1a58414f4438ae2",
+   "sha256": "14ea6d2991589d9f494eb27f261a76f1b46a22cb762e221c6925fdbeb621d7a3",
    "corpus": "synthetic_corpus.json"
   },
   {
    "file": "historical_inventory.json",
    "kind": "corpus",
    "provenance": "historical",
-   "sha256": "bfbf2d4c1b628f56813d1080997326807884b0c1e6283fc1b7d8854a61dc4dde",
+   "sha256": "d0507672098006d6576e28f7e4980ab0906d6e99fd99995224a782350b0bed3d",
    "corpus": null
   }
  ]
