@@ -1929,7 +1929,9 @@ a stated reason it has none. The coverage that must keep working:
   candidate from the PR's HEAD; a missing journal, record or certificate
   said to be absent; identical bytes and digest for identical inputs, and
   the largest bundle within its bound; a stale certificate, a forged
-  finding, `FAILED`, the scheduler's view and a package of another stop; no
+  finding, `FAILED`, the scheduler's view, a package of another run or of an
+  earlier snapshot, and pending actions that are not the records'; an audit
+  comment of the automatic recovery that is unknown or in conflict; no
   hostile text (credentials across a bound, terminal escapes, Markdown,
   paths) in the bytes; every state field a fact or an omission with its
   reason

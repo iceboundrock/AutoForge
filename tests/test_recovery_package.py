@@ -1262,6 +1262,7 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
         "enum",
         ".claims",
         ".effects",
+        ".evidence",
         ".loop_guard",
         ".pr_description",
         ".redaction",

@@ -1515,9 +1515,11 @@ module imports and no command prints. What it settles:
   bundle quotes none. The [recovery guide](../usage.md#the-offline-evidence-bundle)
   has the fields, limits and omission rules.
 - **Its input.** The stop must be a saved `BLOCKED` or `FAILED` (D13.3), and
-  the package must be of the state it is given with.
+  the package must be built from the state it is given with, which a digest
+  of that state in the package shows.
 - **D13.9.** The excerpt section is there and always empty.
-- **D13.10.** An effect `intended` or `attempted` has the outcome `unknown`.
+- **D13.10.** An effect `intended` or `attempted` has the outcome `unknown`,
+  the audit comments of D11 (K13), which are in no phase plan, included.
 
 No advisor, mode, export command, advice record or launch class exists.
 `tests/test_evidence_bundle.py` holds this paragraph.

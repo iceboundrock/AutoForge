@@ -120,7 +120,12 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/inline_review.py": (*LOOP, "test_inline_review"),
     "src/autoforge/inline_publication.py": (*LOOP, "test_inline_review"),
     # #434: the run loop's recovery rule, and the journal every state load checks.
-    "src/autoforge/auto_recovery.py": (*LOOP, "test_auto_recovery", "test_state"),
+    "src/autoforge/auto_recovery.py": (
+        *LOOP,
+        "test_auto_recovery",
+        "test_state",
+        "test_evidence_bundle",  # the audits a bundle lists (#662)
+    ),
     # #479: the engine's rule for a reply delivered before a failed launch end,
     # and the kept reply every state load checks.
     "src/autoforge/delivered_result.py": (

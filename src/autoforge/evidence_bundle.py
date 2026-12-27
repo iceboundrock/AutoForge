@@ -9,8 +9,9 @@ of, how fresh it is and whether it is there at all.
 
 It is built from one strictly loaded state and the package made from it, and
 reads nothing else. A bundle is made for a saved ``BLOCKED`` or ``FAILED``
-alone (D13.3); any other state is refused, as is a package that is not of
-the state it is given with.
+alone (D13.3); any other state is refused, as is a package that was not built
+from the state it is given with (every field of it, by digest) or whose
+pending actions are not the ones that state's records give.
 
 What may appear is an allow-list. Every value is a number, a boolean, a word
 of a closed vocabulary, or an identity in its one strict shape (a SHA, a
@@ -39,9 +40,10 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
+from .auto_recovery import RecoveryJournal
 from .effects import EffectKind, EffectRecord, PhaseEffects, Stage
 from .errors import ConfigurationError, StateError
 from .evidence import canonical_json
@@ -50,10 +52,11 @@ from .recovery_package import (
     REPLAN_POLICY_REFUSED,
     Claim,
     Freshness,
-    PendingAction,
     Policy,
     RecoveryPackage,
     diagnosis_of,
+    pending_of,
+    snapshot_digest,
 )
 from .redaction import bounded_redacted, redact, redact_obj
 from .sandbox_pin import SandboxPin
@@ -221,6 +224,7 @@ PARTIAL_FIELDS: Mapping[str, str] = {
     "open_findings": FREE_TEXT,
     "unblock_history": FREE_TEXT,
     "effect_records": PAYLOAD,
+    "auto_recovery": PAYLOAD,
     "validation_records": RAW_OUTPUT,
     "replan_transaction": FREE_TEXT,
 }
@@ -234,7 +238,6 @@ OMITTED_FIELDS: Mapping[str, str] = {
     "prior_findings": FREE_TEXT,
     "last_fix_resolutions": FREE_TEXT,
     "partial_fix": FREE_TEXT,
-    "auto_recovery": NOT_ALLOWLISTED,
     "delivered_reply": RAW_OUTPUT,
     "acceptance_outcomes": FREE_TEXT,
     "pr_body_outcomes": FREE_TEXT,
@@ -339,6 +342,7 @@ _action_id = _matching(_ACTION_ID)
 _issue = _url(parse_issue_url)
 _pr = _url(parse_pr_url)
 _comment = _url(parse_comment_url)
+_issue_or_pr = _url(parse_pr_url, parse_issue_url)
 _object = _url(parse_comment_url, parse_review_url, parse_pr_url, parse_issue_url)
 _phase = _one_of(frozenset(p.value for p in Phase))
 _review_result = _one_of(frozenset({"clean", "needs_fix", "stale"}))
@@ -358,7 +362,7 @@ REPLAN_STAGES = frozenset(
 )
 _replan_stage = _one_of(REPLAN_STAGES)
 
-#: What a record writes to, by the field that names it.
+#: What a record of the plan writes to, by the field that names it.
 _TARGETS: tuple[tuple[str, Check], ...] = (
     ("epic_url", _issue),
     ("pr_url", _pr),
@@ -407,7 +411,8 @@ def build_bundle(
     file's bytes as the load read them, which identifies the stop with the run,
     the phase, the unblocks and the code (D13.7); without it that fact is
     unknown. Raises :class:`~autoforge.errors.StateError` for a state that
-    holds no saved stop, for a package of another stop, and for a state whose
+    holds no saved stop, for a package built from another state, for one whose
+    stop or pending actions are not that state's, and for a state whose
     journal or evidence does not load.
     """
     if state.phase not in (Phase.BLOCKED, Phase.FAILED):
@@ -420,14 +425,21 @@ def build_bundle(
     scheduler = {"standalone": False, "scheduler": True}.get(package.view)
     stop = classify_state(state, scheduler=scheduler)
     effects = state.phase_effects()
-    if (package.outcome, package.code, package.view, package.snapshot_at) != (
-        stop.outcome,
-        stop.code,
-        stop.view,
-        state.updated_at or None,
-    ) or not all(_is_of(action, effects.records) for action in package.pending):
+    if (
+        package.snapshot_sha256,
+        package.outcome,
+        package.code,
+        package.view,
+        package.snapshot_at,
+    ) != (snapshot_digest(state), stop.outcome, stop.code, stop.view, state.updated_at or None):
         raise StateError(
             "no evidence bundle: the recovery package is not of the stop this state holds"
+        )
+    # Whole: a missing, added or altered action would misstate what is pending.
+    if tuple(replace(p, payload_command="") for p in package.pending) != pending_of(stop, state):
+        raise StateError(
+            "no evidence bundle: the recovery package's pending actions are not those of the "
+            "records this state holds"
         )
     projection = _Projection(state, stop, package, effects, policy, state_sha256)
     bundle = projection.bundle()
@@ -438,19 +450,6 @@ def build_bundle(
             f"{MAX_BUNDLE_CHARS}"
         )
     return bundle
-
-
-def _is_of(action: PendingAction, records: Sequence[EffectRecord]) -> bool:
-    """Whether ``action`` is the package's entry for the record at its position."""
-    if not 0 <= action.position < len(records):
-        return False
-    record = records[action.position]
-    return (action.kind, action.stage, action.action_id, action.attempts) == (
-        record.kind.value,
-        record.stage.value,
-        record.action_id,
-        record.attempts,
-    )
 
 
 def write_outcome(stage: Stage) -> str:
@@ -496,6 +495,7 @@ class _Projection:
         self.validation_facts()
         self.certificate_facts()
         self.effect_facts()
+        self.recovery_audit_facts()
         self.claim_facts()
         self.omitted()
         return EvidenceBundle(tuple(self.facts), tuple(self.omissions))
@@ -605,7 +605,8 @@ class _Projection:
             "no_entry_saved",
         )
         self.saved("run.execution_attempt", "execution_attempt", s.execution_attempt, _count)
-        self.saved("run.launches_in_phase", "attempt", s.attempt, _count)
+        # Launches, and the merge gate's re-checks, which launch nothing: not a launch count.
+        self.saved("run.phase_attempts", "attempt", s.attempt, _count)
         self.saved("run.steps", "step_count", s.step_count, _count)
         self.saved("run.review_rounds", "review_round", s.review_round, _count)
         for id_, key in (
@@ -851,10 +852,7 @@ class _Projection:
         states = {p.position: p.state for p in self.package.pending}
         for record in shown:
             at = f"effect.{record.position}"
-            self.derived(f"{at}.kind", f"state.{source}", record.kind.value)
-            self.derived(f"{at}.stage", f"state.{source}", record.stage.value)
-            self.derived(f"{at}.outcome", f"state.{source}", write_outcome(record.stage))
-            self.derived(f"{at}.attempts", f"state.{source}", record.attempts)
+            self.write_facts(at, source, record)
             self.derived(
                 f"{at}.performer",
                 f"state.{source}",
@@ -866,12 +864,44 @@ class _Projection:
                     break
             if record.action_id:
                 self.saved(f"{at}.action_id", source, record.action_id, _action_id)
-                # The package's word for where the action stands ('awaiting_approval', ...).
+                # The package's word for where the action stands ('awaiting_approval', ...),
+                # which :func:`build_bundle` has held to the record and the stop.
                 if record.position in states:
-                    self.saved(f"{at}.state", source, states[record.position], _word)
-            url = (record.observed or {}).get("url")
-            if url:
-                self.saved(f"{at}.observed_url", source, url, _object)
+                    self.derived(f"{at}.state", "package.pending", states[record.position])
+            self.observed_url(at, source, record)
+
+    def write_facts(self, at: str, source: str, record: EffectRecord) -> None:
+        """What every journaled write has, whichever journal holds it."""
+        self.derived(f"{at}.kind", f"state.{source}", record.kind.value)
+        self.derived(f"{at}.stage", f"state.{source}", record.stage.value)
+        self.derived(f"{at}.outcome", f"state.{source}", write_outcome(record.stage))
+        self.derived(f"{at}.attempts", f"state.{source}", record.attempts)
+
+    def observed_url(self, at: str, source: str, record: EffectRecord) -> None:
+        url = (record.observed or {}).get("url")
+        if url:
+            self.saved(f"{at}.observed_url", source, url, _object)
+
+    def recovery_audit_facts(self) -> None:
+        """The audit comments (K13) of the automatic-recovery journal, by decision number.
+
+        Writes of the run that are in no phase plan (ADR 0012 D11): a stop can
+        leave one unknown or in conflict while the plan is empty. The journal's
+        own bound (``MAX_RECOVERY_DECISIONS``) is the bound on these.
+        """
+        source = "auto_recovery"
+        decisions = RecoveryJournal.from_dict(self.state.auto_recovery, self.state.run_id).decisions
+        open_ = sum(1 for d in decisions if d.audit.stage is not Stage.OBSERVED)
+        none = "no_decision_held"
+        self.saved("recovery_audit.records", source, len(decisions) or None, _count, none)
+        self.saved(
+            "recovery_audit.not_observed", source, open_ if decisions else None, _count, none
+        )
+        for decision in decisions:
+            at, audit = f"recovery_audit.{decision.seq}", decision.audit
+            self.write_facts(at, source, audit)
+            self.saved(f"{at}.target", source, audit.target.get("target_url"), _issue_or_pr)
+            self.observed_url(at, source, audit)
 
     def claim_facts(self) -> None:
         """What the package forbids and protects, by its own keys; never the prose."""

@@ -20,7 +20,7 @@ run.phase = "BLOCKED" | available | saved, snapshot at <time 1> | state.phase
 run.settlement = "terminal" | available | saved, snapshot at <time 1> | state.phase
 run.stopped_phase = - | absent no_entry_saved | saved, snapshot at <time 1> | state.phase_effects
 run.execution_attempt = 1 | available | saved, snapshot at <time 1> | state.execution_attempt
-run.launches_in_phase = 0 | available | saved, snapshot at <time 1> | state.attempt
+run.phase_attempts = 0 | available | saved, snapshot at <time 1> | state.attempt
 run.steps = 0 | available | saved, snapshot at <time 1> | state.step_count
 run.review_rounds = 2 | available | saved, snapshot at <time 1> | state.review_round
 limit.steps = 300 | available | configuration, configuration at - | configuration.workflow.max_total_steps
@@ -64,6 +64,8 @@ certificate.standing = "stale" | available | saved, snapshot at <time 1> | state
 certificate.mismatches = ["last_review_result", "current_head_sha"] | available | saved, snapshot at <time 1> | state.review_certificate
 journal.records = - | absent no_entry_saved | saved, snapshot at <time 1> | state.effect_records
 journal.not_observed = - | absent no_entry_saved | saved, snapshot at <time 1> | state.effect_records
+recovery_audit.records = - | absent no_decision_held | saved, snapshot at <time 1> | state.auto_recovery
+recovery_audit.not_observed = - | absent no_decision_held | saved, snapshot at <time 1> | state.auto_recovery
 forbidden.resume = true | available | saved, snapshot at <time 1> | package.forbidden
 preserve.worktree = true | available | configuration, configuration at - | package.preserve
 

@@ -21,8 +21,9 @@ from pathlib import Path
 import pytest
 
 from autoforge import evidence_bundle as eb
+from autoforge.auto_recovery import MAX_RECOVERY_DECISIONS, RecoveryJournal, StepKey
 from autoforge.effects import EffectKind, Stage
-from autoforge.errors import GitHubError, StateError
+from autoforge.errors import GitHubError, StateError, VerificationError
 from autoforge.evidence_bundle import Availability, EvidenceBundle, Fact, View, build_bundle
 from autoforge.recovery_package import (
     CLAIM_AMBIGUOUS_UNBOUND,
@@ -42,6 +43,7 @@ from autoforge.transitions import Phase
 from tests.conftest import (
     GOOGLE_API_KEY,
     GOOGLE_KEY_BODY,
+    ISSUE,
     MERGE_BASE,
     PR,
     SHA_A,
@@ -49,6 +51,14 @@ from tests.conftest import (
     FakeGitHub,
     fixer,
     make_engine,
+)
+from tests.test_auto_recovery import (
+    GOOD,
+    RUN,
+    _another_run_owns,
+    _entry,
+    _unconfirmed_decision,
+    _unposted_on_the_pr,
 )
 from tests.test_engine import _in_merge
 from tests.test_operator_actions import BOTH, T158, _operating
@@ -59,8 +69,10 @@ from tests.test_recovery_package import (
     _checks_refused,
     _commands_of,
     _default_branch_after_the_plan,
+    _k9_blocked,
     _k10_blocked,
     _k10_failed,
+    _k12_verified_then_edited,
 )
 from tests.test_troubleshooting_guide import ROOT
 
@@ -371,7 +383,6 @@ def test_a_state_that_holds_no_saved_stop_is_refused(tmp_state_dir, phase):
         {"code": StopReasonCode.MERGE_CONFLICT},
         {"view": "scheduler-ish"},
         {"snapshot_at": "2020-01-01T00:00:00+00:00"},
-        {"pending": "forged"},
     ],
     ids=lambda c: next(iter(c)),
 )
@@ -380,10 +391,204 @@ def test_a_package_of_another_stop_is_refused(tmp_state_dir, change):
     eng = _k10_blocked(tmp_state_dir)
     state = _loaded(eng)
     package = _package(eng, state)
-    if "pending" in change:
-        change = {"pending": (replace(package.pending[0], stage="observed"),)}
     with pytest.raises(StateError, match="not of the stop this state holds"):
         build_bundle(state, replace(package, **change))
+
+
+def test_a_package_of_another_run_is_refused(tmp_path):
+    """R1-F1 of PR #679: two runs whose stops share a code and a save time, with nothing
+    pending in either. Only the digest of the state tells them apart, and without it one
+    run's bundle would carry the other's live PR, decision and spent budget."""
+    at = "2026-12-27T09:00:00+00:00"
+    stops = []
+    for name, steps in (("one", 1), ("two", _POLICY.max_total_steps)):
+        eng = make_engine(tmp_path / name / ".autoforge", [])
+        eng.save()
+        state = _loaded(eng, phase=Phase.BLOCKED, stop_code="merge-checks", step_count=steps)
+        state = replace(state, run_id=f"af-20261227T09000{len(stops)}Z-00000{len(stops)}")
+        stops.append((eng, AutoForgeState.from_dict(replace(state, updated_at=at).to_dict())))
+    (eng, first), (_, second) = stops
+    live = _live(SHA_B, target="FIX")
+    one, two = _package(eng, first, live=live), _package(eng, second)
+    assert (one.pending, one.code, one.snapshot_at) == (two.pending, two.code, two.snapshot_at)
+    assert one.pending == ()
+    keys = [{c.key for c in p.forbidden} for p in (one, two)]
+    assert "unblock-budget" in keys[1] - keys[0]
+    for state, package in ((second, one), (first, two)):
+        with pytest.raises(StateError, match="not of the stop this state holds"):
+            build_bundle(state, package, policy=_POLICY)
+    assert _facts(build_bundle(first, one))["pr.head.current"].value == SHA_B
+    facts = _facts(build_bundle(second, two))
+    assert facts["pr.head.current"].reason == "not_read"
+    assert facts["forbidden.unblock-budget"].value is True
+
+
+@pytest.mark.parametrize("field", ["step_count", "current_head_sha", "auto_recovery"])
+def test_a_package_of_an_earlier_snapshot_of_the_run_is_refused(tmp_state_dir, field):
+    """One field that no other check compares is enough."""
+    eng, provider = _unconfirmed_decision(tmp_state_dir, FakeGitHub())
+    state = _loaded(eng, phase=Phase.BLOCKED, stop_code="effect-conflict")
+    package = _package(eng, state)
+    value = {"step_count": 7, "current_head_sha": SHA_B, "auto_recovery": {}}[field]
+    with pytest.raises(StateError, match="not of the stop this state holds"):
+        build_bundle(replace(state, **{field: value}), package)
+
+
+@pytest.mark.parametrize(
+    "forge",
+    [
+        lambda p: (),
+        lambda p: p[1:],
+        lambda p: (*p, p[-1]),
+        lambda p: p[::-1],
+        lambda p: (replace(p[0], state="approved"), *p[1:]),
+        lambda p: (replace(p[0], state="verified"), *p[1:]),
+        lambda p: (replace(p[0], stage="observed"), *p[1:]),
+        lambda p: (replace(p[0], target="https://github.com/owner/repo/issues/999"), *p[1:]),
+        lambda p: (replace(p[0], performer="controller"), *p[1:]),
+    ],
+    ids=[
+        "none",
+        "one-missing",
+        "one-twice",
+        "reordered",
+        "approved",
+        "verified",
+        "observed",
+        "another-target",
+        "another-performer",
+    ],
+)
+def test_pending_actions_that_are_not_the_records_are_refused(tmp_state_dir, forge):
+    """R1-F1 and R1-F4 of PR #679: the list is held to the validated records whole. A K10
+    action has no approval, so a package that says ``approved`` is not of its record."""
+    eng = _k10_blocked(tmp_state_dir)
+    state = _loaded(eng)
+    package = _package(eng, state)
+    assert len(package.pending) == 3
+    with pytest.raises(StateError, match="pending actions are not those of the records"):
+        build_bundle(state, replace(package, pending=forge(package.pending)))
+
+
+@pytest.mark.parametrize(
+    ("stop", "kind", "stage", "word"),
+    [
+        (_k10_blocked, EffectKind.OPERATOR_COMMENT, "intended", "pending"),
+        (_k9_blocked, EffectKind.ACCEPTANCE_COMMENT, "intended", "awaiting_approval"),
+        (
+            _k12_verified_then_edited,
+            EffectKind.PR_BODY_UPDATE,
+            "observed",
+            "changed_after_verification",
+        ),
+    ],
+)
+def test_an_actions_status_is_the_packages_and_says_so(tmp_state_dir, stop, kind, stage, word):
+    """The word is derived from the record and the stop, not a value the journal holds: a
+    K12 update edited after it was verified is still ``observed`` there."""
+    facts = _facts(_bundle(stop(tmp_state_dir)))
+    at = next(i.removesuffix(".kind") for i, f in facts.items() if f.value == kind.value)
+    assert (facts[f"{at}.stage"].value, facts[f"{at}.stage"].source) == (
+        stage,
+        "state.effect_records",
+    )
+    assert (facts[f"{at}.state"].value, facts[f"{at}.state"].source) == (word, "package.pending")
+
+
+# -- the writes outside the plan, and the attempt counter ----------
+
+
+def _conflicting_audit(tmp_state_dir):
+    """Two comments carry the decision's marker, neither with its text: effect-conflict."""
+    gh = FakeGitHub()
+    eng, _ = _unconfirmed_decision(tmp_state_dir, gh)
+    [entry] = RecoveryJournal.from_dict(eng.state.auto_recovery, eng.state.run_id).decisions
+    gh.add_comment(ISSUE, 901, f"{MARK}\n\n{entry.audit.marker}")
+    gh.add_comment(ISSUE, 902, f"{MARK}\n\n{entry.audit.marker}")
+    eng.state = load_state(eng.paths.state_file)
+    assert eng.run(max_steps=5)[0].next_phase == "BLOCKED"
+    return eng
+
+
+def _unknown_audit(tmp_state_dir):
+    """The comment was sent to the PR, its read-back lost, and another run owns the PR now."""
+    gh = FakeGitHub()
+    eng, _ = _unposted_on_the_pr(tmp_state_dir, gh, lands=True)
+    _another_run_owns(gh)
+    eng.state = load_state(eng.paths.state_file)
+    assert eng.run(max_steps=5)[0].next_phase == "BLOCKED"
+    return eng
+
+
+@pytest.mark.parametrize(
+    ("stop", "code", "stage", "outcome", "target"),
+    [
+        (_conflicting_audit, "effect-conflict", "conflict", "conflict", ISSUE),
+        (_unknown_audit, "pr-owner", "attempted", "unknown", PR),
+    ],
+)
+def test_an_open_recovery_audit_is_in_the_bundle(tmp_state_dir, stop, code, stage, outcome, target):
+    """R1-F2 of PR #679: a K13 comment is a write of the run that no phase plan holds. It
+    is named by its decision, never as a position of the plan."""
+    eng = stop(tmp_state_dir)
+    state = _loaded(eng)
+    bundle = _bundle(eng, state)
+    facts = _facts(bundle)
+    assert facts["stop.code"].value == code
+    assert facts["recovery_audit.records"].value == 1
+    assert facts["recovery_audit.not_observed"].value == 1
+    held = {
+        i.removeprefix("recovery_audit.1."): f.value
+        for i, f in facts.items()
+        if i.startswith("recovery_audit.1.")
+    }
+    assert held == {
+        "kind": "recovery_audit_comment",
+        "stage": stage,
+        "outcome": outcome,
+        "attempts": 1,
+        "target": target,
+    }
+    assert {f.source for i, f in facts.items() if i.startswith("recovery_audit.")} == {
+        "state.auto_recovery"
+    }
+    assert not [i for i in facts if i.startswith("effect.")]
+    # Neither the comment's text, nor the conflict's reason, nor the decision's evidence.
+    [entry] = RecoveryJournal.from_dict(state.auto_recovery, state.run_id).decisions
+    text = bundle.canonical()
+    for part in (MARK, "AutoForge automatic recovery", "ai-", entry.evidence, entry.error):
+        assert part not in text, part
+    assert entry.audit.reason == "" or entry.audit.reason not in text
+    assert _omitted(bundle)["state.auto_recovery", eb.PAYLOAD] == 1
+
+
+def test_an_observed_recovery_audit_names_its_comment(tmp_state_dir):
+    eng, _ = _unconfirmed_decision(tmp_state_dir, FakeGitHub())
+    eng.state = load_state(eng.paths.state_file)
+    eng.run(max_steps=1)
+    facts = _facts(_bundle(eng, _loaded(eng, phase=Phase.BLOCKED, stop_code="merge-checks")))
+    assert facts["recovery_audit.1.outcome"].value == "observed"
+    assert str(facts["recovery_audit.1.observed_url"].value).startswith(f"{ISSUE}#issuecomment-")
+    assert facts["recovery_audit.not_observed"].value == 0
+
+
+@pytest.mark.parametrize("phase", [Phase.READY_FOR_MERGE, Phase.MERGE])
+def test_the_attempt_counter_is_not_a_launch_count(tmp_state_dir, phase):
+    """R1-F3 of PR #679: the merge gate counts its re-checks in the same field, so a stop
+    after three of them, with no agent launched, must not claim three launches."""
+    gh = FakeGitHub()
+    gh.add_pr(head_sha=SHA_A).mergeable = "UNKNOWN"
+    eng = _in_merge(tmp_state_dir, gh, phase=phase)
+    eng.config.merge.max_verification_attempts = 3
+    for _ in range(2):
+        with pytest.raises(VerificationError):
+            eng.step(allow_merge=True)
+    assert eng.step(allow_merge=True).next_phase == "BLOCKED"
+    facts = _facts(_bundle(eng))
+    assert facts["stop.code"].value == "merge-inconclusive"
+    counter = facts["run.phase_attempts"]
+    assert (counter.value, counter.source) == (3, "state.attempt")
+    assert not [i for i in facts if "launch" in i]
 
 
 # -- canonical, bounded, immutable ----------
@@ -437,6 +642,20 @@ def _wide(state, package, count: int):
     )
 
 
+def _wide_audits() -> dict:
+    """A full recovery journal of the widest audit records, each read back."""
+    issue = f"https://github.com/{'o' * 200}/{'r' * 60}/issues/123456789"
+    step = StepKey(Phase.ANALYZE_EXECUTE, issue, "", 0, 1)
+    refused = replace(GOOD, stop_requested=True)
+    decisions = []
+    for seq in range(10**6, 10**6 + MAX_RECOVERY_DECISIONS):
+        entry = _entry(seq, step=step, bounds=refused)
+        seen = entry.audit.observing({"url": f"{issue}#issuecomment-1234567890"})
+        decisions.append(replace(entry, audit=seen))
+    journal = RecoveryJournal(step=step, seq=decisions[-1].seq, decisions=tuple(decisions))
+    return journal.to_dict()
+
+
 def test_the_largest_bundle_is_within_the_bound_and_says_what_it_dropped(tmp_state_dir):
     """Every list is cut at its own bound, the writes not observed kept first."""
     eng = _k10_blocked(tmp_state_dir)
@@ -445,7 +664,9 @@ def test_the_largest_bundle_is_within_the_bound_and_says_what_it_dropped(tmp_sta
     count = 100
     effects, package = _wide(state, package, count)
     stop = classify_state(state)
+    state = replace(state, run_id=RUN, auto_recovery=_wide_audits())
     bundle = eb._Projection(state, stop, package, effects, _POLICY, STATE_SHA256).bundle()
+    assert _facts(bundle)["recovery_audit.records"].value == MAX_RECOVERY_DECISIONS
     assert eb.MAX_BUNDLE_CHARS / 2 < len(bundle.canonical()) <= eb.MAX_BUNDLE_CHARS
     shown = [f for f in bundle.facts if re.fullmatch(r"effect\.\d+\.outcome", f.id)]
     assert len(shown) == eb.MAX_EFFECTS and {f.value for f in shown} == {"unknown"}
@@ -737,6 +958,7 @@ def test_the_module_reads_nothing_and_nothing_imports_it():
         "enum",
         "hashlib",
         "re",
+        ".auto_recovery",
         ".effects",
         ".errors",
         ".evidence",
@@ -764,6 +986,10 @@ def test_the_guide_documents_every_fact_and_bound(tmp_state_dir):
     ids = {re.sub(r"^effect\.\d+", "effect.<n>", i) for i in ids}
     ids = {re.sub(r"^(forbidden|preserve)\..*", r"\1.<key>", i) for i in ids}
     ids.add("effect.<n>.observed_url")
+    ids |= {
+        f"recovery_audit.<seq>.{name}"
+        for name in ("kind", "stage", "outcome", "attempts", "target", "observed_url")
+    }
     assert [i for i in sorted(ids) if f"`{i}`" not in section] == []
     reasons = (
         eb.FREE_TEXT,
@@ -780,5 +1006,6 @@ def test_the_guide_documents_every_fact_and_bound(tmp_state_dir):
         eb.MAX_IDENTITY_CHARS,
         eb.MAX_TEXT_CHARS,
         eb.MAX_EFFECTS,
+        MAX_RECOVERY_DECISIONS,
     )
     assert [n for n in limits if f"{n:,}" not in section] == []

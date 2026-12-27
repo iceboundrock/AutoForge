@@ -2202,9 +2202,12 @@ export will render, and the only evidence an advisor would ever be given
 
 It is built from one load of the state file and the recovery package made
 from it. It reads no log, GitHub or clock. Only a run saved as `BLOCKED` or
-`FAILED` has one: any other phase, and a package made from another state, is
-refused. It is evidence, never a permission: nothing that decides a phase, a
-write or an approval reads it.
+`FAILED` has one, and any other phase is refused. So is a package made from
+another state: the package keeps a digest of every field of the state it was
+built from, since two runs can stop with the same code at the same time. A
+package whose pending actions are not exactly the ones the state's records
+give is refused too. The bundle is evidence, never a permission: nothing that
+decides a phase, a write or an approval reads it.
 
 **A fact** has a stable `id`, a `value`, and says where it comes from:
 
@@ -2226,7 +2229,7 @@ the run recorded, `pr.head.current` the one GitHub returned, and
 | `stop.meaning` | the controller's fixed text for the code. Withheld where the package's text is made from the saved plan, since that quotes branches and URLs |
 | `stop.reason_saved` | whether `block_reason` holds a text; `status` shows it |
 | `stop.unblocks`, `stop.state_sha256` | the number of `unblock_history` entries, and the digest of the state file as read. With the run id, the phase and the code they identify the stop |
-| `run.id`, `run.protocol`, `run.saved_at`, `run.repository`, `run.epic_url`, `run.issue_url`, `run.phase`, `run.settlement`, `run.stopped_phase`, `run.execution_attempt`, `run.launches_in_phase`, `run.steps`, `run.review_rounds` | the state. `run.stopped_phase` is the phase whose saved entry or plan the run still holds |
+| `run.id`, `run.protocol`, `run.saved_at`, `run.repository`, `run.epic_url`, `run.issue_url`, `run.phase`, `run.settlement`, `run.stopped_phase`, `run.execution_attempt`, `run.phase_attempts`, `run.steps`, `run.review_rounds` | the state. `run.stopped_phase` is the phase whose saved entry or plan the run still holds. `run.phase_attempts` is the saved attempt counter of the phase, not a number of launches: `READY_FOR_MERGE` and `MERGE` count each re-check of inconclusive GitHub data in it and launch nothing |
 | `limit.steps`, `limit.review_rounds` | `workflow.max_total_steps` and `workflow.max_review_rounds` as loaded |
 | `sandbox.mode`, `sandbox.pinned_by`, `sandbox.pinned_at` | the run's sandbox pin. It is configuration, and does not say that a launch was enforced |
 | `replan.stage` | the replan journal's stage |
@@ -2237,14 +2240,17 @@ the run recorded, `pr.head.current` the one GitHub returned, and
 | `validation.records`, `validation.last.seq`, `validation.last.commit`, `validation.last.outcome`, `validation.last.enforced`, `validation.attempt_pending`, `validation.presented_to_review` | the controller's own validation records |
 | `certificate.round`, `certificate.head`, `certificate.issued_at`, `certificate.standing`, `certificate.mismatches` | the review certificate. `standing` is `stale` when it is not of what the run saved, and `mismatches` names what differs. `matches_saved_state` does not say it is valid: the configuration and GitHub are the merge gate's to compare |
 | `journal.records`, `journal.not_observed` | the saved plan. A missing plan is `absent`, never a plan of no records |
-| `effect.<n>.kind`, `effect.<n>.stage`, `effect.<n>.outcome`, `effect.<n>.attempts`, `effect.<n>.performer`, `effect.<n>.target`, `effect.<n>.action_id`, `effect.<n>.state`, `effect.<n>.observed_url` | record `<n>` of the plan. `outcome` is `observed`, `conflict` or `unknown`; a write that was planned or sent is `unknown` until it is read back |
+| `effect.<n>.kind`, `effect.<n>.stage`, `effect.<n>.outcome`, `effect.<n>.attempts`, `effect.<n>.performer`, `effect.<n>.target`, `effect.<n>.action_id`, `effect.<n>.state`, `effect.<n>.observed_url` | record `<n>` of the plan. `outcome` is `observed`, `conflict` or `unknown`; a write that was planned or sent is `unknown` until it is read back. `state` is the recovery package's word for where an action stands (`awaiting_approval`, `changed_after_verification`), derived from the record and the stop, so its source is `package.pending` |
+| `recovery_audit.records`, `recovery_audit.not_observed` | the audit comments the [automatic recovery](troubleshooting.md#automatic-recovery-one-relaunch-per-step) journaled, which are in no phase's plan. `absent` when the journal holds no decision; it drops an earlier step's once its audit is complete |
+| `recovery_audit.<seq>.kind`, `recovery_audit.<seq>.stage`, `recovery_audit.<seq>.outcome`, `recovery_audit.<seq>.attempts`, `recovery_audit.<seq>.target`, `recovery_audit.<seq>.observed_url` | the comment of recovery decision `<seq>`, a decision's number and never a position of the plan. `outcome` is as for `effect.<n>`, and `target` is the PR or issue it goes to |
 | `forbidden.<key>`, `preserve.<key>` | what the package forbids and says not to touch, by its keys only |
 
 **Limits.** A bundle is at most 131,072 characters; a larger one is refused,
 not cut. An identity (a URL, a branch name) longer than 300 characters is
 withheld. The fixed text is redacted and then clipped at 1,000 characters.
 At most 32 effect records are listed, those not observed first, and at most
-32 keys each of `forbidden` and `preserve`.
+32 keys each of `forbidden` and `preserve`. The recovery journal holds at most
+16 decisions, and the audit comment of each is listed.
 
 **What is left out.** Only the shapes above get in: a number, a word of a
 closed list, a SHA, a canonical GitHub URL, a time, a branch name made of
