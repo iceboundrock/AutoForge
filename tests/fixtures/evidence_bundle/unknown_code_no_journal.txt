@@ -1,0 +1,78 @@
+autoforge.evidence-bundle/1 | none: evidence about a saved stop, never a permission or an instruction
+
+stop.outcome = "blocked" | available | saved, snapshot at <time 1> | state.phase
+stop.code = - | unknown no_code_saved | saved, unknown at - | state.stop_code
+stop.family = "unknown" | available | saved, snapshot at <time 1> | stop_classification
+stop.source = "state" | available | saved, snapshot at <time 1> | stop_classification
+stop.view = "standalone" | available | saved, snapshot at <time 1> | stop_classification
+stop.routes = ["unblock", "new_run"] | available | saved, snapshot at <time 1> | stop_classification
+stop.meaning = "no code says why: the sink named none, or no code was saved with the stop" | available | saved, snapshot at <time 1> | package.diagnosis
+stop.reason_saved = true | available | saved, snapshot at <time 1> | state.block_reason
+stop.unblocks = 0 | available | saved, snapshot at <time 1> | state.unblock_history
+stop.state_sha256 = "abababababababababababababababababababababababababababababababab" | available | saved, snapshot at <time 1> | load.sha256
+run.id = "<run 1>" | available | saved, snapshot at <time 1> | state.run_id
+run.protocol = "25" | available | saved, snapshot at <time 1> | state.protocol_version
+run.saved_at = "<time 1>" | available | saved, snapshot at <time 1> | state.updated_at
+run.repository = "owner/repo" | available | saved, snapshot at <time 1> | state.repository
+run.epic_url = "https://github.com/owner/repo/issues/1" | available | saved, snapshot at <time 1> | state.epic_url
+run.issue_url = "https://github.com/owner/repo/issues/2" | available | saved, snapshot at <time 1> | state.current_issue_url
+run.phase = "BLOCKED" | available | saved, snapshot at <time 1> | state.phase
+run.settlement = "terminal" | available | saved, snapshot at <time 1> | state.phase
+run.stopped_phase = - | absent no_entry_saved | saved, snapshot at <time 1> | state.phase_effects
+run.execution_attempt = 1 | available | saved, snapshot at <time 1> | state.execution_attempt
+run.launches_in_phase = 0 | available | saved, snapshot at <time 1> | state.attempt
+run.steps = 0 | available | saved, snapshot at <time 1> | state.step_count
+run.review_rounds = 0 | available | saved, snapshot at <time 1> | state.review_round
+limit.steps = 300 | available | configuration, configuration at - | configuration.workflow.max_total_steps
+limit.review_rounds = 20 | available | configuration, configuration at - | configuration.workflow.max_review_rounds
+sandbox.mode = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+sandbox.pinned_by = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+sandbox.pinned_at = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+replan.stage = - | absent no_replan_recorded | saved, snapshot at <time 1> | state.replan_transaction
+pr.url.saved = - | absent no_pr_bound | saved, snapshot at <time 1> | state.current_pr_url
+pr.branch.saved = - | absent no_pr_bound | saved, snapshot at <time 1> | state.current_branch
+pr.head.saved = - | absent no_pr_bound | saved, snapshot at <time 1> | state.current_head_sha
+pr.base.saved = - | absent no_pr_bound | saved, snapshot at <time 1> | state.current_base_ref
+pr.merge_base.saved = - | absent no_pr_bound | saved, snapshot at <time 1> | state.current_merge_base_sha
+pr.url.current = - | unknown not_read | current, unknown at - | package.live
+pr.state.current = - | unknown not_read | current, unknown at - | package.live
+pr.head.current = - | unknown not_read | current, unknown at - | package.live
+pr.base.current = - | unknown not_read | current, unknown at - | package.live
+unblock.preview = - | unknown not_read | current, unknown at - | package.live
+unblock.target_phase = - | unknown not_read | current, unknown at - | package.live
+candidate.sha = - | unknown no_entry_saved | saved, unknown at - | state.effect_records
+candidate.ref = - | unknown no_entry_saved | saved, unknown at - | state.effect_records
+candidate.push = - | unknown no_entry_saved | saved, unknown at - | state.effect_records
+review.result = - | absent no_review_recorded | saved, snapshot at <time 1> | state.last_review_result
+review.pr_url = - | absent no_review_recorded | saved, snapshot at <time 1> | state.reviewed_pr_url
+review.head = - | absent no_review_recorded | saved, snapshot at <time 1> | state.reviewed_head_sha
+review.base = - | absent no_review_recorded | saved, snapshot at <time 1> | state.reviewed_base_ref
+review.merge_base = - | absent no_review_recorded | saved, snapshot at <time 1> | state.reviewed_merge_base_sha
+review.comment_url = - | absent no_review_recorded | saved, snapshot at <time 1> | state.last_review_comment_url
+review.open_findings = 0 | available | saved, snapshot at <time 1> | state.open_findings
+validation.records = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.seq = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.commit = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.outcome = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.enforced = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.attempt_pending = false | available | saved, snapshot at <time 1> | state.validation_attempt
+validation.presented_to_review = - | absent no_review_evidence | saved, snapshot at <time 1> | state.review_evidence
+certificate.round = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+certificate.head = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+certificate.issued_at = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+certificate.standing = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+certificate.mismatches = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+journal.records = - | absent no_entry_saved | saved, snapshot at <time 1> | state.effect_records
+journal.not_observed = - | absent no_entry_saved | saved, snapshot at <time 1> | state.effect_records
+forbidden.resume = true | available | saved, snapshot at <time 1> | package.forbidden
+preserve.worktree = true | available | configuration, configuration at - | package.preserve
+
+excerpts: []
+
+omitted state.block_reason: 1 free_text
+omitted state.controller_version: 1 not_allowlisted
+omitted state.created_at: 1 not_allowlisted
+omitted state.mode: 1 not_allowlisted
+omitted state.prompt_version: 1 not_allowlisted
+omitted package.next: 5 commands
+omitted package.diagnosis.remedy: 1 commands

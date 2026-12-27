@@ -1,0 +1,109 @@
+autoforge.evidence-bundle/1 | none: evidence about a saved stop, never a permission or an instruction
+
+stop.outcome = "failed" | available | saved, snapshot at <time 1> | state.phase
+stop.code = - | unknown no_code_saved | saved, unknown at - | state.stop_code
+stop.family = "unknown" | available | saved, snapshot at <time 1> | stop_classification
+stop.source = "state" | available | saved, snapshot at <time 1> | stop_classification
+stop.view = "scheduler" | available | saved, snapshot at <time 1> | stop_classification
+stop.routes = ["investigate", "scheduler"] | available | saved, snapshot at <time 1> | stop_classification
+stop.meaning = "no code says why: the sink named none, or no code was saved with the stop" | available | saved, snapshot at <time 1> | package.diagnosis
+stop.reason_saved = true | available | saved, snapshot at <time 1> | state.block_reason
+stop.unblocks = 0 | available | saved, snapshot at <time 1> | state.unblock_history
+stop.state_sha256 = "abababababababababababababababababababababababababababababababab" | available | saved, snapshot at <time 1> | load.sha256
+run.id = "<run 1>" | available | saved, snapshot at <time 1> | state.run_id
+run.protocol = "25" | available | saved, snapshot at <time 1> | state.protocol_version
+run.saved_at = "<time 1>" | available | saved, snapshot at <time 1> | state.updated_at
+run.repository = "owner/repo" | available | saved, snapshot at <time 1> | state.repository
+run.epic_url = "https://github.com/owner/repo/issues/1" | available | saved, snapshot at <time 1> | state.epic_url
+run.issue_url = "https://github.com/owner/repo/issues/2" | available | saved, snapshot at <time 1> | state.current_issue_url
+run.phase = "FAILED" | available | saved, snapshot at <time 1> | state.phase
+run.settlement = "terminal" | available | saved, snapshot at <time 1> | state.phase
+run.stopped_phase = "FIX" | available | saved, snapshot at <time 1> | state.phase_effects
+run.execution_attempt = 1 | available | saved, snapshot at <time 1> | state.execution_attempt
+run.launches_in_phase = 1 | available | saved, snapshot at <time 1> | state.attempt
+run.steps = 1 | available | saved, snapshot at <time 1> | state.step_count
+run.review_rounds = 1 | available | saved, snapshot at <time 1> | state.review_round
+limit.steps = 300 | available | configuration, configuration at - | configuration.workflow.max_total_steps
+limit.review_rounds = 20 | available | configuration, configuration at - | configuration.workflow.max_review_rounds
+sandbox.mode = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+sandbox.pinned_by = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+sandbox.pinned_at = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+replan.stage = - | absent no_replan_recorded | saved, snapshot at <time 1> | state.replan_transaction
+pr.url.saved = "https://github.com/owner/repo/pull/42" | available | saved, snapshot at <time 1> | state.current_pr_url
+pr.branch.saved = - | absent not_recorded | saved, snapshot at <time 1> | state.current_branch
+pr.head.saved = "<commit 1>" | available | saved, snapshot at <time 1> | state.current_head_sha
+pr.base.saved = - | absent not_recorded | saved, snapshot at <time 1> | state.current_base_ref
+pr.merge_base.saved = - | absent not_recorded | saved, snapshot at <time 1> | state.current_merge_base_sha
+pr.url.current = - | unknown only_a_blocked_run_is_read | current, unknown at - | package.live
+pr.state.current = - | unknown only_a_blocked_run_is_read | current, unknown at - | package.live
+pr.head.current = - | unknown only_a_blocked_run_is_read | current, unknown at - | package.live
+pr.base.current = - | unknown only_a_blocked_run_is_read | current, unknown at - | package.live
+unblock.preview = - | unknown only_a_blocked_run_is_read | current, unknown at - | package.live
+unblock.target_phase = - | unknown only_a_blocked_run_is_read | current, unknown at - | package.live
+candidate.sha = "<commit 2>" | available | saved, snapshot at <time 1> | state.effect_records
+candidate.ref = "refs/heads/autoforge/2-feature" | available | saved, snapshot at <time 1> | state.effect_records
+candidate.push = "unknown" | available | saved, snapshot at <time 1> | state.effect_records
+review.result = - | absent not_recorded | saved, snapshot at <time 1> | state.last_review_result
+review.pr_url = - | absent not_recorded | saved, snapshot at <time 1> | state.reviewed_pr_url
+review.head = "<commit 1>" | available | saved, snapshot at <time 1> | state.reviewed_head_sha
+review.base = - | absent not_recorded | saved, snapshot at <time 1> | state.reviewed_base_ref
+review.merge_base = - | absent not_recorded | saved, snapshot at <time 1> | state.reviewed_merge_base_sha
+review.comment_url = "https://github.com/owner/repo/pull/42#issuecomment-100" | available | saved, snapshot at <time 1> | state.last_review_comment_url
+review.open_findings = 1 | available | saved, snapshot at <time 1> | state.open_findings
+validation.records = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.seq = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.commit = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.outcome = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.enforced = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.attempt_pending = false | available | saved, snapshot at <time 1> | state.validation_attempt
+validation.presented_to_review = - | absent no_review_evidence | saved, snapshot at <time 1> | state.review_evidence
+certificate.round = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+certificate.head = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+certificate.issued_at = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+certificate.standing = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+certificate.mismatches = - | absent no_certificate | saved, snapshot at <time 1> | state.review_certificate
+journal.records = 3 | available | saved, snapshot at <time 1> | state.effect_records
+journal.not_observed = 3 | available | saved, snapshot at <time 1> | state.effect_records
+effect.0.kind = "operator_comment" | available | saved, snapshot at <time 1> | state.effect_records
+effect.0.stage = "intended" | available | saved, snapshot at <time 1> | state.effect_records
+effect.0.outcome = "unknown" | available | saved, snapshot at <time 1> | state.effect_records
+effect.0.attempts = 0 | available | saved, snapshot at <time 1> | state.effect_records
+effect.0.performer = "operator" | available | saved, snapshot at <time 1> | state.effect_records
+effect.0.target = "https://github.com/owner/repo/issues/16" | available | saved, snapshot at <time 1> | state.effect_records
+effect.0.action_id = "<action 1>" | available | saved, snapshot at <time 1> | state.effect_records
+effect.0.state = "pending" | available | saved, snapshot at <time 1> | state.effect_records
+effect.1.kind = "operator_comment" | available | saved, snapshot at <time 1> | state.effect_records
+effect.1.stage = "intended" | available | saved, snapshot at <time 1> | state.effect_records
+effect.1.outcome = "unknown" | available | saved, snapshot at <time 1> | state.effect_records
+effect.1.attempts = 0 | available | saved, snapshot at <time 1> | state.effect_records
+effect.1.performer = "operator" | available | saved, snapshot at <time 1> | state.effect_records
+effect.1.target = "https://github.com/owner/repo/issues/158" | available | saved, snapshot at <time 1> | state.effect_records
+effect.1.action_id = "<action 2>" | available | saved, snapshot at <time 1> | state.effect_records
+effect.1.state = "pending" | available | saved, snapshot at <time 1> | state.effect_records
+effect.2.kind = "push" | available | saved, snapshot at <time 1> | state.effect_records
+effect.2.stage = "intended" | available | saved, snapshot at <time 1> | state.effect_records
+effect.2.outcome = "unknown" | available | saved, snapshot at <time 1> | state.effect_records
+effect.2.attempts = 0 | available | saved, snapshot at <time 1> | state.effect_records
+effect.2.performer = "controller" | available | saved, snapshot at <time 1> | state.effect_records
+effect.2.target = "refs/heads/autoforge/2-feature" | available | saved, snapshot at <time 1> | state.effect_records
+forbidden.unblock = true | available | saved, snapshot at <time 1> | package.forbidden
+forbidden.standalone-commands = true | available | saved, snapshot at <time 1> | package.forbidden
+preserve.journal = true | available | saved, snapshot at <time 1> | package.preserve
+preserve.worktree = true | available | saved, snapshot at <time 1> | package.preserve
+
+excerpts: []
+
+omitted state.block_reason: 1 free_text
+omitted state.completion_context: 1 payload
+omitted state.controller_version: 1 not_allowlisted
+omitted state.created_at: 1 not_allowlisted
+omitted state.effect_records: 3 payload
+omitted state.entry_observation: 1 not_allowlisted
+omitted state.launch_label: 1 not_allowlisted
+omitted state.launch_seq: 1 not_allowlisted
+omitted state.mode: 1 not_allowlisted
+omitted state.open_findings: 1 free_text
+omitted state.prompt_version: 1 not_allowlisted
+omitted state.review_history: 1 not_allowlisted
+omitted package.next: 2 commands
+omitted package.diagnosis.remedy: 1 commands

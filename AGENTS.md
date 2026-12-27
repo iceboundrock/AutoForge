@@ -242,7 +242,8 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        class, the bounded automatic recovery of #434,
                                        the acceptance of a result delivered before a
                                        failed launch end (#479), no pre-BLOCK pause;
-                                       amended by #661 (D13, implementation pending):
+                                       amended by #661 (D13, implementation pending but
+                                       for #662's evidence bundle):
                                        strictly advisory diagnosis in three tiers, its
                                        modes, the permission chain from facts to the
                                        controller's execution, launches reserved before
@@ -403,7 +404,8 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   `docs/adr/0012-recovery-and-escalation-stop-authority-and-advisor-gates.md`
   (D11 for the rule, D12 for the acceptance) in addition to ADR 0011. An
   advisor, an export of a stop's evidence, or any model launch about a stop
-  (EPIC #660) is bounded by its D13 (implementation pending): read it, and
+  (EPIC #660) is bounded by its D13 (only #662's evidence bundle,
+  `src/autoforge/evidence_bundle.py`, is implemented): read it, and
   ADR 0005 §12 for the advisor launch class, before building any of it.
 - If adding or changing an outer-sandbox backend, or the backend seam
   (its lifecycle steps, journal and reconciliation, the git input or an

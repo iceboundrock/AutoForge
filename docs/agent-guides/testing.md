@@ -1923,6 +1923,16 @@ a stated reason it has none. The coverage that must keep working:
 
 - external side effect completed before state write
 - resume without duplicating work
+- the offline evidence bundle (#662; `tests/test_evidence_bundle.py`):
+  snapshots of real stops that tell saved from current, an unknown code from
+  a refusal, an unknown write from an observed one and an unpushed FIX
+  candidate from the PR's HEAD; a missing journal, record or certificate
+  said to be absent; identical bytes and digest for identical inputs, and
+  the largest bundle within its bound; a stale certificate, a forged
+  finding, `FAILED`, the scheduler's view and a package of another stop; no
+  hostile text (credentials across a bound, terminal escapes, Markdown,
+  paths) in the bytes; every state field a fact or an omission with its
+  reason
 - at public seams only (#579, the audit's G7 and G10;
   `tests/test_public_seam_recovery.py`): a dry run over the journaled plan
   of ANALYZE_EXECUTE, REVIEW, FIX or UPDATE_EPIC (a write that did not

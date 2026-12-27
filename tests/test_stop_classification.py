@@ -483,22 +483,23 @@ def _imports(path: Path) -> set[str]:
 def test_only_the_sinks_and_the_cli_import_the_classification():
     """No module that decides a transition, a retry, a write, a permission or a
     budget can read a classification: only the engine (which names a sink's
-    code), the CLI (which prints it) and the recovery package (#374, which
-    renders it for ``status``, and which only the CLI imports) import the
-    module."""
+    code), the CLI (which prints it), the recovery package (#374, which
+    renders it for ``status``) and the evidence bundle (#662, a projection of
+    that package, which nothing imports) import the module. Only the CLI and
+    the bundle import the package."""
     importers = {
         path.stem
         for path in SRC.rglob("*.py")
         if path.stem != "stop_classification"
         and {"stop_classification", "autoforge.stop_classification"} & _imports(path)
     }
-    assert importers == {"engine", "cli", "recovery_package"}
+    assert importers == {"engine", "cli", "recovery_package", "evidence_bundle"}
     package_importers = {
         path.stem
         for path in SRC.rglob("*.py")
         if {"recovery_package", "autoforge.recovery_package"} & _imports(path)
     }
-    assert package_importers == {"cli"}
+    assert package_importers == {"cli", "evidence_bundle"}
     own = _imports(SRC / "stop_classification.py")
     stdlib = {"__future__", "collections.abc", "dataclasses", "enum", "typing"}
     assert own - stdlib == {"errors", "transitions", "state"}  # state: typing only
@@ -588,8 +589,8 @@ def test_a_saved_code_classifies_only_as_the_code_it_is(phase, saved, expected):
 def test_the_saved_stop_code_is_written_and_cleared_only_by_the_sinks_and_unblock():
     """#374: the engine writes ``stop_code`` at its two stop sinks and clears it in
     ``unblock``, and never reads it, so no decision can depend on a saved code;
-    outside the state's own module only the classification and the recovery
-    package (which only the CLI imports) read it."""
+    outside the state's own module only the classification, the recovery
+    package and the evidence bundle (#662), none of which decides, read it."""
     tree = ast.parse((SRC / "engine.py").read_text())
     uses = [
         node
@@ -602,7 +603,7 @@ def test_the_saved_stop_code_is_written_and_cleared_only_by_the_sinks_and_unbloc
         for path in SRC.rglob("*.py")
         if path.stem not in ("engine", "state") and "stop_code" in path.read_text()
     }
-    assert readers == {"stop_classification", "recovery_package"}
+    assert readers == {"stop_classification", "recovery_package", "evidence_bundle"}
 
 
 def test_unblock_takes_no_classification():
@@ -1144,7 +1145,7 @@ def test_adr_0012_advisor_requirements_are_amendments_of_adr_0005():
 
 
 def test_adr_0012_advisory_diagnosis_is_not_implemented():
-    """ADR 0012 D13.12 (#661): the amendment is planning only. No advisor
+    """ADR 0012 D13.12 (#661, #662): only the bundle exists of it. No advisor
     module, prompt, configuration section or command exists, and the policy
     compiler keeps its two launch classes, until the implementing issues
     land and change this test with the record."""

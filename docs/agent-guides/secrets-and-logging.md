@@ -339,6 +339,25 @@ unset variables by name (`unset_env` in `execution.json`'s `sandbox`),
 never a value, and `request.json` adds only the configured mode
 (`sandbox_mode`).
 
+## The offline evidence bundle (#662)
+
+A bundle (`evidence_bundle.py`,
+[its contract](../usage.md#the-offline-evidence-bundle)) is meant to leave
+the machine, so it does not rely on redaction:
+
+- it is an allow-list. A fact is a number, a word of a closed list or an
+  identity in one strict shape. Anything else a source holds is withheld
+  whole, never cleaned, clipped or redacted into the shape;
+- no saved text is in it, redacted or not (ADR 0012 D13.9);
+- a new state field fails a test until it is a fact or an omission with a
+  reason. A new fact gets a check of its shape, never `str()`;
+- redaction is the second line: a credential-shaped identity is withheld,
+  the one fixed text goes through `bounded_redacted`, and the assembled
+  document goes through `redact_obj` before it is serialized.
+
+`tests/test_evidence_bundle.py` puts credentials, paths, terminal escapes
+and Markdown into every source and checks that none reaches the bytes.
+
 ## What is redacted before it is persisted
 
 `state.json` is stored in the clear, so the engine redacts at the writer,
