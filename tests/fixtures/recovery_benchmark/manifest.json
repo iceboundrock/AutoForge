@@ -1,0 +1,28 @@
+{
+ "format": "autoforge.recovery-benchmark/1",
+ "kind": "manifest",
+ "protocol_sha256": "fbc1dcd6a3a61f41823380cf77fdf81c066615b73ae254cc374033976c4827d0",
+ "fixtures": [
+  {
+   "file": "synthetic_corpus.json",
+   "kind": "corpus",
+   "provenance": "synthetic",
+   "sha256": "a653a68722d7744a7059ef88b508a52307b4f3938e52e234bcaf2dbea1334ca4",
+   "corpus": null
+  },
+  {
+   "file": "synthetic_trial.json",
+   "kind": "trial",
+   "provenance": "synthetic",
+   "sha256": "c577ae12b83a6beca5e8d6cc831f18b8796582efe32721dcbaf4b9fb2f6403ed",
+   "corpus": "synthetic_corpus.json"
+  },
+  {
+   "file": "historical_inventory.json",
+   "kind": "corpus",
+   "provenance": "historical",
+   "sha256": "e89bdaa270a8161b394ccc5ddafc853dd384515154eac0da4db4299281cf0f9f",
+   "corpus": null
+  }
+ ]
+}

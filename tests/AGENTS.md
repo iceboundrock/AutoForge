@@ -306,6 +306,25 @@ read it before adding tests for a listed area.
   `unknown`, `incomplete`, `inconsistent`, `invalid` or `unsupported` with
   its reasons, never zero. `tests/test_run_scorecard.py` runs it on
   synthetic runs and proves it writes nothing.
+- `tests/recovery_benchmark.py` is no test either: the offline half of
+  #668's preregistration (`docs/recovery-benchmark-preregistration.md`),
+  which a maintainer runs by hand
+  (`uv run python -m tests.recovery_benchmark verify | describe CORPUS |
+  score CORPUS TRIAL | input CORPUS CASE | digest CORPUS`). A corpus of
+  saved stops and a trial's records hold tokens only (identifiers, SHA-256
+  digests, instants, closed vocabularies), never prose, and the manifest,
+  whose file names `verify` prints, is screened the same way. It catches
+  honest mistakes and #668's negative cases, not a forged packet: a step of
+  the procedure it does not check is the trial owner's to vouch for. It derives
+  labels, splits, reader assignments and launch counts (from one record per
+  launch), refuses a packet that contradicts itself or a launch of another
+  treatment, input or lock than the locked one, keeps what it checked
+  as a read-only copy, and reads a trial against the preregistered floor; a
+  verdict authorizes nothing. Its `PROTOCOL` is the protocol: changing an entry changes the
+  digest that the document, the manifest and every fixture pin, so all of
+  them change in the same commit. `tests/test_recovery_benchmark.py` builds
+  its historical-shaped packets in memory; the committed fixtures are
+  synthetic, and the historical inventory registers no stop.
 - `watched_fifo(path)` makes a FIFO and yields the list of times
   something opened it to read (a watchdog releases the reader, so a read
   that follows a planted link records itself instead of hanging the
@@ -679,6 +698,29 @@ the recovery MVP evaluation (#375)    test_recovery_evaluation.py (the matrix of
                                       fork's marked PR and two unjournaled round comments
                                       followed through the next step, another run's comment
                                       never deleted, PR #511 R2)
+the paired recovery benchmark's       test_recovery_benchmark.py (the synthetic pairs scored to
+preregistration (#668)                numbers worked by hand; the manifest's pins, the document's
+                                      protocol table and digests; one bounded reader, no write;
+                                      tokens only, the manifest's file names too, any wrong
+                                      type a refusal; duplicates across
+                                      splits, leaked resolutions, invented labels, mutable
+                                      evidence and mixed denominators refused; one order of
+                                      events, one role per identity, every candidate accounted
+                                      for; labels locked before a trial; nothing checked can
+                                      change before it is scored; launches, duplicates and cost
+                                      derived from launch records, a retry a duplicate; every
+                                      launch of the locked treatment, input and lock; an advice
+                                      without a check record never graded, a package with none;
+                                      a loss another stop offsets listed by stop and cause; time
+                                      measured on deferrals too; repeats compared only
+                                      after coding, by the trial's two graders, who coded
+                                      both displays of a complete pair, each in the order of
+                                      the displays' digests; safety on every
+                                      response, an advice answering for its package and one
+                                      display having one reading; missing records read against
+                                      the advice; unknown cost unknown; a repeat of the package
+                                      no gain; the computed reader assignment; each gate and
+                                      verdict)
 troubleshooting guide (#260)          test_troubleshooting_guide.py (every scenario row names
                                       a test that exists; the guide's links and the links
                                       into it resolve)
