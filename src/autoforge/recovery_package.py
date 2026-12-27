@@ -61,6 +61,7 @@ from .effects import (
     sha256_text,
     unverified_before,
 )
+from .evidence import canonical_json
 from .loop_guard import step_budget_reason
 from .pr_description import pr_update_set_text, pr_update_words
 from .redaction import redact
@@ -275,7 +276,12 @@ class LiveInspection:
 
 @dataclass(frozen=True)
 class RecoveryPackage:
-    """The package of one stop; see the module docstring."""
+    """The package of one stop; see the module docstring.
+
+    ``snapshot_sha256`` is :func:`snapshot_digest` of the state it was built
+    from, so that a consumer given both can tell a package of another state
+    (#662). It is not a claim, and ``as_dict`` leaves it out.
+    """
 
     outcome: StopOutcome
     code: StopReasonCode
@@ -289,6 +295,7 @@ class RecoveryPackage:
     preserve: tuple[Claim, ...]
     next: tuple[Step, ...]
     guide: str
+    snapshot_sha256: str
     live: dict[str, object] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, object]:
@@ -1199,6 +1206,38 @@ _ACTION_KINDS = frozenset(
 )
 
 
+def snapshot_digest(state: AutoForgeState) -> str:
+    """SHA-256 over every field of ``state``: which snapshot a package was built from.
+
+    Of the values, not of the state file's bytes: two states with one digest
+    give one package.
+    """
+    return sha256_text(canonical_json(state.to_dict()))
+
+
+#: What :func:`pending_of` builds with: a pending action holds nothing of the
+#: configuration, and of the commands only its ``payload_command``.
+_NO_COMMANDS = Commands(cli=lambda *_: "", scheduler=lambda *_: "", resume="", worktree="")
+_NO_POLICY = Policy(
+    max_total_steps=0,
+    max_review_rounds=0,
+    allow_merge=False,
+    pr_body_approvals=False,
+    acceptance_approvals=False,
+)
+
+
+def pending_of(stop: StopClassification, state: AutoForgeState) -> tuple[PendingAction, ...]:
+    """The ``pending`` of :func:`build_package`, each ``payload_command`` left empty.
+
+    What a consumer holds a package's list to (#662): every action's status is
+    derived again from its validated record, by the one code that labels them.
+    """
+    builder = _Builder(stop, state, _NO_COMMANDS, _NO_POLICY, state.updated_at or None)
+    builder.pending_actions()
+    return tuple(builder.pending)
+
+
 def build_package(
     stop: StopClassification,
     state: AutoForgeState,
@@ -1228,6 +1267,7 @@ def build_package(
         preserve=tuple(builder.preserve),
         next=tuple(builder.steps),
         guide=builder.guide,
+        snapshot_sha256=snapshot_digest(state),
         live=_live_document(state, live),
     )
 

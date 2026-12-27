@@ -120,7 +120,12 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/inline_review.py": (*LOOP, "test_inline_review"),
     "src/autoforge/inline_publication.py": (*LOOP, "test_inline_review"),
     # #434: the run loop's recovery rule, and the journal every state load checks.
-    "src/autoforge/auto_recovery.py": (*LOOP, "test_auto_recovery", "test_state"),
+    "src/autoforge/auto_recovery.py": (
+        *LOOP,
+        "test_auto_recovery",
+        "test_state",
+        "test_evidence_bundle",  # the audits a bundle lists (#662)
+    ),
     # #479: the engine's rule for a reply delivered before a failed launch end,
     # and the kept reply every state load checks.
     "src/autoforge/delivered_result.py": (
@@ -165,6 +170,8 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/epic_commands.py": ("test_epic_recovery", "test_cli"),
     "src/autoforge/epic_graph.py": ("test_epic_commands", "test_epic_recovery"),
     "src/autoforge/epic_rebind.py": ("test_cli",),  # an existing run's EPIC (#435)
+    # #662's projection of the recovery package; nothing imports it
+    "src/autoforge/evidence_bundle.py": ("test_stop_classification",),
     "src/autoforge/executor_duplex.py": ("test_providers",),
     "src/autoforge/executor_supervised.py": ("test_scheduler", "test_worker"),
     "src/autoforge/loop_detect.py": ("test_claude_stream", "test_engine"),
@@ -186,7 +193,11 @@ COVERAGE: Mapping[str, Entry] = {
         "test_doctor",
     ),
     # status's recovery package (#374), and #375's matrix of it
-    "src/autoforge/recovery_package.py": ("test_cli", "test_recovery_evaluation"),
+    "src/autoforge/recovery_package.py": (
+        "test_cli",
+        "test_recovery_evaluation",
+        "test_evidence_bundle",
+    ),
     "src/autoforge/replan_txn.py": ("test_cli",),
     "src/autoforge/review_provenance.py": ("test_cli",),  # status's D9.6 report (#416)
     "src/autoforge/roadmap.py": ("test_engine",),
@@ -237,6 +248,7 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/suite_comparison.py": (),
     "tests/fixtures/review_eval/": ("test_review_eval",),
     "tests/fixtures/review_corpus/": ("test_review_corpus",),
+    "tests/fixtures/evidence_bundle/": ("test_evidence_bundle",),
     "tests/fixtures/recovery_benchmark/": ("test_recovery_benchmark",),
     # EPIC #338's exit audit: its runs' records, which its section 1 is held to
     "tests/fixtures/suite_performance_audit/": ("test_suite_performance_audit",),

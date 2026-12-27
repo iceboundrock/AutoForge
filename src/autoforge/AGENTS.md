@@ -297,7 +297,13 @@ recovery_package.py status's recovery action package (#374): from a loaded state
                     sequence unblock accepts, each claim labelled snapshot, live,
                     configuration or unknown, every quoted text redacted before it is
                     bounded; the labels status gives K9, K10 and K12 records; only the
-                    CLI imports it; pure, persists nothing
+                    CLI and evidence_bundle.py import it; pure, persists nothing
+evidence_bundle.py  the bounded offline evidence bundle of a saved BLOCKED or FAILED
+                    (#662, ADR 0012 D8, D13): from one loaded state and its recovery
+                    package, allow-listed typed facts (stable id, source, view,
+                    freshness, availability), no saved text, what was left out and
+                    why, one canonical encoding and its digest; no command renders it
+                    yet and nothing imports it; pure, persists nothing
 prompts/            file-based templates ({{VAR}}): common.md (trust boundary), phase
                     templates, update_epic_rerequest.md, correction.md,
                     worktree_state.md (#187), claude_background_work.md (#440, the
@@ -444,10 +450,12 @@ failed launch end, _failed_launch)              -> docs/adr/0012-recovery-and-es
 stop_classification.py, engine.py (_block and
 _blocked codes, the agent-status sink),
 cli.py (stop lines), errors.py (a new class),
-recovery_package.py, engine.py (unblock_preview) -> docs/adr/0011-typed-stop-classification-
+recovery_package.py, evidence_bundle.py,
+engine.py (unblock_preview)                       -> docs/adr/0011-typed-stop-classification-
                                                      and-recovery-baseline.md (+ docs/adr/0012-
                                                      recovery-and-escalation-stop-authority-
-                                                     and-advisor-gates.md for the package)
+                                                     and-advisor-gates.md for the package and
+                                                     its D8 and D13 for the bundle)
 redaction.py, runlog.py, doctor.py (env rows),
 error messages                                    -> docs/agent-guides/secrets-and-logging.md
 engine.py (what a launch is shown of earlier

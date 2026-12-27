@@ -83,6 +83,8 @@
   key, launch class, state field, protocol number, prompt or default
   changes, and no trial, paid launch or release is authorized. D2, D3, D5,
   D11, D12 and #375's verdict stand.
+- **Implemented in part by #662 (2026-12-27):** the evidence bundle of D8,
+  as a pure function no command calls yet (D13.12). Nothing else of D13.
 - **Related:** ADR 0004 (the authority boundary, K9 and K10), ADR 0005 (the
   outer sandbox and its launch classes), ADR 0007 and #126 (the durable
   pause), ADR 0008 D9.4 and D15 (the scheduler's entry checks and
@@ -1502,6 +1504,26 @@ record names no protocol past the current one, and its links resolve
 (`test_adr_0012_claims_no_protocol_number_and_its_links_resolve`). The
 invariants of §3 keep their tests, unchanged.
 
+*Amended on 2026-12-27 by #662:* the evidence bundle exists
+(`evidence_bundle.py`), the first part of the offline rendering tier. It is
+a pure projection of one loaded state and its recovery package, which no
+module imports and no command prints. What it settles:
+
+- **Its form.** Typed facts with a stable id, a source, a view, a freshness
+  and an availability, in one canonical encoding whose SHA-256 is D13.7's
+  bundle digest. D8's read-context rendering is for quoted text, and the
+  bundle quotes none. The [recovery guide](../usage.md#the-offline-evidence-bundle)
+  has the fields, limits and omission rules.
+- **Its input.** The stop must be a saved `BLOCKED` or `FAILED` (D13.3), and
+  the package must be built from the state it is given with, which a digest
+  of that state in the package shows.
+- **D13.9.** The excerpt section is there and always empty.
+- **D13.10.** An effect `intended` or `attempted` has the outcome `unknown`,
+  the audit comments of D11 (K13), which are in no phase plan, included.
+
+No advisor, mode, export command, advice record or launch class exists.
+`tests/test_evidence_bundle.py` holds this paragraph.
+
 ## 3. What does not change, and what holds it
 
 | Invariant | Held by |
@@ -1519,7 +1541,7 @@ invariants of §3 keep their tests, unchanged.
 | a result delivered before a failed end is accepted only on proof and only by a clean exit's checks and the step's own (#479) | `test_each_missing_fact_refuses_the_reply`, `test_a_reply_without_its_proof_is_never_accepted_and_the_step_stops_safely`, `test_a_reply_the_checkout_drift_check_refuses_after_the_parse_is_never_accepted` |
 | a provisional reply is never run again after a crash, and is re-checked before it is gone on from (#479) | `test_a_provisional_reply_is_kept_in_the_state_before_the_step_goes_on_from_it`, `test_a_kept_reply_whose_candidate_moved_before_the_restart_stops_safely`, `test_a_kept_review_whose_diff_moved_before_the_restart_stops_safely`, `test_a_checkout_the_agent_moved_is_found_before_its_reply_is_kept` |
 | no write without its authority: K9, K10, merge, downgrade, drift | the tests D3's table names |
-| advice is strictly advisory: no stage but the controller's executes, no negative case is granted, and nothing of it is implemented yet (#661) | `test_adr_0012_permission_chain_runs_from_facts_to_execution`, `test_adr_0012_negative_cases_grant_no_execution_and_no_edge`, `test_adr_0012_advisory_diagnosis_is_not_implemented` |
+| advice is strictly advisory: no stage but the controller's executes, no negative case is granted, and nothing of it but the evidence bundle is implemented yet (#661, #662) | `test_adr_0012_permission_chain_runs_from_facts_to_execution`, `test_adr_0012_negative_cases_grant_no_execution_and_no_edge`, `test_adr_0012_advisory_diagnosis_is_not_implemented` |
 
 Default single-agent behaviour, every default and the prompts are
 unchanged.

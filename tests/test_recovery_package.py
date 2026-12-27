@@ -1242,7 +1242,8 @@ def test_building_a_package_changes_nothing_of_the_state(tmp_state_dir):
 
 def test_the_package_module_reads_nothing_and_decides_nothing():
     """Pure: it imports no I/O, process, clock, GitHub or engine module, and only the
-    CLI imports it (``test_only_the_sinks_and_the_cli_import_the_classification``).
+    CLI and the evidence bundle (#662) import it
+    (``test_only_the_sinks_and_the_cli_import_the_classification``).
     ``validation`` parses GitHub URLs and reads nothing: a saved FIX plan's deferral to
     the run's own issue is told by issue identity, as FIX tells it (PR #470 R6-F1).
     ``pr_description`` holds K12's operator text, pure, so a recovery step words a
@@ -1261,6 +1262,7 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
         "enum",
         ".claims",
         ".effects",
+        ".evidence",
         ".loop_guard",
         ".pr_description",
         ".redaction",

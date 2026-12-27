@@ -1,0 +1,81 @@
+autoforge.evidence-bundle/1 | none: evidence about a saved stop, never a permission or an instruction
+
+stop.outcome = "blocked" | available | saved, snapshot at <time 1> | state.phase
+stop.code = "github-checks-refused" | available | saved, snapshot at <time 1> | state.stop_code
+stop.family = "github" | available | saved, snapshot at <time 1> | stop_classification
+stop.source = "state" | available | saved, snapshot at <time 1> | stop_classification
+stop.view = "standalone" | available | saved, snapshot at <time 1> | stop_classification
+stop.routes = ["unblock", "new_run"] | available | saved, snapshot at <time 1> | stop_classification
+stop.meaning = "GitHub refused this credential the PR's check runs (#291): a permission problem, never 'no checks' and never a pass, so the merge gate cannot judge the checks" | available | saved, snapshot at <time 1> | package.diagnosis
+stop.reason_saved = true | available | saved, snapshot at <time 1> | state.block_reason
+stop.unblocks = 0 | available | saved, snapshot at <time 1> | state.unblock_history
+stop.state_sha256 = "abababababababababababababababababababababababababababababababab" | available | saved, snapshot at <time 1> | load.sha256
+run.id = "<run 1>" | available | saved, snapshot at <time 1> | state.run_id
+run.protocol = "25" | available | saved, snapshot at <time 1> | state.protocol_version
+run.saved_at = "<time 1>" | available | saved, snapshot at <time 1> | state.updated_at
+run.repository = "owner/repo" | available | saved, snapshot at <time 1> | state.repository
+run.epic_url = "https://github.com/owner/repo/issues/1" | available | saved, snapshot at <time 1> | state.epic_url
+run.issue_url = "https://github.com/owner/repo/issues/2" | available | saved, snapshot at <time 1> | state.current_issue_url
+run.phase = "BLOCKED" | available | saved, snapshot at <time 1> | state.phase
+run.settlement = "terminal" | available | saved, snapshot at <time 1> | state.phase
+run.stopped_phase = - | absent no_entry_saved | saved, snapshot at <time 1> | state.phase_effects
+run.execution_attempt = 1 | available | saved, snapshot at <time 1> | state.execution_attempt
+run.phase_attempts = 0 | available | saved, snapshot at <time 1> | state.attempt
+run.steps = 1 | available | saved, snapshot at <time 1> | state.step_count
+run.review_rounds = 2 | available | saved, snapshot at <time 1> | state.review_round
+limit.steps = 300 | available | configuration, configuration at - | configuration.workflow.max_total_steps
+limit.review_rounds = 20 | available | configuration, configuration at - | configuration.workflow.max_review_rounds
+sandbox.mode = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+sandbox.pinned_by = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+sandbox.pinned_at = - | absent not_pinned | saved, snapshot at <time 1> | state.sandbox_pin
+replan.stage = - | absent no_replan_recorded | saved, snapshot at <time 1> | state.replan_transaction
+pr.url.saved = "https://github.com/owner/repo/pull/42" | available | saved, snapshot at <time 1> | state.current_pr_url
+pr.branch.saved = - | absent not_recorded | saved, snapshot at <time 1> | state.current_branch
+pr.head.saved = "<sha a>" | available | saved, snapshot at <time 1> | state.current_head_sha
+pr.base.saved = "main" | available | saved, snapshot at <time 1> | state.current_base_ref
+pr.merge_base.saved = "<merge base>" | available | saved, snapshot at <time 1> | state.current_merge_base_sha
+pr.url.current = "https://github.com/owner/repo/pull/42" | available | current, live at <live read> | package.live
+pr.state.current = "OPEN" | available | current, live at <live read> | package.live
+pr.head.current = "<sha b>" | available | current, live at <live read> | package.live
+pr.base.current = "main" | available | current, live at <live read> | package.live
+unblock.preview = "would_stay_blocked" | available | current, live at <live read> | package.live
+unblock.target_phase = - | absent would_stay_blocked | current, live at <live read> | package.live
+candidate.sha = - | unknown no_entry_saved | saved, unknown at - | state.effect_records
+candidate.ref = - | unknown no_entry_saved | saved, unknown at - | state.effect_records
+candidate.push = - | unknown no_entry_saved | saved, unknown at - | state.effect_records
+review.result = "clean" | available | saved, snapshot at <time 1> | state.last_review_result
+review.pr_url = "https://github.com/owner/repo/pull/42" | available | saved, snapshot at <time 1> | state.reviewed_pr_url
+review.head = "<sha a>" | available | saved, snapshot at <time 1> | state.reviewed_head_sha
+review.base = "main" | available | saved, snapshot at <time 1> | state.reviewed_base_ref
+review.merge_base = "<merge base>" | available | saved, snapshot at <time 1> | state.reviewed_merge_base_sha
+review.comment_url = "https://github.com/owner/repo/pull/42#issuecomment-100" | available | saved, snapshot at <time 1> | state.last_review_comment_url
+review.open_findings = 0 | available | saved, snapshot at <time 1> | state.open_findings
+validation.records = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.seq = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.commit = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.outcome = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.last.enforced = - | absent no_validation_record | saved, snapshot at <time 1> | state.validation_records
+validation.attempt_pending = false | available | saved, snapshot at <time 1> | state.validation_attempt
+validation.presented_to_review = 0 | available | saved, snapshot at <time 1> | state.review_evidence
+certificate.round = 2 | available | saved, snapshot at <time 1> | state.review_certificate
+certificate.head = "<sha a>" | available | saved, snapshot at <time 1> | state.review_certificate
+certificate.issued_at = "<time 2>" | available | saved, snapshot at <time 1> | state.review_certificate
+certificate.standing = "matches_saved_state" | available | saved, snapshot at <time 1> | state.review_certificate
+certificate.mismatches = [] | available | saved, snapshot at <time 1> | state.review_certificate
+journal.records = - | absent no_entry_saved | saved, snapshot at <time 1> | state.effect_records
+journal.not_observed = - | absent no_entry_saved | saved, snapshot at <time 1> | state.effect_records
+recovery_audit.records = - | absent no_decision_held | saved, snapshot at <time 1> | state.auto_recovery
+recovery_audit.not_observed = - | absent no_decision_held | saved, snapshot at <time 1> | state.auto_recovery
+forbidden.resume = true | available | saved, snapshot at <time 1> | package.forbidden
+preserve.worktree = true | available | configuration, configuration at - | package.preserve
+
+excerpts: []
+
+omitted state.block_reason: 1 free_text
+omitted state.controller_version: 1 not_allowlisted
+omitted state.created_at: 1 not_allowlisted
+omitted state.mode: 1 not_allowlisted
+omitted state.prompt_version: 1 not_allowlisted
+omitted package.next: 6 commands
+omitted package.diagnosis.remedy: 1 commands
+omitted package.live.detail: 1 free_text
