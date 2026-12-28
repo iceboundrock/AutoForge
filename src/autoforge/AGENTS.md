@@ -312,8 +312,8 @@ stop_export.py      `advise --export-prompt` (#663, ADR 0012 D13.2): that bundle
                     only on request and apart from the facts; no model, no GitHub, no
                     engine; only the CLI imports it, and nothing reads an export back
 export_file.py      its `--output`: one new private file at a path the operator typed,
-                    through safefs, or nothing; no link followed, nothing replaced, git
-                    and runtime directories refused by identity (#663)
+                    through safefs, whole or not at all; no link followed, nothing
+                    replaced, git and runtime directories refused by identity (#663)
 prompts/            file-based templates ({{VAR}}): common.md (trust boundary), phase
                     templates, update_epic_rerequest.md, correction.md,
                     worktree_state.md (#187), claude_background_work.md (#440, the

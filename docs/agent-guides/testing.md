@@ -1941,10 +1941,14 @@ a stated reason it has none. The coverage that must keep working:
   but a `git rev-parse` cut; the same export with no login, no program on
   `PATH`, no repository and an unusable profile; each refused destination
   (existing, linked, hard-linked, a linked or missing parent, git and runtime
-  directories by name and by identity) and each failed write leaving the
-  tree as it was; a run mismatch and a state that does not load or holds no
-  stop refused and not repaired; hostile text adding no heading; local paths
-  only on request
+  directories by name and by identity, the agent worktree root the run
+  recorded whatever configuration the command is given) and each write that
+  fails before the file has its name leaving the tree as it was; a failed
+  `fsync` of the directory, which comes after, leaving the whole private file
+  and an error that says so; a run mismatch, a state that does not load or
+  holds no stop, and a repository, EPIC, issue and PR that are not of one run
+  refused and not repaired; hostile text adding no heading; local paths only
+  on request, the worktree the recorded one, the EPIC's between issues
 - at public seams only (#579, the audit's G7 and G10;
   `tests/test_public_seam_recovery.py`): a dry run over the journaled plan
   of ANALYZE_EXECUTE, REVIEW, FIX or UPDATE_EPIC (a write that did not

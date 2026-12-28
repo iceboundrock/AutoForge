@@ -26,6 +26,12 @@ import autoforge.providers as providers_module
 import autoforge.safefs as safefs_module
 from autoforge import cli, prompts
 from autoforge import evidence_bundle as eb
+from autoforge.config import default_config
+from autoforge.config_fingerprint import (
+    SOURCE_CREATED,
+    ConfigFingerprint,
+    RecordedConfiguration,
+)
 from autoforge.effects import EffectKind
 from autoforge.errors import StateError
 from autoforge.export_file import write_new_file
@@ -296,8 +302,49 @@ def test_the_runs_own_directories_are_refused_whatever_their_name(
     assert _tree(tmp_path) == before
 
 
+def _record_root(state_dir: Path, root: Path) -> None:
+    """The run was created under a configuration with this agent worktree root."""
+    record = RecordedConfiguration(
+        fingerprint=ConfigFingerprint.from_config(default_config(), root),
+        config_file="",
+        source=SOURCE_CREATED,
+        recorded_at="2026-12-28T00:00:00+00:00",
+    )
+    _rewritten(state_dir, config_fingerprint=record.persisted())
+
+
+@pytest.mark.parametrize("configured", ["omitted", "changed"])
+def test_the_recorded_worktrees_are_refused_whatever_configuration_is_given(
+    tmp_path, tmp_path_factory, tmp_state_dir, capsys, offline, configured
+):
+    """The run's own agent worktrees, outside the checkout, under a configuration that
+    this command is not given."""
+    root = tmp_path_factory.mktemp("custom") / "trees"
+    (root / "2" / "src").mkdir(parents=True)
+    _record_root(tmp_state_dir, root)
+    config = None
+    if configured == "changed":
+        (tmp_path / "others" / "2").mkdir(parents=True)
+        config = tmp_path / "autoforge.json"
+        config.write_text(json.dumps({"execution": {"worktree_dir": "others"}}))
+    before = _tree(tmp_path), _tree(root)
+    refused = [root / "stop.md", root / "2" / "stop.md", root / "2" / "src" / "stop.md"]
+    if config:  # what this command is configured with stays refused too
+        refused.append(tmp_path / "others" / "2" / "stop.md")
+    for output in refused:
+        assert _export(tmp_state_dir, "--output", str(output), config=config) == 2
+        out, err = capsys.readouterr()
+        assert out == "" and "AutoForge uses for its runs" in err
+    assert (_tree(tmp_path), _tree(root)) == before
+
+
+def test_a_recorded_worktree_root_that_is_gone_refuses_nothing(tmp_path, tmp_state_dir, offline):
+    _record_root(tmp_state_dir, tmp_path / "gone")
+    assert _export(tmp_state_dir, "--output", "stop.md") == 0
+
+
 @pytest.mark.parametrize("step", ["fsync", "link", "write"])
-def test_a_write_that_fails_leaves_no_file(
+def test_a_write_that_fails_before_the_file_has_its_name_leaves_no_file(
     tmp_path, tmp_state_dir, capsys, monkeypatch, offline, step
 ):
     before = _tree(tmp_path)
@@ -314,6 +361,37 @@ def test_a_write_that_fails_leaves_no_file(
     monkeypatch.undo()
     assert "No space left" in capsys.readouterr().err
     assert _tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("unnamed", [True, False], ids=["O_TMPFILE", "named temporary"])
+def test_a_file_whose_name_is_not_durable_stays_whole_and_the_error_says_so(
+    tmp_path, tmp_state_dir, capsys, monkeypatch, offline, unnamed
+):
+    """Only the directory's fsync fails, which is after the file was published."""
+    assert _export(tmp_state_dir) == 0
+    printed = capsys.readouterr().out
+    before = _tree(tmp_path)
+    real = os.fsync
+
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EIO, "Input/output error")
+        real(fd)
+
+    if not unnamed:
+        monkeypatch.setattr(safefs_module, "_O_TMPFILE", 0)
+    monkeypatch.setattr(safefs_module.os, "fsync", fsync)
+    assert _export(tmp_state_dir, "--output", "stop.md") == 2
+    monkeypatch.undo()
+    out, err = capsys.readouterr()
+    assert out == "" and "Input/output error" in err
+    assert "exported to 'stop.md'" in err and "The file is there and complete" in err
+    assert "Nothing was written" not in err
+    assert (tmp_path / "stop.md").read_bytes() == printed.encode("utf-8")
+    after = _tree(tmp_path)
+    mode, links, _ = after.pop("stop.md")
+    assert stat.S_IMODE(mode) == 0o600 and links == 1
+    assert after == before  # no temporary is left beside it
 
 
 def test_the_checked_directory_is_the_one_written(tmp_path, monkeypatch):
@@ -482,6 +560,72 @@ def test_a_state_without_a_saved_stop_exports_nothing_and_is_not_repaired(
     assert _tree(tmp_path) == before
 
 
+FOREIGN = "https://github.com/other/foreign"
+BAD_IDENTITIES = {
+    "an issue of another repository": (
+        {"current_issue_url": f"{FOREIGN}/issues/2"},
+        "current_issue_url is not in the repository",
+    ),
+    "an EPIC of another repository": (
+        {"epic_url": f"{FOREIGN}/issues/1"},
+        "epic_url is not in the repository",
+    ),
+    "another repository": ({"repository": "other/foreign"}, "epic_url is not in the repository"),
+    "no repository's name": ({"repository": FAKE_TOKEN}, "epic_url is not in the repository"),
+    "an EPIC that is no URL": ({"epic_url": FAKE_TOKEN}, "epic_url is not the URL"),
+    "an EPIC that is a pull request": (
+        {"epic_url": "https://github.com/owner/repo/pull/1"},
+        "epic_url is not the URL",
+    ),
+    "an issue that is no URL": (
+        {"current_issue_url": f"2\n# {FAKE_TOKEN}"},
+        "current_issue_url is not the URL",
+    ),
+    "a PR of another repository": (
+        {"current_pr_url": f"{FOREIGN}/pull/7"},
+        "current_pr_url is not in the repository",
+    ),
+}
+
+
+@pytest.mark.parametrize("local", [(), ("--local-references",)], ids=["portable", "local"])
+@pytest.mark.parametrize("name", ["partial_no_code"])
+@pytest.mark.parametrize("case", BAD_IDENTITIES)
+def test_identities_that_are_not_of_one_run_export_nothing(
+    tmp_path, tmp_state_dir, capsys, offline, name, case, local
+):
+    """The state loads, and what it names cannot be one run's."""
+    changes, why = BAD_IDENTITIES[case]
+    _rewritten(tmp_state_dir, **changes)
+    load_state(tmp_state_dir / "state.json")
+    before = _tree(tmp_path)
+    for words in ((), ("--output", "stop.md")):
+        assert _export(tmp_state_dir, *local, *words) == 2
+        out, err = capsys.readouterr()
+        assert out == "" and why in err and "Nothing was exported" in err
+        assert FAKE_TOKEN not in err and "foreign" not in err
+    assert _tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("name", ["partial_no_code"])
+def test_an_issue_that_is_the_epic_exports_nothing(tmp_state_dir, capsys, offline, name):
+    epic = load_state(tmp_state_dir / "state.json").epic_url
+    _rewritten(tmp_state_dir, current_issue_url=epic)
+    assert _export(tmp_state_dir) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and "current_issue_url is the EPIC itself" in err
+
+
+@pytest.mark.parametrize("name", ["partial_no_code"])
+def test_a_run_without_an_issue_yet_and_another_spelling_are_exported(
+    tmp_state_dir, capsys, offline, name
+):
+    """GitHub compares owner and repository without case; no issue is no contradiction."""
+    _rewritten(tmp_state_dir, repository="Owner/Repo", current_issue_url="", current_pr_url="")
+    assert _export(tmp_state_dir) == 0
+    assert "- [ ] MISSING `run.issue_url`: " in capsys.readouterr().out
+
+
 def test_a_bare_advise_is_a_usage_error(tmp_state_dir, capsys, offline):
     """No advisor exists, so the command has the export and nothing else."""
     with pytest.raises(SystemExit) as stopped:
@@ -554,6 +698,41 @@ def test_local_paths_are_there_only_on_request(tmp_path, tmp_state_dir, capsys, 
     assert str(tmp_path) not in section.partition("\n## Your answer\n")[2]
 
 
+@pytest.mark.parametrize("configured", ["omitted", "changed"])
+@pytest.mark.parametrize("name", ["partial_no_code"])
+@pytest.mark.parametrize("tree", ["2", "epic-1"])
+def test_the_local_worktree_is_the_one_the_run_recorded(
+    tmp_path, tmp_path_factory, tmp_state_dir, capsys, offline, name, configured, tree
+):
+    """Between issues it is the EPIC's. The same name under another root is not the run's."""
+    if tree == "epic-1":
+        _rewritten(tmp_state_dir, current_issue_url="")
+    root = tmp_path_factory.mktemp("custom")
+    _record_root(tmp_state_dir, root)
+    default = repository_lock_path(tmp_path).parent.parent / "autoforge" / "worktrees"
+    (default / tree).mkdir(parents=True)
+    config = None
+    if configured == "changed":
+        (tmp_path / "others" / tree).mkdir(parents=True)
+        config = tmp_path / "autoforge.json"
+        config.write_text(json.dumps({"execution": {"worktree_dir": "others"}}))
+    assert _export(tmp_state_dir, "--local-references", config=config) == 0
+    assert "- agent worktree: MISSING: unknown, `not_found`\n" in capsys.readouterr().out
+    (root / tree).mkdir()
+    assert _export(tmp_state_dir, "--local-references", config=config) == 0
+    assert f"- agent worktree: `{root / tree}`\n" in capsys.readouterr().out
+
+
+def test_a_run_that_recorded_no_root_has_the_repositorys_default(
+    tmp_path, tmp_state_dir, capsys, offline
+):
+    assert load_state(tmp_state_dir / "state.json").config_fingerprint == {}
+    own = repository_lock_path(tmp_path).parent.parent / "autoforge" / "worktrees" / "2"
+    own.mkdir(parents=True, exist_ok=True)
+    assert _export(tmp_state_dir, "--local-references") == 0
+    assert f"- agent worktree: `{own}`\n" in capsys.readouterr().out
+
+
 def test_a_local_path_is_exact_or_not_shown(tmp_state_dir):
     bundle = SNAPSHOTS["unknown_code_no_journal"](tmp_state_dir)
     text = render_prompt(bundle, LocalReferences("/a/`b`/state.json", f"/x/{FAKE_TOKEN}", ""))
@@ -624,12 +803,14 @@ def test_nothing_but_the_cli_uses_the_export_and_it_reaches_no_effect():
         assert {name for name, targets in edges.items() if module in targets} == {"cli"}
     assert edges["export_file"] == {"errors", "safefs"}
     assert edges["stop_export"] == {
+        "errors",
         "evidence_bundle",
         "prompts",
         "recovery_package",
         "redaction",
         "state",
         "stop_classification",
+        "validation",
     }
 
 

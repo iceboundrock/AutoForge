@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from .errors import ConfigurationError, StateError
 from .evidence_bundle import (
     SCHEMA,
     Availability,
@@ -41,6 +42,7 @@ from .recovery_package import Commands, Freshness, Policy, build_package
 from .redaction import redact
 from .state import AutoForgeState
 from .stop_classification import classify_state
+from .validation import GitHubRef, parse_issue_url, parse_pr_url
 
 TEMPLATE = "stop_investigation.md"
 
@@ -126,6 +128,39 @@ class LocalReferences:
     state_file: str
     run_logs: str
     agent_worktree: str  # "" when none was found
+
+
+def check_identities(state: AutoForgeState) -> None:
+    """Refuse a state whose repository, EPIC, issue and PR are not of one run.
+
+    The loader checks that they are there, not that they agree, and an export
+    would show each as a fact of the run. An issue or a PR that is not selected
+    yet is no contradiction. The error names the field and quotes no value.
+    """
+
+    def refused(field: str, why: str) -> StateError:
+        return StateError(
+            f"the saved run's identity is not usable: {field} {why}. Nothing was exported or "
+            "repaired. The state file is damaged or was edited: check --state-dir, and see "
+            "'status' for what it holds"
+        )
+
+    def parsed(field: str, url: str, parse: Callable[[str], GitHubRef], what: str) -> GitHubRef:
+        try:
+            ref = parse(url)
+        except ConfigurationError:
+            raise refused(field, f"is not the URL of a GitHub {what}") from None
+        if ref.repository.lower() != state.repository.lower():
+            raise refused(field, "is not in the repository the state names")
+        return ref
+
+    epic = parsed("epic_url", state.epic_url, parse_issue_url, "issue")
+    if state.current_issue_url:
+        issue = parsed("current_issue_url", state.current_issue_url, parse_issue_url, "issue")
+        if issue.same_target(epic):
+            raise refused("current_issue_url", "is the EPIC itself")
+    if state.current_pr_url:
+        parsed("current_pr_url", state.current_pr_url, parse_pr_url, "pull request")
 
 
 def export_prompt(

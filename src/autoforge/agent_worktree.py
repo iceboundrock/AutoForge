@@ -96,6 +96,7 @@ from .git_workspace import STATUS_ARGS, StatusEntry, parse_status
 from .locking import SharedGitLock
 from .materialize import read_object_format, tree_differences
 from .redaction import redact
+from .validation import parse_issue_url
 
 Runner = Callable[[ExecutionRequest], ExecutionResult]
 
@@ -113,6 +114,13 @@ MAX_PRIVATE_ENTRIES = 1_000_000
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The files that make git read objects from somewhere else (D6.5).
 ALTERNATES_FILES = ("info/alternates", "info/http-alternates")
+
+
+def agent_worktree_name(issue_url: str, epic_url: str) -> str:
+    """One worktree per issue: its number, or the EPIC's between issues (``issue_url`` empty)."""
+    if issue_url:
+        return str(parse_issue_url(issue_url).number)
+    return f"epic-{parse_issue_url(epic_url).number}"
 
 
 def _run(runner: Runner | None, request: ExecutionRequest) -> ExecutionResult:

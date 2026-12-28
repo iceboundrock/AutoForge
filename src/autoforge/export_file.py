@@ -1,12 +1,14 @@
-"""Writes one new file where the operator asked for it, or nothing (#663).
+"""Writes one new file where the operator asked for it, whole or not at all (#663).
 
 ``advise --export-prompt --output FILE`` is the one command that writes to a
 path the operator types. The file is made by
-:meth:`autoforge.safefs.SafeRoot.create_exclusive`: complete and durable
+:meth:`autoforge.safefs.SafeRoot.create_exclusive`: complete and fsynced
 before it has a name, private (0600), and never in place of an existing
-entry, a link included. Its directory is reached one component at a time from
-``/`` or the working directory without following a symbolic link, is never
-created, and stays the directory that was checked.
+entry, a link included. The name is made durable last: when that alone fails,
+the whole file stays where it is and the error says so. Its directory is
+reached one component at a time from ``/`` or the working directory without
+following a symbolic link, is never created, and stays the directory that was
+checked.
 
 A runtime directory of AutoForge and a git directory are refused: a file
 there could be read as state, a reference or an agent's work. Where the
@@ -21,7 +23,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from .errors import StateError
-from .safefs import SafeRoot
+from .safefs import SafeRoot, UndurableNameError
 
 #: Names that are git's or AutoForge's wherever they stand in the path.
 _RESERVED = frozenset({".git", ".autoforge"})
@@ -31,8 +33,10 @@ def write_new_file(output: str, data: bytes, *, runtime: Iterable[str | Path] = 
     """Create ``output`` holding exactly ``data`` and return its absolute path.
 
     ``runtime`` names the directories in use by this run; one that does not
-    exist is skipped. Raises :class:`~autoforge.errors.StateError`, with
-    nothing written, for any other outcome.
+    exist is skipped. Raises :class:`~autoforge.errors.StateError` for any
+    other outcome, with nothing written but in one case: the file was
+    published and its directory could not be fsynced. That error says that
+    the file is there; it is complete and is not removed.
     """
     parts = [part for part in output.split("/") if part not in ("", ".")]
     if "\0" in output or not parts or output.endswith(("/", "/.")):
@@ -46,6 +50,11 @@ def write_new_file(output: str, data: bytes, *, runtime: Iterable[str | Path] = 
             _refuse_reserved(output, directory, parts[-1], runtime)
             directory.create_exclusive(parts[-1], data, mode=0o600)
             return directory.path / parts[-1]
+    except UndurableNameError as exc:
+        raise StateError(
+            f"exported to {output!r}, but a crash of this machine could still lose the file: "
+            f"{exc}. The file is there and complete; a new export needs another name"
+        ) from exc
     except FileExistsError:
         raise _refused(
             output, "it already exists, and an export never replaces anything; name a new file"

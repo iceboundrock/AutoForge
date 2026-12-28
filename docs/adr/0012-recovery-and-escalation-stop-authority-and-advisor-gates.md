@@ -1547,7 +1547,8 @@ the bundle's one importer. What it settles:
   bundle or its digest, and nothing is read from them.
 - **Its input (D13.3, D13.7).** One strict load gives both the state and the
   digest of its bytes. A `--run-id` that is not the state's is refused, and no
-  other run is looked for.
+  other run is looked for. So is a state whose repository, EPIC, issue and
+  pull request do not agree: an export would show each as a fact of one run.
 - **Transfer.** None. The operator reads the document and hands it on.
 
 No advisor, mode, advice record or launch class exists.

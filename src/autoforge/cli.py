@@ -75,6 +75,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import __version__
+from .agent_worktree import agent_worktree_name
 from .auto_recovery import ALLOWLIST as RECOVERY_ALLOWLIST
 from .auto_recovery import MAX_AUTOMATIC_RELAUNCHES_PER_STEP, RecoveryJournal, RunLogStage
 from .certificate import NOT_A_PERMISSION
@@ -209,7 +210,7 @@ from .stop_classification import (
     classify_exception,
     classify_state,
 )
-from .stop_export import LocalReferences, export_prompt
+from .stop_export import LocalReferences, check_identities, export_prompt
 from .transitions import TERMINAL_PHASES, Phase
 from .validation import GitHubIssueRef, parse_issue_url
 
@@ -2722,6 +2723,11 @@ def cmd_advise(args) -> int:
     written; the one process it starts is a local ``git rev-parse``, which says
     whether the state directory is a scheduler namespace, as for ``status``
     (:func:`_load_cfg`'s placement check of a ``--config`` file reads git too).
+
+    The run's agent worktrees are where the run recorded them, whatever
+    configuration this command is given; that configuration's own root, or the
+    repository's default, stands in only for a run that recorded none. An
+    ``--output`` is refused in both.
     """
     cfg = _load_cfg(args)
     configured_dir = cfg.state_dir or DEFAULT_STATE_DIR
@@ -2737,6 +2743,7 @@ def cmd_advise(args) -> int:
             f"the state directory holds run {state.run_id}, not {args.run_id!r}; nothing was "
             "exported. Name the other run's directory with --state-dir; no other run is looked for"
         )
+    check_identities(state)
     state_dir = paths.anchor.joinpath(*paths.relative)
     try:
         common: Path | None = repository_lock_path(".").parent.parent
@@ -2750,10 +2757,16 @@ def cmd_advise(args) -> int:
         if common is not None
         else None
     )
+    recorded = (
+        Path(RecordedConfiguration.from_dict(state.config_fingerprint).fingerprint.worktree_root)
+        if state.config_fingerprint
+        else None
+    )
     local = None
     if args.local_references:
-        issue = state.current_issue_url
-        found = worktrees / str(parse_issue_url(issue).number) if worktrees and issue else None
+        own = recorded or worktrees
+        name = agent_worktree_name(state.current_issue_url, state.epic_url)
+        found = own / name if own is not None else None
         local = LocalReferences(
             state_file=str(state_dir / paths.state_file.name),
             run_logs=str(state_dir / paths.logs_dir.name / state.run_id),
@@ -2771,7 +2784,7 @@ def cmd_advise(args) -> int:
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
         return 0
-    runtime = [state_dir, Path(configured_dir), *([worktrees] if worktrees is not None else [])]
+    runtime = [state_dir, Path(configured_dir), *filter(None, (recorded, worktrees))]
     written = write_new_file(args.output, data, runtime=runtime)
     print(
         redact(

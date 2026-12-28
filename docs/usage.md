@@ -2328,7 +2328,9 @@ uv run autoforge --state-dir .git/autoforge/scheduler/issues/<n>/state \
 
 Only a run saved as `BLOCKED` or `FAILED` has a stop to export. Every other
 phase is refused, as is a state that is missing, damaged or of another
-protocol. Nothing is guessed or repaired.
+protocol, and one whose EPIC, issue or pull request is not of the repository
+it names. A run between two issues has no issue, and is exported. Nothing is
+guessed or repaired.
 
 **What is missing says so.** A fact without a value is an unticked line,
 `[ ] MISSING`, with its reason. The `current` facts are always missing,
@@ -2338,24 +2340,27 @@ much still gives a complete checklist, most of it missing.
 
 **Portable by default.** No path of your machine is in the document. If the
 investigator works on the same machine, `--local-references` adds a section
-with the paths of the state file, the run logs and the agent worktree. They
-are named and not read. The logs they lead to hold raw command output.
+with the paths of the state file, the run logs and the agent worktree. The
+worktree is looked for where the run recorded it, whatever `--config` you
+give. They are named and not read. The logs they lead to hold raw command output.
 
 **Read it before you share it.** The document names the repository, its
 issues, pull requests and branches, commits and times, and redaction knows
 only common credential shapes. A private repository's name is in it.
 Sharing it is your decision and your act.
 
-**The file** is created with mode 0600, whole or not at all. Refused, with
-nothing written:
+**The file** is created with mode 0600, whole or not at all. One failure
+comes after that: if the disk cannot confirm the new name (`exported to
+'<file>', but a crash of this machine could still lose the file`, exit 2), the
+file is there and complete, and is not removed. Refused, with nothing written:
 
 - a name that exists already, a link included: nothing is ever replaced;
 - a directory that does not exist, one reached through a symbolic link, and
   a path with `..`: give the directory's real path (on macOS `/tmp` is a
   link, to `/private/tmp`);
 - a place inside a git directory, `.autoforge`, the run's state directory
-  or the directory of the agent worktrees, and a name that starts with
-  `.git`;
+  or the directory of the agent worktrees (the one the run recorded, and the
+  one this command is configured with), and a name that starts with `.git`;
 - a filesystem without hard links.
 
 A file in your checkout is an ordinary untracked file, so do not commit it by
