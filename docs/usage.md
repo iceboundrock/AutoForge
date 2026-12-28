@@ -2329,8 +2329,8 @@ uv run autoforge --state-dir .git/autoforge/scheduler/issues/<n>/state \
 Only a run saved as `BLOCKED` or `FAILED` has a stop to export. Every other
 phase is refused, as is a state that is missing, damaged or of another
 protocol, and one whose EPIC, issue or pull request is not of the repository
-it names. A run between two issues has no issue, and is exported. Nothing is
-guessed or repaired.
+it names, or where two of them have one number. A run between two issues has
+no issue, and is exported. Nothing is guessed or repaired.
 
 **What is missing says so.** A fact without a value is an unticked line,
 `[ ] MISSING`, with its reason. The `current` facts are always missing,

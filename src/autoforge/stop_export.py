@@ -42,7 +42,7 @@ from .recovery_package import Commands, Freshness, Policy, build_package
 from .redaction import redact
 from .state import AutoForgeState
 from .stop_classification import classify_state
-from .validation import GitHubRef, parse_issue_url, parse_pr_url
+from .validation import GitHubRef, parse_comment_url, parse_issue_url, parse_pr_url
 
 TEMPLATE = "stop_investigation.md"
 
@@ -130,12 +130,32 @@ class LocalReferences:
     agent_worktree: str  # "" when none was found
 
 
+def _comment_parent(url: str) -> GitHubRef:
+    return parse_comment_url(url).parent
+
+
+#: Every saved field an export shows as a GitHub object of the run: the field,
+#: what it names, its parser and what a value must be. Fields of one role may
+#: name one object or several (a review can be of an earlier PR); no two roles
+#: may name one. A projected URL field that is not here fails a test.
+IDENTITIES: tuple[tuple[str, str, Callable[[str], GitHubRef], str], ...] = (
+    ("epic_url", "EPIC", parse_issue_url, "a GitHub issue"),
+    ("current_issue_url", "issue", parse_issue_url, "a GitHub issue"),
+    ("current_pr_url", "pull request", parse_pr_url, "a GitHub pull request"),
+    ("reviewed_pr_url", "pull request", parse_pr_url, "a GitHub pull request"),
+    ("last_review_comment_url", "pull request", _comment_parent, "a GitHub comment"),
+)
+
+
 def check_identities(state: AutoForgeState) -> None:
-    """Refuse a state whose repository, EPIC, issue and PR are not of one run.
+    """Refuse a state whose saved identities cannot all be of one run.
 
     The loader checks that they are there, not that they agree, and an export
-    would show each as a fact of the run. An issue or a PR that is not selected
-    yet is no contradiction. The error names the field and quotes no value.
+    would show each as a fact of the run. GitHub numbers the issues and pull
+    requests of a repository together, so each number is claimed by the first
+    role that names it and no other role can have it. An empty field is no
+    contradiction: nothing is selected or reviewed yet. The error names the
+    fields and quotes no value.
     """
 
     def refused(field: str, why: str) -> StateError:
@@ -145,22 +165,24 @@ def check_identities(state: AutoForgeState) -> None:
             "'status' for what it holds"
         )
 
-    def parsed(field: str, url: str, parse: Callable[[str], GitHubRef], what: str) -> GitHubRef:
+    claimed: dict[int, tuple[str, str]] = {}
+    for field, role, parse, what in IDENTITIES:
+        url = getattr(state, field)
+        if not url and field != "epic_url":
+            continue
         try:
             ref = parse(url)
         except ConfigurationError:
-            raise refused(field, f"is not the URL of a GitHub {what}") from None
+            raise refused(field, f"is not the URL of {what}") from None
         if ref.repository.lower() != state.repository.lower():
             raise refused(field, "is not in the repository the state names")
-        return ref
-
-    epic = parsed("epic_url", state.epic_url, parse_issue_url, "issue")
-    if state.current_issue_url:
-        issue = parsed("current_issue_url", state.current_issue_url, parse_issue_url, "issue")
-        if issue.same_target(epic):
-            raise refused("current_issue_url", "is the EPIC itself")
-    if state.current_pr_url:
-        parsed("current_pr_url", state.current_pr_url, parse_pr_url, "pull request")
+        holder, first = claimed.setdefault(ref.number, (role, field))
+        if holder != role:
+            raise refused(
+                field,
+                f"names a {role} by the number {first} gives the {holder}, and one GitHub "
+                "number is one object",
+            )
 
 
 def export_prompt(

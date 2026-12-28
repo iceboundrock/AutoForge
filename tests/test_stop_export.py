@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -43,6 +44,7 @@ from autoforge.stop_classification import OUTCOME_ROUTES, SCHEDULER_ROUTES, Stop
 from autoforge.stop_export import (
     CHECKLIST,
     CLAIM_TEXT,
+    IDENTITIES,
     TEMPLATE,
     LocalReferences,
     code,
@@ -585,6 +587,14 @@ BAD_IDENTITIES = {
         {"current_pr_url": f"{FOREIGN}/pull/7"},
         "current_pr_url is not in the repository",
     ),
+    "a review comment of another repository": (
+        {"last_review_comment_url": f"{FOREIGN}/pull/7#issuecomment-1"},
+        "last_review_comment_url is not in the repository",
+    ),
+    "a review comment that is no URL": (
+        {"last_review_comment_url": FAKE_TOKEN},
+        "last_review_comment_url is not the URL",
+    ),
 }
 
 
@@ -607,13 +617,59 @@ def test_identities_that_are_not_of_one_run_export_nothing(
     assert _tree(tmp_path) == before
 
 
+#: A URL of each exported identity field, for a number.
+IDENTITY_URLS = {
+    "epic_url": "https://github.com/owner/repo/issues/{}",
+    "current_issue_url": "https://github.com/owner/repo/issues/{}",
+    "current_pr_url": "https://github.com/owner/repo/pull/{}",
+    "reviewed_pr_url": "https://github.com/owner/repo/pull/{}",
+    # GitHub serves a pull request's comment under this path too.
+    "last_review_comment_url": "https://github.com/owner/repo/issues/{}#issuecomment-1",
+}
+ROLES = {field: role for field, role, _, _ in IDENTITIES}
+
+
+def test_every_url_the_bundle_projects_has_its_identity_checked():
+    """A new URL field is checked against the others, or this fails."""
+    assert set(ROLES) == {f for f in eb.PROJECTED_FIELDS if f.endswith("_url")}
+    assert set(ROLES) == set(IDENTITY_URLS)
+
+
 @pytest.mark.parametrize("name", ["partial_no_code"])
-def test_an_issue_that_is_the_epic_exports_nothing(tmp_state_dir, capsys, offline, name):
-    epic = load_state(tmp_state_dir / "state.json").epic_url
-    _rewritten(tmp_state_dir, current_issue_url=epic)
-    assert _export(tmp_state_dir) == 2
-    out, err = capsys.readouterr()
-    assert out == "" and "current_issue_url is the EPIC itself" in err
+@pytest.mark.parametrize(("first", "second"), [*itertools.combinations(ROLES, 2)])
+def test_one_github_number_is_one_object(
+    tmp_path, tmp_state_dir, capsys, offline, name, first, second
+):
+    """Issues and pull requests share their numbers: every pair of fields, with one number.
+
+    Only two fields of one role may share it. The second one spells the
+    repository in another case, which is the same repository.
+    """
+    urls = dict.fromkeys(ROLES, "")
+    urls["epic_url"] = IDENTITY_URLS["epic_url"].format(1)
+    urls[first] = IDENTITY_URLS[first].format(7)
+    urls[second] = IDENTITY_URLS[second].format(7).replace("owner/repo", "Owner/Repo")
+    _rewritten(tmp_state_dir, **urls)
+    load_state(tmp_state_dir / "state.json")
+    before = _tree(tmp_path)
+    if ROLES[first] == ROLES[second]:
+        assert _export(tmp_state_dir) == 0
+        return
+    for words in ((), ("--output", "stop.md")):
+        assert _export(tmp_state_dir, *words) == 2
+        out, err = capsys.readouterr()
+        assert out == "" and "one GitHub number is one object" in err
+        assert first in err and second in err and "Nothing was exported" in err
+    assert _tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("name", ["partial_no_code"])
+def test_a_review_of_an_earlier_pull_request_is_exported(tmp_state_dir, capsys, offline, name):
+    """The merge gate judges which PR a review is of; here both are facts of the run."""
+    urls = {field: url.format(n) for n, (field, url) in enumerate(IDENTITY_URLS.items(), 1)}
+    _rewritten(tmp_state_dir, **urls)
+    assert _export(tmp_state_dir) == 0
+    assert "`pr.url.saved`: `https://github.com/owner/repo/pull/3`" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", ["partial_no_code"])
