@@ -40,6 +40,10 @@ Commands:
           native parent and warns, changing nothing, when it is not the recorded EPIC; its
           recovery package (#374) says what the stop proves, waits on, forbids and keeps,
           and the next commands, and --live adds a BLOCKED run's unblock dry-run decision
+  advise  --export-prompt prints a BLOCKED or FAILED run's evidence as a Markdown
+          prompt for a person or an agent the operator chooses (#663), or writes
+          it to a new private file (--output); offline: no model, no GitHub, no
+          engine, no state write; --run-id refuses another run's state
   epic    the parallel EPIC scheduler (ADR 0008, #183), REMOTE only: run (with
           --dry-run and --force), resume, status (lock-free, --json), stop
           (lock-free, --now), archive, and recheck, which reads the PR of an
@@ -78,6 +82,7 @@ from .certificate import describe as describe_certificate
 from .claims import ACCEPTANCE, OPERATOR_COMMENT, scan
 from .config import (
     ACCEPTANCE_ACTIONS_OFF,
+    DEFAULT_STATE_DIR,
     MAX_PARALLEL_BOUNDS,
     PR_BODY_UPDATES_OFF,
     AutoForgeConfig,
@@ -144,6 +149,7 @@ from .evidence import (
     parse_marker,
     record_summary,
 )
+from .export_file import write_new_file
 from .github import GitHubClient
 from .interaction import (
     Allow,
@@ -166,6 +172,7 @@ from .ownership import (
     scheduler_ownership,
     standalone_ownership_predicate,
 )
+from .prompts import escape_inline
 from .provenance import ControllerIdentity, mismatch_lines, protocol_ranges, refusal_headline
 from .recovery_package import (
     Commands,
@@ -188,13 +195,21 @@ from .sandbox_policy import absolute_spelling
 from .scheduler import EpicScheduler, SchedulerInputs
 from .scheduler_stop import StopMode
 from .sdk_policy import MAX_ANSWER_CHARS
-from .state import SUPPORTED_PROTOCOLS, AutoForgeState, utcnow_iso
+from .state import (
+    SUPPORTED_PROTOCOLS,
+    AutoForgeState,
+    StatePaths,
+    load_state_and_digest,
+    no_state_error,
+    utcnow_iso,
+)
 from .stop_classification import (
     StopClassification,
     StopOutcome,
     classify_exception,
     classify_state,
 )
+from .stop_export import LocalReferences, export_prompt
 from .transitions import TERMINAL_PHASES, Phase
 from .validation import GitHubIssueRef, parse_issue_url
 
@@ -479,6 +494,48 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    ad = sub.add_parser(
+        "advise",
+        help="export a stopped run's evidence as a Markdown prompt (offline; runs no model)",
+        description=(
+            "Print a Markdown prompt with the evidence of the run the state directory holds, "
+            "for a person or an agent you choose (#663). Only a run saved as BLOCKED or FAILED "
+            "has one. It is built from the saved state alone: no model runs, GitHub is not "
+            "read, no profile is used and nothing is sent anywhere. It authorizes nothing. "
+            "Read it before you share it: it names the repository, its issues and branches."
+        ),
+    )
+    ad.add_argument(
+        "--export-prompt",
+        action="store_true",
+        required=True,
+        help="print the prompt on stdout, and nothing else there",
+    )
+    ad.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help=(
+            "write the same bytes to a new file instead, readable by you alone; an existing "
+            "entry, a missing directory, a symbolic link on the way, a git directory and "
+            "AutoForge's runtime directories are refused"
+        ),
+    )
+    ad.add_argument(
+        "--run-id",
+        default=None,
+        metavar="RUN_ID",
+        help="the run you mean ('status' prints it); refused if the state directory holds another",
+    )
+    ad.add_argument(
+        "--local-references",
+        action="store_true",
+        help=(
+            "also name the state file, the run logs and the agent worktree on this machine; "
+            "without it the prompt holds no local path"
+        ),
+    )
+
     _add_epic_parser(sub)
     return p
 
@@ -697,6 +754,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_rebind_epic(args)
         if args.command == "status":
             return cmd_status(args)
+        if args.command == "advise":
+            return cmd_advise(args)
         if args.command == "epic":
             return cmd_epic(args)
         parser.error(f"unknown command {args.command}")
@@ -2640,15 +2699,88 @@ def _recovery_package(
         resume=engine.resume_command() if stop.scheduler is not None else "",
         worktree=engine.agent_worktree_description(),
     )
-    workflow = engine.config.workflow
-    policy = Policy(
-        max_total_steps=workflow.max_total_steps,
-        max_review_rounds=workflow.max_review_rounds,
-        allow_merge=engine.config.safety.allow_merge,
-        pr_body_approvals=engine.config.safety.pr_body_updates != PR_BODY_UPDATES_OFF,
-        acceptance_approvals=engine.config.safety.acceptance_actions != ACCEPTANCE_ACTIONS_OFF,
-    )
+    policy = _policy(engine.config)
     return build_package(stop, state, commands=commands, policy=policy, live=live)
+
+
+def _policy(cfg: AutoForgeConfig) -> Policy:
+    """The bounds and gates a recovery package is built with."""
+    return Policy(
+        max_total_steps=cfg.workflow.max_total_steps,
+        max_review_rounds=cfg.workflow.max_review_rounds,
+        allow_merge=cfg.safety.allow_merge,
+        pr_body_approvals=cfg.safety.pr_body_updates != PR_BODY_UPDATES_OFF,
+        acceptance_approvals=cfg.safety.acceptance_actions != ACCEPTANCE_ACTIONS_OFF,
+    )
+
+
+def cmd_advise(args) -> int:
+    """``advise --export-prompt``: the saved stop as a Markdown handoff (#663).
+
+    Builds no engine, so no provider, GitHub client or run log exists on this
+    path. The state is read once, through the strict loader, and never
+    written; the one process it starts is a local ``git rev-parse``, which says
+    whether the state directory is a scheduler namespace, as for ``status``
+    (:func:`_load_cfg`'s placement check of a ``--config`` file reads git too).
+    """
+    cfg = _load_cfg(args)
+    configured_dir = cfg.state_dir or DEFAULT_STATE_DIR
+    paths = StatePaths.from_state_dir(args.state_dir or configured_dir)
+    try:
+        root = paths.open_root(create=False)
+    except FileNotFoundError:
+        raise no_state_error(paths.state_file) from None
+    with root:
+        state, digest = load_state_and_digest(paths.state_file, root=root)
+    if args.run_id is not None and args.run_id != state.run_id:
+        raise StateError(
+            f"the state directory holds run {state.run_id}, not {args.run_id!r}; nothing was "
+            "exported. Name the other run's directory with --state-dir; no other run is looked for"
+        )
+    state_dir = paths.anchor.joinpath(*paths.relative)
+    try:
+        common: Path | None = repository_lock_path(".").parent.parent
+    except LockError:
+        common = None  # no repository here: the view is unknown, as for 'status'
+    configured = cfg.execution.worktree_dir
+    worktrees = (
+        Path(os.path.realpath(configured))
+        if configured
+        else common / "autoforge" / "worktrees"
+        if common is not None
+        else None
+    )
+    local = None
+    if args.local_references:
+        issue = state.current_issue_url
+        found = worktrees / str(parse_issue_url(issue).number) if worktrees and issue else None
+        local = LocalReferences(
+            state_file=str(state_dir / paths.state_file.name),
+            run_logs=str(state_dir / paths.logs_dir.name / state.run_id),
+            agent_worktree=str(found) if found is not None and found.is_dir() else "",
+        )
+    data = export_prompt(
+        state,
+        state_sha256=digest,
+        scheduler=inside_scheduler_root(state_dir, common) if common is not None else None,
+        policy=_policy(cfg),
+        local=local,
+    ).encode("utf-8")
+    if args.output is None:
+        sys.stdout.flush()
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        return 0
+    runtime = [state_dir, Path(configured_dir), *([worktrees] if worktrees is not None else [])]
+    written = write_new_file(args.output, data, runtime=runtime)
+    print(
+        redact(
+            f"autoforge: wrote {escape_inline(str(written))} ({len(data)} bytes). Read it "
+            "before you share it; it authorizes nothing"
+        ),
+        file=sys.stderr,
+    )
+    return 0
 
 
 def _live_inspection(engine: ControllerEngine, state: AutoForgeState) -> LiveInspection:

@@ -5,6 +5,21 @@ so.
 
 ## Unreleased
 
+### Export a stopped run as a Markdown prompt, offline (#663)
+
+`autoforge advise --export-prompt` prints the evidence of a run saved as
+`BLOCKED` or `FAILED` as one Markdown document, for a person or an agent
+you choose. `--output FILE` writes the same bytes to a new file only you can
+read. No model runs, GitHub is not read, nothing is sent, and the state is not
+written. The document and any answer to it authorize nothing.
+
+It holds no saved text, credential or local path; `--local-references` adds
+the paths of the state file, the run logs and the agent worktree. It does name
+the repository, its issues and branches, so read it before you share it
+([Exporting a stop for an investigation](docs/usage.md#exporting-a-stop-for-an-investigation)).
+No default, configuration key or state field changes, and the state protocol
+stays 25.
+
 ### Path contracts per issue kind, a controller-rendered verification section, and a shadow change size (#624)
 
 Three things the controller now does at the point where a producing phase

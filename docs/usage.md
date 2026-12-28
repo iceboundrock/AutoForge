@@ -94,6 +94,12 @@ uv run autoforge rebind-epic --issue https://github.com/owner/repo/issues/257 \
   --to https://github.com/owner/repo/issues/255 \
   --reason "#257 moved under #255" --dry-run
 
+# a BLOCKED or FAILED run you want someone else to look at: print its evidence
+# as a Markdown prompt, or write it to a new private file. No model runs,
+# GitHub is not read and nothing is sent; read it before you share it
+uv run autoforge advise --export-prompt
+uv run autoforge advise --export-prompt --output stop.md
+
 # you resolved a review finding outside the repository (a PR description
 # rewritten by hand): give up the round's FIX and have a fresh REVIEW round
 # judge the PR as it now stands; then `resume`
@@ -2194,10 +2200,11 @@ was. A state the loader refuses, a LOCAL one included, gets no package.
 The recovery package is for you, at the machine the run stopped on: it
 prints commands, local paths and prose. The evidence bundle (#662) is the
 same stop as a document that can leave that machine: typed facts, no
-command, no local path and none of the text the run saved. It is what an
-export will render, and the only evidence an advisor would ever be given
+command, no local path and none of the text the run saved. It is what
+[the export](#exporting-a-stop-for-an-investigation) renders, and the only
+evidence an advisor would ever be given
 ([ADR 0012 D8 and D13](adr/0012-recovery-and-escalation-stop-authority-and-advisor-gates.md#d13-strictly-advisory-diagnosis-661-2026-12-26)).
-**No command prints it yet.** Today it is a function of the package
+No command prints the bundle itself. It is a function of the package
 (`src/autoforge/evidence_bundle.py`), and this section is its contract.
 
 It is built from one load of the state file and the recovery package made
@@ -2275,6 +2282,84 @@ established, and none is.
 
 The encoding is canonical JSON (sorted keys, ASCII, one line). The same
 state, package and configuration give the same bytes and the same SHA-256.
+
+### Exporting a stop for an investigation
+
+`advise --export-prompt` (#663) turns a stopped run into one Markdown
+document you can hand to a colleague or paste into an agent of your choice.
+It holds the rules for whoever investigates, a checklist of every fact of the
+[evidence bundle](#the-offline-evidence-bundle), what was left out, and the
+questions to answer.
+
+```bash
+# print it: stdout is the Markdown and nothing else
+uv run autoforge advise --export-prompt
+
+# or write the same bytes to a new file, readable by you alone
+uv run autoforge advise --export-prompt --output stop.md
+```
+
+AutoForge starts no model for it, reads no GitHub, resolves no profile and
+sends it nowhere. It needs no login, provider program or configuration
+file, so it works when those are what failed. The state is only read, and no
+lock is taken. The one process it starts is a local `git rev-parse`, to
+tell a scheduler's namespace from a standalone run. Outside a repository that
+stays unknown and the export still works. A `--config` file is loaded and
+checked as for every command (with an enforced sandbox, where the file lies
+too, which reads more of the local git data). If the file itself is refused,
+leave `--config` out and name the run with `--state-dir`: only the bounds
+under `limit.` come from it.
+
+**The document grants nothing, and neither does the answer you get.** It
+carries no command to run. Whatever the answer proposes, you decide, and
+`unblock` and `resume` make their own checks as always. AutoForge never reads
+the document or an answer back.
+
+**Which run.** The export is of the run in the selected state directory:
+`.autoforge/`, or the one `--state-dir` or the configuration's `state_dir`
+names. It never looks for another or a latest run. Add `--run-id <id>` to be
+sure: another run's state is then refused. For an issue the parallel
+scheduler runs, name its namespace:
+
+```bash
+uv run autoforge --state-dir .git/autoforge/scheduler/issues/<n>/state \
+  advise --export-prompt --run-id <id>
+```
+
+Only a run saved as `BLOCKED` or `FAILED` has a stop to export. Every other
+phase is refused, as is a state that is missing, damaged or of another
+protocol. Nothing is guessed or repaired.
+
+**What is missing says so.** A fact without a value is an unticked line,
+`[ ] MISSING`, with its reason. The `current` facts are always missing,
+because the export does not read GitHub: `unblock --dry-run` or
+`status --live` shows you those. A run that stopped before it recorded
+much still gives a complete checklist, most of it missing.
+
+**Portable by default.** No path of your machine is in the document. If the
+investigator works on the same machine, `--local-references` adds a section
+with the paths of the state file, the run logs and the agent worktree. They
+are named and not read. The logs they lead to hold raw command output.
+
+**Read it before you share it.** The document names the repository, its
+issues, pull requests and branches, commits and times, and redaction knows
+only common credential shapes. A private repository's name is in it.
+Sharing it is your decision and your act.
+
+**The file** is created with mode 0600, whole or not at all. Refused, with
+nothing written:
+
+- a name that exists already, a link included: nothing is ever replaced;
+- a directory that does not exist, one reached through a symbolic link, and
+  a path with `..`: give the directory's real path (on macOS `/tmp` is a
+  link, to `/private/tmp`);
+- a place inside a git directory, `.autoforge`, the run's state directory
+  or the directory of the agent worktrees, and a name that starts with
+  `.git`;
+- a filesystem without hard links.
+
+A file in your checkout is an ordinary untracked file, so do not commit it by
+accident.
 
 ### A run a newer controller wrote
 

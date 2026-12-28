@@ -230,7 +230,11 @@ model reads your stop. A strictly advisory diagnosis is planned under
 [EPIC #660](https://github.com/iceboundrock/AutoForge/issues/660). Its
 boundary is recorded, and no advisor is implemented. What exists is the
 [evidence bundle](usage.md#the-offline-evidence-bundle) one would be given,
-which no command prints yet
+and `advise --export-prompt`, which prints that evidence as Markdown for
+you to hand on yourself. The export starts no model and sends nothing. It
+holds no saved text, credential or local path, but it does name your
+repository, issues and branches, so
+[read it before you share it](usage.md#exporting-a-stop-for-an-investigation)
 ([ADR 0012 D13](adr/0012-recovery-and-escalation-stop-authority-and-advisor-gates.md#d13-strictly-advisory-diagnosis-661-2026-12-26),
 [ADR 0005 §12](adr/0005-outer-sandbox-and-host-resource-capability-model.md#12-amendment-the-advisor-launch-class-661-2026-12-26)).
 Once it ships, it is meant to work like this:

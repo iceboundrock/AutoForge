@@ -10,7 +10,8 @@ Read the module docstring before changing a module; this map only says where
 a concern lives so the routing rules can be applied.
 
 ```text
-cli.py              subcommands run / step / resume / unblock / status / doctor, dry-run flags;
+cli.py              subcommands run / step / resume / unblock / status / advise / doctor,
+                    dry-run flags;
                     the `epic` group (run / resume / status / stop / archive, #183;
                     recheck, #447) and the
                     hidden `epic _worker` entry point of a scheduler's worker (#182)
@@ -297,13 +298,22 @@ recovery_package.py status's recovery action package (#374): from a loaded state
                     sequence unblock accepts, each claim labelled snapshot, live,
                     configuration or unknown, every quoted text redacted before it is
                     bounded; the labels status gives K9, K10 and K12 records; only the
-                    CLI and evidence_bundle.py import it; pure, persists nothing
+                    CLI, evidence_bundle.py and stop_export.py import it; pure,
+                    persists nothing
 evidence_bundle.py  the bounded offline evidence bundle of a saved BLOCKED or FAILED
                     (#662, ADR 0012 D8, D13): from one loaded state and its recovery
                     package, allow-listed typed facts (stable id, source, view,
                     freshness, availability), no saved text, what was left out and
-                    why, one canonical encoding and its digest; no command renders it
-                    yet and nothing imports it; pure, persists nothing
+                    why, one canonical encoding and its digest; only stop_export.py
+                    imports it; pure, persists nothing
+stop_export.py      `advise --export-prompt` (#663, ADR 0012 D13.2): that bundle as one
+                    Markdown handoff (prompts/stop_investigation.md), a line per fact,
+                    a missing one with its reason, each value in a code span; local paths
+                    only on request and apart from the facts; no model, no GitHub, no
+                    engine; only the CLI imports it, and nothing reads an export back
+export_file.py      its `--output`: one new private file at a path the operator typed,
+                    through safefs, or nothing; no link followed, nothing replaced, git
+                    and runtime directories refused by identity (#663)
 prompts/            file-based templates ({{VAR}}): common.md (trust boundary), phase
                     templates, update_epic_rerequest.md, correction.md,
                     worktree_state.md (#187), claude_background_work.md (#440, the
@@ -451,6 +461,7 @@ stop_classification.py, engine.py (_block and
 _blocked codes, the agent-status sink),
 cli.py (stop lines), errors.py (a new class),
 recovery_package.py, evidence_bundle.py,
+stop_export.py, export_file.py,
 engine.py (unblock_preview)                       -> docs/adr/0011-typed-stop-classification-
                                                      and-recovery-baseline.md (+ docs/adr/0012-
                                                      recovery-and-escalation-stop-authority-

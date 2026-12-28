@@ -3178,6 +3178,7 @@ def test_help_lists_no_local_command(capsys):
         "unblock",
         "rebind-epic",
         "status",
+        "advise",
         "epic",
     }
 
@@ -3186,6 +3187,7 @@ def test_help_lists_no_local_command(capsys):
 # reaches a different branch of it.
 _LOADING_CONFIGURATION = (
     ["status"],
+    ["advise", "--export-prompt"],
     ["status", "--json"],
     ["status", "--action", "A-1"],
     ["step"],

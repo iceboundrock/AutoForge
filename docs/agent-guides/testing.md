@@ -1935,6 +1935,16 @@ a stated reason it has none. The coverage that must keep working:
   hostile text (credentials across a bound, terminal escapes, Markdown,
   paths) in the bytes; every state field a fact or an omission with its
   reason
+- the offline export of a stop (#663; `tests/test_stop_export.py`): the whole
+  of stdout as a snapshot, and a file with the same bytes and mode 0600; the
+  engine, the providers, the GitHub client, the network and every process
+  but a `git rev-parse` cut; the same export with no login, no program on
+  `PATH`, no repository and an unusable profile; each refused destination
+  (existing, linked, hard-linked, a linked or missing parent, git and runtime
+  directories by name and by identity) and each failed write leaving the
+  tree as it was; a run mismatch and a state that does not load or holds no
+  stop refused and not repaired; hostile text adding no heading; local paths
+  only on request
 - at public seams only (#579, the audit's G7 and G10;
   `tests/test_public_seam_recovery.py`): a dry run over the journaled plan
   of ANALYZE_EXECUTE, REVIEW, FIX or UPDATE_EPIC (a write that did not

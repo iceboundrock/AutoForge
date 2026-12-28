@@ -65,6 +65,9 @@ what no test covers.
 | merge verification keeps saying "inconclusive" | [The merge gate](#the-merge-gate) |
 | `status` shows a replan transaction (`REPLAN_REEXECUTE`, or `BLOCKED` with a journal) | [A replan](#a-replan) |
 | `status` prints `Unjournaled review comment(s) on PR #<n> for round <r> ...` | [When someone changed something on GitHub](#when-someone-changed-something-on-github): what GitHub and this checkout's state directories hold about the comment the round blocks on; nothing was changed |
+| `no evidence bundle: the state's phase is <P>, and only a saved BLOCKED or FAILED is a stop ...` (from `advise --export-prompt`, exit 2) | the run did not stop: use `status`, or `resume` it. An agent failure that left the `State unchanged` is no saved stop either |
+| `the state directory holds run <id>, not '<other>'; nothing was exported ...` (from `advise --export-prompt`, exit 2) | [Exporting a stop for an investigation](usage.md#exporting-a-stop-for-an-investigation): name the other run's directory with `--state-dir`; no other run is looked for |
+| `cannot export to '<file>': ... Nothing was written` (exit 2) | [Exporting a stop for an investigation](usage.md#exporting-a-stop-for-an-investigation): name a new file in an existing directory outside git's and AutoForge's own |
 | `status` prints `Unjournaled review comment: not checked (...)` | the PR's comments could not be read, so nothing is known about the comment; fix what the quoted `gh` error says and run `status` again |
 
 ## Find the run and read its state
@@ -117,6 +120,11 @@ that sets `state_dir`), or run from another directory.
   `unblock` would re-enter, or why it would refuse; `status --live` puts
   that same decision into the recovery package, beside what the state
   recorded, with any drift between the two.
+
+- **To let someone else look at a stop**, `advise --export-prompt` prints
+  a `BLOCKED` or `FAILED` run's evidence as a Markdown prompt, offline
+  ([Exporting a stop for an investigation](usage.md#exporting-a-stop-for-an-investigation)).
+  It works without a login, a provider or GitHub.
 
 Never edit `state.json`. A hand edit can make the controller misread a run
 it then acts on, and nothing AutoForge suggests requires one.
@@ -951,6 +959,7 @@ have [their own table](usage.md#recovery-and-exit-codes).
 | `unblock` | a phase was re-entered (then `resume`); a dry run, whatever it would decide | refused: the run stays `BLOCKED`; an action id that names no waiting action; a GitHub failure | the run is not `BLOCKED`; a malformed action id; a configuration error; a configuration that differs, without `--accept-config-change`; no state, or one that does not load; the lock held; an issue a scheduler owns |
 | `rebind-epic` | rebound (then `resume`); already bound to `--to` by that very rebind; a dry run that would rebind | a GitHub read failed, the old EPIC's comment listing included (nothing changed; the dry run's too) | refused, with every reason (the dry run's `would refuse` too): a phase other than `READY_FOR_MERGE` or `BLOCKED`, the run's own PR counted, persisted state tied to the recorded EPIC, a progress comment for the issue (or an unreadable progress marker) on the recorded EPIC, a stale `--from`, `--issue` or `--run-id`, a `--to` already recorded that repeats no journaled rebind, a journal that does not parse, `--to` not the issue's open native parent, an issue that changed while it was read; a malformed request; no state, or one that does not load; the lock held (the dry run reports it too); a `--state-dir` of another repository or of none; an issue a scheduler owns, or a `--state-dir` inside the scheduler's root |
 | `status` | printed (a failed read of the issue's native parent included, and with `--live` a read that failed or a configuration `unblock` would refuse) | `--action` names no saved action | a configuration error, `--action` with `--live` included; no state, or one that does not load |
+| `advise --export-prompt` | printed or written | never | the run is not saved as `BLOCKED` or `FAILED`; a `--run-id` of another run; an `--output` it refuses, or a write that failed; a configuration error; no state, or one that does not load |
 | `doctor` | every required check passed (a `WARN` or a skipped check does not fail) | a required check failed | a usage error only |
 
 `Ctrl-C` ends any of them with Python's status for an interrupt, 130. The

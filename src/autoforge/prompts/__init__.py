@@ -63,6 +63,9 @@ TEMPLATE_FILES = (
     # common.md's {{PROVIDER_SECTION}} for the provider that names it
     # (``AgentProvider.prompt_section``).
     "claude_background_work.md",
+    # No agent launch's: the handoff 'advise --export-prompt' prints for a
+    # person or an agent the operator chooses (#663, stop_export.py).
+    "stop_investigation.md",
 )
 
 # The trusted header prepended to every phase template.

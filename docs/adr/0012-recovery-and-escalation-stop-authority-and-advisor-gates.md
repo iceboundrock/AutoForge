@@ -85,6 +85,9 @@
   D11, D12 and #375's verdict stand.
 - **Implemented in part by #662 (2026-12-27):** the evidence bundle of D8,
   as a pure function no command calls yet (D13.12). Nothing else of D13.
+- **Implemented in part by #663 (2026-12-28):** the offline export of that
+  bundle, `advise --export-prompt` (D13.12). It launches no model, and
+  nothing else of D13 exists.
 - **Related:** ADR 0004 (the authority boundary, K9 and K10), ADR 0005 (the
   outer sandbox and its launch classes), ADR 0007 and #126 (the durable
   pause), ADR 0008 D9.4 and D15 (the scheduler's entry checks and
@@ -1524,6 +1527,32 @@ module imports and no command prints. What it settles:
 No advisor, mode, export command, advice record or launch class exists.
 `tests/test_evidence_bundle.py` holds this paragraph.
 
+*Amended on 2026-12-28 by #663:* the export exists (`stop_export.py`), which
+completes the offline rendering tier. `advise --export-prompt` prints the
+bundle of the selected state's stop as a Markdown document, or writes it to a
+new file (`export_file.py`). The paragraph above is #662's: the export is now
+the bundle's one importer. What it settles:
+
+- **The command's name grants nothing.** `advise` has the export and no
+  other use: `--export-prompt` is required, and nothing asks for an advisor.
+  No engine, provider or GitHub client is built on its path.
+- **Its content (D8).** Every fact and omission of the bundle, and nothing
+  of the stop the bundle leaves out. Around them stand a packaged template and
+  fixed words for the bundle's keys. `current` facts are always missing, since
+  the export reads no GitHub.
+- **Local references.** `--local-references` adds the paths of the state
+  file, the run logs and the agent worktree, for an investigator on the same
+  machine. This is the one thing an export can hold that an advisor could
+  not see. They are apart from the facts, are no evidence, are not in the
+  bundle or its digest, and nothing is read from them.
+- **Its input (D13.3, D13.7).** One strict load gives both the state and the
+  digest of its bytes. A `--run-id` that is not the state's is refused, and no
+  other run is looked for.
+- **Transfer.** None. The operator reads the document and hands it on.
+
+No advisor, mode, advice record or launch class exists.
+`tests/test_stop_export.py` holds this paragraph.
+
 ## 3. What does not change, and what holds it
 
 | Invariant | Held by |
@@ -1541,7 +1570,7 @@ No advisor, mode, export command, advice record or launch class exists.
 | a result delivered before a failed end is accepted only on proof and only by a clean exit's checks and the step's own (#479) | `test_each_missing_fact_refuses_the_reply`, `test_a_reply_without_its_proof_is_never_accepted_and_the_step_stops_safely`, `test_a_reply_the_checkout_drift_check_refuses_after_the_parse_is_never_accepted` |
 | a provisional reply is never run again after a crash, and is re-checked before it is gone on from (#479) | `test_a_provisional_reply_is_kept_in_the_state_before_the_step_goes_on_from_it`, `test_a_kept_reply_whose_candidate_moved_before_the_restart_stops_safely`, `test_a_kept_review_whose_diff_moved_before_the_restart_stops_safely`, `test_a_checkout_the_agent_moved_is_found_before_its_reply_is_kept` |
 | no write without its authority: K9, K10, merge, downgrade, drift | the tests D3's table names |
-| advice is strictly advisory: no stage but the controller's executes, no negative case is granted, and nothing of it but the evidence bundle is implemented yet (#661, #662) | `test_adr_0012_permission_chain_runs_from_facts_to_execution`, `test_adr_0012_negative_cases_grant_no_execution_and_no_edge`, `test_adr_0012_advisory_diagnosis_is_not_implemented` |
+| advice is strictly advisory: no stage but the controller's executes, no negative case is granted, and nothing of it but the evidence bundle and its offline export is implemented yet (#661, #662, #663) | `test_adr_0012_permission_chain_runs_from_facts_to_execution`, `test_adr_0012_negative_cases_grant_no_execution_and_no_edge`, `test_adr_0012_advisory_diagnosis_is_not_implemented` |
 
 Default single-agent behaviour, every default and the prompts are
 unchanged.
