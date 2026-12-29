@@ -53,9 +53,8 @@ uv run autoforge resume            # continue until a stop phase / --max-steps
 # the whole run and is not reset by resume
 
 # step, resume and unblock refuse a configuration whose profile routing or
-# agent worktree root differs from the one the run was recorded under, or
-# whose sandbox.mode is weaker than the one it is pinned to; to change it
-# deliberately (recorded in the run log):
+# agent worktree root differs from the one the run was recorded under; to
+# change it deliberately (recorded in the run log):
 uv run autoforge --config autoforge.yaml resume --accept-config-change
 
 # only with safety.allow_merge: true in config — the controller verifies on
@@ -1926,16 +1925,6 @@ redacted. What it reads depends on the command:
   first time an agent is launched for the issue and reused by every later
   phase of that issue. AutoForge never deletes it: remove it with
   `git worktree remove` once the issue is done.
-- **Sandbox directories** (when the outer sandbox is enforced):
-  `<repo>/.git/autoforge/sandbox/<issue-number>/` holds the issue's private
-  object directory (`objects/`, where an agent's commits land until the
-  controller imports them), the overlay's work directory and the cache its
-  `ANALYZE_EXECUTE`, `FIX` and `REPLAN_REEXECUTE` launches share. They are
-  created at the issue's first enforced launch and never deleted: remove
-  them with the worktree
-  ([State and recovery: runtime artifacts](agent-guides/state-and-recovery.md#runtime-artifacts)).
-  `doctor` lists them with their sizes.
-
 ### How agents are separated from your checkout
 
 Every REMOTE agent runs in that per-issue worktree, so its working directory
@@ -1961,16 +1950,9 @@ the other refuses the config, a provider's own names included
 Before and after each invocation, including before every
 relaunch within a step, the controller reads HEAD and the checked-out branch
 of its own checkout; a change enters `BLOCKED` with the drift in the reason,
-nothing is rolled back, and `unblock` reconciles the agent's GitHub work. Under
-the default `sandbox.mode: disabled` this is process and filesystem-level
-separation, not a sandbox: the agent still runs as the operator with network
-access. `sandbox.mode: required` adds ADR 0005's outer sandbox to every
-launch: the agent sees the system runtime, a private home and `/tmp`, its
-worktree, the repository's git metadata read-only, its read context and
-what its provider declares; your checkout, the state directory, the lock,
-other worktrees and the rest of your home are absent. It still runs as your
-UID on the host network, and a host that cannot enforce is refused before
-the step rather than running it without the sandbox
+nothing is rolled back, and `unblock` reconciles the agent's GitHub work.
+This is process and filesystem-level separation, not a sandbox: the agent
+still runs as the operator with network access
 ([Outer sandbox](#outer-sandbox)).
 
 The agent holds no GitHub or git credential (#165). The controller pushes,
@@ -1997,72 +1979,25 @@ never its value; the run is left untouched, so remove the setting and run
 the same command again.
 `autoforge doctor` runs the same check. What this does not stop (a
 deliberate read of `~/.config/gh/hosts.yml` by absolute path, for one) is
-in [GitHub safety](agent-guides/github-safety.md#threat-model); ADR 0005's
-outer sandbox (`sandbox.mode: required`, or its alias `preferred`) closes
-it for every enforced launch
-([GitHub safety: outer sandbox threat model](agent-guides/github-safety.md#outer-sandbox-threat-model-adr-0005)).
+in [GitHub safety](agent-guides/github-safety.md#threat-model).
 
 ### Outer sandbox
 
-`sandbox.mode` (ADR 0005, #168, #169) chooses between two postures, and
-every surface names the one in force:
+There is none. The outer sandbox (`sandbox.mode: required` and its alias
+`preferred`, ADR 0005) was removed in #682, so every launch has logical
+isolation only: the per-issue worktree, the environment allow-list and the
+controller's own `gh`, git and shell configuration. No launch is sandboxed
+or enforced ([Security boundaries](security.md#there-is-no-outer-sandbox)).
 
-| `sandbox.mode` | the host can enforce | the host cannot enforce |
-|---|---|---|
-| `disabled` (default) | logical isolation only | logical isolation only |
-| `required` | every launch enforced | refused before the step: nothing saved, charged or launched |
-| `preferred` (an alias of `required`) | every launch enforced | refused, exactly as `required` |
-
-*Logical isolation* is what every mode has: the per-issue worktree, the
-environment allow-list and the controller's own `gh`, git and shell
-configuration. The *outer sandbox* is the OS-enforced boundary on top. A
-launch is *enforced* only when it ran inside it.
-
-- **Before a run:** `autoforge doctor` shows the capability probe's
-  result, one real minimal sandboxed launch that names the first thing the
-  host lacks (`bwrap`, an unprivileged user, PID or IPC namespace, a new
-  procfs, the sandbox's bind mounts, an overlay mount, Landlock ABI 6), and
-  what the mode does with it: `disabled` is a WARN ("logical isolation only", a
-  risk); `required` or `preferred` on a host that cannot enforce is a FAIL.
-  It also shows the policy each launch class gets; for each provider its
-  declaration (paths and credential classes, never a value) and, when the
-  sandbox is enabled and the host can enforce, its `--version` run inside
-  with the environment its launches get (the provider's own configuration
-  isolation, and path-valued variables spelled where they lead inside);
-  a keyring login, or a `dir-rw` login inside the provider's own
-  configuration root, with the supported alternatives (a login file, a
-  dedicated credential directory, an API key variable); a declaration that
-  reaches what no launch may see (the run's state directory, the lock,
-  another worktree), refused as each of its launches would be; hard-linked files
-  in the trees an agent writes (each still aliases an inode outside: remove
-  the REMOTE worktree or sandbox directory, or break the link); the sandbox
-  directories and their sizes; the TCP listeners on loopback and wildcard
-  addresses, which every launch can reach (an X11 port, 6000–6063, is a
-  WARN); and `sandbox.read_only_paths` a run would refuse.
-- **The dry run** shows the mode and its outcome and the compiled policy by
-  launch class. It runs no probe, so it reads the same on every host.
-- **`status`** shows the mode and what it means, without probing.
-- **At a step:** under `required` or `preferred`, a step that may launch
-  first runs the probe (once per controller process). A host that cannot
-  enforce is a configuration error, exit 2, before the step saves, charges
-  or launches anything; the state is byte-identical.
-- **Across commands (#280):** a run is pinned to the mode it was created
-  under, and `status` shows the pin. `step`, `resume` and `unblock` refuse
-  a weaker mode before any phase executes, a command run without the run's
-  `--config` (the built-in `disabled`) included, unless repeated with
-  `--accept-config-change`, which writes the change to the run log first
-  and pins the weaker mode. A stronger mode is pinned without asking
+- A configuration that names `required`, `preferred` or one of the removed
+  keys is refused at load, by every command and by `doctor`
   ([Configuration: outer sandbox](configuration.md#outer-sandbox)).
-- **Where the configuration lives (#280):** under `required` or
-  `preferred`, every command, `doctor` and a scheduler's worker refuse a
-  `--config` file inside the checkout, any worktree of the repository or a
-  directory a provider is given read-write (a dedicated
-  `CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR` or OpenCode database
-  directory), or reached through a link into one, passing through one
-  before a `..`, or with a second hard link, since an enforced launch could
-  rewrite it. Keep it in, for example, `~/.config/autoforge/`, and run a
-  run's commands from the same environment: a provider directory given
-  only under another one is not known.
+- A run created under `required` or `preferred` is refused by `step`,
+  `resume` and `unblock`, `--accept-config-change` or not, before any
+  phase executes and with nothing written. `status` shows the pin. Start a
+  new run with `run --issue ... --force`, or `epic archive` the issue of a
+  scheduler's namespace; the old run's pull request and branch on GitHub
+  are left as they are.
 
 AutoForge never commits to the default branch, never deletes a worktree it
 created, and never creates or cleans up local branches or any other
@@ -2752,16 +2687,13 @@ To continue under this command's configuration instead, repeat it with --accept-
 
 Everything else in the configuration may change between commands without a
 refusal: the loop bounds and step budget, the merge gate, the environment
-allow-lists, the `sandbox` section, and a profile's `command`, `extra_args` and `options`.
-The one exception is a weaker `sandbox.mode`: every run is pinned to the
-mode it was created under, and the same commands refuse a
-weaker one, with the same `--accept-config-change`
-([Outer sandbox](#outer-sandbox)); a refusal that has both lists both. The
-record holds none of them, and no value that could carry a secret. The
+allow-lists, and a profile's `command`, `extra_args` and `options`. A run
+pinned to a removed `sandbox.mode` is refused whatever the command says
+([Outer sandbox](#outer-sandbox)). The record holds none of them, and no
+value that could carry a secret. The
 validation evidence does depend on some of them: `validation.commands`,
-the repository commands' allow-list, `execution.command_timeout_seconds` and
-the `sandbox`
-section are what candidate validation runs under, so editing one after a
+the repository commands' allow-list and `execution.command_timeout_seconds`
+are what candidate validation runs under, so editing one after a
 clean review is not refused here but makes the merge gate refuse
 ([Candidate validation evidence](#candidate-validation-evidence)).
 
@@ -2857,9 +2789,8 @@ refusal is `BLOCKED` with nothing merged or counted:
   `autoforge unblock` decides `REVIEW`; the new round validates the head and
   its clean result issues the certificate the gate needs.
 - **The validation set or policy changed since the clean review**: editing
-  `validation.commands`, the timeout, the repository commands' allow-list or
-  the sandbox mode (or, with the sandbox on, `sandbox.validation_network` or
-  `sandbox.read_only_paths`) changes the set or policy digest the
+  `validation.commands`, the timeout or the repository commands' allow-list
+  changes the set or policy digest the
   certificate states, and the reason names which.
   Restore the configuration and `unblock`: the certificate applies again,
   `READY_FOR_MERGE` is re-entered and the next `resume --allow-merge`

@@ -5,6 +5,31 @@ so.
 
 ## Unreleased
 
+### The outer sandbox is removed: `sandbox.mode: required` and `preferred` are refused (#682)
+
+AutoForge no longer has an outer sandbox. `sandbox.mode: disabled`,
+logical isolation only, is the only mode, and isolation of your machine is
+left to the agent CLIs
+([Security boundaries](docs/security.md#there-is-no-outer-sandbox)). No
+state protocol changes.
+
+What changes for an existing setup:
+
+- A configuration that sets `sandbox.mode: required` or `preferred` is
+  refused at load, by every command and by `doctor`, and so is one that
+  sets `sandbox.validation_network`, `sandbox.premerge_network` or
+  `sandbox.read_only_paths`, whatever the value. A file copied from an
+  older `autoforge.example.yaml` sets all three: delete them.
+  `sandbox: {mode: disabled}` stays valid.
+- A run created under `required` or `preferred` is refused by `step`,
+  `resume` and `unblock`, `--accept-config-change` or not, with nothing
+  written. Start a new run (`run --issue ... --force`, or `epic archive`
+  for an issue of a scheduler's namespace); the old run's pull request
+  and branch are left on GitHub.
+- `doctor` has no outer-sandbox rows, `status` shows an outer-sandbox
+  section only for a run pinned to a removed mode, and `status --json`
+  has no `outer_sandbox` key.
+
 ### Path contracts per issue kind, a controller-rendered verification section, and a shadow change size (#624)
 
 Three things the controller now does at the point where a producing phase
@@ -1956,7 +1981,7 @@ Alpha (#255).
   example to `~/.config/autoforge/`, or set `sandbox.mode: disabled`. A
   provider directory given only under another environment than the
   command's is not known to it: run a run's commands from one environment
-  ([Security boundaries](docs/security.md#the-outer-sandbox-is-opt-in-and-linux-only)).
+  ([Security boundaries](docs/security.md#there-is-no-outer-sandbox)).
 - Every run, LOCAL and REMOTE, is pinned to the `sandbox.mode` it was
   created under by `run`, `local run` or a scheduler's worker. `step`,
   `resume` and `unblock` refuse a weaker mode with exit 2 before any phase

@@ -16,8 +16,18 @@ keeps such a file out of every tree a launch writes; this pin makes a
 weaker mode, however it came about, a decision the operator takes in the
 open.
 
-The rule
---------
+The rule since the outer sandbox's removal (#682)
+--------------------------------------------------
+
+A configuration can name only ``disabled`` now, so every new run pins it.
+A run pinned to ``required`` or ``preferred`` is refused by every ``step``,
+``resume`` and ``unblock`` (:func:`removed_mode_refusal`), whatever the
+command says: continuing under ``disabled`` would be the downgrade this
+module exists to keep from happening unseen, and no configuration can
+restore the pinned mode. The loader still reads every mode and every
+source, so such a run is shown and abandoned, and no protocol changes. The
+rest of this section is the rule as #280 made it; its downgrade and
+strengthen branches can no longer be reached from a configuration file.
 
 A run records the mode it is created under (``state.sandbox_pin``). Each
 ``step``, ``resume`` and ``unblock``, and a scheduler worker resuming an

@@ -91,11 +91,13 @@ Expected state includes data such as:
   `sandbox.mode` the run is held to, with its `source` (`created` by `run`,
   `upgraded` for a run without one, `strengthened` by a
   command under a stronger mode, `accepted` by `--accept-config-change`
-  under a weaker one) and `recorded_at`, under `schema` 1. `step`, `resume`
-  and `unblock` refuse a weaker mode before any phase executes, writing
-  nothing, unless the operator accepts it; an accepted downgrade goes to the
-  run log (`<PHASE>-config-change`, with `recorded_sandbox_pin`) before the
-  state save. It holds the configured mode, never whether a launch was
+  under a weaker one) and `recorded_at`, under `schema` 1. Since the outer
+  sandbox was removed (#682), every new run pins `disabled`, and `step`,
+  `resume` and `unblock` refuse a run pinned to `required` or `preferred`
+  before any phase executes, writing nothing, `--accept-config-change` or
+  not (`check_run_configuration`). The loader still reads every mode and
+  every source, so such a run can be shown and abandoned and no protocol
+  number changes. It holds the configured mode, never whether a launch was
   enforced (ADR 0005 D16.1), and is validated on load
   (`sandbox_pin.py`, an exact key set; a pin that does not parse is
   refused, never read as none). It is `{}` for a run created without one

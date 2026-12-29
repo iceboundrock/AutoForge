@@ -307,7 +307,7 @@ its own, all enforced in `src/autoforge/sdk_policy.py`:
 Under `sandbox.mode: required` (#168) a launch starts from an empty root
 and a private, empty home, so the only credential material it can see is
 what its provider adapter declares (D7.1;
-[Configuration](../configuration.md#provider-credentials-under-required)):
+[Configuration](../configuration.md#outer-sandbox)):
 
 - variables the allow-list passes anyway (`ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, an OpenCode

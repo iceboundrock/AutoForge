@@ -57,8 +57,8 @@
   [Tests](#tests).
 
 The SDK providers are agents like the CLI providers: untrusted, running as
-the same UID, and unconfined unless `sandbox.mode: required` puts them in
-ADR 0005's outer sandbox. This policy decides four things:
+the same UID, and unconfined: AutoForge's outer sandbox (ADR 0005) was
+removed in #682. This policy decides four things:
 
 - what a launch may **load**: settings, hooks, plugins, MCP servers,
   skills, agents, instructions and memory;
@@ -66,8 +66,9 @@ ADR 0005's outer sandbox. This policy decides four things:
 - where its **state** lives;
 - how it **authenticates**, and which **variables** it inherits.
 
-None of it confines what an agent does with the tools it has. That is the
-sandbox's job (ADR 0005 D1.1; ADR 0007 D10.1).
+None of it confines what an agent does with the tools it has. That was the
+outer sandbox's job (ADR 0005 D1.1; ADR 0007 D10.1), and no part of
+AutoForge does it now.
 
 ## 1. No pass-through
 
@@ -275,9 +276,6 @@ Further rules:
 - **Retention.** `cleanupPeriodDays` is 30 (`SESSION_RETENTION_DAYS`). A
   continuation whose transcript is gone ends `BLOCKED`, never a new
   session under the recorded id (D2.7, D9.3).
-- **Sandbox projection.** Under the sandbox, each root is an engine
-  carve-out projected on its own, writable (ADR 0005 C5). The OpenCode
-  empty directory is projected read-only.
 - **Creation and projection (#151).** An adapter names its state
   directories relative to the issue's sandbox directory
   (`AgentProvider.state_directories`; `claude-sdk`: `sdk/claude-sdk/config`).
@@ -347,8 +345,8 @@ inline document.
 
   Because nothing overlaps, first-match and last-match evaluation agree.
 - **`external_directory` is allowed** because the REMOTE read context lies
-  outside the worktree. Paths are bounded by the outer sandbox, never by
-  this ruleset (D3.4, D10.1).
+  outside the worktree. This ruleset does not bound paths (D3.4, D10.1),
+  and since #682 nothing else does.
 - **A controller-owned agent.** Every session runs agent `autoforge`
   (`mode: primary`), which carries the same ruleset. A built-in agent is
   never patched: built-in agents carry rules of their own. Verified on

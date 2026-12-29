@@ -42,7 +42,7 @@ what no test covers.
 | `Automatic merge is disabled: MERGE requires BOTH config 'safety.allow_merge: true' AND the CLI flag '--allow-merge'.` (from `step`, exit 1) | [resume, unblock or a new run](#resume-unblock-or-a-new-run) |
 | `no state file at <path> — run 'autoforge run --epic ... --issue ...' first; 'resume' never creates a new run silently` (exit 2) | [Find the run and read its state](#find-the-run-and-read-its-state) |
 | `run ... was recorded under ..., and this command's configuration differs from it` (exit 2) | [The configuration a run was recorded under](usage.md#the-configuration-a-run-was-recorded-under) |
-| `run ... is pinned to sandbox.mode ..., and this command's sandbox.mode, ..., contains its launches less` (exit 2) | [The outer sandbox](#the-outer-sandbox) |
+| `run ... is pinned to sandbox.mode ..., a mode removed with the outer sandbox (#682)` (exit 2) | [The outer sandbox](#the-outer-sandbox) |
 | `existing run <id> in phase <P> — use 'resume' to continue or 'run --force' to discard it` (exit 2) | [Starting over](#starting-over) |
 | `existing run <id> in phase BLOCKED owns PR <url> ...`, `... may own ...` or `... holds operator actions (...) ...` (from `run`, exit 2; `FAILED` too) | [Starting over](#starting-over): nothing was changed; continue the run with `unblock` and `resume`, or replace it with `run --force` |
 | `another AutoForge controller holds <path> — refusing to run concurrently on the same repository (...)` (exit 2) | [Another controller holds the lock](#another-controller-holds-the-lock) |
@@ -60,7 +60,7 @@ what no test covers.
 | `PR <url> is CLOSED; the workflow only operates on OPEN PRs` (exit 1), `PR <url> has merge conflicts (mergeable=CONFLICTING)` | [When someone changed something on GitHub](#when-someone-changed-something-on-github) |
 | the reason names the checkout the controller runs from (`checkout:`, `unblock:`, `resume:` lines) | [When someone changed something on GitHub](#when-someone-changed-something-on-github) |
 | `refusing to launch: a process AutoForge launches would be handed a GitHub or git credential`, `refusing to launch opencode: ...` | [Credentials and the agent environment](#credentials-and-the-agent-environment) |
-| `this host cannot enforce the outer sandbox`, `the configuration file ... lies in ...`, `the sandbox cannot be established ...`, `sandbox.read_only_paths[N] ... overlaps ...` | [The outer sandbox](#the-outer-sandbox) |
+| `'sandbox.mode: required' is no longer supported`, `'sandbox.<key>' is no longer supported` | [The outer sandbox](#the-outer-sandbox) |
 | `the agent worktree ... is not bound to the repository`, `the private object directory ... has been tampered with` | [The agent worktree and its objects](#the-agent-worktree-and-its-objects) |
 | merge verification keeps saying "inconclusive" | [The merge gate](#the-merge-gate) |
 | `status` shows a replan transaction (`REPLAN_REEXECUTE`, or `BLOCKED` with a journal) | [A replan](#a-replan) |
@@ -87,12 +87,12 @@ that sets `state_dir`), or run from another directory.
   claim labelled
   `snapshot`, `configuration`, `live` or `unknown`:
   [The recovery package](usage.md#the-recovery-package-and-status---live)),
-  the outer sandbox and its pin, and the validation evidence.
+  a pin to a removed `sandbox.mode`, and the validation evidence.
 - **`autoforge status --json`** prints the same state as one JSON document,
   with derived fields beside the raw ones: `replan_journal`,
   `acceptance_actions`, `operator_actions`, `pr_body_updates`,
   `review_certificate_status`,
-  `stop`, `recovery` and `outer_sandbox`. Both outputs are redacted.
+  `stop` and `recovery`. Both outputs are redacted.
 - **`<state dir>/logs/<run-id>/`** holds one directory per agent launch,
   `<seq>-<phase>-<attempt>/`, and `events.jsonl`, one line per launch and
   per operator action (an `unblock`, an accepted configuration change). In
@@ -331,7 +331,7 @@ error's text:
   this; and a Claude Code CLI that reported a model API error and exited
   without its result, the error saying `exited without a result event,
   after reporting API error <status>`), a result refused after its
-  corrections, a sandbox refusal, a
+  corrections, a
   GitHub failure or drift, a failed verification, and anything unknown.
 - **Refused even then:** when a process the launch started may still be
   running, or the platform could not look for one it left outside its
@@ -523,13 +523,10 @@ What happens depends on how the controller was stopped:
   group (`setsid`); and a second `Ctrl-C` cuts the teardown short. The
   interrupted launch's records do not say whether anything survived.
 - **`kill` (SIGTERM), a closed terminal (SIGHUP) or `kill -9`**: the
-  controller ends at once and does not stop the agent. Under the default
-  `sandbox.mode: disabled` the agent runs in a session of its own, so it,
-  or what it started (a test suite, a server), can keep running in the
-  issue's worktree: it holds no GitHub credential, so it pushes nothing,
-  but it can go on changing the worktree. Under an enforced outer sandbox
-  (`sandbox.mode: required`) what runs inside the sandbox dies with the
-  controller.
+  controller ends at once and does not stop the agent. The agent runs in a
+  session of its own, so it, or what it started (a test suite, a server),
+  can keep running in the issue's worktree: it holds no GitHub credential,
+  so it pushes nothing, but it can go on changing the worktree.
 - **A reboot** ends both.
 - **A closed laptop** suspends both. What follows when it wakes is not
   verified ([Known limitations](#known-limitations)); if the run stopped,
@@ -576,8 +573,9 @@ Two cases resume in a particular way:
 
 `--accept-config-change` is for `step`, `resume` and `unblock` when the
 configuration differs from the one the run was recorded under: its profile
-routing (provider, model, effort, limits), its agent worktree root, or a
-weaker `sandbox.mode` than the run is pinned to. Without it the command
+routing (provider, model, effort, limits) or its agent worktree root. It
+does not apply to a run pinned to a removed `sandbox.mode`
+([The outer sandbox](#the-outer-sandbox)). Without it the command
 exits 2, names each change and writes nothing; with it the change is
 written to the run log first and becomes the run's configuration. Bounds,
 the merge gate, the environment allow-list and the rest may change without
@@ -656,7 +654,7 @@ it:
 | the run | `<state dir>/state.json` | stays in its phase; `resume` continues it, a new `run` replaces it |
 | logs and read context | `<state dir>/logs/`, `<state dir>/read-context/` | kept |
 | the agent worktree | `<repo>/.git/autoforge/worktrees/<n>` | as the last agent left it, uncommitted work included; never deleted, moved or pruned: `git worktree remove` it once the issue is done and nothing still runs in it |
-| sandbox directories | `<repo>/.git/autoforge/sandbox/<n>/` (enforced launches only) | kept; remove them with the worktree |
+| sandbox directories | `<repo>/.git/autoforge/sandbox/<n>/`: an SDK provider's per-issue state, and what an enforced launch left there before #682 | kept; remove them with the worktree |
 | the branch and the PR | GitHub: `autoforge/<n>` and its PR, review comments, follow-up issues | stay open. The controller closes a PR only when a replan replaces it, and deletes a head branch only after merging it itself with `merge.delete_branch` |
 | local branches | none | the controller creates none (agents commit on a detached `HEAD`; the controller pushes to the remote branch) and deletes none |
 
@@ -776,61 +774,30 @@ The messages below are AutoForge's own refusals, grouped by subject.
 
 ### The outer sandbox
 
-- **"this host cannot enforce the outer sandbox: it cannot provide ..."**
-  (`SandboxCapabilityError`, exit 2; `sandbox.mode: required` or
-  `preferred`): the pre-launch gate refused the step. Nothing was launched,
-  saved or charged. `autoforge doctor` shows the same capability row; make
-  the host capable (install `bwrap`, allow unprivileged user namespaces, a
-  kernel with Landlock ABI 6 that booted with Landlock enabled; the row's
-  reason says which of the two a kernel lacks, see
-  [Compatibility](compatibility.md#outer-sandbox)), or set
-  `sandbox.mode: disabled` (logical isolation only), and run the same
-  command again.
-- **"the configuration file ... lies in ..., a tree that launches inside
-  the outer sandbox write"** (exit 2; also "is reached through ...", "has
-  N hard links" or "opens another file than its lookup walk was followed
-  to"; "the sandbox declaration of profile ... cannot be read" when a
-  provider's declaration could not be asked): under `required` or
-  `preferred` the `--config` file is where an enforced launch could
-  rewrite it, or is not shown not to be (#280). Nothing was run, launched or
-  written. "Is reached through" names a directory of such a tree the path
-  looks a name up in: a symbolic link leads there, or the path passes
-  through it before a `..`, which is followed as the command opens it,
-  never tidied. When the directory is a provider's (the message names
-  `$CLAUDE_CONFIG_DIR`, `$PI_CODING_AGENT_DIR` or `$OPENCODE_DB` and the
-  profiles whose launches write it), every enforced launch of that
-  provider writes it, wherever it lies. Move the file outside the
-  checkout, every worktree of the repository and every such directory,
-  for example to `~/.config/autoforge/`, and pass its own path; or give
-  the provider another directory; or set `sandbox.mode: disabled`.
-  `doctor` reports the same in its config row and runs none of the
-  commands the file names.
-- **"run ... is pinned to sandbox.mode ..., and this command's
-  sandbox.mode, ..., contains its launches less"** (exit 2): the command
-  runs under a weaker mode than the run was created under, often because
-  it was run without the run's `--config`. Nothing was written. Run it with
-  a configuration that sets the pinned mode, or repeat it with
-  `--accept-config-change` to continue under the weaker one (recorded in
-  the run log).
-- **"sandbox.read_only_paths[N] ... overlaps ..., which no launch may see":**
-  an operator read-only path names, contains or lies inside the state
-  directory, the lock, `<git common dir>/autoforge`, another worktree or
-  your checkout. Nothing was launched; narrow or remove the entry.
-- **"the sandbox cannot be established ..."** (`SandboxLaunchRefusedError`,
-  the sandbox enforced): the launch did not run, and nothing ran
-  without the sandbox. The message names the cause: a backend that failed
-  to set the sandbox up after the gate passed, a sandbox directory that is a link, or a path and the
-  policy rule it breaks ("sandbox policy refuses <path>: <rule>"), such as
-  a `CLAUDE_CONFIG_DIR`, `OPENCODE_DB` directory or `PI_CODING_AGENT_DIR`
-  inside the provider's own configuration directory
-  ([Configuration: provider credentials](configuration.md#provider-credentials-under-required)).
-  For an agent the phase is unchanged: fix the cause, or set
-  `sandbox.mode: disabled`, and `resume`. A refused validation command
-  leaves the phase unverified; a refused pre-merge command blocks the merge
-  like a failing one. "the agent was not launched: the strict import ...
-  failed" is the same refusal, in either mode, for objects an earlier
-  enforced launch left in the issue's private object directory that the
-  controller cannot import; inspect the directory before resuming.
+The outer sandbox was removed in #682
+([Security boundaries](security.md#there-is-no-outer-sandbox)).
+
+- **"'sandbox.mode: required' is no longer supported"** (or `preferred`;
+  exit 2, from every command and `doctor`'s config row): the configuration
+  names a removed mode. Nothing was run. Set `sandbox.mode: disabled` or
+  delete the key, and run the same command again.
+- **"'sandbox.validation_network' is no longer supported"** (or
+  `premerge_network`, `read_only_paths`; exit 2): a key only an enforced
+  launch read. A configuration copied from an older
+  `autoforge.example.yaml` sets all three. Delete them.
+- **"run ... is pinned to sandbox.mode ..., a mode removed with the outer
+  sandbox (#682)"** (exit 2, from `step`, `resume` and `unblock`, their dry
+  runs included): the run was created under `required` or `preferred`.
+  Nothing was written, and `--accept-config-change` does not apply.
+  Abandon the run: `autoforge run --issue <ISSUE_URL> --force` starts a
+  new one for a standalone run, and `autoforge epic archive <EPIC_URL>
+  <ISSUE>` releases an issue of a scheduler's namespace. The run's pull
+  request and branch on GitHub are left as they are: close or reuse them
+  yourself.
+- **"the agent was not launched: the strict import ... failed":** objects
+  an earlier enforced launch left in the issue's private object directory
+  that the controller cannot import. Inspect the directory
+  ([below](#the-agent-worktree-and-its-objects)) before resuming.
 
 ### The agent worktree and its objects
 
@@ -1015,11 +982,10 @@ not by a test, and no recorded manual run covers them yet:
 - **The exit status of `Ctrl-C`.** 130 is Python's status for an uncaught
   `KeyboardInterrupt`, which the CLI does not catch; no test checks it.
 - **An agent outliving a killed or interrupted controller.** That an
-  unsandboxed agent keeps running after the controller is killed with
-  SIGTERM, SIGHUP or SIGKILL, and that an enforced sandbox's agent dies
-  with it, follows from the executor's design
-  ([ADR 0002 §4e](adr/0002-executor-nothing-outlives-the-invocation.md#4e-amendment-sandboxed-launches-167-2026-10-12));
-  no test kills a standalone controller to show either. S1's tests show the
+  agent keeps running after the controller is killed with SIGTERM, SIGHUP
+  or SIGKILL follows from the executor's design
+  ([ADR 0002](adr/0002-executor-nothing-outlives-the-invocation.md));
+  no test kills a standalone controller to show it. S1's tests show the
   teardown an interrupt triggers ending a group that obeys it; what it
   cannot reach or kill is ADR 0002's documented limit, not a tested
   outcome of `Ctrl-C`.

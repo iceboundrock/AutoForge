@@ -17,9 +17,8 @@ cli.py              subcommands run / step / resume / unblock / status / doctor,
 config.py           configuration loading and validation; owns config defaults and keys
 doctor.py           read-only environment checks; the scheduler rows (settings, and with
                     `--epic` the coordination root and the EPIC's graph, #183)
-doctor_sandbox.py   doctor's outer-sandbox rows: capability and mode outcome, policy by
-                    class, provider declarations and sandboxed --version, operator paths,
-                    hard links, sandbox directories, TCP listeners; read-only (#169)
+doctor_sandbox.py   the outer sandbox's doctor rows (#169), which doctor no longer runs
+                    since the sandbox's removal (#682); kept until its code goes
 engine.py           ControllerEngine: phase orchestration, verification calls, recovery
 transitions.py      Phase enum, LEGAL_EDGES / UNBLOCK_TARGETS, decide_next_phase
 profiles.py         execution-profile routing (which provider/model/effort per phase/round)
@@ -213,8 +212,8 @@ config_fingerprint.py  the recorded configuration of a REMOTE run (profile routi
 config_placement.py whether a --config file lies where an enforced launch could rewrite
                     it: what sandbox_policy's rule is asked about, gathered from the
                     repository and every provider's declaration; needs no engine (#280)
-sandbox_pin.py      the sandbox.mode every run is pinned to; step/resume/unblock refuse
-                    a weaker one unless --accept-config-change (#280)
+sandbox_pin.py      the sandbox.mode every run is pinned to (#280); step/resume/unblock
+                    refuse a run pinned to a removed mode, whatever the command says (#682)
 git_workspace.py    the controller's git reader of a working tree: root, git dirs, HEAD,
                     branch, status; hardened, no optional lock, reads no configuration
                     (ADR 0009 C1, #386)

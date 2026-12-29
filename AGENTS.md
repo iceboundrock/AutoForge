@@ -69,15 +69,17 @@ operator.
   independently re-verified, and why side effects are checkpointed before
   they are performed. The controller itself is not distributed.
 - Three isolation terms, never interchangeable (ADR 0005): **logical
-  isolation** is what every launch gets in every mode (the per-issue
-  worktree, the allow-listed environment, the controller's own `gh`, git
-  and shell configuration); the **outer sandbox** is the OS-enforced
-  filesystem, process and IPC boundary `sandbox.mode` adds on Linux; a
+  isolation** is what every launch gets (the per-issue worktree, the
+  allow-listed environment, the controller's own `gh`, git and shell
+  configuration); the **outer sandbox** was the OS-enforced filesystem,
+  process and IPC boundary `sandbox.mode: required` added on Linux; a
   launch is **enforced** only when it actually ran inside it (its record
-  says `enforced: true`). `disabled` is logical isolation only; `required`
-  refuses a host that cannot enforce before anything of the step is saved
-  or launched; `preferred` is kept as a name for `required` (ADR 0009 D7).
-  Never describe a launch under `disabled` as sandboxed.
+  says `enforced: true`). The outer sandbox is removed (#682, ADR 0016
+  §12): `disabled`, logical isolation only, is the only mode, a
+  configuration naming `required` or `preferred` is refused, and so is a
+  run pinned to either. Isolation of the operator's machine is the agent
+  CLIs', which AutoForge neither enforces nor observes. Never describe a
+  launch as sandboxed or enforced.
 
 ### The code under work lives on a feature branch or a worktree
 
@@ -226,7 +228,9 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        superseded by ADR 0009 but for what it says of `safefs.py`,
                                        executor: nothing an agent starts outlives its invocation,
                                        Pi provider, authority boundary and typed external effects,
-                                       outer sandbox and host-resource capability model,
+                                       outer sandbox and host-resource capability model
+                                       (retired in #682: a record of the removed bwrap
+                                       sandbox, but for D6.3 and D6.5),
                                        candidate validation evidence and review certificates,
                                        SDK providers: isolated helpers, interaction contract,
                                        parallel EPIC scheduler: authority, run identity, claims, locks;
@@ -251,8 +255,8 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        ADR 0005 §12 specifies;
                                        the container sandbox backend (accepted with
                                        required changes, retired in #628): the
-                                       lifecycle seam, which bwrap still runs
-                                       through, and a record of the rest;
+                                       lifecycle seam, which no launch runs
+                                       through since #682, and a record of the rest;
                                        remote execution sandboxes (accepted as a
                                        no-go, nothing in the package): the provider
                                        comparison, the remote contract R1 to R10, the
@@ -288,7 +292,10 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        baseline, and #617 as a first slice;
                                        amended with D9's exceptions: #651's
                                        inline review comments and #643's
-                                       PR title beside its description)
+                                       PR title beside its description;
+                                       amended by #682: the bwrap outer
+                                       sandbox removed, `disabled` the only
+                                       mode, no protocol change)
 docs/README.md                         human-oriented documentation index, by intent
 docs/non-code-rules.md                 writing and publishing rules for every non-code artifact
 docs/getting-started.md                operator guide: a first run from nothing, step by step, and the

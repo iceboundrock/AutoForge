@@ -36,7 +36,7 @@ short:
 
 | You need | Version | Why |
 |---|---|---|
-| Linux on x86_64, or macOS on Apple Silicon | | Both are tested in CI; macOS on Apple Silicon has no outer sandbox ([Compatibility](compatibility.md#operating-system-and-architecture)); Intel Macs are untested and Windows does not work |
+| Linux on x86_64, or macOS on Apple Silicon | | Both are tested in CI ([Compatibility](compatibility.md#operating-system-and-architecture)); Intel Macs are untested and Windows does not work |
 | Python | 3.11 or 3.12 | the interpreters CI tests; `uv` can install one (`uv python install 3.12`) |
 | [`uv`](https://docs.astral.sh/uv/) | | installs AutoForge into an environment of its own |
 | git, with your name and e-mail address set | | any recent version; `doctor` checks that `git --version` runs. The implementer commits as you: see the identity below |
@@ -339,7 +339,6 @@ On a first run, expect these rows:
 | `default branch requires checks` | `WARN ... no rule requires a status check` (with the merge gate closed) | expected on a new repository, and on an existing one whose rules do not require the checks `safety.required_checks` names; see [Required checks](#3-choose-and-prepare-a-repository). It becomes a `FAIL` if you open the merge gate |
 | | `SKIP` | the rules could not be read: the plan offers none (a private repository on GitHub Free), or the token cannot read them. The row names which, and the way out |
 | `pull request check runs readable` | `SKIP ... UNKNOWN: no recently updated open pull request ... has a check result` | nothing to try it on yet. It matters only with the merge gate open |
-| `outer sandbox: mode (disabled)` | `WARN` | agents run as you, without the outer sandbox. That is the default; [Security boundaries](security.md#the-outer-sandbox-is-opt-in-and-linux-only) explains the choice |
 | `config` | `FAIL` | the file is missing or wrong; the row and [section 7](#7-common-first-run-failures) say which |
 | `controller` | `OK autoforge <version> (protocol <n>) imported from <path>, python <path>; reads state protocol ...` | never fails: the AutoForge code this command line runs, by the file Python imported, and the run protocols it reads. With several installs or checkouts, check it is the one you meant ([A run a newer controller wrote](usage.md#a-run-a-newer-controller-wrote)) |
 
