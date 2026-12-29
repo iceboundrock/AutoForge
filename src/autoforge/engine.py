@@ -651,7 +651,7 @@ from .sandbox_lifecycle import (
     Verified,
     enter,
 )
-from .sandbox_pin import MODE_KEY, SandboxPin, removed_mode_refusal
+from .sandbox_pin import MODE_KEY, SandboxPin, refuse_removed_pin
 from .sandbox_pin import SOURCE_ACCEPTED as PIN_ACCEPTED
 from .sandbox_pin import SOURCE_STRENGTHENED as PIN_STRENGTHENED
 from .sandbox_pin import SOURCE_UPGRADED as PIN_UPGRADED
@@ -2375,11 +2375,11 @@ class ControllerEngine:
                     f"resolved from the checkout's git directory ({exc})"
                 )
             changes = recorded.fingerprint.changes(current)
+        # Every stronger pin is removed (#682): the downgrade below goes with the enforced path.
+        refuse_removed_pin(
+            state, words, self.cli_global_flags, scheduler=bool(self.continue_command)
+        )
         pin = SandboxPin.from_dict(state.sandbox_pin) if state.sandbox_pin else None
-        # Every pin stronger than disabled names a removed mode (#682), so the downgrade
-        # below can no longer happen; it goes with the rest of the enforced path.
-        if pin is not None and pin.removed:
-            raise ConfigurationError(removed_mode_refusal(pin, state.run_id, words))
         mode = self.config.sandbox.mode
         direction = pin.direction(mode) if pin is not None else 0
         downgrade = (

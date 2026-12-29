@@ -1993,9 +1993,11 @@ or enforced ([Security boundaries](security.md#there-is-no-outer-sandbox)).
   keys is refused at load, by every command and by `doctor`
   ([Configuration: outer sandbox](configuration.md#outer-sandbox)).
 - A run created under `required` or `preferred` is refused by `step`,
-  `resume` and `unblock`, `--accept-config-change` or not, before any
-  phase executes and with nothing written. `status` shows the pin. Start a
-  new run with `run --issue ... --force`, or `epic archive` the issue of a
+  `resume` and `unblock`, `--accept-config-change` or not, in every phase,
+  before any phase executes and with nothing written. `status` shows the
+  pin. Start a new run with `run --issue ... --force`, given the
+  `--config` and `--state-dir` the old run used (`--force` replaces the
+  run of the state directory it selects), or `epic archive` the issue of a
   scheduler's namespace; the old run's pull request and branch on GitHub
   are left as they are.
 

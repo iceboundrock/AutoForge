@@ -690,6 +690,29 @@ def test_a_resumed_state_passes_the_recorded_configuration_gate(world, capsys):
     assert w.provider.calls[-1].profile.model == "openai/another-model"
 
 
+def test_a_worker_refuses_a_run_pinned_to_a_removed_mode(world, capsys):
+    """#682 (PR #683 R1): a worker refuses a resumed run pinned to a removed
+    mode with nothing written, and names the scheduler's release of the issue,
+    never a standalone ``run --force`` (which refuses a namespace's state)."""
+    w = world({})
+    _requesting(w, lambda: request_stop(w.root, 1, StopMode.DRAIN))
+    assert w.run(w.admit()) == 0
+    assert w.state().phase is Phase.REVIEW
+    w.end_worker()
+    os.unlink(stop_request_path(w.root, 1))
+    data = json.loads(w.ns.state_file.read_text())
+    data["sandbox_pin"]["mode"] = "required"
+    w.ns.state_file.write_text(json.dumps(data))
+    before = w.ns.state_file.read_bytes()
+    capsys.readouterr()
+    assert w.run(w.admit()) == 2
+    err = capsys.readouterr().err
+    assert "a mode removed with the outer sandbox (#682)" in err
+    assert f"epic archive {EPIC} 2' releases the issue for the scheduler" in err
+    assert "run --force" not in err
+    assert w.ns.state_file.read_bytes() == before
+
+
 # -- parity -------------------------------------------------------------------------------
 
 

@@ -62,7 +62,7 @@ import sys
 import termios
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -180,7 +180,7 @@ from .review_provenance import ProvenanceReport, unjournaled_review_report
 from .review_provenance import applies as unjournaled_review_applies
 from .run_binding import EpicBinding
 from .run_namespace import inside_scheduler_root, namespace_issue_of_state_dir
-from .sandbox_pin import SandboxPin
+from .sandbox_pin import SandboxPin, refuse_removed_pin
 from .sandbox_policy import absolute_spelling
 from .scheduler import EpicScheduler, SchedulerInputs
 from .scheduler_stop import StopMode
@@ -790,13 +790,26 @@ def _check_configuration(engine: ControllerEngine, args, *words: str, dry_run: b
     when this invocation's configuration differs from the run's (#219),
     unless ``--accept-config-change``, and (``ConfigurationError``, exit 2)
     when the run is pinned to a removed ``sandbox.mode`` (#682), whatever
-    the flag says; prints the engine's notice on stderr.
+    the flag says; prints the engine's notice on stderr. The commands refuse
+    that pin earlier too, in every phase (:func:`_refuse_removed_pin`).
     """
     notice = engine.check_run_configuration(
         words, accept_change=bool(getattr(args, "accept_config_change", False)), dry_run=dry_run
     )
     if notice:
         print(redact(f"autoforge: {notice}"), file=sys.stderr)
+
+
+def _refuse_removed_pin(engine: ControllerEngine, words: Sequence[str]) -> None:
+    """:func:`refuse_removed_pin` of the loaded run, its restart spelled as this process was run."""
+    state = engine.state
+    assert state is not None, "the run is loaded first"
+    refuse_removed_pin(
+        state,
+        words,
+        engine.cli_global_flags,
+        scheduler=bool(engine.continue_command),
+    )
 
 
 def _guard_scheduler_ownership(engine: ControllerEngine, issue_url: str, command: str) -> None:
@@ -1971,6 +1984,7 @@ def cmd_step(args) -> int:
     if args.dry_run:
         # Read-only: no lock, nothing written.
         state = engine.load()
+        _refuse_removed_pin(engine, ("step",))
         if state.phase not in TERMINAL_PHASES:
             _check_configuration(engine, args, "step", dry_run=True)
         outcome = engine.step(dry_run=True, allow_merge=args.allow_merge)
@@ -1985,6 +1999,7 @@ def cmd_step(args) -> int:
         engine.require_checkpoint_owner(standalone="step")
         state = engine.load()
         _guard_scheduler_ownership(engine, state.current_issue_url, "step")
+        _refuse_removed_pin(engine, ("step",))
         if state.phase not in TERMINAL_PHASES:
             _check_configuration(engine, args, "step", dry_run=False)
         _attach_terminal(engine)
@@ -1998,6 +2013,9 @@ def cmd_resume(args) -> int:
     if args.dry_run:
         # Read-only: no lock, nothing written.
         state = engine.load()
+        # Before the held and terminal answers below, which would otherwise report
+        # success for, or name a continuation of, a run every command refuses (#682).
+        _refuse_removed_pin(engine, ("resume",))
         rc = _resume_holding_state(engine, state, args.allow_merge, dry_run=True)
         if rc is not None:
             return rc
@@ -2015,6 +2033,7 @@ def cmd_resume(args) -> int:
         engine.require_checkpoint_owner(standalone="resume")
         state = engine.load()
         _guard_scheduler_ownership(engine, state.current_issue_url, "resume")
+        _refuse_removed_pin(engine, ("resume",))
         rc = _resume_holding_state(engine, state, args.allow_merge)
         if rc is not None:
             return rc
@@ -2052,6 +2071,7 @@ def cmd_unblock(args) -> int:
     if args.dry_run:
         # Reads GitHub; writes nothing (no state, no run log, no lock).
         state = engine.load()
+        _refuse_removed_pin(engine, words)
         if state.phase == Phase.BLOCKED:
             _check_configuration(engine, args, *words, dry_run=True)
         outcome = engine.unblock(
@@ -2074,6 +2094,7 @@ def cmd_unblock(args) -> int:
         engine.require_checkpoint_owner()
         state = engine.load()
         _guard_scheduler_ownership(engine, state.current_issue_url, "unblock")
+        _refuse_removed_pin(engine, words)
         if state.phase == Phase.BLOCKED:
             _check_configuration(engine, args, *words, dry_run=False)
         outcome = engine.unblock(

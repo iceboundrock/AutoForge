@@ -184,10 +184,46 @@ def test_a_run_pinned_to_a_removed_mode_is_refused_whatever_the_command_says(
             assert "a mode removed with the outer sandbox (#682)" in message
             assert "'resume' refuses before any phase executes; nothing was written" in message
             assert "--accept-config-change does not apply" in message
-            assert "'autoforge run --issue <ISSUE_URL> --force'" in message
-            assert "'autoforge epic archive <EPIC_URL> <ISSUE>'" in message
+            # The restart is spelled for this run, with this process's flags (none here).
+            state = later.state
+            number = state.current_issue_url.rsplit("/", 1)[-1]
+            assert (
+                f"'autoforge run --force --epic {state.epic_url} --issue "
+                f"{state.current_issue_url}' for a standalone run, or 'autoforge epic archive "
+                f"{state.epic_url} {number}' if this state directory is a scheduler "
+                "namespace's"
+            ) in message
     assert eng.paths.state_file.read_bytes() == before
     assert _events(eng) == []
+
+
+def test_a_removed_pin_restart_keeps_the_flags_that_selected_the_run(tmp_path):
+    """#682 (PR #683 R1): ``run --force`` replaces the checkpoint of the state
+    directory it selects, so the restart a refusal names repeats ``--config``
+    and ``--state-dir`` as given; ``epic archive`` takes no ``--state-dir``,
+    and a scheduler namespace's run is offered only that."""
+    eng = _created(tmp_path, SANDBOX_REQUIRED)
+    later = _invocation(eng, SANDBOX_DISABLED)
+    later.cli_global_flags = ("--config", "my conf.yaml", "--state-dir", "custom/sd")
+    state = later.state
+    number = state.current_issue_url.rsplit("/", 1)[-1]
+    with pytest.raises(ConfigurationError) as exc:
+        later.check_run_configuration(("step",))
+    message = str(exc.value)
+    assert (
+        f"'autoforge --config 'my conf.yaml' --state-dir custom/sd run --force --epic "
+        f"{state.epic_url} --issue {state.current_issue_url}' for a standalone run"
+    ) in message
+    assert f"'autoforge --config 'my conf.yaml' epic archive {state.epic_url} {number}'" in message
+    later.continue_command = ("--config", "my conf.yaml", "epic", "resume", state.epic_url)
+    with pytest.raises(ConfigurationError) as exc:
+        later.check_run_configuration(("epic", "resume", state.epic_url))
+    message = str(exc.value)
+    assert "run --force" not in message
+    assert (
+        f"'autoforge --config 'my conf.yaml' epic archive {state.epic_url} {number}' releases "
+        "the issue for the scheduler"
+    ) in message
 
 
 def test_a_removed_pin_is_refused_before_a_drifted_configuration_is_offered(tmp_path):

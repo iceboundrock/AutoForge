@@ -162,8 +162,9 @@ logical isolation only, is the only mode, and it is not a sandbox.
 - A run created under `required` or `preferred` is refused by `step`,
   `resume` and `unblock`, even with `--accept-config-change`, because
   continuing would give its later launches less containment than its
-  earlier ones. Start a new run (`run --issue ... --force`, or
-  `epic archive` for an issue of a scheduler's namespace). `status`
+  earlier ones. Start a new run (`run --issue ... --force` with the old
+  run's `--config` and `--state-dir`, or `epic archive` for an issue of a
+  scheduler's namespace). `status`
   shows such a pin.
 - Isolation of the machine is the agent CLI's, if it has any. Claude Code
   can sandbox the commands its shell tools run, through its own settings;

@@ -6287,7 +6287,8 @@ def test_a_run_pinned_to_a_removed_sandbox_mode_is_refused_and_can_be_replaced(
         assert f"is pinned to sandbox.mode {pinned} (created " in err, err
         assert f"'{command[0]}' refuses before any phase executes; nothing was written" in err
         assert "--accept-config-change does not apply" in err
-        assert "'autoforge run --issue <ISSUE_URL> --force'" in err
+        assert f"'autoforge --state-dir {sd} run --force --epic {EPIC} --issue {ISSUE}'" in err
+        assert f"'autoforge epic archive {EPIC} 2'" in err
     assert _files(sd) == before
     assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
 
@@ -6295,6 +6296,77 @@ def test_a_run_pinned_to_a_removed_sandbox_mode_is_refused_and_can_be_replaced(
                      "--max-steps", "1"]) == 0  # fmt: skip
     pin = load_state(path).sandbox_pin
     assert (pin["mode"], pin["source"]) == ("disabled", "created")
+
+
+def _pin_removed(sd: str, pinned: str = "required", phase: Phase | None = None) -> str:
+    """Rewrite the run in ``sd`` as a run before #682 saved it: pinned to ``pinned``."""
+    path = os.path.join(sd, "state.json")
+    state = load_state(path)
+    state.sandbox_pin = {**state.sandbox_pin, "mode": pinned}
+    if phase is not None:
+        state.phase = phase
+    save_state(state, path)
+    return path
+
+
+def test_a_removed_pin_restart_replaces_the_refused_run_and_no_other(
+    tmp_path, capsys, monkeypatch, fakes
+):
+    """#682 (PR #683 R1): the restart a refusal prints repeats the
+    ``--state-dir`` that selected the refused run. Run as printed, it
+    replaces that run; a run of another issue in the default state directory
+    is untouched (a restart without the flag would have replaced it)."""
+    monkeypatch.chdir(tmp_path)
+    fakes["gh"].add_issue(ISSUE3, "Other")
+    default = str(tmp_path / ".autoforge")
+    custom = str(tmp_path / "custom")
+    assert cli.main(["run", "--epic", EPIC, "--issue", ISSUE3, "--max-steps", "1"]) == 0
+    assert cli.main(["--state-dir", custom, "run", "--epic", EPIC, "--issue", ISSUE,
+                     "--max-steps", "1"]) == 0  # fmt: skip
+    kept = _files(default)
+    refused = load_state(_pin_removed(custom)).run_id
+    capsys.readouterr()
+    assert cli.main(["--state-dir", custom, "resume"]) == 2
+    err = capsys.readouterr().err
+    start = err.index("start a new one: '") + len("start a new one: '")
+    restart = shlex.split(err[start : err.index("' for a standalone run", start)])
+    assert restart[:3] == ["autoforge", "--state-dir", custom], restart
+    assert cli.main([*restart[1:], "--max-steps", "1"]) == 0
+    replaced = load_state(os.path.join(custom, "state.json"))
+    assert replaced.run_id != refused and replaced.sandbox_pin["mode"] == "disabled"
+    assert _files(default) == kept
+
+
+@pytest.mark.parametrize("phase", [Phase.READY_FOR_MERGE, Phase.BLOCKED, Phase.DONE])
+def test_a_removed_pin_is_refused_in_a_held_or_terminal_phase(
+    tmp_path, capsys, monkeypatch, fakes, phase
+):
+    """#682 (PR #683 R2): ``resume`` answers a held READY_FOR_MERGE and a
+    terminal phase before it executes anything, and ``step`` and ``unblock``
+    skip the configuration check there; the removed pin is refused first, in
+    every phase and in a dry run, so no command reports success for the run
+    or names a continuation that must fail. Nothing is written."""
+    monkeypatch.chdir(tmp_path)
+    sd = str(tmp_path / ".autoforge")
+    assert cli.main(["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE,
+                     "--max-steps", "1"]) == 0  # fmt: skip
+    _pin_removed(sd, "preferred", phase)
+    before = _files(sd)
+    capsys.readouterr()
+    for command in (
+        ["resume"],
+        ["resume", "--dry-run"],
+        ["step"],
+        ["step", "--dry-run"],
+        ["unblock", "--reason", "x"],
+        ["unblock", "--reason", "x", "--dry-run"],
+    ):
+        assert cli.main(["--state-dir", sd, *command]) == 2, command
+        err = capsys.readouterr().err
+        assert f"'{command[0]}' refuses before any phase executes; nothing was written" in err
+        assert "Ready for merge" not in err
+    assert _files(sd) == before
+    assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
 
 
 def test_the_scheduler_worker_entry_point_is_hidden_and_routed(monkeypatch, capsys):

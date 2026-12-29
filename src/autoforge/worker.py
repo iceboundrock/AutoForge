@@ -81,6 +81,7 @@ from .errors import (
 from .locking import ControllerLock, IssueRunLock, repository_lock_path
 from .redaction import redact
 from .run_namespace import IssueNamespace, issue_namespace, load_binding
+from .sandbox_pin import refuse_removed_pin
 from .scheduler_state import ClaimKind, load_claim_file, load_scheduler_state
 from .scheduler_stop import read_stop_request
 from .transitions import STOP_PHASES, Phase, issue_settlement
@@ -503,6 +504,13 @@ def _run(
                 or parse_issue_url(state.epic_url).number != args.epic
             ):
                 _refuse(f"the namespace's state is not issue #{args.issue} of EPIC #{args.epic}")
+            # In every phase, a stop phase included (#682).
+            refuse_removed_pin(
+                state,
+                ("epic", "resume", started.epic_url),
+                engine.cli_global_flags,
+                scheduler=True,
+            )
             if state.phase not in WORKER_STOP_PHASES:
                 notice = engine.check_run_configuration(
                     ("epic", "resume", started.epic_url),

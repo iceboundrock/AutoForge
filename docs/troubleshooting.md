@@ -786,12 +786,17 @@ The outer sandbox was removed in #682
   launch read. A configuration copied from an older
   `autoforge.example.yaml` sets all three. Delete them.
 - **"run ... is pinned to sandbox.mode ..., a mode removed with the outer
-  sandbox (#682)"** (exit 2, from `step`, `resume` and `unblock`, their dry
-  runs included): the run was created under `required` or `preferred`.
-  Nothing was written, and `--accept-config-change` does not apply.
-  Abandon the run: `autoforge run --issue <ISSUE_URL> --force` starts a
-  new one for a standalone run, and `autoforge epic archive <EPIC_URL>
-  <ISSUE>` releases an issue of a scheduler's namespace. The run's pull
+  sandbox (#682)"** (exit 2, from `step`, `resume` and `unblock` in every
+  phase, their dry runs included, and from a scheduler's worker): the run
+  was created under `required` or `preferred`. Nothing was written, and
+  `--accept-config-change` does not apply. Abandon the run with the
+  command the refusal and `status` print: `autoforge run --force --epic
+  <EPIC_URL> --issue <ISSUE_URL>` for a standalone run, with the
+  `--config` and `--state-dir` the refused command was given, or
+  `autoforge epic archive <EPIC_URL> <ISSUE>` for an issue of a
+  scheduler's namespace. Keep those flags: `--force` replaces the run of
+  the state directory it selects, so without them it replaces another
+  run and leaves this one. The run's pull
   request and branch on GitHub are left as they are: close or reuse them
   yourself.
 - **"the agent was not launched: the strict import ... failed":** objects

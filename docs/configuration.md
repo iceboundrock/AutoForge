@@ -1191,9 +1191,11 @@ and no launch is sandboxed or enforced
 - **A run pinned to a removed mode.** A run records the `sandbox.mode` it
   was created under (#280). One created under `required` or `preferred`
   is refused by `step`, `resume` and `unblock`, `--accept-config-change`
-  or not, with nothing written. Start a new run: `run --issue ... --force`
-  for a standalone run, `epic archive` for an issue of a scheduler's
-  namespace. `status` shows the pin. The state file is unchanged, so no
+  or not, in every phase and with nothing written. Start a new run:
+  `run --issue ... --force` for a standalone run, given the `--config`
+  and `--state-dir` the old run used (`--force` replaces the run of the
+  state directory it selects, whichever that is), `epic archive` for an
+  issue of a scheduler's namespace. `status` shows the pin. The state file is unchanged, so no
   protocol number changes.
 - **What holds in every mode.** The controller reads an issue worktree's
   HEAD through the git common dir and imports the agent's objects
