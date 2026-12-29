@@ -42,6 +42,7 @@ from autoforge.recovery_package import (
     GUIDE_READY,
     GUIDE_REPLAN,
     GUIDE_RESUME,
+    GUIDE_SANDBOX,
     GUIDE_SCHEDULER,
     GUIDE_STATE,
     GUIDE_STOPPED,
@@ -1247,7 +1248,9 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
     ``validation`` parses GitHub URLs and reads nothing: a saved FIX plan's deferral to
     the run's own issue is told by issue identity, as FIX tells it (PR #470 R6-F1).
     ``pr_description`` holds K12's operator text, pure, so a recovery step words a
-    title-only update as the engine does (PR #653 R1-F2)."""
+    title-only update as the engine does (PR #653 R1-F2). ``sandbox_pin`` parses the
+    run's pin, pure, which ``state`` already imports: a run pinned to a removed mode is
+    offered no continuation (PR #683 R3)."""
     tree = ast.parse((SRC / "recovery_package.py").read_text())
     imported = set()
     for node in ast.walk(tree):
@@ -1266,6 +1269,7 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
         ".loop_guard",
         ".pr_description",
         ".redaction",
+        ".sandbox_pin",
         ".state",
         ".stop_classification",
         ".transitions",
@@ -1281,6 +1285,7 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
         GUIDE_REPLAN,
         GUIDE_STOPPED,
         GUIDE_RESUME,
+        GUIDE_SANDBOX,
         GUIDE_STATE,
         GUIDE_READY,
         GUIDE_PR_BODY,

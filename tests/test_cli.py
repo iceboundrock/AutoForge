@@ -6369,6 +6369,40 @@ def test_a_removed_pin_is_refused_in_a_held_or_terminal_phase(
     assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
 
 
+@pytest.mark.parametrize("phase", [None, Phase.BLOCKED, Phase.READY_FOR_MERGE])
+def test_status_offers_no_continuation_of_a_run_pinned_to_a_removed_mode(
+    tmp_path, capsys, monkeypatch, fakes, phase
+):
+    """#682 (PR #683 R3): the recovery package of a run every command refuses
+    names no 'resume' or 'unblock'; it names the restart, spelled with the
+    state directory, in the human status and in ``status --json`` alike. At
+    READY_FOR_MERGE only the hand merge stands."""
+    monkeypatch.chdir(tmp_path)
+    sd = str(tmp_path / "custom")
+    assert cli.main(["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE,
+                     "--max-steps", "1"]) == 0  # fmt: skip
+    _pin_removed(sd, "required", phase)
+    capsys.readouterr()
+    assert cli.main(["--state-dir", sd, "status", "--json"]) == 0
+    steps = json.loads(capsys.readouterr().out)["recovery"]["next"]
+    commands = [step["command"] for step in steps]
+    assert not any(" resume" in c or " unblock" in c or " step" in c for c in commands), steps
+    assert cli.main(["--state-dir", sd, "status"]) == 0
+    out = capsys.readouterr().out
+    restart = shlex.join(
+        ["autoforge", "--state-dir", sd, "run", "--force", "--epic", EPIC, "--issue", ISSUE]
+    )
+    if phase is Phase.READY_FOR_MERGE:
+        assert commands == [""] and "by hand on GitHub" in steps[0]["text"]
+        assert "resume --allow-merge" not in out
+        return
+    assert restart in commands
+    assert restart in out
+    assert (
+        "autoforge resume" not in out and "autoforge --state-dir" + " " + sd + " resume" not in out
+    )
+
+
 def test_the_scheduler_worker_entry_point_is_hidden_and_routed(monkeypatch, capsys):
     """``epic _worker`` (#182) is the scheduler's, not an operator's: no parser, no help."""
     import autoforge.worker as worker_module

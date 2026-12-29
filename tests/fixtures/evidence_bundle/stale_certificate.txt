@@ -66,7 +66,7 @@ journal.records = - | absent no_entry_saved | saved, snapshot at <time 1> | stat
 journal.not_observed = - | absent no_entry_saved | saved, snapshot at <time 1> | state.effect_records
 recovery_audit.records = - | absent no_decision_held | saved, snapshot at <time 1> | state.auto_recovery
 recovery_audit.not_observed = - | absent no_decision_held | saved, snapshot at <time 1> | state.auto_recovery
-forbidden.resume = true | available | saved, snapshot at <time 1> | package.forbidden
+forbidden.sandbox-pin = true | available | saved, snapshot at <time 1> | package.forbidden
 preserve.worktree = true | available | configuration, configuration at - | package.preserve
 
 excerpts: []
@@ -75,5 +75,5 @@ omitted state.controller_version: 1 not_allowlisted
 omitted state.created_at: 1 not_allowlisted
 omitted state.mode: 1 not_allowlisted
 omitted state.prompt_version: 1 not_allowlisted
-omitted package.next: 5 commands
+omitted package.next: 1 commands
 omitted package.diagnosis.remedy: 1 commands

@@ -65,6 +65,7 @@ from .evidence import canonical_json
 from .loop_guard import step_budget_reason
 from .pr_description import pr_update_set_text, pr_update_words
 from .redaction import redact
+from .sandbox_pin import SandboxPin
 from .state import MAX_DECLINES_PER_ROUND, AutoForgeState
 from .stop_classification import (
     REASON_FAMILY,
@@ -96,6 +97,7 @@ GUIDE_WAITS = "docs/troubleshooting.md#the-run-waits-for-you-acceptance-and-oper
 GUIDE_REPLAN = "docs/troubleshooting.md#a-replan"
 GUIDE_STOPPED = "docs/troubleshooting.md#blocked-failed-or-state-unchanged"
 GUIDE_RESUME = "docs/troubleshooting.md#resume-unblock-or-a-new-run"
+GUIDE_SANDBOX = "docs/troubleshooting.md#the-outer-sandbox"
 GUIDE_STATE = "docs/troubleshooting.md#find-the-run-and-read-its-state"
 GUIDE_READY = "docs/usage.md#ready_for_merge-a-human-merges-unless-the-gate-is-open"
 GUIDE_PR_BODY = "docs/usage.md#when-a-fix-replaces-the-pr-description"
@@ -1424,10 +1426,46 @@ class _Builder:
         )
 
     # -- the sections ---------------------------------------------------------------------
+    def removed_pin(self) -> SandboxPin | None:
+        """The run's pin when it names a mode the outer sandbox's removal took (#682)."""
+        if not self.state.sandbox_pin:
+            return None
+        pin = SandboxPin.from_dict(self.state.sandbox_pin)
+        return pin if pin.removed else None
+
+    def abandoned(self, pin: SandboxPin) -> None:
+        """A run no command continues (#682): what it holds, then a new run.
+
+        ``step``, ``resume`` and ``unblock``, and a scheduler's worker, refuse
+        it in every phase, so the package offers none of them: what is
+        pending and what to preserve still stand, and the next step replaces
+        or releases the run.
+        """
+        self.guide = GUIDE_SANDBOX
+        self.forbidden.append(
+            self.snap(
+                "sandbox-pin",
+                f"'step', 'resume' and 'unblock', and the scheduler's workers: the run is "
+                f"pinned to sandbox.mode {pin.describe()}, a mode removed with the outer "
+                "sandbox (#682), and each refuses it, --accept-config-change or not",
+            )
+        )
+        self.pending_actions()
+        self.plan_preservation()
+        self.worktree_note()
+        self.new_run_steps(failed=True)
+
     def build(self) -> None:
         self.facts()
         outcome = self.stop.outcome
-        if outcome is StopOutcome.BLOCKED:
+        pin = self.removed_pin()
+        if pin is not None and outcome in (
+            StopOutcome.BLOCKED,
+            StopOutcome.IN_PROGRESS,
+            StopOutcome.HANDOFF,
+        ):
+            self.abandoned(pin)
+        elif outcome is StopOutcome.BLOCKED:
             self.blocked()
         elif outcome is StopOutcome.FAILED:
             self.failed()
@@ -2875,7 +2913,8 @@ class _Builder:
                 "if the merge does not)",
             )
         )
-        if self.scheduler is False:
+        # 'resume' refuses a run pinned to a removed mode, so only the hand merge stands.
+        if self.scheduler is False and self.removed_pin() is None:
             gate = "true" if self.policy.allow_merge else "false"
             self.steps.append(
                 Step(
