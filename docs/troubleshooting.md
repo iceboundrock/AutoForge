@@ -777,14 +777,18 @@ The messages below are AutoForge's own refusals, grouped by subject.
 The outer sandbox was removed in #682
 ([Security boundaries](security.md#there-is-no-outer-sandbox)).
 
-- **"'sandbox.mode: required' is no longer supported"** (or `preferred`;
-  exit 2, from every command and `doctor`'s config row): the configuration
-  names a removed mode. Nothing was run. Set `sandbox.mode: disabled` or
-  delete the key, and run the same command again.
+- **"'sandbox.mode: required' is no longer supported"** (or `preferred`):
+  the configuration names a removed mode. A command given that file exits
+  2 having run nothing. `doctor` is the exception: it reports the file as
+  a failed configuration row, still runs its checks that need no
+  configuration (`git`, `gh` and its login among them), and exits 1. Set
+  `sandbox.mode: disabled` or delete the key, and run the same command
+  again.
 - **"'sandbox.validation_network' is no longer supported"** (or
-  `premerge_network`, `read_only_paths`; exit 2): a key only an enforced
-  launch read. A configuration copied from an older
-  `autoforge.example.yaml` sets all three. Delete them.
+  `premerge_network`, `read_only_paths`): a key only an enforced launch
+  read, refused as a removed mode is (exit 2, `doctor` exit 1). A
+  configuration copied from an older `autoforge.example.yaml` sets all
+  three. Delete them.
 - **"run ... is pinned to sandbox.mode ..., a mode removed with the outer
   sandbox (#682)"** (exit 2, from `step`, `resume` and `unblock` in every
   phase, their dry runs included, and from a scheduler's worker): the run

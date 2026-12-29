@@ -1990,7 +1990,8 @@ controller's own `gh`, git and shell configuration. No launch is sandboxed
 or enforced ([Security boundaries](security.md#there-is-no-outer-sandbox)).
 
 - A configuration that names `required`, `preferred` or one of the removed
-  keys is refused at load, by every command and by `doctor`
+  keys is refused at load by every command it is given to, and `doctor`
+  reports it as a failed configuration row
   ([Configuration: outer sandbox](configuration.md#outer-sandbox)).
 - A run created under `required` or `preferred` is refused by `step`,
   `resume` and `unblock`, `--accept-config-change` or not, in every phase,
