@@ -770,13 +770,10 @@ SANDBOX_REMOVED_MODES = (SANDBOX_PREFERRED, SANDBOX_REQUIRED)
 SANDBOX_NETWORKS = ("host", "isolated")
 SANDBOX_KEYS = ("mode",)
 
-_SANDBOX_REMOVED = (
-    "the outer sandbox was removed (#682), and with it 'sandbox.{key}', which only an "
-    "enforced launch read. Delete the key; 'sandbox.mode: disabled' is the only mode left, "
-    "and agents run as the operator's UID (docs/security.md)"
-)
 REMOVED_SANDBOX_KEYS = {
-    key: f"'sandbox.{key}' is no longer supported: " + _SANDBOX_REMOVED.format(key=key)
+    key: f"'sandbox.{key}' is no longer supported: only an enforced launch read it, and the "
+    "outer sandbox was removed (#682). Delete the key; 'sandbox.mode: disabled' is the only "
+    "mode left, and agents run as the operator's UID (docs/security.md)"
     for key in ("validation_network", "premerge_network", "read_only_paths")
 }
 
