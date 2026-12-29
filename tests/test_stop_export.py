@@ -126,7 +126,7 @@ def _export(state_dir, *words: str, config: Path | None = None) -> int:
 
 
 def _tree(root: Path) -> dict[str, tuple[int, int, bytes]]:
-    """Every entry under ``root``: its mode, its link count and its bytes or target."""
+    """Every entry under ``root``: its mode, a non-directory's link count and bytes or target."""
     found = {}
     for path in sorted(root.rglob("*")):
         st = path.lstat()
@@ -135,7 +135,9 @@ def _tree(root: Path) -> dict[str, tuple[int, int, bytes]]:
             data = os.fsencode(os.readlink(path))
         elif stat.S_ISREG(st.st_mode):
             data = path.read_bytes()
-        found[str(path.relative_to(root))] = (st.st_mode, st.st_nlink, data)
+        # APFS counts regular files in a directory's st_nlink; every entry under root is in found.
+        links = 0 if stat.S_ISDIR(st.st_mode) else st.st_nlink
+        found[str(path.relative_to(root))] = (st.st_mode, links, data)
     return found
 
 
