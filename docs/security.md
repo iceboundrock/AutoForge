@@ -211,23 +211,19 @@ Once it ships, it is meant to work like this:
 - Its advice grants nothing. Every recovery step is still your command,
   decided again by the controller from its own reads. Nothing the advice
   says is run, applied or posted for you.
-- It runs only inside an enforced outer sandbox, which no longer exists
-  ([above](#there-is-no-outer-sandbox)), so as designed it would be refused
-  on every host. How it is isolated instead is for EPIC #660 to decide. Its
-  working directory is private and empty, and it reads one
-  controller-built evidence file. That file holds facts the controller
-  recorded, never the text of the stop's reason, which can quote command
-  output. It gets no repository, no git, no controller state and no GitHub
-  credential.
-- It gets one model credential, as an environment variable. A sign-in kept
-  in a file, a provider directory or a keyring is refused, because the
-  advisor could read more there than the credential, or leave something for
-  a later agent. Its environment is a short list of exact names, and the
-  controller sets most of the values itself, the locale included. No
-  variable reaches it because its name starts like a listed one, and neither
-  do your `execution` allow-list entries or your provider settings.
-- It has the host network every agent has. So the evidence file and that
-  one credential can still leave over the network.
+- It reads, and is kept from writing only by the agent CLI's read-only
+  mode (Claude Code's plan mode, for example), which is not a security
+  boundary. It runs in the issue's worktree, so it can read the code and
+  the candidate, and it reads the issue and the pull request from files
+  the controller fetched for it, as `REVIEW` does. It gets no GitHub or
+  git credential. This replaced an earlier design that required the
+  outer sandbox, which no longer exists
+  ([above](#there-is-no-outer-sandbox); the
+  [decision on #660](https://github.com/iceboundrock/AutoForge/issues/660#issuecomment-8174378681)).
+  ADR 0012 D7 and ADR 0005 §12 still describe that earlier design until
+  they are amended.
+- It runs as you, like every agent, with the host network. So what it
+  reads can leave over the network.
 
 ### Redaction is a baseline
 

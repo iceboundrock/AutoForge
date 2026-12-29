@@ -1335,6 +1335,17 @@ invocation, is wanted on its own merits and does not gate this removal.
 A launch is never described as sandboxed or `enforced`: AutoForge cannot
 observe whether an agent CLI's own sandbox ran.
 
+The planned advisor of EPIC #660 loses its launch class: ADR 0012 D7 and
+D13.5 and ADR 0005 §12 required it to run only in an enforced launch. The
+maintainer decided its replacement on 2026-12-29
+([#660](https://github.com/iceboundrock/AutoForge/issues/660#issuecomment-8174378681)):
+a read-only investigation launched like `REVIEW`, in the issue's worktree
+under the agent CLI's read-only mode, reading GitHub through a read
+context the controller writes, and holding no credential but its model's.
+Its safety rests on advice holding no authority, which does not change.
+ADR 0012 and ADR 0005 §12 are amended in a change of their own; until
+then they describe the old class, and nothing of either is implemented.
+
 **Sequencing.** The change that adds this section makes everything an
 operator sees. The enforced launch path, the `bwrap` backend and its
 lifecycle seam, CI's `sandbox` job, the seeded-candidate path left from
