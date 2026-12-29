@@ -66,10 +66,11 @@ schema the parser does not know is refused.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .config import SANDBOX_MODES, SANDBOX_PREFERRED, SANDBOX_REQUIRED
+from .config import SANDBOX_MODES, SANDBOX_PREFERRED, SANDBOX_REMOVED_MODES, SANDBOX_REQUIRED
 from .errors import ConfigurationError, StateError
 
 #: Schema of the persisted pin. A sandbox fact added later takes a new
@@ -118,6 +119,11 @@ class SandboxPin:
         now, pinned = mode_strength(mode), mode_strength(self.mode)
         return (now > pinned) - (now < pinned)
 
+    @property
+    def removed(self) -> bool:
+        """The pin names a mode the outer sandbox's removal took (#682)."""
+        return self.mode in SANDBOX_REMOVED_MODES
+
     def describe(self) -> str:
         """The pin as ``status`` and a refusal show it."""
         return f"{self.mode} ({self.source} {self.recorded_at})"
@@ -164,3 +170,22 @@ class SandboxPin:
                 "characters"
             )
         return cls(mode=mode, source=source, recorded_at=at)
+
+
+def removed_mode_refusal(pin: SandboxPin, run_id: str, words: Sequence[str]) -> str:
+    """Why ``words`` refuses a run pinned to a mode the outer sandbox's removal took (#682).
+
+    No configuration can name the mode any more, and continuing under
+    ``disabled`` would give the run's later launches less containment than
+    its earlier ones without the decision this module exists for, so
+    ``--accept-config-change`` does not apply: the run is abandoned.
+    """
+    command = words[0] if words else "this command"
+    return (
+        f"run {run_id} is pinned to sandbox.mode {pin.describe()}, a mode removed with the "
+        f"outer sandbox (#682), so '{command}' refuses before any phase executes; nothing "
+        "was written, and --accept-config-change does not apply. Abandon the run and start "
+        "a new one: 'autoforge run --issue <ISSUE_URL> --force' for a standalone run, or "
+        "'autoforge epic archive <EPIC_URL> <ISSUE>' for an issue of a scheduler's "
+        "namespace. The run's pull request and branch on GitHub are left as they are."
+    )

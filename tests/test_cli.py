@@ -49,7 +49,6 @@ from autoforge.state import (
 from autoforge.transitions import Phase
 from tests.conftest import (
     BRANCH,
-    DOTDOT_SPELLINGS,
     EPIC,
     FOLLOW_UP_TEXT,
     FOLLOW_UP_TITLE,
@@ -70,7 +69,6 @@ from tests.conftest import (
     ci_check,
     comment_url,
     connect_origin,
-    dotdot_config_paths,
     fixed,
     fixer,
     git_out,
@@ -6232,135 +6230,6 @@ def test_run_refuses_a_model_its_recorded_configuration_could_not_hold_before_an
     assert cli.main(["--config", at, "--state-dir", sd, "resume", "--dry-run"]) == 0
 
 
-def test_a_host_that_cannot_enforce_a_required_sandbox_refuses_step_with_exit_2(
-    tmp_path, tmp_path_factory, capsys, monkeypatch, fakes, sandbox_probe
-):
-    """#169 (ADR 0005 D12.2): the pre-launch gate's refusal is a configuration
-    error at the CLI; it names the capability and the `disabled` alternative,
-    and the run's files are unchanged. `status` names the mode without a probe."""
-    monkeypatch.chdir(tmp_path)
-    outside = tmp_path_factory.mktemp("operator-config")  # outside the repository (#280)
-    cfg = _config(outside / "autoforge.json", sandbox={"mode": "required"})
-    sd = str(tmp_path / ".autoforge")
-    run = ["--config", cfg, "--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE]
-    assert cli.main([*run, "--max-steps", "1"]) == 0  # INITIALIZING launches nothing
-    sandbox_probe.unsupported(reason="bwrap: setting up uid map: Permission denied")
-    capsys.readouterr()
-    before = _files(sd)
-    assert cli.main(["--config", cfg, "--state-dir", sd, "step"]) == 2
-    err = capsys.readouterr().err
-    assert "autoforge: error:" in err and "user namespace" in err
-    assert "uid map: Permission denied" in err
-    assert "sandbox.mode: disabled" in err and "logical isolation only" in err
-    assert _files(sd) == before
-    assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
-    assert cli.main(["--config", cfg, "--state-dir", sd, "status"]) == 0
-    out = capsys.readouterr().out
-    assert "Outer sandbox:\n  required (sandbox.mode)" in out
-    assert sandbox_probe.calls == 1
-
-
-@pytest.mark.parametrize("mode", ["required", "preferred"])
-def test_an_enforced_run_refuses_a_config_file_inside_the_repository(
-    tmp_path, tmp_path_factory, capsys, monkeypatch, fakes, mode
-):
-    """#280: a sandboxed launch writes the checkout, so a configuration file
-    in it could be rewritten by an agent and read by the next command. Every
-    command that loads it refuses, naming the file and the fix, before
-    anything is run, launched or written; outside the repository, or under
-    ``disabled``, the same file is loaded."""
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "conf").mkdir()
-    inside = _config(tmp_path / "conf" / "autoforge.json", sandbox={"mode": mode})
-    sd = str(tmp_path / ".autoforge")
-    run = ["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE, "--max-steps", "1"]
-    for argv in (run, [*run, "--dry-run"], ["--state-dir", sd, "status"]):
-        assert cli.main(["--config", inside, *argv]) == 2
-        err = capsys.readouterr().err
-        assert f"autoforge: error: the configuration file {inside} lies in " in err
-        assert f"(sandbox.mode is {mode})" in err
-        assert "Move it outside every working tree of this repository" in err
-        assert "Nothing was run, launched or written." in err
-    assert _files(sd) == {}
-    assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
-
-    outside = _config(tmp_path_factory.mktemp("operator") / "a.json", sandbox={"mode": mode})
-    assert cli.main(["--config", outside, *run]) == 0
-    disabled = _config(tmp_path / "conf" / "disabled.json", sandbox={"mode": "disabled"})
-    capsys.readouterr()
-    assert cli.main(["--config", disabled, "--state-dir", sd, "status"]) == 0
-
-
-# A provider directory an enforced launch writes, by the variable that names it,
-# the provider's adapter label, and the provider (#280, R3-F1).
-_PROVIDER_DIRS = {
-    "CLAUDE_CONFIG_DIR": ("the Claude Code configuration directory ($CLAUDE_CONFIG_DIR)", "claude"),
-    "PI_CODING_AGENT_DIR": ("Pi's agent directory ($PI_CODING_AGENT_DIR)", "pi"),
-    "OPENCODE_DB": ("the OpenCode database directory ($OPENCODE_DB)", "opencode"),
-}
-
-
-@pytest.mark.parametrize("variable", sorted(_PROVIDER_DIRS))
-def test_an_enforced_run_refuses_a_config_file_in_a_providers_writable_directory(
-    tmp_path, tmp_path_factory, capsys, monkeypatch, fakes, variable
-):
-    """#280 (R3-F1): a dedicated ``CLAUDE_CONFIG_DIR``, ``PI_CODING_AGENT_DIR``
-    or OpenCode database directory is writable to every enforced launch of
-    its provider, outside the repository and kept afterwards. A configuration
-    file there could say what an agent wrote, its ``sandbox.mode`` unchanged,
-    so the pin would not see it: every command refuses it before anything is
-    run, launched or written. With the variable unset the same file loads."""
-    monkeypatch.chdir(tmp_path)
-    directory = Path(os.path.realpath(tmp_path_factory.mktemp("provider-dir")))
-    cfg = _config(directory / "autoforge.json", sandbox={"mode": "required"})
-    value = f"{directory}/af.db" if variable == "OPENCODE_DB" else str(directory)
-    monkeypatch.setenv(variable, value)
-    label, provider = _PROVIDER_DIRS[variable]
-    sd = str(tmp_path / ".autoforge")
-    run = ["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE, "--max-steps", "1"]
-    for argv in (run, [*run, "--dry-run"], ["--state-dir", sd, "status"]):
-        assert cli.main(["--config", cfg, *argv]) == 2, argv
-        err = capsys.readouterr().err
-        assert f"error: the configuration file {cfg} lies in {directory}, {label}, " in err
-        assert f"which every sandboxed launch of {provider} " in err
-        assert "(sandbox.mode is required): a sandboxed agent could rewrite it" in err
-        assert "Nothing was run, launched or written." in err
-    assert _files(sd) == {}
-    assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
-
-    monkeypatch.delenv(variable)
-    assert cli.main(["--config", cfg, *run]) == 0
-
-
-@pytest.mark.parametrize("spelling", DOTDOT_SPELLINGS)
-def test_an_enforced_run_refuses_a_config_path_whose_dotdot_reaches_into_the_repository(
-    tmp_path, tmp_path_factory, capsys, monkeypatch, fakes, spelling
-):
-    """#280 (R2-F1): the check walks the path the loader opens, a ``..`` after
-    a link included, and a path that looks up a name in the checkout is
-    within reach even when it leaves it again (an agent can replace ``conf``
-    with a link that keeps the ``..`` inside). Refused before anything is
-    run, launched or written, though the lexically collapsed path, the
-    operator's own file, would pass."""
-    monkeypatch.chdir(tmp_path)
-    operator = Path(os.path.realpath(tmp_path_factory.mktemp("operator")))
-    _config(tmp_path / "autoforge.json", sandbox={"mode": "required"})  # an agent can rewrite
-    twin = _config(operator / "autoforge.json", sandbox={"mode": "required"})
-    spelled = dotdot_config_paths(Path(os.getcwd()), operator)[spelling]
-    assert os.path.abspath(spelled) == twin
-    sd = str(tmp_path / ".autoforge")
-    run = ["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE, "--max-steps", "1"]
-    for argv in (run, [*run, "--dry-run"], ["--state-dir", sd, "status"]):
-        assert cli.main(["--config", spelled, *argv]) == 2
-        err = capsys.readouterr().err
-        absolute = os.path.join(os.getcwd(), spelled)
-        assert f"autoforge: error: the configuration file {absolute} is reached through " in err
-        assert "(sandbox.mode is required)" in err
-        assert "Nothing was run, launched or written." in err
-    assert _files(sd) == {}
-    assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
-
-
 def test_a_config_path_whose_dotdot_stays_outside_is_loaded_and_recorded_as_spelled(
     tmp_path, tmp_path_factory, capsys, monkeypatch, fakes
 ):
@@ -6371,7 +6240,7 @@ def test_a_config_path_whose_dotdot_stays_outside_is_loaded_and_recorded_as_spel
     operator = Path(os.path.realpath(tmp_path_factory.mktemp("operator")))
     elsewhere = Path(os.path.realpath(tmp_path_factory.mktemp("elsewhere")))
     (elsewhere / "conf").mkdir()
-    _config(elsewhere / "autoforge.json", sandbox={"mode": "required"})
+    _config(elsewhere / "autoforge.json")
     (operator / "away").symlink_to(elsewhere / "conf")
     spelled = f"{operator}/away/../autoforge.json"
     sd = str(tmp_path / ".autoforge")
@@ -6385,49 +6254,47 @@ def test_a_config_path_whose_dotdot_stays_outside_is_loaded_and_recorded_as_spel
 
 
 @pytest.mark.parametrize("pinned", ["required", "preferred"])
-def test_a_resume_without_the_runs_sandbox_mode_refuses_until_accepted(
-    tmp_path, tmp_path_factory, capsys, monkeypatch, fakes, pinned
+def test_a_run_pinned_to_a_removed_sandbox_mode_is_refused_and_can_be_replaced(
+    tmp_path, capsys, monkeypatch, fakes, pinned
 ):
-    """#280: a command run without the run's --config falls back to
-    ``disabled``. The run pinned the mode it was created under, so the step
-    refuses with nothing written; accepted, the change is in the run log
-    before the phase runs, and the run is pinned to ``disabled``."""
+    """#682: the outer sandbox was removed, so a run created under ``required``
+    or ``preferred`` is refused by step, resume and unblock with nothing
+    written, ``--accept-config-change`` or not, and in a dry run too; status
+    shows the pin and says so. ``run --force`` replaces it with a new run,
+    pinned to ``disabled``."""
     monkeypatch.chdir(tmp_path)
-    cfg = _config(tmp_path_factory.mktemp("operator") / "a.json", sandbox={"mode": pinned})
     sd = str(tmp_path / ".autoforge")
-    assert cli.main(["--config", cfg, "--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE,
+    assert cli.main(["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE,
                      "--max-steps", "1"]) == 0  # fmt: skip
-    pin = load_state(os.path.join(sd, "state.json")).sandbox_pin
-    assert (pin["mode"], pin["source"]) == (pinned, "created")
+    path = os.path.join(sd, "state.json")
+    state = load_state(path)
+    state.sandbox_pin = {**state.sandbox_pin, "mode": pinned}  # as a run before #682 saved it
+    save_state(state, path)
     capsys.readouterr()
     assert cli.main(["--state-dir", sd, "status"]) == 0
     out = capsys.readouterr().out
     assert f"  pinned: {pinned} (created " in out
-    assert "this configuration's sandbox.mode, disabled, is weaker" in out
+    assert "a mode removed with the outer sandbox (#682)" in out
     before = _files(sd)
-    for command in (["step"], ["resume"], ["resume", "--dry-run"]):
-        assert cli.main(["--state-dir", sd, *command]) == 2
+    for command in (
+        ["step"],
+        ["resume"],
+        ["resume", "--dry-run"],
+        ["step", "--accept-config-change"],
+    ):
+        assert cli.main(["--state-dir", sd, *command]) == 2, command
         err = capsys.readouterr().err
-        assert f'\n  sandbox.mode: "{pinned}" -> "disabled"\n' in err
+        assert f"is pinned to sandbox.mode {pinned} (created " in err, err
         assert f"'{command[0]}' refuses before any phase executes; nothing was written" in err
+        assert "--accept-config-change does not apply" in err
+        assert "'autoforge run --issue <ISSUE_URL> --force'" in err
     assert _files(sd) == before
     assert fakes["provider"].calls == [] and fakes["gh"].effect_writes == []
 
-    fakes["handler"] = implement
-    assert cli.main(["--state-dir", sd, "step", "--accept-config-change"]) == 0
-    out = capsys.readouterr()
-    assert "the run is pinned to sandbox.mode disabled from now on:" in out.err
-    assert "ANALYZE_EXECUTE -> REVIEW" in out.out
-    pin = load_state(os.path.join(sd, "state.json")).sandbox_pin
-    assert (pin["mode"], pin["source"]) == ("disabled", "accepted")
-    events = _events(sd)
-    [change] = [e for e in events if e["phase"].endswith("-config-change")]
-    assert change["phase"] == "ANALYZE_EXECUTE-config-change"
-    assert change["metadata"]["changes"] == [
-        {"key": "sandbox.mode", "recorded": f'"{pinned}"', "current": '"disabled"'}
-    ]
-    assert change["metadata"]["recorded_sandbox_pin"]["mode"] == pinned
-    assert events.index(change) < [e["phase"] for e in events].index("ANALYZE_EXECUTE")
+    assert cli.main(["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE, "--force",
+                     "--max-steps", "1"]) == 0  # fmt: skip
+    pin = load_state(path).sandbox_pin
+    assert (pin["mode"], pin["source"]) == ("disabled", "created")
 
 
 def test_the_scheduler_worker_entry_point_is_hidden_and_routed(monkeypatch, capsys):

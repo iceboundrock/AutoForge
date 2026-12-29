@@ -20,8 +20,6 @@ from autoforge.executor import ExecutionResult, execute
 from autoforge.github import GH_WORKDIR_PREFIX, HttpsReply
 from autoforge.redaction import redact
 from tests.conftest import (
-    DOTDOT_SPELLINGS,
-    dotdot_config_paths,
     is_shell_probe,
     no_credential_looking_names,
 )
@@ -331,14 +329,9 @@ def test_all_checks_pass(tmp_path):
         "state dir writable",
     ):
         assert expected in names
-    others = [r for r in results if not r.name.startswith("outer sandbox: ")]
-    assert all(r.ok for r in others), [r for r in others if not r.ok]
-    # The default sandbox.mode is disabled: reported as a risk, never a failure
-    # (ADR 0005 D12.4), and nothing of the sandbox rows fails doctor.
-    sandbox = {r.name: r for r in results if r.name.startswith("outer sandbox: ")}
-    mode = sandbox["outer sandbox: mode (disabled)"]
-    assert mode.label == "WARN" and "logical isolation only" in mode.detail
-    assert not any(r.label == "FAIL" for r in sandbox.values()), sandbox
+    assert all(r.ok for r in results), [r for r in results if not r.ok]
+    # The outer sandbox was removed (#682): doctor has no rows of it.
+    assert not any(r.name.startswith("outer sandbox") for r in results), names
     assert "owner/repo" in next(r.detail for r in results if r.name == "GitHub remote")
     assert (tmp_path / ".autoforge").is_dir()
     assert not any(p.name.startswith(".doctor-") for p in (tmp_path / ".autoforge").iterdir())
@@ -528,112 +521,31 @@ def _placement_doctor(config, repo, calls: list[list[str]]) -> Doctor:
 
 
 @pytest.mark.parametrize("mode", ["required", "preferred"])
-def test_doctor_runs_nothing_a_config_inside_the_repository_names(tmp_path, mode):
-    """#280: an enforced launch writes the checkout, so a configuration file
-    in it may say what an agent wrote. The config row fails as every command
-    refuses the file, and no row runs a command it names: no agent's
-    ``--version``, no ``github.command``. Outside the repository both run."""
+def test_doctor_runs_nothing_a_config_naming_a_removed_sandbox_mode_names(tmp_path, mode):
+    """#682: ``required`` and ``preferred`` were removed with the outer
+    sandbox. The config row fails as every command refuses the file, says
+    so, and no row runs a command it names; ``disabled`` loads and runs
+    them."""
     from tests.conftest import git_repo
 
     repo = git_repo(tmp_path / "repo")
-    inside = repo / "autoforge.json"
-    outside = tmp_path / "operator" / "autoforge.json"
-    outside.parent.mkdir()
-    for path in (inside, outside):
-        path.write_text(_placement_config(mode))
-
-    calls: list[list[str]] = []
-    d = _placement_doctor(inside, repo, calls)
-    rows = {r.name: r for r in d.run_all()}
-    row = rows["config"]
-    assert not row.ok and row.required
-    assert row.detail.startswith(f"the configuration file {inside} lies in {repo}, a tree ")
-    assert row.detail.endswith("; doctor runs no command this file names")
-    assert d.config is None
-    assert not any(name.startswith("agent ") for name in rows), sorted(rows)
-    assert not any(argv[0] in _NAMED for argv in calls), calls
-
-    calls = []
-    rows = {r.name: r for r in _placement_doctor(outside, repo, calls).run_all()}
-    assert rows["config"].ok
-    assert {argv[0] for argv in calls} >= set(_NAMED)
-
-
-@pytest.mark.parametrize("variable", ["CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OPENCODE_DB"])
-def test_doctor_runs_nothing_a_config_in_a_providers_writable_directory_names(
-    tmp_path, monkeypatch, variable
-):
-    """#280 (R3-F1): a provider's dedicated directory is writable to every
-    enforced launch of it, outside the repository. A configuration file
-    there may say what an agent wrote, its ``sandbox.mode`` unchanged: the
-    config row fails, and no row runs a command it names. Without the
-    variable the same file's commands run."""
-    from tests.conftest import git_repo
-
-    base = Path(os.path.realpath(tmp_path))
-    repo = git_repo(base / "repo")
-    directory = base / "provider-dir"
-    directory.mkdir()
-    config = directory / "autoforge.json"
-    config.write_text(_placement_config("required"))
-    value = f"{directory}/af.db" if variable == "OPENCODE_DB" else str(directory)
-    monkeypatch.setenv(variable, value)
-
+    config = tmp_path / "operator" / "autoforge.json"
+    config.parent.mkdir()
+    config.write_text(_placement_config(mode))
     calls: list[list[str]] = []
     d = _placement_doctor(config, repo, calls)
     rows = {r.name: r for r in d.run_all()}
     row = rows["config"]
     assert not row.ok and row.required
-    assert row.detail.startswith(f"the configuration file {config} lies in {directory}, ")
-    assert f"(${variable}), which every sandboxed launch of " in row.detail
-    assert row.detail.endswith("; doctor runs no command this file names")
+    assert f"'sandbox.mode: {mode}' is no longer supported" in row.detail
+    assert "#682" in row.detail
     assert d.config is None
     assert not any(name.startswith("agent ") for name in rows), sorted(rows)
     assert not any(argv[0] in _NAMED for argv in calls), calls
 
-    monkeypatch.delenv(variable)
+    config.write_text(_placement_config("disabled"))
     calls = []
     rows = {r.name: r for r in _placement_doctor(config, repo, calls).run_all()}
-    assert rows["config"].ok
-    assert {argv[0] for argv in calls} >= set(_NAMED)
-
-
-@pytest.mark.parametrize("spelling", DOTDOT_SPELLINGS)
-def test_doctor_runs_nothing_a_config_path_whose_dotdot_reaches_into_the_repository_names(
-    tmp_path, monkeypatch, spelling
-):
-    """#280 (R2-F1): doctor walks the path the loader opens, a ``..`` after a
-    link included: ``operator/<link>/../autoforge.json`` opens the
-    checkout's file, and ``conf/..`` looks up ``conf`` in the checkout before
-    leaving it, where an agent can replace it. The config row fails and no
-    command the file names runs, though the lexically collapsed path, the
-    operator's own file saying the same, would pass."""
-    from tests.conftest import git_repo
-
-    base = os.path.realpath(tmp_path)
-    repo = git_repo(Path(base) / "repo")
-    operator = Path(base) / "operator"
-    operator.mkdir()
-    for directory in (repo, operator):
-        (directory / "autoforge.json").write_text(_placement_config("required"))
-    spelled = dotdot_config_paths(repo, operator)[spelling]
-    monkeypatch.chdir(repo)  # the relative spellings are the checkout's
-    assert os.path.abspath(spelled) == str(operator / "autoforge.json")
-    calls: list[list[str]] = []
-    d = _placement_doctor(spelled, repo, calls)
-    rows = {r.name: r for r in d.run_all()}
-    row = rows["config"]
-    assert not row.ok and row.required
-    absolute = os.path.join(base, "repo", spelled)
-    assert row.detail.startswith(f"the configuration file {absolute} is reached through ")
-    assert f", in {repo}, a tree " in row.detail
-    assert row.detail.endswith("; doctor runs no command this file names")
-    assert d.config is None
-    assert not any(name.startswith("agent ") for name in rows), sorted(rows)
-    assert not any(argv[0] in _NAMED for argv in calls), calls
-
-    calls = []  # the collapsed path is the operator's file, whose commands doctor runs
-    rows = {r.name: r for r in _placement_doctor(os.path.abspath(spelled), repo, calls).run_all()}
     assert rows["config"].ok
     assert {argv[0] for argv in calls} >= set(_NAMED)
 
@@ -1536,10 +1448,10 @@ def test_checks_read_that_cannot_start_gh_after_the_listing_is_unread(tmp_path, 
         "files); see the 'gh available' row"
     )
     assert any(argv[:3] == ["gh", "api", "graphql"] for argv in calls)
-    # run_all went on past the row: the state directory and the sandbox rows follow it.
+    # run_all went on past the row: the state directory and the scheduler rows follow it.
     names = [r.name for r in results]
     assert names.index(CHECKS_READ_ROW) < names.index("state dir writable")
-    assert "outer sandbox: mode (disabled)" in names[names.index(CHECKS_READ_ROW) :]
+    assert "scheduler settings" in names[names.index(CHECKS_READ_ROW) :]
 
 
 def test_checks_read_refused_the_pr_itself_is_denied(tmp_path):

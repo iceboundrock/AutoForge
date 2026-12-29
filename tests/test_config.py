@@ -369,117 +369,75 @@ def test_the_sandbox_is_disabled_by_default(tmp_path):
 @pytest.mark.parametrize(
     ("name", "text"),
     [
-        (
-            "cfg.json",
-            '{"version": 1, "sandbox": {"mode": "required", "validation_network": "isolated",'
-            ' "premerge_network": "isolated"}}',
-        ),
-        (
-            "cfg.yaml",
-            "version: 1\nsandbox:\n  mode: required\n  validation_network: isolated\n"
-            "  premerge_network: isolated\n",
-        ),
+        ("cfg.json", '{"version": 1, "sandbox": {"mode": "disabled"}}'),
+        ("cfg.yaml", "version: 1\nsandbox:\n  mode: disabled\n"),
+        ("cfg.yaml", "version: 1\nsandbox:\n"),
     ],
 )
-def test_the_sandbox_section_is_read(tmp_path, name, text):
+def test_the_sandbox_section_keeps_disabled_only(tmp_path, name, text):
+    """#682: ``sandbox: {mode: disabled}`` stays valid, an empty section too."""
     p = tmp_path / name
     p.write_text(text, encoding="utf-8")
     cfg = load_config_file(p).sandbox
-    assert cfg.mode == "required" and cfg.enabled
-    assert cfg.refuses_unenforced()
-    assert (cfg.validation_network, cfg.premerge_network) == ("isolated", "isolated")
+    assert cfg.mode == "disabled" and not cfg.enabled
 
 
-def test_preferred_refuses_unenforced_exactly_as_required_does(tmp_path):
-    """ADR 0005 D12.2, ADR 0009 D7: ``preferred`` refuses exactly as
-    ``required`` does; its fallback was LOCAL's alone and went with it."""
-    p = tmp_path / "cfg.yaml"
-    p.write_text("version: 1\nsandbox:\n  mode: preferred\n", encoding="utf-8")
-    cfg = load_config_file(p).sandbox
-    assert cfg.mode == "preferred" and cfg.enabled
-    assert cfg.refuses_unenforced()
-
-
-def _read_only_paths(tmp_path, monkeypatch, paths, **env):
-    home = tmp_path / "home"
-    home.mkdir(exist_ok=True)
-    monkeypatch.setenv("HOME", str(home))
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-    p = tmp_path / "cfg.json"
-    body = json.dumps({"version": 1, "sandbox": {"read_only_paths": paths}})
-    p.write_text(body, encoding="utf-8")
-    return load_config_file(p).sandbox.read_only_paths
-
-
-def test_operator_read_only_paths_are_read(tmp_path, monkeypatch):
-    toolchain = tmp_path / "opt" / "toolchain"
-    toolchain.mkdir(parents=True)
-    npmrc = tmp_path / "home" / ".npmrc"
-    npmrc.parent.mkdir()
-    npmrc.write_text("registry=https://registry.example\n")
-    paths = [str(toolchain), str(npmrc), "/does/not/exist/yet"]
-    assert _read_only_paths(tmp_path, monkeypatch, paths) == paths
+@pytest.mark.parametrize("mode", ["required", "preferred"])
+@pytest.mark.parametrize("suffix", ["json", "yaml"])
+def test_a_removed_sandbox_mode_is_refused_with_its_reason(tmp_path, mode, suffix):
+    """#682: the outer sandbox was removed, so a file naming one of its modes is
+    refused, saying why and what to do, never read as ``disabled``."""
+    p = tmp_path / f"cfg.{suffix}"
+    text = (
+        json.dumps({"version": 1, "sandbox": {"mode": mode}})
+        if suffix == "json"
+        else f"version: 1\nsandbox:\n  mode: {mode}\n"
+    )
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigurationError) as caught:
+        load_config_file(p)
+    message = str(caught.value)
+    assert f"'sandbox.mode: {mode}' is no longer supported" in message
+    assert "#682" in message and "sandbox.mode: disabled" in message
+    assert "abandon it and start a new one" in message
 
 
 @pytest.mark.parametrize(
-    ("entry", "error"),
+    ("key", "value"),
     [
-        ("relative/path", "is a relative path"),
-        ("/opt//toolchain", "not a normalized absolute path"),
-        ("@home", "is or contains the operator's home"),
-        ("@tmp", "is or contains the operator's home"),
-        ("/", "is or contains the operator's home"),
-        ("@home/.ssh", "~/.ssh"),
-        ("@home/.ssh/id_ed25519", "~/.ssh"),
-        ("@home/.config/gh", "the gh configuration directory"),
-        ("@home/.gitconfig", "the git configuration"),
-        ("@home/.netrc", "~/.netrc"),
-        ("/run/user", "/run"),
-        ("/proc/self", "would land in /proc"),
-        ("/dev/shm", "would land in /dev"),
+        ("validation_network", "host"),
+        ("validation_network", "isolated"),
+        ("premerge_network", "host"),
+        ("read_only_paths", []),
+        ("read_only_paths", ["/opt/toolchain"]),
     ],
 )
-def test_an_operator_read_only_path_is_refused_at_load(tmp_path, monkeypatch, entry, error):
-    """D15.4: a forbidden source, the home or an ancestor, a kernel root (D4.3, C1, C7)."""
-    entry = entry.replace("@home", str(tmp_path / "home")).replace("@tmp", str(tmp_path))
-    with pytest.raises(ConfigurationError, match=re.escape(error)) as caught:
-        _read_only_paths(tmp_path, monkeypatch, [entry])
-    assert "sandbox.read_only_paths[0]" in str(caught.value)
-
-
-def test_an_operator_read_only_path_that_links_to_a_forbidden_source_is_refused(
-    tmp_path, monkeypatch
-):
-    home = tmp_path / "home"
-    (home / ".ssh").mkdir(parents=True)
-    link = tmp_path / "innocent"
-    link.symlink_to(home / ".ssh")
-    with pytest.raises(ConfigurationError, match=r"~/\.ssh"):
-        _read_only_paths(tmp_path, monkeypatch, [str(link)])
-
-
-def test_operator_read_only_paths_may_not_overlap_each_other(tmp_path, monkeypatch):
-    with pytest.raises(ConfigurationError, match=r"\[1\].*overlaps /opt/a"):
-        _read_only_paths(tmp_path, monkeypatch, ["/opt/a", "/opt/a/b"])
-    with pytest.raises(ConfigurationError, match="must be a list of absolute paths"):
-        _read_only_paths(tmp_path, monkeypatch, "/opt/a")
+def test_a_removed_sandbox_key_is_refused_whatever_its_value(tmp_path, key, value):
+    """#682: the keys only an enforced launch read are refused as removed, the
+    old example's own values included, not accepted as no-ops."""
+    p = tmp_path / "cfg.json"
+    body = {"version": 1, "sandbox": {"mode": "disabled", key: value}}
+    p.write_text(json.dumps(body), encoding="utf-8")
+    with pytest.raises(ConfigurationError) as caught:
+        load_config_file(p)
+    message = str(caught.value)
+    assert f"'sandbox.{key}' is no longer supported" in message
+    assert "#682" in message and "Delete the key" in message
 
 
 @pytest.mark.parametrize(
     ("body", "error"),
     [
-        ('{"mode": "sometimes"}', "'sandbox.mode' must be one of disabled, preferred, required"),
-        ('{"mode": true}', "'sandbox.mode' must be one of"),
-        ('{"validation_network": "none"}', "'sandbox.validation_network' must be one of"),
-        ('{"premerge_network": null}', "'sandbox.premerge_network' must be one of"),
+        ('{"mode": "sometimes"}', "'sandbox.mode' must be disabled, got 'sometimes'"),
+        ('{"mode": true}', "'sandbox.mode' must be disabled, got True"),
+        ('{"mode": null}', "'sandbox.mode' must be disabled, got None"),
         ('{"network": "host"}', "network"),
     ],
 )
 def test_the_sandbox_section_rejects_anything_else(tmp_path, body, error):
     p = tmp_path / "cfg.json"
     p.write_text(f'{{"version": 1, "sandbox": {body}}}', encoding="utf-8")
-    with pytest.raises(ConfigurationError, match=error):
+    with pytest.raises(ConfigurationError, match=re.escape(error)):
         load_config_file(p)
 
 

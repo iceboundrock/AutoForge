@@ -38,7 +38,6 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
-import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
@@ -47,10 +46,9 @@ from typing import TYPE_CHECKING
 
 from . import __prompt_version__
 from .child_env import credential_looking_entry, entry_covers, refuse_forbidden_env
-from .errors import ConfigurationError, SandboxPolicyError, ValidationDefinitionError
+from .errors import ConfigurationError, ValidationDefinitionError
 from .evidence import SCOPE, check_definitions, check_scope
 from .executor import MAX_DEADLINE_SECONDS, is_env_pattern
-from .sandbox import check_declared_path
 
 if TYPE_CHECKING:
     from .providers import AgentProvider
@@ -763,52 +761,42 @@ class WorkflowConfig:
 SANDBOX_DISABLED = "disabled"
 SANDBOX_PREFERRED = "preferred"
 SANDBOX_REQUIRED = "required"
+#: Every mode a run's persisted pin may name (:mod:`autoforge.sandbox_pin`).
+#: ``required`` and ``preferred`` were removed with the outer sandbox
+#: (#682): a configuration file is refused for naming one, but a pin written
+#: under one still loads, so that the run can be shown and abandoned.
 SANDBOX_MODES = (SANDBOX_DISABLED, SANDBOX_PREFERRED, SANDBOX_REQUIRED)
+SANDBOX_REMOVED_MODES = (SANDBOX_PREFERRED, SANDBOX_REQUIRED)
 SANDBOX_NETWORKS = ("host", "isolated")
-SANDBOX_KEYS = ("mode", "validation_network", "premerge_network", "read_only_paths")
+SANDBOX_KEYS = ("mode",)
+
+_SANDBOX_REMOVED = (
+    "the outer sandbox was removed (#682), and with it 'sandbox.{key}', which only an "
+    "enforced launch read. Delete the key; 'sandbox.mode: disabled' is the only mode left, "
+    "and agents run as the operator's UID (docs/security.md)"
+)
+REMOVED_SANDBOX_KEYS = {
+    key: f"'sandbox.{key}' is no longer supported: " + _SANDBOX_REMOVED.format(key=key)
+    for key in ("validation_network", "premerge_network", "read_only_paths")
+}
 
 
 @dataclass
 class SandboxConfig:
-    """The outer sandbox (``sandbox:`` in the config file; ADR 0005 D12, D9.2, D15.4).
+    """``sandbox:`` in the config file: ``mode: disabled`` is the only value (#682).
 
-    ``mode`` is one of:
+    The outer sandbox (ADR 0005) was removed: a file that names
+    ``required``, ``preferred``, ``validation_network``, ``premerge_network``
+    or ``read_only_paths`` is refused at load. ``disabled`` is logical
+    isolation only (#165), and no launch is sandboxed.
 
-    - ``disabled`` (the default): logical isolation only (#165); no launch
-      is sandboxed, and ``doctor``, the plan and ``status`` say so;
-    - ``required``: every agent launch, validation command and pre-merge
-      verification command runs inside the outer sandbox, or is refused; it
-      never runs without it. A host that cannot enforce is refused by the
-      pre-launch gate, before anything is saved or charged;
-    - ``preferred``: exactly ``required``, since nobody watches an
-      unattended fallback (ADR 0005 D12.2). It stays an accepted value with
-      that meaning (ADR 0009 D7).
+    The fields other than ``mode`` keep their defaults, which is what every
+    run used under ``disabled``. The engine's enforced path still reads them
+    and any mode until it is deleted; only code (a test) can set them now.
 
-    A run is pinned to the mode it is created under (#280,
-    :mod:`autoforge.sandbox_pin`): a later command under
-    a stronger mode moves the pin up, and one under a weaker mode is refused
-    unless the operator accepts it with ``--accept-config-change``. Under
-    ``required`` or ``preferred`` the ``--config`` file must lie outside every
-    tree the repository's enforced launches write and every directory a
-    provider's launches are given read-write, or every command refuses it
-    (:func:`autoforge.config_placement.config_file_placement_problem`). The candidate
-    read and the strict import of an issue's private objects (D6.3-D6.5)
-    apply in every mode.
-
-    ``validation_network`` and ``premerge_network`` are ``host`` (the
-    default) or ``isolated``: a validation command
-    (``validation.commands`` in a candidate's export), or a pre-merge
-    verification command, then runs with no network at all (no loopback, no
-    abstract socket, no download). Agents always share the host network.
-
-    ``read_only_paths`` are absolute host paths every sandboxed launch sees
-    read-only (D15.4): a toolchain, an interpreter or a file a build needs
-    outside ``/usr`` and ``/etc``. Refused at load when one names the
-    operator's home, an ancestor of it or a forbidden source, or two nest;
-    one overlapping a denied root of the checkout is refused before the
-    first launch. There are no operator-declared writable paths.
-
-    The networks and the paths are read only when a launch is enforced.
+    A run is still pinned to the mode it was created under
+    (:mod:`autoforge.sandbox_pin`), and one pinned to a removed mode is
+    refused by step, resume and unblock, ``--accept-config-change`` or not.
     """
 
     mode: str = SANDBOX_DISABLED
@@ -1256,37 +1244,6 @@ def _optional_limit(raw: object, source: str, key: str) -> int | None:
     return value
 
 
-def _as_read_only_paths(raw: object, source: str) -> list[str]:
-    """``sandbox.read_only_paths``: absolute paths every sandboxed launch sees read-only (D15.4).
-
-    Each is checked with the rules that need no launch (C1, C3, C7, D4.3;
-    :func:`autoforge.sandbox.check_declared_path`) against the controller's
-    own home and environment, and no two may be equal or nested (C6). A
-    refusal names the key, the entry and the rule, never a file's contents.
-    """
-    key = "sandbox.read_only_paths"
-    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
-        raise ConfigurationError(
-            f"{source}: '{key}' must be a list of absolute paths, e.g. ['/opt/toolchain']"
-        )
-    home = os.path.normpath(os.environ.get("HOME") or os.path.expanduser("~"))
-    paths: list[str] = []
-    for index, path in enumerate(raw):
-        label = f"'{key}[{index}]'"
-        try:
-            check_declared_path(path, home, os.environ, label)
-        except SandboxPolicyError as exc:
-            raise ConfigurationError(f"{source}: {exc}") from None
-        for other in paths:
-            if path == other or path.startswith(other + "/") or other.startswith(path + "/"):
-                raise ConfigurationError(
-                    f"{source}: {label} {path} overlaps {other}, another entry of '{key}' "
-                    "(C6 overlaps): declare the outer one alone"
-                )
-        paths.append(path)
-    return paths
-
-
 def _reject_unknown_keys(mapping: dict, known: tuple[str, ...], source: str, label: str) -> None:
     """Fail on any key of ``mapping`` that the loader would not read.
 
@@ -1647,21 +1604,22 @@ def _merge_config(base: AutoForgeConfig, data: dict, source: str) -> AutoForgeCo
         raise ConfigurationError(
             f"{source}: 'review.replan.hard_threshold' must be <= 'workflow.max_review_rounds'"
         )
-    sandbox = _section(data, "sandbox", source, SANDBOX_KEYS)
-    for key, allowed in (
-        ("mode", SANDBOX_MODES),
-        ("validation_network", SANDBOX_NETWORKS),
-        ("premerge_network", SANDBOX_NETWORKS),
-    ):
-        if key in sandbox:
-            value = sandbox[key]
-            if not isinstance(value, str) or value not in allowed:
-                raise ConfigurationError(
-                    f"{source}: 'sandbox.{key}' must be one of {', '.join(allowed)}, got {value!r}"
-                )
-            setattr(base.sandbox, key, value)
-    if "read_only_paths" in sandbox:
-        base.sandbox.read_only_paths = _as_read_only_paths(sandbox["read_only_paths"], source)
+    sandbox = _section(data, "sandbox", source, SANDBOX_KEYS, removed=REMOVED_SANDBOX_KEYS)
+    if "mode" in sandbox:
+        value = sandbox["mode"]
+        if value in SANDBOX_REMOVED_MODES:
+            raise ConfigurationError(
+                f"{source}: 'sandbox.mode: {value}' is no longer supported: the outer sandbox "
+                "was removed (#682), so no launch can be enforced. Set 'sandbox.mode: "
+                "disabled' or delete the key; agents run as the operator's UID "
+                "(docs/security.md). A run pinned to it is refused: abandon it and start "
+                "a new one"
+            )
+        if value != SANDBOX_DISABLED:
+            raise ConfigurationError(
+                f"{source}: 'sandbox.mode' must be {SANDBOX_DISABLED}, got {value!r}"
+            )
+        base.sandbox.mode = value
     validation = _section(data, "validation", source, VALIDATION_KEYS)
     if "commands" in validation:
         base.validation.commands = _as_definitions(

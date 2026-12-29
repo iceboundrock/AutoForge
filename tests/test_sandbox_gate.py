@@ -210,13 +210,22 @@ def test_a_dry_run_shows_the_policy_by_class_and_never_probes(
     assert sandbox_probe.calls == 0
 
 
-def test_status_names_the_mode_without_probing(tmp_state_dir, fake_github, sandbox_probe):
-    eng = make_engine(tmp_state_dir, None, github=fake_github, cfg=_cfg("preferred"))
+def test_status_shows_only_a_pin_to_a_removed_mode_without_probing(
+    tmp_state_dir, fake_github, sandbox_probe
+):
+    """#682: status has no outer-sandbox section but for a run pinned to a
+    removed mode, which step, resume and unblock refuse."""
+    from autoforge.sandbox_pin import SandboxPin
+
+    eng = make_engine(tmp_state_dir, None, github=fake_github)
+    assert _render_outer_sandbox(eng.state, eng.config) == []  # no pin
+    eng.state.sandbox_pin = SandboxPin("disabled", "created", "2026-12-01T00:00:00Z").to_dict()
+    assert _render_outer_sandbox(eng.state, eng.config) == []
+    eng.state.sandbox_pin = {**eng.state.sandbox_pin, "mode": "preferred"}
     lines = _render_outer_sandbox(eng.state, eng.config)
     assert lines[1] == "Outer sandbox:"
-    assert "REMOTE run treats as required" in lines[2]
-    eng.config.sandbox.mode = "disabled"
-    assert "logical isolation only" in _render_outer_sandbox(eng.state, eng.config)[2]
+    assert lines[2].startswith("  pinned: preferred (created ")
+    assert "removed with the outer sandbox (#682)" in lines[2]
     assert sandbox_probe.calls == 0
 
 

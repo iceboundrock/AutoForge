@@ -12,11 +12,9 @@ Commands:
           goes back to REVIEW when its PR moved off the reviewed revision (#447);
           step, resume and unblock refuse a REMOTE run whose recorded
           configuration (profile routing, agent worktree root) this invocation's
-          differs from, and any run whose pinned sandbox.mode this invocation's
-          is weaker than, unless --accept-config-change (#219, #280). Under
-          sandbox.mode required or preferred every command refuses a --config
-          file inside a tree the repository's sandboxed launches write, or a
-          directory a provider's launches are given read-write (#280)
+          differs from, unless --accept-config-change (#219), and any run
+          pinned to sandbox.mode required or preferred, which the outer
+          sandbox's removal took, even with it (#682)
   unblock the operator's explicit exit from BLOCKED: the controller re-inspects
           live GitHub state, re-enters a phase through validate_transition or
           refuses and stays BLOCKED; the reason is recorded in state and the log.
@@ -101,7 +99,6 @@ from .engine import (
     StepPlan,
     UnblockOutcome,
     rereview_carry,
-    sandbox_mode_summary,
 )
 from .epic_commands import (
     DRAIN_HELP,
@@ -489,10 +486,9 @@ def _add_accept_config_change(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "continue a REMOTE run although this invocation's profile routing or agent "
-            "worktree root differs from the configuration the run was recorded under, or any "
-            "run although this invocation's sandbox.mode is weaker than the one it is pinned "
-            "to: the change is written to the run log and becomes the run's configuration "
-            "(#219, #280)"
+            "worktree root differs from the configuration the run was recorded under: the "
+            "change is written to the run log and becomes the run's configuration (#219); a "
+            "run pinned to a removed sandbox.mode is refused even with it (#682)"
         ),
     )
 
@@ -791,9 +787,10 @@ def _check_configuration(engine: ControllerEngine, args, *words: str, dry_run: b
     """The recorded-configuration and sandbox-pin gate of ``step``, ``resume`` and ``unblock``.
 
     Refuses (``ConfigurationDriftError``, exit 2) before any phase executes
-    when this invocation's configuration differs from the run's (#219) or
-    its ``sandbox.mode`` is weaker than the run's pin (#280), unless
-    ``--accept-config-change``; prints the engine's notice on stderr.
+    when this invocation's configuration differs from the run's (#219),
+    unless ``--accept-config-change``, and (``ConfigurationError``, exit 2)
+    when the run is pinned to a removed ``sandbox.mode`` (#682), whatever
+    the flag says; prints the engine's notice on stderr.
     """
     notice = engine.check_run_configuration(
         words, accept_change=bool(getattr(args, "accept_config_change", False)), dry_run=dry_run
@@ -2585,10 +2582,6 @@ def cmd_status(args) -> int:
             "unjournaled_review": review.document() if review is not None else None,
             "stop": stop.as_dict(),
             "recovery": package.as_dict(),
-            "outer_sandbox": {
-                "mode": engine.config.sandbox.mode,
-                "summary": sandbox_mode_summary(engine.config.sandbox),
-            },
         }
         print(json.dumps(redact_dict(document), indent=2, sort_keys=True))
         return 0
@@ -2813,30 +2806,25 @@ _STATUS_TAIL_CHARS = 200
 
 
 def _render_outer_sandbox(state: AutoForgeState, config: AutoForgeConfig) -> list[str]:
-    """``sandbox.mode`` for ``status`` (ADR 0005 D12.4): configuration only, no probe.
+    """``status``'s line for a run pinned to a mode the outer sandbox's removal took (#682).
 
-    A ``disabled`` run reads "logical isolation only". Whether this host
-    can enforce is ``doctor``'s to show.
+    Every other run says nothing: the only mode left is ``disabled``, and
+    ``docs/security.md`` says what it does not protect. A pin that names
+    ``required`` or ``preferred`` is shown, because step, resume and unblock
+    refuse that run whatever this configuration says.
     """
-    summary = sandbox_mode_summary(config.sandbox)
-    return ["", "Outer sandbox:", f"  {summary}", f"  {_sandbox_pin_line(state, config)}"]
-
-
-def _sandbox_pin_line(state: AutoForgeState, config: AutoForgeConfig) -> str:
-    """The run's sandbox pin (#280) for ``status``, and whether this configuration keeps it."""
     if not state.sandbox_pin:
-        return (
-            "pinned: none (the run was created without a pin); the next step, resume or unblock "
-            "pins the sandbox.mode it runs under"
-        )
+        return []
     pin = SandboxPin.from_dict(state.sandbox_pin)
-    line = f"pinned: {pin.describe()}"
-    if pin.direction(config.sandbox.mode) < 0:
-        return (
-            f"{line}; this configuration's sandbox.mode, {config.sandbox.mode}, is weaker, so "
-            "step, resume and unblock refuse it unless --accept-config-change"
-        )
-    return f"{line}; step, resume and unblock refuse a weaker sandbox.mode"
+    if not pin.removed:
+        return []
+    return [
+        "",
+        "Outer sandbox:",
+        f"  pinned: {pin.describe()}, a mode removed with the outer sandbox (#682); step, "
+        "resume and unblock refuse this run, --accept-config-change or not: abandon it and "
+        "start a new one",
+    ]
 
 
 def _review_certificate_check(

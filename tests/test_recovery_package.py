@@ -1219,7 +1219,7 @@ def test_two_status_runs_over_one_state_print_the_same(tmp_state_dir, status_cli
 def test_the_human_block_labels_every_claim(tmp_state_dir, status_cli, capsys):
     eng = _k10_blocked(tmp_state_dir)
     rc, out, _ = status_cli(eng, "status", capsys=capsys)
-    block = out[out.index("\nRecovery (blocked; ") : out.index("\nOuter sandbox:")]
+    block = out[out.index("\nRecovery (blocked; ") : out.index("\nValidation evidence:")]
     assert "\n  diagnosis: [snapshot] operator-actions (operator_wait): " in block
     for title in ("proven:", "pending:", "forbidden:", "do not touch:", "next:"):
         assert f"\n  {title}\n" in block
@@ -2488,7 +2488,7 @@ def _human_status(status_cli, eng, capsys) -> tuple[str, str, str]:
     rc, out, err = status_cli(eng, "status", capsys=capsys)
     assert rc == 0, err
     start = out.index("\nRecovery (")
-    end = out.index("\nOuter sandbox:", start)
+    end = out.index("\nValidation evidence:", start)
     return out, out[start:end], out[:start] + out[end:]
 
 
@@ -2787,7 +2787,7 @@ def test_repeated_spaces_in_the_state_and_configuration_paths_survive_the_whole_
     rc, out, err = status_cli(eng, *flags, "status", capsys=capsys)
     assert rc == 0, err
     start = out.index("\nRecovery (")
-    block = out[start : out.index("\nOuter sandbox:", start)]
+    block = out[start : out.index("\nValidation evidence:", start)]
     assert _displayed_commands(block) == commands
     assert "state with spaces" not in out and "conf dir" not in out
     assert "autoforge config.yaml" not in out

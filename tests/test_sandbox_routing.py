@@ -757,7 +757,9 @@ def test_remote_doctor_launches_each_providers_version_as_a_launch_would(
     doctor = Doctor(cwd=str(repo))
     doctor.config = default_config()
     doctor.config.sandbox.mode = "required"
-    rows = {r.name: r for r in doctor.sandbox_checks()}
+    from autoforge.doctor_sandbox import sandbox_checks  # no longer one of doctor's rows (#682)
+
+    rows = {r.name: r for r in sandbox_checks(doctor)}
     assert "outer sandbox: policy, REMOTE agent" in rows
     shown = {
         name.split("'")[1]: row for name, row in rows.items() if "outer sandbox: provider" in name
