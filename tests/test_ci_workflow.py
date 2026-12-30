@@ -23,7 +23,9 @@ both sides.
 
 ``test-macos`` (#501) runs the suite on macOS, Apple Silicon (``macos-latest``,
 an arm64 runner): ``make test``'s command after the locked install, on every
-interpreter of the matrix, required through ``ci`` like the rest.
+interpreter of the matrix, in its own workflow (``.github/workflows/macos.yml``)
+on pushes to ``main``, ``v*`` tags, and ``workflow_dispatch`` — never on pull
+requests and outside the required ``ci`` check.
 ``test_the_macos_job_runs_make_test_on_every_ci_python_on_apple_silicon`` pins
 it, and ``docs/compatibility.md`` cites it for the macOS row.
 
@@ -56,9 +58,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+MACOS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "macos.yml"
 
 if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
@@ -439,20 +443,45 @@ def test_the_test_job_runs_make_test_with_only_a_junit_report_added():
 
 
 def test_the_macos_job_runs_make_test_on_every_ci_python_on_apple_silicon():
-    """The suite runs on macOS, Apple Silicon, on every commit (#501).
+    """The suite runs on macOS, Apple Silicon, outside pull requests (#501).
 
-    The job runs on `macos-latest`, GitHub's arm64 macOS runner, and runs
-    exactly what the `test` job's pytest step runs before its report option:
-    the locked install, then `make test`'s one command, with nothing selected
-    away. Its interpreters are the `test` matrix's and the Makefile's
-    CI_PYTHON_VERSIONS, with fail-fast off so one interpreter's failure does
-    not cancel the other's run. It runs on no condition and never continues on
-    error, and `ci` needs it, so a green `ci` means it passed: that is what
-    docs/compatibility.md cites for the macOS row.
+    The job lives in ``.github/workflows/macos.yml`` (removed from ``ci.yml``
+    so it neither runs on pull requests nor blocks the required ``ci`` check),
+    triggered only on pushes to ``main``, ``v*`` tags, and manual dispatch.
+    It runs on ``macos-latest``, GitHub's arm64 macOS runner, and runs
+    exactly what ``ci.yml``'s ``test`` job runs before its report option:
+    the locked install, then ``make test``'s one command, with nothing
+    selected away. Its interpreters are the ``test`` matrix's and the
+    Makefile's CI_PYTHON_VERSIONS, with fail-fast off so one interpreter's
+    failure does not cancel the other's run. It runs on no condition and
+    never continues on error, and ``docs/compatibility.md`` cites it for the
+    macOS row.
     """
     code = _code()
-    assert MACOS_JOB in _job_names(code), "the CI workflow has no job for macOS"
-    job = _job(code, MACOS_JOB)
+    assert MACOS_JOB not in _job_names(code), "test-macos must not run in ci.yml"
+    assert MACOS_WORKFLOW.is_file(), "no .github/workflows/macos.yml"
+    raw = MACOS_WORKFLOW.read_text(encoding="utf-8")
+    data = yaml.safe_load(raw)
+    triggers = data.get("on", data.get(True))
+    assert triggers == {
+        "push": {"branches": ["main"], "tags": ["v*"]},
+        "workflow_dispatch": None,
+    }, triggers
+    assert data["permissions"] == {"contents": "read"}
+    # Only a newer push to `main` cancels a run: a tag's or a manual run is
+    # someone's evidence for one ref and finishes.
+    assert data["concurrency"] == {
+        "group": "macos-${{ github.event_name }}-${{ github.ref }}",
+        "cancel-in-progress": (
+            "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+        ),
+    }
+    macos_code = _strip_comments(raw)
+    assert _job_names(macos_code) == [MACOS_JOB]
+    assert "permissions" not in data["jobs"][MACOS_JOB], (
+        "a job's own permissions replace the workflow's contents: read"
+    )
+    job = _job(macos_code, MACOS_JOB)
     assert f"runs-on: {MACOS_RUNNER}" in job
     assert "name: test-macos (py${{ matrix.python-version }})" in job.splitlines()[1]
     (pytest_command,) = _make_recipes()["test"]
@@ -464,8 +493,6 @@ def test_the_macos_job_runs_make_test_on_every_ci_python_on_apple_silicon():
     assert "fail-fast: false" in job
     assert "if:" not in job, "a conditional macOS job could skip on a commit of main"
     assert "continue-on-error:" not in job, "a macOS failure must fail the job"
-    needs = re.search(r"needs:\s*\[([^\]]*)\]", _job(code, "ci"))
-    assert needs and MACOS_JOB in [n.strip() for n in needs.group(1).split(",")]
 
 
 def test_the_duration_report_never_decides_the_job_or_the_required_check():
@@ -651,8 +678,9 @@ def test_the_merge_gate_refuses_to_merge_a_pr_that_edits_this_workflow():
     only as trustworthy as the PR. `safety.protected_merge_paths` is what
     keeps an unattended merge from clearing itself.
     """
-    relative = WORKFLOW.relative_to(REPO_ROOT).as_posix()
-    assert default_config().safety.protects(relative)
+    for workflow in (WORKFLOW, MACOS_WORKFLOW):
+        relative = workflow.relative_to(REPO_ROOT).as_posix()
+        assert default_config().safety.protects(relative)
 
 
 def test_comments_cannot_satisfy_the_guards():

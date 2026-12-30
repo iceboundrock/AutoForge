@@ -90,7 +90,7 @@ with the date.
 
 Run every step from your checkout of this repository, whose `origin` is
 `iceboundrock/AutoForge` on GitHub: step 6 pushes the tag to `origin`, and
-the `gh` commands of steps 3 and 8 find the repository from it.
+the `gh` commands of steps 2, 3 and 8 find the repository from it.
 
 1. **Release-prep pull request.** From a feature branch, never on `main`:
    set the version in `pyproject.toml` and `src/autoforge/__init__.py`
@@ -102,8 +102,23 @@ the `gh` commands of steps 3 and 8 find the repository from it.
    maintainer reviews and merges it. A pull request that touches
    `.github/workflows/` is never merged by AutoForge's controller
    (`safety.protected_merge_paths`).
-2. **Wait for a green `ci` on the merge commit of `main`**, including
-   `dist (py3.11)` and `dist (py3.12)`.
+2. **Wait for a green `ci` and a green `macOS` run on the merge commit of
+   `main`**: `ci` including `dist (py3.11)` and `dist (py3.12)`, and `macOS`
+   with both `test-macos (py3.11)` and `test-macos (py3.12)` successful.
+   `ci` covers Linux only, and the `macOS` run that the tag of step 6
+   starts is too late: `pypi-publish` does not wait for it. Find the run of
+   that exact commit by its full SHA, and rerun it if it did not finish:
+
+   ```bash
+   gh run list --workflow macos.yml --commit <commit of main>
+   gh run rerun <run id>
+   ```
+
+   A `macOS` run that is missing, unfinished or cancelled is not a pass. A
+   later push to `main` cancels the one in progress, and GitHub sometimes
+   assigns a job no runner. A test that fails there is a regression on a
+   supported platform ([Compatibility](compatibility.md)): fix it on `main`
+   and start again from the new merge commit.
 3. **Security preflight.** No public release while a Critical or High
    security issue is open, unless a reviewed containment that actually
    prevents the affected unsafe path exists and is recorded on the issue,

@@ -19,9 +19,12 @@ them.
 
 The CI jobs cited below are those of
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), all on GitHub's
-`ubuntu-latest` (x86_64) runner except `test-macos`, which runs on
-`macos-latest` (arm64, Apple Silicon). They are required on `main` through
-the aggregate `ci` check ([Development](development.md#continuous-integration)).
+`ubuntu-latest` (x86_64) runner and required on `main` through the aggregate
+`ci` check ([Development](development.md#continuous-integration)).
+`test-macos` runs separately in
+[`.github/workflows/macos.yml`](../.github/workflows/macos.yml) on
+`macos-latest` (arm64, Apple Silicon) on pushes to `main`, `v*` tags, and
+manual dispatch — not on pull requests and outside `ci`.
 A release is supported only once its own artifacts pass the same checks
 ([Releasing](releasing.md)). `0.1.0a0`'s did, on Linux x86_64. Its release
 build, on CPython 3.12, checked the sdist, built the wheel from it, checked
@@ -51,7 +54,7 @@ releases of each tool.
 |---|---|---|
 | Linux x86_64 | **supported** | `test (py3.11)`, `test (py3.12)`: the suite, with real git, local processes, file locks and process containment. `dist (py3.11)`, `dist (py3.12)`: the built wheel installed outside the checkout and run. Both on `ubuntu-latest`. |
 | Linux ARM64 (aarch64) and other architectures | untested | No CI job or recorded run. AutoForge is pure Python with no architecture-specific code, but nothing has proved it on such a host. |
-| macOS on Apple Silicon | **supported**, with the limits here; not by the first prerelease | `test-macos (py3.11)`, `test-macos (py3.12)`: the suite on `macos-latest` (arm64), with real git, local processes and file locks; the tests of Linux-only behaviour (the child subreaper, `/proc`, `O_TMPFILE`, the mount ids a container launch's source staging reads, abstract sockets, the outer sandbox's backend) skip there. No `dist` job runs on macOS, so the built wheel is installed and run only on Linux. Also run by the maintainer; [#482](https://github.com/iceboundrock/AutoForge/pull/482) fixed the stop Apple's git caused at every launch. The code has fallbacks (no child subreaper, so a process that leaves its group may outlive the invocation and is reported as `orphans_unchecked`; an `O_TMPFILE` fallback; a darwin `statfs` branch) and process containment is weaker than on Linux ([ADR 0002](adr/0002-executor-nothing-outlives-the-invocation.md), [Security boundaries](security.md#other-limits)). No parity with Linux is claimed. |
+| macOS on Apple Silicon | **supported**, with the limits here; not by the first prerelease | `test-macos (py3.11)`, `test-macos (py3.12)` in `macos.yml` (runs on pushes to `main`, `v*` tags, and manual dispatch, not on pull requests): the suite on `macos-latest` (arm64), with real git, local processes and file locks; the tests of Linux-only behaviour (the child subreaper, `/proc`, `O_TMPFILE`, the mount ids a container launch's source staging reads, abstract sockets, the outer sandbox's backend) skip there. No `dist` job runs on macOS, so the built wheel is installed and run only on Linux. Also run by the maintainer; [#482](https://github.com/iceboundrock/AutoForge/pull/482) fixed the stop Apple's git caused at every launch. The code has fallbacks (no child subreaper, so a process that leaves its group may outlive the invocation and is reported as `orphans_unchecked`; an `O_TMPFILE` fallback; a darwin `statfs` branch) and process containment is weaker than on Linux ([ADR 0002](adr/0002-executor-nothing-outlives-the-invocation.md), [Security boundaries](security.md#other-limits)). No parity with Linux is claimed. |
 | macOS on Intel | untested | No CI job or recorded run. The same code paths as Apple Silicon, with the same limits. |
 | Windows | **unsupported** | `src/autoforge/locking.py` imports `fcntl` unconditionally (POSIX `flock`), so AutoForge does not start, and the executor's process containment is POSIX-only. |
 | WSL2 | untested | Not measured ([ADR 0005 §4](adr/0005-outer-sandbox-and-host-resource-capability-model.md#4-platform-behaviour)). |
@@ -76,8 +79,9 @@ same host, have it
 ([ADR 0009 C.5](adr/0009-removing-local-mode-strict-refusal-protocol-and-sequencing.md#c5-the-regression-on-the-final-candidate)).
 
 The supported interpreters are the CI matrix: the Makefile's
-`CI_PYTHON_VERSIONS`, which `tests/test_ci_workflow.py` keeps equal to the
-workflow's `test`, `test-macos` and `dist` matrices, and `tests/test_packaging.py` to the
+`CI_PYTHON_VERSIONS`, which `tests/test_ci_workflow.py` keeps equal to
+`ci.yml`'s `test` and `dist` matrices and `macos.yml`'s `test-macos` matrix,
+and `tests/test_packaging.py` to the
 package's `Programming Language :: Python :: 3.X` classifiers.
 
 `requires-python = ">=3.11"` in `pyproject.toml` is installer metadata,

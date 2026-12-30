@@ -225,7 +225,7 @@ SCRIPTS = [SCRIPT.format(indicator=i, sha=OTHER_SHA) for i in ("|", "|-", ">")]
 def test_the_check_reads_every_workflow_github_runs():
     """Discovery and parsing, whether or not a workflow uses an action at all."""
     names = [p.name for p in workflow_files()]
-    assert {"ci.yml", "pypi-publish.yml"} <= set(names), names
+    assert {"ci.yml", "macos.yml", "pypi-publish.yml"} <= set(names), names
     for name, text in _real().items():
         data: Any = yaml.safe_load(text)
         jobs = data.get("jobs") if isinstance(data, dict) else None

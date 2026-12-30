@@ -378,11 +378,14 @@ run's review, delete none and do not `unblock`. Only the advice changed:
 `unblock` decides exactly as it did. The deterministic recovery MVP's
 evaluation (`docs/recovery-mvp-evaluation.md`) and its review found these.
 
-### macOS on Apple Silicon is tested in CI on every commit (#501)
+### macOS on Apple Silicon is tested in CI on every push to `main` (#501, #684)
 
 The test suite now also runs on GitHub's `macos-latest` runner (arm64),
-on Python 3.11 and 3.12, for every pull request and every push to `main`,
-and the required `ci` check needs it to pass. Until now the macOS claim
+on Python 3.11 and 3.12, for every push to `main`, every `v*` tag and by
+hand, in a workflow of its own (`macos.yml`). It does not run on pull
+requests and the required `ci` check does not include it, so a macOS
+regression shows after the merge; a release waits for a green run
+(`docs/releasing.md`). Until now the macOS claim
 rested on the maintainer's own runs, so a regression only macOS shows,
 such as the stop Apple's git caused at every launch (#482), surfaced the
 next time someone ran AutoForge on a Mac. What macOS gets is unchanged:
