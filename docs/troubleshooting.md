@@ -622,7 +622,9 @@ The same holds for a review comment that was sent and never read back.
 
 For a `BLOCKED` run, `unblock` and `resume` continue the run that owns the
 PR, with its review history and journal. A `FAILED` run, or a `BLOCKED` one
-with a replan journal, cannot be continued, and the refusal says so.
+with a replan journal or pinned to a removed `sandbox.mode`
+([The outer sandbox](#the-outer-sandbox)), cannot be continued, and the
+refusal says so.
 `run --force` replaces either and prints the same account of what it leaves
 on GitHub before it saves the new run.
 

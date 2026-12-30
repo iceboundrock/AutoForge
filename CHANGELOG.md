@@ -28,8 +28,8 @@ What changes for an existing setup:
   replaces the run of the state directory it selects; or `epic archive`
   for an issue of a scheduler's namespace); the old run's pull request
   and branch are left on GitHub. The refusal and `status` spell that
-  command with the flags they were given, and `status` and `epic status`
-  name no other way on.
+  command with the flags they were given, and `status`, `epic status`
+  and a plain `run`'s refusal to replace it name no other way on.
 - `doctor` has no outer-sandbox rows, `status` shows an outer-sandbox
   section only for a run pinned to a removed mode, and `status --json`
   has no `outer_sandbox` key.

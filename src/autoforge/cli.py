@@ -1776,11 +1776,15 @@ def _existing_run_guard(
     if existing is None:
         return None, False, None
     if existing.phase not in TERMINAL_PHASES and not force:
+        route = (
+            "use 'resume' to continue or"
+            if removed_pin(existing) is None
+            else f"{_REMOVED_PIN_ENDS_IT}: use"
+        )
         print(
             redact(
                 f"autoforge: error: existing run {existing.run_id} "
-                f"in phase {existing.phase.value} — use 'resume' to continue "
-                f"or '{command} --force' to discard it"
+                f"in phase {existing.phase.value} — {route} '{command} --force' to discard it"
             ),
             file=sys.stderr,
         )
@@ -1791,6 +1795,12 @@ def _existing_run_guard(
             print(redact(refusal), file=sys.stderr)
             return 2, False, None
     return None, False, existing
+
+
+#: Why a plain ``run`` names no way to continue a run pinned to a removed mode (#682).
+_REMOVED_PIN_ENDS_IT = (
+    "nothing continues a run pinned to a sandbox.mode removed with the outer sandbox (#682)"
+)
 
 
 def _keeping_refusal(state: AutoForgeState, command: str) -> str:
@@ -1821,14 +1831,18 @@ def _keeping_refusal(state: AutoForgeState, command: str) -> str:
     if owned:
         left.append(_owned_prs_left(state, owned))
     discard = f"'{command} --force' to discard the run ({'; '.join(left)})"
-    if state.phase is Phase.BLOCKED and not state.replan_transaction:
+    abandoned = removed_pin(state) is not None
+    if state.phase is Phase.BLOCKED and not state.replan_transaction and not abandoned:
         route = f"'unblock' and then 'resume' continue it (see 'status'), or use {discard}"
     else:
         # FAILED has no outgoing edge, and 'unblock' refuses a run whose
-        # replan journal is recorded: a new run is the only way on.
+        # replan journal is recorded or whose pin names a removed mode: a new
+        # run is the only way on.
         why = (
             "nothing continues a FAILED run"
             if state.phase is Phase.FAILED
+            else _REMOVED_PIN_ENDS_IT
+            if abandoned
             else "'unblock' cannot continue a run with a replan journal"
         )
         route = f"{why}: see 'status', then use {discard}"

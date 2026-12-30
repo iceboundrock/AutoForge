@@ -6409,6 +6409,34 @@ def test_status_offers_no_continuation_of_a_run_pinned_to_a_removed_mode(
     )
 
 
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_plain_run_names_no_continuation_of_a_run_pinned_to_a_removed_mode(
+    tmp_path, capsys, monkeypatch, fakes, stopped
+):
+    """#682 (PR #683): ``run`` without ``--force`` keeps an unfinished run and a
+    stopped one that owns its PR, and named 'resume' (after 'unblock' for the
+    stopped one) as the way on. Neither goes on once the run is pinned to a
+    removed mode, so only ``run --force`` is named; nothing is written."""
+    monkeypatch.chdir(tmp_path)
+    sd = str(tmp_path / ".autoforge")
+    argv = ["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE]
+    if stopped:
+        assert _stopped_in_review(capsys, fakes, sd, "blocked").current_pr_url == PR
+    else:
+        assert cli.main([*argv, "--max-steps", "1"]) == 0
+    capsys.readouterr()
+    assert cli.main(argv) == 2
+    assert "'resume'" in capsys.readouterr().err
+    _pin_removed(sd)
+    before = _files(sd)
+    assert cli.main(argv) == 2
+    err = capsys.readouterr().err
+    assert "nothing continues a run pinned to a sandbox.mode removed" in err
+    assert "use 'run --force' to discard" in err
+    assert "'resume'" not in err and "'unblock' and" not in err
+    assert _files(sd) == before
+
+
 def test_every_part_of_status_agrees_that_a_blocked_run_with_a_removed_pin_is_abandoned(
     tmp_path, capsys, monkeypatch, fakes
 ):
