@@ -19,10 +19,10 @@ test passes is the suite's own business: they run in it.
 
 Two exceptions: the tests of D8's per-label rules, which #637's
 protocol-23 baseline replaced with one refusal of every older label, and
-the tests of a pin to `required` or `preferred`, which #682 removed with
-the outer sandbox. The record's status line pins each set to the last
-commit that holds it, and the exemption holds only while each test stays
-named and stays gone.
+the tests of the outer sandbox, which #682 removed. The record's status
+line pins each set to a commit that holds it, and the exemption holds only
+while each test stays named and stays gone. An invariant that was only
+about the outer sandbox is retired with it, by name.
 
 Three of the exit criteria are held by documents, not code, and the last
 tests here hold those documents: the legacy guide stays gone and nothing
@@ -199,16 +199,79 @@ REMOVED_WITH_THE_PROTOCOL_23_BASELINE = {
 }
 
 
-# The tests C.6 or D.1 names for a pin to `required` or `preferred` refusing
-# `disabled` and for `preferred` in the configuration and the pin, which #682
-# removed with the outer sandbox. The record's status line pins them to
-# 74ef889d, the last commit that holds them.
+# The tests C.6 or D.1 names for the outer sandbox's own behaviour, which #682
+# removed with it. The record's status line pins them to 74ef889d, a commit
+# that holds every one of them.
 REMOVED_WITH_THE_OUTER_SANDBOX = {
     ("tests/test_config.py", "test_preferred_refuses_unenforced_exactly_as_required_does"),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_a_dir_rw_login_the_policy_refuses_is_named_with_the_alternatives_in_remote",
+    ),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_a_linked_claude_config_dir_is_spelled_where_it_leads_inside_in_remote",
+    ),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_a_provider_declaration_over_a_remote_denied_root_is_refused_before_its_launch",
+    ),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_a_shebang_through_a_link_is_reached_as_written_in_remote",
+    ),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_a_token_across_the_version_clip_leaves_no_fragment_in_remote",
+    ),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_an_operator_opencode_config_dir_is_replaced_as_at_every_remote_launch",
+    ),
+    ("tests/test_doctor_sandbox.py", "test_an_unsupported_capability_is_named_for_a_remote_run"),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_hard_links_in_the_remote_issue_worktrees_are_listed_by_path",
+    ),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_outside_a_repository_the_remote_layout_rows_are_skipped",
+    ),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_remote_doctor_shows_every_sandbox_row_and_never_calls_github",
+    ),
+    ("tests/test_doctor_sandbox.py", "test_remote_operator_paths_over_a_denied_root_are_named"),
+    (
+        "tests/test_doctor_sandbox.py",
+        "test_the_remote_sandbox_directories_and_their_sizes_are_listed",
+    ),
+    (
+        "tests/test_sandbox_gate.py",
+        "test_a_remote_step_on_an_incapable_host_is_refused_with_state_unchanged",
+    ),
+    ("tests/test_sandbox_gate.py", "test_a_setup_failure_after_the_gate_never_runs_unenforced"),
     ("tests/test_sandbox_pin.py", "test_a_remote_run_moves_between_required_and_preferred_freely"),
     ("tests/test_sandbox_pin.py", "test_a_remote_run_refuses_disabled_with_nothing_written"),
+    ("tests/test_sandbox_pin.py", "test_strength_is_what_a_launch_of_the_run_gets"),
+    (
+        "tests/test_sandbox_routing.py",
+        "test_a_remote_launch_rewrites_a_config_file_in_its_providers_directory_so_it_is_refused",
+    ),
+    (
+        "tests/test_sandbox_routing.py",
+        "test_remote_doctor_launches_each_providers_version_as_a_launch_would",
+    ),
 }
 REMOVED = REMOVED_WITH_THE_PROTOCOL_23_BASELINE | REMOVED_WITH_THE_OUTER_SANDBOX
+
+# The invariants whose whole subject was the outer sandbox: no test on main
+# holds them, because nothing is left for them to be true of. The record's
+# status line names each.
+RETIRED_WITH_THE_OUTER_SANDBOX = {
+    "`doctor`'s sandbox rows are right",
+    "Sandbox pinning and enforcement",
+}
 
 
 @pytest.mark.parametrize(
@@ -240,9 +303,9 @@ def test_every_test_an_attestation_names_exists(module: str, function: str):
 )
 def test_the_removed_tests_stay_named_and_gone_and_the_record_says_so(removed, line, commit):
     """The exemption is exact: each exempted test is still named by C.6 or
-    D.1 and is no test of the suite, every attestation and every met
-    criterion still names a test that exists, and the status line pins the
-    removal to the last commit that holds those tests."""
+    D.1 and is no test of the suite, every attestation but a retired one and
+    every met criterion still names a test that exists, and the status line
+    pins the removal to a commit that holds those tests."""
     assert sorted(removed - set(_named_tests())) == []
     assert (
         sorted(
@@ -253,12 +316,15 @@ def test_the_removed_tests_stay_named_and_gone_and_the_record_says_so(removed, l
         == []
     )
     for invariant, tests in attestations(_record()).items():
-        assert set(tests) - REMOVED, f"{invariant!r} names no test that exists"
+        retired = invariant in RETIRED_WITH_THE_OUTER_SANDBOX
+        assert bool(set(tests) - REMOVED) is not retired, f"{invariant!r}: retired is {retired}"
     for criterion, (verdict, tests) in exit_criteria(_record()).items():
         assert verdict == "Open" or set(tests) - REMOVED, f"{criterion!r} names no test that exists"
     status = _record().split("\n- **Decides:**", 1)[0]
     assert line in status
     assert f"`{commit}`" in status
+    for invariant in RETIRED_WITH_THE_OUTER_SANDBOX:
+        assert f"*{invariant}*" in " ".join(status.split())
 
 
 def test_the_reader_refuses_what_it_should_not_take_for_an_attestation():

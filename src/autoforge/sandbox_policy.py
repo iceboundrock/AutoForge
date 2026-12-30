@@ -57,9 +57,11 @@ import re
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 
+from .agent_worktree import PRIVATE_OBJECTS as PRIVATE_OBJECTS
+from .agent_worktree import SANDBOX_DIR as SANDBOX_DIR
 from .child_env import OVERRIDE_PATH_NAMES
+from .config import absolute_spelling
 from .errors import SandboxLaunchRefusedError, SandboxPolicyError
 from .redaction import redact
 from .sandbox import (
@@ -74,11 +76,6 @@ from .sandbox import (
 )
 from .sandbox_backend import LaunchEnvironment, SandboxBackend, bind, default_backend
 
-# Where the controller-owned sandbox directories live (D8.4): under
-# ``<git common dir>/autoforge/sandbox/<key>``, the key being the worktree's
-# name.
-SANDBOX_DIR = "autoforge/sandbox"
-PRIVATE_OBJECTS = "objects"
 OVERLAY_WORK = "overlay-work"
 CACHE = "cache"
 # The per-launch export directories of a backend that exports (ADR 0005 D8.4
@@ -381,20 +378,6 @@ def operator_home() -> str:
 # The links a lookup follows before it is a loop, as the kernel counts them
 # (``MAXSYMLINKS``): past it ``open`` fails, so nothing further is reached.
 _MAX_LOOKUP_LINKS = 40
-
-
-def absolute_spelling(path: str | os.PathLike[str]) -> str:
-    """``path`` as the configuration loader opens it, made absolute with every ``..`` kept (#280).
-
-    The loader opens ``Path(path)``, which drops only ``.`` components and
-    repeated slashes, and a relative path from the working directory: so
-    the working directory is joined to it and nothing else is collapsed.
-    ``os.path.abspath`` would remove ``name/..`` before ``name`` is
-    followed, and when ``name`` is a symbolic link what is left names
-    another file than the one ``open`` reaches. Whatever checks where the
-    file lies, records it or hands it to another process spells it so.
-    """
-    return os.fspath(Path(path).absolute())
 
 
 def lookup_directories(path: str) -> tuple[str, ...]:

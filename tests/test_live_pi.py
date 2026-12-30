@@ -37,7 +37,6 @@ import os
 import pytest
 
 import autoforge.child_env as child_env_module
-import autoforge.engine as engine_module
 from tests.live_pi import (
     LIVE_VARIABLE,
     SmokeReport,
@@ -47,10 +46,9 @@ from tests.live_pi import (
 
 pytestmark = pytest.mark.live
 
-# The real launch preflight and sandbox probe, taken before the suite's
-# autouse fixtures stand in for them: the smoke run is the operator's own.
+# The real launch preflight's home, taken before the suite's autouse fixture
+# stands in for it: the smoke run is the operator's own.
 _OPERATOR_HOME = child_env_module.operator_home
-_PROBE_SANDBOX = engine_module.probe_sandbox
 
 
 def _run_live(flow, tmp_path, monkeypatch, capsys) -> None:
@@ -66,7 +64,6 @@ def _run_live(flow, tmp_path, monkeypatch, capsys) -> None:
     except ValueError as exc:
         pytest.fail(str(exc))
     monkeypatch.setattr(child_env_module, "operator_home", _OPERATOR_HOME)
-    monkeypatch.setattr(engine_module, "probe_sandbox", _PROBE_SANDBOX)
 
     report = SmokeReport()
     try:

@@ -149,11 +149,9 @@ def main(argv: list[str]) -> int:
     fixture = json.loads((fixtures / f"{issue}.json").read_text(encoding="utf-8"))
 
     import autoforge.child_env as child_env
-    import autoforge.engine as engine_module
     import autoforge.providers as providers_module
     from autoforge.engine import ControllerEngine
     from autoforge.providers import ProviderRegistry, ScriptedProvider
-    from autoforge.sandbox_bwrap import ProbeResult
     from autoforge.worker import run_worker
     from tests.conftest import (
         GIT_IDENT,
@@ -175,7 +173,6 @@ def main(argv: list[str]) -> int:
     claude_dir = Path(fixture["claude_config"])
     claude_files = [claude_dir / "settings.json", claude_dir / ".claude.json"]
     providers_module.claude_config_files = lambda env: claude_files  # type: ignore[assignment]
-    engine_module.probe_sandbox = lambda: ProbeResult(True, "", "0.0-test")  # type: ignore[assignment]
 
     repository = fixture["repository"]
     url = f"https://github.com/{repository}/issues/{issue}"

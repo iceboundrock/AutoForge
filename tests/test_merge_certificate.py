@@ -47,7 +47,6 @@ from autoforge.evidence import (
     parse_candidate,
 )
 from autoforge.executor import ExecutionResult, execute
-from autoforge.sandbox_policy import LaunchClass
 from autoforge.transitions import Phase
 
 from .conftest import (
@@ -78,7 +77,6 @@ from .test_review_certificate import (
     REASON,
     _allow_list,
     _definition_set,
-    _sandbox_mode,
     _timeout,
     certified,
     clean_reviewer,
@@ -266,11 +264,10 @@ def test_no_certificate_blocks_before_anything_else_and_unblock_decides_review(
     ("change", "named"),
     [
         (_timeout, "the validation policy changed"),
-        (_sandbox_mode, "the validation policy changed"),
         (_allow_list, "the validation policy changed"),
         (_definition_set, "the validation set changed"),
     ],
-    ids=["timeout", "sandbox mode", "allow-list", "definition set"],
+    ids=["timeout", "allow-list", "definition set"],
 )
 def test_a_set_or_policy_changed_since_issuance_blocks_naming_it(
     tmp_state_dir, tmp_path, phase, change, named
@@ -387,7 +384,7 @@ def _a_record_not_pass(eng, cert):
         seq=passed["seq"] + 1,
         candidate=parse_candidate(passed["candidate"]),
         definition=Definition(0, tuple(PASSES)),
-        policy=eng._validation_policy(LaunchClass.EXPORT_COMMAND),
+        policy=eng._validation_policy(),
         result=ExecutionResult(
             command=list(PASSES),
             cwd="/x",

@@ -30,8 +30,8 @@ from tests import module_boundaries as mb
 # replan's claim check, a pure function, left the class. #576 lowered the
 # methods: the lifecycle journal is a constructor argument. #682 lowered both:
 # no pin can be weaker than the configuration, so its refusal left the class.
-ENGINE_CLASS_LINES = 20355
-ENGINE_METHODS = 472
+ENGINE_CLASS_LINES = 19434
+ENGINE_METHODS = 443
 # How far the class may shrink before the pin must follow it.
 ENGINE_LINES_SLACK = 100
 
@@ -506,8 +506,8 @@ def test_a_new_importer_of_the_engine_or_the_cli_fails(tmp_path):
     first, second = mb.dependency_violations(planted)
     assert first.startswith("doctor.py:4: imports autoforge.cli, which only worker may import")
     assert second.startswith(
-        "premerge.py:1: imports autoforge.engine, which only cli, doctor_sandbox, "
-        "epic_commands, scheduler, worker may import (docs/architecture-audit.md §2.2 and R3"
+        "premerge.py:1: imports autoforge.engine, which only cli, epic_commands, "
+        "scheduler, worker may import (docs/architecture-audit.md §2.2 and R3"
     )
     assert "Take what you need as an argument" in second
 
@@ -581,7 +581,7 @@ def test_an_unaliased_dotted_import_is_an_edge_to_the_module_it_loads(tmp_path, 
     problems = mb.dependency_violations(planted)
     assert len(problems) == 1, problems
     assert problems[0].startswith("state.py:")
-    assert "imports autoforge.engine, which only cli, doctor" in problems[0]
+    assert "imports autoforge.engine, which only cli, epic_commands" in problems[0]
 
 
 def test_an_unaliased_dotted_import_across_a_boundary_fails_and_a_permitted_one_passes(tmp_path):

@@ -26,8 +26,6 @@ import time
 from pathlib import Path
 
 from autoforge import locking
-from autoforge.config import default_config
-from autoforge.engine import ControllerEngine
 from autoforge.executor import ExecutionRequest, ExecutionResult, execute
 from autoforge.git_transport import NO_AUTO_MAINTENANCE
 from autoforge.locking import SharedGitLock
@@ -159,17 +157,18 @@ SANDBOX_DIRS = PRELUDE + textwrap.dedent(
     from autoforge.engine import ControllerEngine
 
     from pathlib import Path
+    from types import SimpleNamespace
 
     anchors, key = [Path(a) for a in sys.argv[3].split(os.pathsep)], sys.argv[4]
     barrier()
     for anchor in anchors:
-        made = ControllerEngine._sandbox_dirs(
-            None,
-            anchor,
-            f"autoforge/sandbox/{key}",
-            ("objects", "overlay-work", "cache"),
-            git_lock=lambda operation: Timed(anchor, operation=operation),
+        # What the method reads of its engine, and nothing else of one.
+        engine = SimpleNamespace(
+            workspace=lambda: SimpleNamespace(git_dirs=lambda: (anchor,)),
+            _agent_worktree_name=lambda: key,
+            _shared_git_lock=lambda operation: Timed(anchor, operation=operation),
         )
+        made = ControllerEngine._issue_dirs(engine, ("sdk/a", "sdk/b"))
         print("made", made, flush=True)
     """
 )
@@ -435,7 +434,7 @@ def test_concurrent_agent_commits_on_distinct_worktrees(tmp_path):
 
 
 def test_l1_concurrent_sandbox_dirs_for_different_keys(tmp_path):
-    """Eight issues prepare their sandbox directories at once in each of five
+    """Eight issues prepare their controller-owned directories at once in each of five
     fresh common dirs, racing on the shared `autoforge/sandbox` parent: in each
     common dir every creation, that parent's included, holds L1 alone, and
     every call succeeds."""
@@ -460,11 +459,7 @@ def test_l1_concurrent_sandbox_dirs_for_different_keys(tmp_path):
         sandbox = Path(anchor) / "autoforge" / "sandbox"
         assert sorted(p.name for p in sandbox.iterdir()) == sorted(keys)
         for key in keys:
-            assert sorted(p.name for p in (sandbox / key).iterdir()) == [
-                "cache",
-                "objects",
-                "overlay-work",
-            ]
+            assert sorted(p.name for p in (sandbox / key / "sdk").iterdir()) == ["a", "b"]
 
 
 def test_l1_writes_disable_automatic_maintenance(tmp_path):
@@ -584,7 +579,7 @@ def test_every_common_dir_write_holds_l1(tmp_state_dir):
 def test_remote_sandbox_dirs_are_created_under_l1_and_the_agent_runs_without_it(
     tmp_state_dir, monkeypatch
 ):
-    """An enforced REMOTE launch creates its sandbox directories in the common
+    """A launch whose provider keeps state creates its directories in the common
     dir, the shared `autoforge/sandbox` parent first, under L1 (D12.1), and
     the agent it launches next holds none."""
     gh = FakeGitHub()
@@ -603,19 +598,19 @@ def test_remote_sandbox_dirs_are_created_under_l1_and_the_agent_runs_without_it(
         real_ensure_dir(root, relpath)
 
     monkeypatch.setattr(SafeRoot, "ensure_dir", ensure_dir)
-    cfg = default_config()
-    cfg.sandbox.mode = "required"
-    eng = make_engine(tmp_state_dir, agent, github=gh, cfg=cfg, origin=True)
+    eng = make_engine(tmp_state_dir, agent, github=gh, origin=True)
+    eng.provider.state_directories = lambda profile: ("sdk/a", "sdk/b")
     eng.step()  # INITIALIZING
     sandbox = Path(os.path.realpath(eng.coordination_root())) / "autoforge" / "sandbox"
     assert not sandbox.exists()
     assert eng.step().next_phase == "REVIEW"
     made = [(relpath, holder) for relpath, holder in created if relpath.startswith("autoforge/")]
     assert [relpath for relpath, _ in made] == [
-        f"autoforge/sandbox/2/{name}" for name in ("objects", "overlay-work", "cache")
+        "autoforge/sandbox/2/sdk/a",
+        "autoforge/sandbox/2/sdk/b",
     ]
-    assert {holder for _, holder in made} == {"prepare the issue's sandbox directories"}
-    assert sorted(p.name for p in (sandbox / "2").iterdir()) == ["cache", "objects", "overlay-work"]
+    assert {holder for _, holder in made} == {"prepare the issue's controller-owned directories"}
+    assert sorted(p.name for p in (sandbox / "2" / "sdk").iterdir()) == ["a", "b"]
     assert held_by_agent == [""]
     assert locking._shared_git_holder == ""
 
@@ -709,13 +704,3 @@ def test_every_common_dir_write_in_the_source_is_a_guarded_section():
     }
     assert not stray, sorted(stray)
     assert set(found) == set(GUARDED), "every guarded section still has its write"
-
-
-def test_sandbox_dirs_is_a_plain_function_of_its_arguments(tmp_path):
-    """The sandbox test above calls it without an engine: it reads no engine state.
-    Without a lock factory (LOCAL's own git directory) it takes no L1."""
-    no_engine: ControllerEngine = None  # type: ignore[assignment]
-    made = ControllerEngine._sandbox_dirs(no_engine, tmp_path, "autoforge/sandbox/7", ("objects",))
-    assert made == tmp_path / "autoforge" / "sandbox" / "7"
-    assert (made / "objects").is_dir()
-    assert not (tmp_path / "autoforge" / "git.lock").exists()

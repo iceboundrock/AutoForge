@@ -2978,50 +2978,6 @@ def real_sandbox_backend(tmp_path_factory: pytest.TempPathFactory) -> str:
     return result.version
 
 
-class SandboxProbe:
-    """What this test's capability probe answers, and how often it was asked (#169).
-
-    ``result`` is returned by every call; ``calls`` counts them.
-    """
-
-    def __init__(self) -> None:
-        from autoforge.sandbox_bwrap import ProbeResult
-
-        self.result = ProbeResult(True, "", "0.0-test")
-        self.calls = 0
-
-    def __call__(self):
-        self.calls += 1
-        return self.result
-
-    def unsupported(self, capability=None, reason: str = "") -> None:
-        """Answer that this host lacks ``capability`` (the user namespace by default)."""
-        from autoforge.sandbox_bwrap import Capability, ProbeResult
-
-        capability = capability or Capability.USER_NAMESPACE
-        self.result = ProbeResult(
-            False, reason or f"test: no {capability.key.replace('_', ' ')}", "", capability
-        )
-
-
-@pytest.fixture(autouse=True)
-def sandbox_probe(monkeypatch) -> SandboxProbe:
-    """The outer sandbox's capability probe answers "supported" without a launch (#169).
-
-    The engine's pre-launch gate and ``doctor`` ask
-    :func:`autoforge.engine.probe_sandbox`, which launches a trivial command
-    through the real backend: a test of a mode must not depend on whether the
-    machine running it has user namespaces. A test of the gate calls
-    :meth:`SandboxProbe.unsupported`; a test of the real probe calls
-    :func:`autoforge.sandbox_bwrap.probe` itself.
-    """
-    import autoforge.engine as engine_module
-
-    probe = SandboxProbe()
-    monkeypatch.setattr(engine_module, "probe_sandbox", probe)
-    return probe
-
-
 # The modules that test durability itself, and so write through the real
 # ``os.fsync`` (see ``_fsync_without_the_disk``).
 REAL_FSYNC_MODULES = frozenset(

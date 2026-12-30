@@ -30,7 +30,6 @@ from autoforge.errors import (
     CandidateNotMaterializableError,
     ConfigurationError,
     ExecutionError,
-    SandboxLaunchRefusedError,
     StateError,
     ValidationInconclusiveError,
 )
@@ -43,7 +42,6 @@ from autoforge.evidence import (
     parse_candidate,
     parse_record,
 )
-from autoforge.sandbox_policy import LaunchClass
 from autoforge.state import load_state
 from autoforge.transitions import Phase
 
@@ -346,24 +344,6 @@ def test_a_blob_missing_from_the_store_is_refused_without_a_fresh_export(tmp_pat
     assert eng.state.validation_records == [] and eng.state.validation_attempt == {}
 
 
-def test_a_sandbox_refusal_is_not_a_materialization_failure(tmp_path, monkeypatch):
-    """The refusal comes from the validator's launch, inside the export: it
-    passes through after one export, never a fresh one."""
-    eng, commit = remote_engine(tmp_path, [py("pass")])
-    eng.config.sandbox.mode = "required"
-    exports = counted_exports(monkeypatch)
-
-    def refuse(*_a, **_k):
-        raise SandboxLaunchRefusedError("bwrap is not installed")
-
-    monkeypatch.setattr(eng, "_command_sandbox", refuse)
-    reads = counted_store_reads(monkeypatch)
-    with pytest.raises(SandboxLaunchRefusedError, match="bwrap is not installed"):
-        eng.validate_remote_candidate(commit, PROVENANCE)
-    assert reads == [commit] and exports == [commit]
-    assert eng.state.validation_records == [] and eng.state.validation_attempt == {}
-
-
 def test_a_timeout_is_a_timeout_record(tmp_path):
     eng, commit = remote_engine(tmp_path, [py("import time; time.sleep(30)")], timeout=1)
     [record] = eng.validate_remote_candidate(commit, PROVENANCE).records
@@ -491,24 +471,6 @@ def test_control_characters_in_output_are_escaped(tmp_path):
     assert record["output"]["stdout_tail"] == "\\x1b[31mred\\x1b[0m\\r\n\\u2028"
 
 
-def test_a_sandbox_refusal_under_required_writes_nothing(tmp_path, monkeypatch):
-    """A capability error at the gate: no marker, no record, the state file
-    byte-identical; the refusal is in the run log."""
-    eng, commit = remote_engine(tmp_path, [py("pass")])
-    eng.config.sandbox.mode = "required"
-    eng.save()
-    before = eng.paths.state_file.read_bytes()
-
-    def refuse(*_a, **_k):
-        raise SandboxLaunchRefusedError("bwrap is not installed")
-
-    monkeypatch.setattr(eng, "_command_sandbox", refuse)
-    with pytest.raises(SandboxLaunchRefusedError, match="bwrap is not installed"):
-        eng.validate_remote_candidate(commit, PROVENANCE)
-    assert eng.paths.state_file.read_bytes() == before
-    assert "bwrap is not installed" in run_logs(eng)
-
-
 # -- REMOTE: a credential source planted during the producer's launch (#165) -----------
 #
 # ADR 0009 A.2.3 H (#386): the implementation agent writes it after its own
@@ -592,7 +554,7 @@ def test_policy_p_holds_the_names_a_command_gets_and_no_agent_s(tmp_state_dir):
     eng = make_engine(tmp_state_dir, None)
 
     def policy() -> str:
-        return eng._validation_policy(LaunchClass.EXPORT_COMMAND).digest
+        return eng._validation_policy().digest
 
     before = policy()
     eng.config.execution.agent_env_allowlist_extra = ["AF_FOR_AGENTS"]

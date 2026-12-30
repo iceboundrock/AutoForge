@@ -279,12 +279,9 @@ Further rules:
 - **Creation and projection (#151).** An adapter names its state
   directories relative to the issue's sandbox directory
   (`AgentProvider.state_directories`; `claude-sdk`: `sdk/claude-sdk/config`).
-  The engine creates them before every launch, in every sandbox mode,
-  through the same boundary and lock as the sandbox directories, and hands
-  the sandbox directory to the adapter (`AgentRequest.state_dir`). Under an
-  enforced mode it projects each one writable as an engine carve-out
-  (`LaunchFacts.provider_state`), and the adapter's own `dir-rw` item for
-  the same directory is dropped. `claude-sdk`'s declaration still refuses
+  The engine creates them before every launch, through `SafeRoot` and under
+  L1, and hands that directory to the adapter (`AgentRequest.state_dir`).
+  `claude-sdk`'s declaration still refuses
   a `CLAUDE_CONFIG_DIR` inside `~/.claude` (ADR 0005 D7.2). OpenCode's
   roots are #152's.
 

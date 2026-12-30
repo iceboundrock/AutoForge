@@ -362,13 +362,13 @@ read it before adding tests for a listed area.
   once its caller moves. A window with no point yet gets a member of
   `CrashPoint`, announced where the step passes it, or is held at the state
   file as `tests/test_public_seam_recovery.py` does. A collaborator goes in
-  by constructor argument (`git_remote`, `lifecycle_journal`,
-  `candidate_source`; for a fixture, `ENGINE_COLLABORATORS`).
+  by constructor argument (`git_remote`; for a fixture,
+  `ENGINE_COLLABORATORS`).
   `tests/test_engine_seams.py` pins the private patches that are left, which
   may only become fewer, and lists the `autoforge.engine` names tests
   replace: a new one needs its entry in `LOOKUPS` and a run that reaches it.
 - `monkeypatch.undo()` also removes what the autouse fixtures installed (the
-  offline guards, the sandbox probe), since they share the test's
+  offline guards), since they share the test's
   `monkeypatch`. Undo one patch by a `with monkeypatch.context()` or by
   setting the name back.
 - `os.fsync` waits for no disk outside the modules of
@@ -407,8 +407,7 @@ state, filesystem boundary            test_state.py, test_state_root.py, test_sa
 the controller's git reader           test_git_workspace.py (hardened reads)
 the shared coverage of LOCAL's        test_git_workspace.py (A), test_state_fuzz.py (B),
 removal (ADR 0009 S1a, #386)          test_state_root.py (C), test_findings_fence.py (D),
-                                      test_doctor_sandbox.py, test_sandbox_routing.py,
-                                      test_sandbox_policy.py (E, F), test_live_pi_support.py (G),
+                                      test_live_pi_support.py (G),
                                       test_validation_evidence.py, test_engine.py (H),
                                       test_runlog.py, test_engine.py (the recovery matrix's
                                       journal cases)
@@ -487,13 +486,9 @@ an existing run's EPIC rebound         test_epic_rebind.py (pure: request, phase
                                       warning: test_cli.py
 REMOTE run's recorded configuration   test_config_fingerprint.py (CLI: test_cli.py; load and
                                       protocol: test_state.py)
-sandbox pin and config placement      test_sandbox_pin.py (strength, the record, the engine's
-(#280)                                refusal, opt-in log, strengthen and upgrade; CLI:
-                                      test_cli.py; load and protocol: test_state.py);
-                                      the placement rule (the providers' writable
-                                      directories included): test_sandbox_policy.py, doctor:
-                                      test_doctor.py, worker: test_worker.py, real backend:
-                                      test_sandbox_routing.py; the `..` spellings CLI and
+sandbox pin (#280, #682)              test_sandbox_pin.py (the record, the engine's refusal of a
+                                      removed mode, opt-in log, upgrade; CLI: test_cli.py; load
+                                      and protocol: test_state.py); the `..` spellings CLI and
                                       doctor share: conftest.dotdot_config_paths
 candidate validation evidence         test_evidence.py (pure), test_validation_evidence.py
                                       (engine; load and protocol: test_state.py)
@@ -551,16 +546,17 @@ loop detector (unit and end to end)   test_loop_detect.py (adapters: test_provid
                                       test_pi_rpc.py, test_claude_stream.py)
 executor, lock, redaction, run logs   test_executor.py, test_executor_duplex.py, test_lock.py,
                                       test_redaction.py, test_runlog.py
-outer sandbox: compiler, wiring on a  test_sandbox.py (real bwrap, skipped with the probe's
-fake bwrap, the typed probe; the real reason where the host cannot enforce:
-backend; routing; every provider's    test_sandbox_bwrap.py, test_sandbox_routing.py,
-boundary alike; the gate and modes;   test_sandbox_parity.py; `make test-sandbox` fails
-doctor's rows; the backend seam and  instead), test_engine_sandbox.py,
-the engine's sequence of it (#268);   test_sandbox_gate.py, test_doctor_sandbox.py,
-the candidate source, the launch's    test_sandbox_host.py (the host measurement),
-git input and the artifact import     test_sandbox_backend.py, test_sandbox_lifecycle.py,
-(#269)                                test_candidate_artifact.py, test_candidate_source.py,
+outer sandbox: the retired modules,   test_sandbox.py (real bwrap, skipped with the probe's
+until #682's next pull request        reason where the host cannot enforce:
+deletes them                          test_sandbox_bwrap.py, test_sandbox_routing.py,
+                                      test_sandbox_parity.py; `make test-sandbox` fails
+                                      instead), test_sandbox_policy.py,
+                                      test_sandbox_host.py (the host measurement),
+                                      test_sandbox_backend.py, test_sandbox_lifecycle.py,
+                                      test_candidate_artifact.py, test_candidate_source.py,
                                       test_git_input.py
+the agent worktree's git surface      test_agent_worktree.py, test_engine_sandbox.py (through
+                                      the engine)
 config, CLI, doctor, CI drift guards  test_config.py, test_cli.py, test_doctor.py, test_ci_workflow.py, test_gitignore.py
 every workflow's actions pinned to a  test_workflow_pins.py (a tag, branch, short SHA, Docker
 commit with its release (#288)        image, local action or missing release fails, a tag in
@@ -747,6 +743,4 @@ interpreter, and `make check-matrix` runs `pytest` on every CI Python. `test_ci_
 `make dist-check` on every CI Python. `make test-sandbox` runs the
 real-backend sandbox modules on a host that must be able to enforce;
 `make test-sandbox-measured`, which CI runs, first measures the host
-(`tests/sandbox_host.py`) and requires them exactly where it can. The autouse `sandbox_probe` fixture stands in for the outer
-sandbox's capability probe everywhere else ("supported", no launch); a test
-of the gate calls `sandbox_probe.unsupported(...)`.
+(`tests/sandbox_host.py`) and requires them exactly where it can.

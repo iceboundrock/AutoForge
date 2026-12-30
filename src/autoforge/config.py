@@ -38,6 +38,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
@@ -767,7 +768,6 @@ SANDBOX_REQUIRED = "required"
 #: under one still loads, so that the run can be shown and abandoned.
 SANDBOX_MODES = (SANDBOX_DISABLED, SANDBOX_PREFERRED, SANDBOX_REQUIRED)
 SANDBOX_REMOVED_MODES = (SANDBOX_PREFERRED, SANDBOX_REQUIRED)
-SANDBOX_NETWORKS = ("host", "isolated")
 SANDBOX_KEYS = ("mode",)
 
 REMOVED_SANDBOX_KEYS = {
@@ -787,32 +787,12 @@ class SandboxConfig:
     or ``read_only_paths`` is refused at load. ``disabled`` is logical
     isolation only (#165), and no launch is sandboxed.
 
-    The fields other than ``mode`` keep their defaults, which is what every
-    run used under ``disabled``. The engine's enforced path still reads them
-    and any mode until it is deleted; only code (a test) can set them now.
-
     A run is still pinned to the mode it was created under
     (:mod:`autoforge.sandbox_pin`), and one pinned to a removed mode is
     refused by step, resume and unblock, ``--accept-config-change`` or not.
     """
 
     mode: str = SANDBOX_DISABLED
-    validation_network: str = "host"
-    premerge_network: str = "host"
-    read_only_paths: list[str] = field(default_factory=list)
-
-    @property
-    def enabled(self) -> bool:
-        """A sandbox is wanted: ``required`` or ``preferred``."""
-        return self.mode != SANDBOX_DISABLED
-
-    def refuses_unenforced(self) -> bool:
-        """Whether a launch the host cannot enforce is refused rather than run.
-
-        ``required``, and ``preferred``, which means ``required`` (ADR 0005
-        D12.2, ADR 0009 D7).
-        """
-        return self.mode in (SANDBOX_REQUIRED, SANDBOX_PREFERRED)
 
 
 # The keys a config file may contain at top level: the scalars read directly
@@ -1055,6 +1035,20 @@ def _check_limit(value: int, where: str, key: str) -> None:
 
 
 # -- file loading ----------------------------------------------------------
+def absolute_spelling(path: str | os.PathLike[str]) -> str:
+    """``path`` as :func:`load_config_file` opens it, made absolute with every ``..`` kept (#280).
+
+    The loader opens ``Path(path)``, which drops only ``.`` components and
+    repeated slashes, and a relative path from the working directory: so
+    the working directory is joined to it and nothing else is collapsed.
+    ``os.path.abspath`` would remove ``name/..`` before ``name`` is
+    followed, and when ``name`` is a symbolic link what is left names
+    another file than the one ``open`` reaches. Whatever checks where the
+    file lies, records it or hands it to another process spells it so.
+    """
+    return os.fspath(Path(path).absolute())
+
+
 def load_config_file(path: str | Path | None) -> AutoForgeConfig:
     """Load config from file, or defaults when path is None.
 

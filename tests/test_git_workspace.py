@@ -23,7 +23,6 @@ from pathlib import Path
 import pytest
 
 from autoforge.config import AutoForgeConfig, default_config
-from autoforge.config_placement import config_file_placement_problem
 from autoforge.engine import ControllerEngine
 from autoforge.errors import VerificationError
 from autoforge.executor import ExecutionResult, execute
@@ -375,26 +374,6 @@ def test_engine_workspace_reads_no_configuration(tmp_path):
         "autoforge/worktrees"
     )
     assert reads == ["execution"]
-
-
-def test_the_config_file_placement_check_asks_for_no_undeclared_key(tmp_path):
-    """`config_file_placement_problem` asks the git reader where the working
-    trees are, and reads only keys the configuration declares to build it
-    (ADR 0009 C1)."""
-    root = _committed_repo(tmp_path)
-    cfg = default_config()
-    cfg.sandbox.mode = "required"
-    cfg, reads = _watched(cfg)
-    inside = root / "autoforge.yaml"
-    inside.write_text("{}\n", encoding="utf-8")
-    problem = config_file_placement_problem(cfg, str(inside), workdir=root)
-    assert str(inside) in problem  # inside the checkout an agent launch writes
-    outside = tmp_path / "operator" / "autoforge.yaml"
-    outside.parent.mkdir()
-    outside.write_text("{}\n", encoding="utf-8")
-    assert config_file_placement_problem(cfg, str(outside), workdir=root) == ""
-    assert "sandbox" in reads
-    assert set(reads) <= _CONFIG_KEYS, f"the placement check asked for: {set(reads) - _CONFIG_KEYS}"
 
 
 def test_a_remote_implementation_phase_asks_for_no_undeclared_key(tmp_state_dir, fake_github):

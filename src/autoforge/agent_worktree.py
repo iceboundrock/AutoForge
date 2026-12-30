@@ -112,6 +112,13 @@ _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 MAX_REGISTRY_ENTRIES = 10_000
 MAX_PRIVATE_ENTRIES = 1_000_000
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# An issue's controller-owned directory is ``<git common dir>/<SANDBOX_DIR>/<key>``,
+# the key being the agent worktree's name (ADR 0005 D8.4). The name is the
+# removed outer sandbox's (#682) and stays: a run's SDK state root
+# (``AgentProvider.state_directories``, #151) and, under ``PRIVATE_OBJECTS``,
+# an object directory an enforced launch once filled may lie there.
+SANDBOX_DIR = "autoforge/sandbox"
+PRIVATE_OBJECTS = "objects"
 # The files that make git read objects from somewhere else (D6.5).
 ALTERNATES_FILES = ("info/alternates", "info/http-alternates")
 

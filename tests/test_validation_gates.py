@@ -44,7 +44,6 @@ from autoforge.evidence import (
 )
 from autoforge.executor import ExecutionResult
 from autoforge.prompts import escape_inline, fenced_untrusted_block
-from autoforge.sandbox_policy import LaunchClass
 from autoforge.state import load_state
 from autoforge.transitions import Phase
 from tests.pi_fake import PiFake, ScriptedPi, route_to_pi
@@ -978,7 +977,7 @@ def test_a_record_the_entry_reuses_is_never_evicted_by_its_own_append(tmp_state_
                 provenance=PrHeadProvenance(PR),
             ),
             definition=Definition(0, tuple(PASSES)),
-            policy=eng._validation_policy(LaunchClass.EXPORT_COMMAND),
+            policy=eng._validation_policy(),
             result=finished,
             run_log=oldest["run_log"],
         )
