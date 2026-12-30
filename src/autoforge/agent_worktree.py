@@ -190,7 +190,7 @@ def _registry_entries(
     ``None`` when ``registry`` is absent. The registry itself is ``lstat``-ed
     and opened ``O_NOFOLLOW``, and each entry and its files are reached from
     that descriptor, never by path: a registry that is a link (an agent
-    without an enforced sandbox can replace it) is refused before the
+    can replace it) is refused before the
     directory it names is opened, and so is one that is not a directory,
     cannot be read, or holds more than :data:`MAX_REGISTRY_ENTRIES`
     entries. An entry that is not a real directory, or whose ``gitdir`` is
@@ -319,7 +319,7 @@ def registered_worktree_roots(common: Path) -> set[Path]:
     def refuse(what: str) -> VerificationError:
         return VerificationError(
             f"cannot list the repository's worktrees: {what}. The controller neither reuses an "
-            "agent worktree nor launches in a sandbox it cannot check against the registry"
+            "agent worktree it cannot check against the registry"
         )
 
     for entry in _registry_entries(registry, refuse) or ():  # None: no linked worktree

@@ -854,7 +854,7 @@ takes L1:
   whose expiry is the transient `GitLockTimeout`, which the guarded
   operation reports as its own failure (the fetch's `GitTransportError`, the
   import's failure, the worktree creation's "Nothing was launched; 'resume'
-  tries again", those directories' `SandboxLaunchRefusedError`). Reads
+  tries again", those directories' `LaunchPreparationError`). Reads
   take no lock. The PID record is covered by L0.
 - **Order L0 → L2 → L1.** L0 and L2 are only ever taken non-blocking, and
   the holder of L1 takes nothing while holding it, so no wait-for cycle can
@@ -952,18 +952,6 @@ requirement named (#120). Its layout:
                         # prior_updated_at, at]}, the newest 32, atomic replace, written
                         # after the run-log record and before the state save; parsed
                         # strictly, and one that does not parse refuses every rebind
-    candidates/<entry>.json   # the candidate source's receipts (ADR 0013 D19, #269): one
-                        # file per phase entry of a launch under a backend that seeds
-                        # (never under bwrap or `disabled`): {format: 1, entry, launches:
-                        # [git_input, verified, candidate, refusal]}, the newest 64, atomic
-                        # replace, never dropping the latest accepted launch. A launch's
-                        # git input is saved at the end of its seed step, before its first
-                        # journal entry; its verify outcome (a failed export's refusal
-                        # included) before its volume is removed, a refusal redacted and
-                        # then cut to 2,000 characters. A relaunch of the entry
-                        # carries the latest accepted launch's imported candidate. Parsed
-                        # strictly: one that does not parse refuses the launch, never
-                        # reads as "none"
     logs/<run-id>/
         events.jsonl                       # one line per agent invocation, append-only
         <seq>-<phase>-<attempt>/
@@ -984,9 +972,7 @@ requirement named (#120). Its layout:
                                            # exit code of -1 no failure), loop
                                            # detection settings, loop warnings and the loop report
                                            # (names, counts and times only), provider_summary with
-                                           # the loop_* calibration fields; the outer sandbox's
-                                           # facts (sandbox) for a launch that carried one, a
-                                           # refused one included (enforced: false, the reason)
+                                           # the loop_* calibration fields
             stdout.log / stderr.log        # redacted; head + marker + tail past the capture bound
             control-result.json            # parsed CONTROL_RESULT (when valid)
     read-context/<run-id>/                 # #165
@@ -1086,7 +1072,7 @@ git process runs, nothing is packed or imported, and the candidate is
 refused with it. Inspect it,
 remove what does not belong there, then `unblock`. An import that fails
 otherwise (a corrupt object, say) is never retried and publishes nothing:
-before a launch it refuses the launch (`SandboxLaunchRefusedError`, before
+before a launch it refuses the launch (`LaunchPreparationError`, before
 anything is saved), after one it refuses the candidate, which the agent is
 asked to correct.
 
@@ -1599,7 +1585,7 @@ Do not blindly retry semantic or safety failures such as:
 Those should become a clear failure or `BLOCKED` state.
 
 Two come from the issue's controller-owned directories (ADR 0005, #168).
-`SandboxLaunchRefusedError` is an `ExecutionError`: a launch whose
+`LaunchPreparationError` is an `ExecutionError`: a launch whose
 directory could not be prepared, or whose strict import failed first,
 never ran and is never attributed to the agent. The phase is unchanged and
 `resume` tries again; the attempt counter is already saved by then, as for

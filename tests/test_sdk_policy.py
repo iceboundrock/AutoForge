@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from autoforge.agent_worktree import SANDBOX_DIR
 from autoforge.config import (
     DEFAULT_ENV_ALLOWLIST,
     AutoForgeConfig,
@@ -38,7 +39,6 @@ from autoforge.providers import (
     provider_for,
 )
 from autoforge.redaction import MAX_GROWTH_FACTOR, redact
-from autoforge.sandbox_policy import SANDBOX_DIR, AuthMode
 from autoforge.sdk_policy import (
     ASK,
     CLAUDE_SDK_DENIED_TOOLS,
@@ -533,7 +533,7 @@ def test_no_other_providers_secret_reaches_a_launched_child(provider, tmp_path, 
 
 
 # -- configuration and session roots (ADR 0007 D2.7) ---------------------------------
-def test_roots_live_under_the_sandbox_directory_and_need_an_absolute_one(tmp_path):
+def test_roots_live_under_the_issues_directory_and_need_an_absolute_one(tmp_path):
     assert sdk_root(tmp_path, "claude-sdk") == tmp_path / "sdk" / "claude-sdk"
     with pytest.raises(ConfigurationError):
         sdk_root(Path("relative"), "claude-sdk")
@@ -792,36 +792,6 @@ def test_doctor_reports_that_claude_sdk_can_launch(tmp_path):
     profile = _claude_profile()
     row = Doctor(cwd=str(tmp_path)).check_sdk_launch(profile.provider, [profile])
     assert row.ok and row.required and "matches the packaged manifest" in row.detail
-
-
-def test_claude_sdk_declares_an_api_key_and_never_a_login_file(tmp_path):
-    home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
-    (home / ".claude" / ".credentials.json").write_text("{}", encoding="utf-8")
-    config_dir = tmp_path / "sandbox" / "sdk" / "claude-sdk" / "config"
-    env = {
-        "PATH": os.environ.get("PATH", ""),
-        "ANTHROPIC_API_KEY": ANTHROPIC_KEY,
-        "CLAUDE_CONFIG_DIR": str(config_dir),
-    }
-    needs = ClaudeSdkProvider().sandbox_requirements(
-        _claude_profile(), [sys.executable], env, str(home)
-    )
-    modes = {
-        (item.mode, item.label if item.mode is AuthMode.ENV else item.source) for item in needs.auth
-    }
-    assert (AuthMode.ENV, "ANTHROPIC_API_KEY") in modes
-    assert (AuthMode.DIR_RW, str(config_dir)) in modes
-    assert all(item.mode not in (AuthMode.FILE_RO, AuthMode.KEYRING) for item in needs.auth)
-    assert str(home / ".claude") in needs.operator_config_roots
-
-
-def test_opencode_sdk_declares_its_credential_variable_only(tmp_path):
-    env = {"PATH": os.environ.get("PATH", ""), "OPENAI_API_KEY": "x", "GEMINI_API_KEY": "y"}
-    needs = OpenCodeSdkProvider().sandbox_requirements(
-        _opencode_profile(), [sys.executable], env, str(tmp_path)
-    )
-    assert [(i.mode, i.label) for i in needs.auth] == [(AuthMode.ENV, "OPENAI_API_KEY")]
 
 
 def _cfg(profile: ProfileConfig, idle: int | None, ceiling: int | None) -> AutoForgeConfig:

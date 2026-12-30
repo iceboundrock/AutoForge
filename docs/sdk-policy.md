@@ -36,8 +36,8 @@
     run the real adapter and helper on `claude-agent-sdk` 0.2.163 with its
     bundled Claude Code 2.1.286, against a loopback stand-in for the
     Messages API, with a temporary `HOME` and root and a synthetic key, once
-    without a sandbox and once under `bwrap`
-    (`tests/test_claude_sdk_probe.py`).
+    without a sandbox and once under `bwrap` (that variant went with the
+    outer sandbox, #682) (`tests/test_claude_sdk_probe.py`).
   - **verified on CLI 2.1.304**: observed by running the Claude Code CLI
     2.1.304 installed on the authoring machine. This is *not* the pinned
     2.1.286 that `claude-agent-sdk` 0.2.163 bundles (ADR 0007 D2.4). Each
@@ -257,8 +257,9 @@ and nothing else.
 | `claude-sdk` | `<sandbox dir>/sdk/claude-sdk/config`, as `CLAUDE_CONFIG_DIR` | `.claude.json`, `backups/`, `sessions/`, and the transcripts `projects/<cwd>/<session id>.jsonl`. Verified on CLI 2.1.304. |
 | `opencode-sdk` | `<sandbox dir>/sdk/opencode-sdk/{home,config,data,cache,state}` as `HOME` and `XDG_*_HOME`, plus `empty-config` as `OPENCODE_CONFIG_DIR` | the server's database and session history, logs and caches. Verified on runtime 2.0.32: the server wrote to the data, cache and state roots, and nothing else in the probe's directory changed. |
 
-The `<sandbox dir>` is the issue's controller-owned sandbox directory from
-`sandbox_policy`, `<git common dir>/autoforge/sandbox/<worktree>`.
+The `<sandbox dir>` is the issue's controller-owned directory,
+`<git common dir>/autoforge/sandbox/<worktree>`; the name predates the
+outer sandbox's removal (#682) and is kept so a run finds its files.
 
 That gives three properties:
 

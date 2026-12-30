@@ -154,7 +154,6 @@ from .providers import (
 from .redaction import redact, redact_argv
 from .run_namespace import AUTOFORGE_DIRNAME, SCHEDULER_DIRNAME
 from .safefs import STATE_DIR_NEEDS_HARD_LINKS, HardLinksUnavailable, SafeRoot
-from .sandbox_policy import resolve_command
 from .sdk_assets import (
     HelperPin,
     PthFiles,
@@ -194,6 +193,20 @@ EXACT_READ_ROW = "exact read (api.github.com)"
 # run: each is one `gh pr view`, and a candidate whose results are commit
 # statuses only proves nothing about check runs.
 CHECKS_READ_TRIES = 3
+
+
+def resolve_command(name: str, search_path: str | None) -> str:
+    """The resolved host path ``name`` runs as, or "" when it cannot be told.
+
+    A bare name is looked up on ``search_path`` (the launch's ``PATH``, as
+    the executor's spawn would); a relative path with a separator is left
+    alone, since it would be resolved against the launch's directory.
+    """
+    found = name if "/" in name else shutil.which(name, path=search_path)
+    if not found or not found.startswith("/"):
+        return ""
+    real = os.path.realpath(found)
+    return real if os.path.isfile(real) and os.access(real, os.X_OK) else ""
 
 
 @dataclass
@@ -241,9 +254,6 @@ class Doctor:
         self.config: AutoForgeConfig | None = None
         # 'owner/repo' of the `origin` remote, set exactly when `check_remote` passes.
         self.repo: str | None = None
-        # Where the TCP listeners are read from (ADR 0005 D9.3); a test points
-        # it at its own files.
-        self.proc_net = "/proc/net"
 
     @property
     def runner(self) -> Runner:

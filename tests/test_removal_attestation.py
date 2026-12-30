@@ -203,6 +203,10 @@ REMOVED_WITH_THE_PROTOCOL_23_BASELINE = {
 # removed with it. The record's status line pins them to 74ef889d, a commit
 # that holds every one of them.
 REMOVED_WITH_THE_OUTER_SANDBOX = {
+    (
+        "tests/test_ci_workflow.py",
+        "test_the_sandbox_job_measures_the_runner_and_requires_the_backend_where_it_can",
+    ),
     ("tests/test_config.py", "test_preferred_refuses_unenforced_exactly_as_required_does"),
     (
         "tests/test_doctor_sandbox.py",
@@ -246,6 +250,7 @@ REMOVED_WITH_THE_OUTER_SANDBOX = {
         "tests/test_doctor_sandbox.py",
         "test_the_remote_sandbox_directories_and_their_sizes_are_listed",
     ),
+    ("tests/test_local_removal.py", "test_no_launch_class_is_local"),
     (
         "tests/test_sandbox_gate.py",
         "test_a_remote_step_on_an_incapable_host_is_refused_with_state_unchanged",
@@ -254,6 +259,10 @@ REMOVED_WITH_THE_OUTER_SANDBOX = {
     ("tests/test_sandbox_pin.py", "test_a_remote_run_moves_between_required_and_preferred_freely"),
     ("tests/test_sandbox_pin.py", "test_a_remote_run_refuses_disabled_with_nothing_written"),
     ("tests/test_sandbox_pin.py", "test_strength_is_what_a_launch_of_the_run_gets"),
+    (
+        "tests/test_sandbox_policy.py",
+        "test_a_remote_agent_declaration_makes_its_state_and_dir_rw_items_writable_only",
+    ),
     (
         "tests/test_sandbox_routing.py",
         "test_a_remote_launch_rewrites_a_config_file_in_its_providers_directory_so_it_is_refused",
@@ -269,6 +278,7 @@ REMOVED = REMOVED_WITH_THE_PROTOCOL_23_BASELINE | REMOVED_WITH_THE_OUTER_SANDBOX
 # holds them, because nothing is left for them to be true of. The record's
 # status line names each.
 RETIRED_WITH_THE_OUTER_SANDBOX = {
+    "Launch-class declarations stay read-only, and a provider cannot rewrite its `--config`",
     "`doctor`'s sandbox rows are right",
     "Sandbox pinning and enforcement",
 }

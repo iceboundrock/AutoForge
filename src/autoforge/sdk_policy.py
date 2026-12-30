@@ -237,8 +237,8 @@ def sdk_launch_allowlist(
 
 
 # -- configuration and session roots (ADR 0007 D2.7; ADR 0005 C5, D8.3, D8.4) --
-# Under the issue's controller-owned sandbox directory
-# (``<git common dir>/autoforge/sandbox/<worktree>``; ``sandbox_policy``), so
+# Under the issue's controller-owned directory
+# (``<git common dir>/autoforge/sandbox/<worktree>``), so
 # a root is never inside a working tree, is per issue, and persists for a
 # continuation on the same directory (D8.4).
 SDK_ROOT_DIR = "sdk"
@@ -249,7 +249,7 @@ SESSION_RETENTION_DAYS = 30
 
 
 def sdk_root(sandbox_dir: Path, provider: str) -> Path:
-    """The root of ``provider``'s state under an issue's sandbox directory."""
+    """The root of ``provider``'s state under an issue's controller-owned directory."""
     if provider not in SDK_PROVIDERS:
         raise ConfigurationError(f"{provider!r} is not an SDK provider")
     if not sandbox_dir.is_absolute():

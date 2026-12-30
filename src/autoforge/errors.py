@@ -25,21 +25,6 @@ class ConfigurationDriftError(ConfigurationError):
     """
 
 
-class SandboxCapabilityError(ConfigurationError):
-    """This host cannot enforce the outer sandbox, and the mode refuses (ADR 0005 D12.2).
-
-    Raised by the engine's pre-launch gate under ``sandbox.mode: required``
-    and ``preferred``, before anything is spawned and before the attempt
-    counter is saved: state is unchanged and nothing needs recovery. A configuration
-    or capability error, never a phase failure. ``capability`` names what
-    the host lacks (``autoforge.sandbox_bwrap.Capability``'s value).
-    """
-
-    def __init__(self, message: str, capability: str = "") -> None:
-        super().__init__(message)
-        self.capability = capability
-
-
 class StateError(AutoForgeError):
     """State file missing, unreadable, corrupted, or schema-invalid.
 
@@ -373,58 +358,16 @@ class ChildStdinClosedError(ExecutionError):
     """A duplex child closed its stdin while a record was being written (EPIPE)."""
 
 
-class SandboxPolicyError(AutoForgeError):
-    """A sandbox launch cannot be described as asked (ADR 0005 D4.2, D4.3, D7.2).
+class LaunchPreparationError(ExecutionError):
+    """What the controller prepares for a launch could not be prepared (ADR 0005 D6.5, D8.4).
 
-    Raised by the policy compiler (``autoforge.sandbox``) before anything is
-    spawned: a relative or missing source, a link in a controller-owned
-    path, a socket or device, a forbidden source, a denied root left
-    visible, an overlap, a keyring login. ``path`` and ``rule`` name what was
-    refused and why; the message never quotes a file's contents.
+    The issue's controller-owned directories could not be created (a link in
+    their path, the shared-git lock not obtained), or the strict import of
+    the objects an earlier launch left in the issue's private object
+    directory failed. A launch refusal on the path of a failure to spawn: the
+    command never ran, nothing is attributed to it, and ``resume`` tries
+    again once the operator repaired what the message names.
     """
-
-    def __init__(self, path: str, rule: str, detail: str) -> None:
-        super().__init__(f"sandbox policy refuses {path}: {rule}: {detail}")
-        self.path = path
-        self.rule = rule
-
-
-class SandboxLaunchRefusedError(ExecutionError):
-    """The outer sandbox could not be established for a launch (ADR 0005 D10.8, D14.2).
-
-    The platform is not Linux, the backend is missing or lacks a capability,
-    or the backend failed to set the sandbox up (a bind source gone, an
-    executable the sandbox cannot run, a namespace refused). It is a launch
-    refusal on the path of a failure to spawn: the command never ran, and
-    nothing it would have written is attributed to it. ``facts`` is the
-    launch's ``autoforge.sandbox.SandboxFacts`` (``enforced`` False, the
-    bounded, redacted reason) when the backend got as far as preparing it.
-    """
-
-    def __init__(self, message: str, facts: object = None) -> None:
-        super().__init__(message)
-        self.facts = facts
-
-
-class SandboxCleanupUncertainError(ExecutionError):
-    """A sandbox backend's object of a launch could not be verified removed (ADR 0013 D13, D17).
-
-    Raised by the engine's sequence of a backend's lifecycle
-    (``autoforge.sandbox_lifecycle``) once a removal could not prove its
-    object gone: the release after the run step, the exporter's removal
-    after the export, or the final clean-up. The object's journal entry
-    stays open for the next command's reconciliation, and the launch's
-    result is not used: what may still exist (a launch container holding
-    the credential, an exporter that can still write the artifact) could
-    change what the controller would read, so no export or verify follows
-    it. ``objects`` names each as "<kind> <name>". When another exception
-    is already ending the launch (``Ctrl-C``, a refusal), that exception
-    propagates instead, with a note naming the same objects.
-    """
-
-    def __init__(self, message: str, objects: tuple[str, ...] = ()) -> None:
-        super().__init__(message)
-        self.objects = objects
 
 
 class ControlResultError(AutoForgeError):
@@ -666,7 +609,7 @@ class ValidationDefinitionError(AutoForgeError):
 class ValidationInconclusiveError(VerificationError):
     """Candidate validation observed no result (ADR 0006 D10.5).
 
-    A launch or setup failure the executor or the sandbox backend reported,
+    A launch or setup failure the executor reported,
     or #165's preflight refusing the launch, after the bounded in-process
     re-check; or a materialization failure (an ``OSError`` or a git process
     the executor could not launch among them), or failing to find the

@@ -644,8 +644,6 @@ def test_hard_threshold_replaces_pr_and_starts_fresh_review(tmp_state_dir):
     assert superseded["replacement_pr_url"] == REPLACEMENT_PR
     assert eng.provider.calls[-1].profile.name == "replan_reexecute"
     assert eng.provider.calls[-1].profile.model == "openai/gpt-5.6-terra"
-    sandboxed = [req for req in eng.provider.calls if req.sandbox is not None]
-    assert len(eng.provider.descriptions) == len(sandboxed)
 
 
 def test_default_stagnation_routes_to_replan_through_engine(tmp_state_dir):

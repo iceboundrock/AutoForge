@@ -20,8 +20,6 @@ make check        # lock-check + the four CI commands, on the local interpreter
 make check-matrix # pytest on every CI Python (3.11, 3.12), opt-in
 make test-parallel # pytest on 4 pytest-xdist workers, opt-in, not a gate
 make test-fast    # the tests the changed paths map to, feedback only, not a gate
-make test-sandbox # the real-backend sandbox tests; fail (not skip) without a backend
-make test-sandbox-measured # what CI's `sandbox` job runs: measure, then require where capable
 make dist-check   # what CI's `dist` job runs: build, check, install and run the artifacts
 ```
 
@@ -33,9 +31,7 @@ Run `make check` before declaring a change complete, and `make check-matrix`
 when a change could be interpreter-sensitive. `make test-fast` is for
 feedback while working and replaces neither
 ([Fast feedback while working](#fast-feedback-while-working)). Run
-`make test-sandbox` too when a change touches the outer sandbox
-(`sandbox*.py`, the executor, a provider's declaration, the engine's launch
-routing), and `make dist-check` when a change touches packaging, a resource
+`make dist-check` when a change touches packaging, a resource
 the package reads at runtime (a prompt template), or the command line's
 entry point ([The built distributions](#the-built-distributions)).
 
@@ -122,76 +118,6 @@ marker or text rules change: the replay's first test fails then. A new
 capture's web paste may differ in other ways; its test pins this capture's
 bytes, so update it to what the new one shows, never the fixture.
 
-## The outer sandbox
-
-`tests/test_sandbox_bwrap.py`, `tests/test_sandbox_routing.py` and
-`tests/test_sandbox_parity.py` launch the real backend (`bwrap`). Each
-first runs the backend's own capability probe
-(`autoforge.sandbox_bwrap.probe`, ADR 0005 D14.1) and, on a host that
-cannot enforce, skips with the probe's typed reason: which capability is
-missing (a Python with `os.memfd_create`, `bwrap` itself, an unprivileged
-user, PID or IPC namespace, a new procfs, a bind mount, an overlay mount,
-Landlock ABI 6). `pytest` is
-configured with `-rs`, so every run, CI's included, prints each skip and
-its reason; a silent pass of zero tests cannot hide one.
-`AUTOFORGE_REQUIRE_SANDBOX_BACKEND` decides what such a host does instead:
-
-- `1` (`make test-sandbox`): each skip is a failure. The target for a host
-  known to be capable (a Linux 6.12+ workstation with `bwrap` 0.11 or later
-  and unprivileged user namespaces).
-- `auto` (`make test-sandbox-measured`): `tests/sandbox_host.py` first
-  measures the host, independently of the probe, and each skip is a failure
-  exactly when that measurement says the host can enforce. A probe that
-  wrongly answers "unsupported" therefore cannot turn a capable host's
-  coverage into a skip.
-- unset: each test skips with the reason. Any other value fails.
-
-The measurement records what a host provides for the backend:
-
-- the platform, the kernel and the distribution;
-- the Python that measures, and whether it has `os.memfd_create`, the
-  memory file through which the backend hands `bwrap` a launch's options:
-  a build without it cannot launch at all (uv's CPython 3.12.13 build has
-  none; #389), so the real-backend tests that build runs skip under `auto`
-  instead of failing on a host that is otherwise capable;
-- which `bwrap` is on `PATH`, its version, and whether it has `--overlay`;
-- the user-namespace policy: `kernel.unprivileged_userns_clone`, Ubuntu's
-  AppArmor `kernel.apparmor_restrict_unprivileged_userns` and
-  `user.max_user_namespaces`, and whether an unprivileged `bwrap` gets new
-  user, PID and IPC namespaces and a new procfs;
-- the kernel's Landlock ABI or, when it gives none, its answer:
-  `EOPNOTSUPP` (Landlock disabled at boot), `ENOSYS` (no Landlock call),
-  either of which a seccomp filter can also return, or another errno.
-
-It calls the host capable when it is Linux, its Python has
-`os.memfd_create`, its `bwrap` can mount an overlay, the namespace launch
-succeeds and the Landlock ABI is at least 6.
-`uv run python -m tests.sandbox_host` prints it on its own.
-
-**Hosted CI measures its runner on every run.** The `sandbox` job of
-`.github/workflows/ci.yml` installs `bubblewrap` from the runner's
-distribution (`apt-get install bubblewrap` on `ubuntu-latest`) and runs
-`make test-sandbox-measured`. That target writes the measurement into the
-job's log and its summary, then runs the three modules under `auto`:
-
-- on a runner that measures capable, the real-backend tests run and must
-  pass;
-- on one that does not, they skip with the probe's reason, and the summary
-  records what the runner lacks, so `make test-sandbox` on a capable host
-  is what covers them.
-
-The repository records no fixed answer for "can GitHub's runner enforce?".
-That answer follows the image GitHub ships: its Ubuntu release, its kernel
-(Landlock ABI 6 needs Linux 6.12), its `bubblewrap` package (`--overlay`
-needs 0.11) and its AppArmor policy on unprivileged user namespaces. Each
-run's summary is the record for that run's runner. A green `sandbox` job
-whose summary says "cannot enforce" proves the measurement, not the
-backend.
-
-Neither sandbox target is part of `make check`, which runs on any
-development host. The rest of the suite stands in for the probe (`tests/conftest.py`'s
-`sandbox_probe` fixture answers "supported" without a launch), so every
-mode and the pre-launch gate are tested on any host.
 
 ## The built distributions
 
@@ -389,7 +315,8 @@ failed four tests between them that pass serially, while both serial runs,
   `EOPNOTSUPP`, [#349](https://github.com/iceboundrock/AutoForge/issues/349)), 16
   that need zsh, and the 5 opt-in probes. After the fixes, the sandbox
   tests have run on workers on A under 3.12 only; under 3.11 they run
-  serially, in CI's `sandbox` job wherever its runner can enforce.
+  serially, in CI's `sandbox` job wherever its runner could enforce (both
+  the tests and the job went with the outer sandbox, #682).
 - **The temporary directory.** pytest keeps the `tmp_path` trees of the
   last three sessions, and a quarter of the way through one serial run its
   tree already held 78,000 files and directories: on B, `/tmp`'s 1,048,576
@@ -562,9 +489,7 @@ The same checks run hosted on Linux on every pull request and every push to
 `main` (`.github/workflows/ci.yml`), each after a locked install
 (`uv sync --locked`): `pytest` on Python 3.11 and 3.12, and `ruff check` /
 `ruff format --check` / `mypy` once.
-A further job, `sandbox`, runs the outer sandbox's real backend on the
-Linux runner (`make test-sandbox-measured`,
-[The outer sandbox](#the-outer-sandbox)). Another, `dist`, builds the sdist
+A further job, `dist`, builds the sdist
 and the wheel and installs and runs the wheel, on 3.11 and 3.12, on Linux
 only (`make dist-check`, [The built distributions](#the-built-distributions)).
 `make check` runs the same commands
@@ -575,10 +500,8 @@ interpreter in its own isolated environment (`uv run --isolated --locked
 `CI_PYTHON_VERSIONS`; `tests/test_ci_workflow.py` fails when that list, the
 workflow's matrices, or the mirrored commands drift apart, when the
 `test-macos` job stops running `make test`'s command on every CI interpreter
-on `macos-latest` in `.github/workflows/macos.yml`, when the `sandbox` job
-stops running exactly `make test-sandbox-measured` over every real-backend
-module, or when the `dist` job stops running `make dist-check` on every CI
-interpreter.
+on `macos-latest` in `.github/workflows/macos.yml`, or when the `dist` job
+stops running `make dist-check` on every CI interpreter.
 
 A separate workflow, `macOS` (`.github/workflows/macos.yml`), runs
 `test-macos` on `macos-latest`, GitHub's arm64 macOS runner, on both
@@ -673,7 +596,7 @@ schedule, which is the maintainer's decision, and each would still be one
 for a human to merge.
 
 A pin fixes an action's code, not what that code fetches when it runs. In
-`test`, `static` and `sandbox` in `ci.yml` and `test-macos` in `macos.yml`,
+`test` and `static` in `ci.yml` and `test-macos` in `macos.yml`,
 setup-uv installs the uv it
 resolves at run time (no `version` is given there; only `dist` and the release build pin uv
 by version and checksum), and the publish action pulls a container image by
@@ -807,8 +730,8 @@ run reads it for a week. Two pushes to main whose runs overlap
 restore the same history and the later save wins, losing one sample;
 `concurrency` cancels the older run on main, so that is rare.
 
-The `sandbox` and `dist` jobs have no report yet. `--selection` names the
-category a `sandbox` report would take.
+The `dist` job has no report yet. `--selection` names the category another
+job's report would take.
 
 ### Reproducing a report
 
@@ -886,9 +809,7 @@ themselves are specified in
 
 Tests never call real Claude Code, OpenCode or GitHub write APIs. Agents are
 replaced by a `ScriptedProvider` and GitHub by an in-memory fake; the
-executor tests use real local Python subprocesses only, and the sandbox's
-real-backend tests real `bwrap` around fake CLIs
-([The outer sandbox](#the-outer-sandbox)). The one exception, a real Pi and
+executor tests use real local Python subprocesses only. The one exception, a real Pi and
 a real model call, is the opt-in live smoke test
 ([The live Pi smoke test](#the-live-pi-smoke-test)), which no default run
 selects.

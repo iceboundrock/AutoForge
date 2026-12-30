@@ -463,7 +463,7 @@ class KeptReply:
     #: bound (an ANALYZE_EXECUTE before its PR). A restart goes on from the
     #: reply only while the run is bound to exactly this revision: a review's
     #: verdict is about the diff of this HEAD against this base from this
-    #: merge base, and a REVIEW entry under bwrap or ``disabled`` binds them
+    #: merge base, and a REVIEW entry binds them
     #: again from the PR as it is.
     head_sha: str
     base_ref: str

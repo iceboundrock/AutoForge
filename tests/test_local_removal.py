@@ -21,8 +21,7 @@ from pathlib import Path
 import pytest
 
 import autoforge
-from autoforge import prompts, sandbox_policy, transitions
-from autoforge.sandbox_policy import LaunchClass
+from autoforge import prompts, transitions
 from autoforge.transitions import WorkflowMode
 
 SRC = Path(autoforge.__file__).parent
@@ -41,7 +40,7 @@ DELETED_NAMES = frozenset(
         "LOCAL_PHASES",
         "LOCAL_WRITE_PHASES",
         "stop_phases_for",
-        # sandbox_policy.py
+        # sandbox_policy.py (the module itself went with #682)
         "LOCAL_AGENT",
         "LOCAL_VALIDATION",
         "LOCAL_SANDBOX_KEY",
@@ -140,12 +139,6 @@ def test_workflow_mode_has_only_remote_and_refuses_local():
     assert not hasattr(WorkflowMode, "LOCAL")
     with pytest.raises(ValueError):
         WorkflowMode("LOCAL")
-
-
-def test_no_launch_class_is_local():
-    assert {m.name for m in LaunchClass} == {"REMOTE_AGENT", "EXPORT_COMMAND"}
-    assert not [m for m in LaunchClass if "LOCAL" in m.name.upper() or "LOCAL" in m.value.upper()]
-    assert not hasattr(sandbox_policy, "LOCAL_SANDBOX_KEY")
 
 
 @pytest.mark.parametrize("module", DELETED_MODULES)

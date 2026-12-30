@@ -4,11 +4,11 @@
   #194 (§4d) and #167 (§4e); amended for the container backend by #267
   (§4f, accepted with required changes together with
   [ADR 0013](0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md), whose status line names
-  them; in effect once #273 makes that backend selectable)
+  them; never in effect); §4e and §4f retired by #682
 - **Decides:** #85 (follow-up of PR #84's review and #53)
 - **Where:** `src/autoforge/executor.py` (`execute()`, `_terminate_group()`,
   `_Containment`), `src/autoforge/executor_duplex.py`,
-  `src/autoforge/sandbox_bwrap.py` (§4e),
+  `src/autoforge/sandbox_bwrap.py` (§4e, removed by #682),
   `docs/agent-guides/architecture.md` (executor section), the common prompt
   templates
 
@@ -478,6 +478,11 @@ through the Claude stream, a text profile's output lines, a fake Pi and the
 engine.
 
 ## 4e. Amendment: sandboxed launches (#167, 2026-10-12)
+
+*Retired by #682 (2026-12-30):* the outer sandbox and both requests'
+`sandbox` field are removed, so every invocation is the unsandboxed one
+the sections above describe. This section and §4f are kept as history; the
+modules and tests they name are to be read at `74ef889d`.
 
 The decision above is unchanged for the outer process group, and so is
 every bound. ADR 0005 adds an optional outer sandbox to both requests

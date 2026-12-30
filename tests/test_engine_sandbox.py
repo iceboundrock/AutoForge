@@ -20,7 +20,7 @@ from autoforge import locking
 from autoforge.errors import (
     ConfigurationError,
     ControlResultValidationError,
-    SandboxLaunchRefusedError,
+    LaunchPreparationError,
     VerificationError,
 )
 from autoforge.locking import SharedGitLock, shared_git_lock_path
@@ -66,7 +66,6 @@ def test_disabled_mode_launches_without_a_sandbox(tmp_state_dir, fake_github):
     eng = make_engine(tmp_state_dir, implement, github=fake_github, origin=True)
     assert _analyzed(eng).next_phase == "REVIEW"
     (req,) = eng.provider.calls
-    assert req.sandbox is None and eng.provider.descriptions == []
     (record,) = _executions(eng, "ANALYZE_EXECUTE")
     assert record["metadata"]["sandbox_mode"] == "disabled"
 
@@ -78,12 +77,12 @@ def test_a_refused_launch_is_recorded_and_nothing_runs(tmp_state_dir, fake_githu
     sandbox = Path(os.path.realpath(tmp_state_dir.parent)) / ".git" / "autoforge" / "sandbox"
     sandbox.parent.mkdir(parents=True, exist_ok=True)
     sandbox.symlink_to(tmp_state_dir.parent / "elsewhere")
-    with pytest.raises(SandboxLaunchRefusedError, match="its directory .* cannot be prepared"):
+    with pytest.raises(LaunchPreparationError, match="its directory .* cannot be prepared"):
         eng.step()
     assert eng.provider.calls == []
     assert load_state(eng.paths.state_file).phase is Phase.ANALYZE_EXECUTE
     (record,) = _executions(eng, "ANALYZE_EXECUTE")
-    assert "SandboxLaunchRefusedError" in record["execution"]["error"]
+    assert "LaunchPreparationError" in record["execution"]["error"]
     assert not (tmp_state_dir.parent / "elsewhere").exists()
 
 
@@ -113,7 +112,7 @@ def test_a_shared_git_lock_not_obtained_refuses_the_launch_and_a_retry_proceeds(
     monkeypatch.setattr(eng, "_shared_git_lock", busy)
     try:
         with pytest.raises(
-            SandboxLaunchRefusedError,
+            LaunchPreparationError,
             match=r"GitLockTimeout: waited 0s for the shared-Git lock \(L1\) .* to prepare "
             "the issue's controller-owned directories",
         ):
@@ -126,7 +125,7 @@ def test_a_shared_git_lock_not_obtained_refuses_the_launch_and_a_retry_proceeds(
     assert locking._shared_git_holder == ""
     assert load_state(eng.paths.state_file).phase is Phase.ANALYZE_EXECUTE
     (record,) = _executions(eng, "ANALYZE_EXECUTE")
-    assert "SandboxLaunchRefusedError" in record["execution"]["error"]
+    assert "LaunchPreparationError" in record["execution"]["error"]
     monkeypatch.setattr(eng, "_shared_git_lock", real)
     assert eng.step().next_phase == "REVIEW"
     assert len(eng.provider.calls) == 1

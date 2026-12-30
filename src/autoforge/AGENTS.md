@@ -56,64 +56,11 @@ loop_detect.py      provider-neutral loop detector: action fingerprints, line ke
                     cycle / novelty / repeated-line / retry signals, warnings,
                     verdict and calibration; pure, reads no clock (#194)
 executor.py         subprocess lifecycle, timeouts, a caller's stop, capture, optional
-                    stdin payload or stdin file (never held in memory), optional outer
-                    sandbox (no workflow semantics)
+                    stdin payload or stdin file (never held in memory); no workflow
+                    semantics
 executor_duplex.py  duplex child handle for RPC transports: stdin records out, LF-framed
                     stdout records in, idle timeout and max runtime, ADR 0002 teardown;
                     bytes only (#130, #193)
-                    (The outer sandbox's modules, sandbox.py to sandbox_policy.py below, are
-                    unused by the controller since #682 and go in its next pull request.)
-sandbox.py          outer sandbox: the backend-neutral launch description, the policy
-                    compiler (ADR 0005 D4.2, D4.3, D7.2) and the facts; executor layer,
-                    no workflow semantics (#167)
-sandbox_bwrap.py    the Linux backend: the only place that knows a `bwrap` flag; the
-                    launch's keyring and Landlock scope, setup-failure detection, the
-                    typed capability probe (#167, #169)
-sandbox_backend.py  the backend seam (ADR 0013 D13): the backend-neutral lifecycle
-                    interface (runtime check, reconcile, probe; plan, seed, create,
-                    stage, the run step's prepared launch, export, removal), the
-                    per-launch data its steps hand on (inputs, seed, the handle of
-                    what was made, the binding a compiled launch carries to the
-                    executor), its objects and their removal outcomes, bwrap behind
-                    it unchanged; the only module that imports sandbox_bwrap;
-                    the refusal of a container runtime that is not rootless (#270);
-                    executor layer, no journal, no workflow (#268). bwrap is the only
-                    backend: the container backend's modules were retired in #628, and
-                    the seam's seed, create, stage and export steps stay as the
-                    interface the lifecycle journal's persisted records were written
-                    under (docs/agent-guides/architecture.md, "The retired container
-                    backend")
-sandbox_lifecycle.py  the engine's sequence of that interface: a command's entry
-                    (runtime check, reconciliation, probe) and one launch's steps in
-                    D13's order (plan, then the environment it establishes),
-                    journaled before every create and removal, each container removed
-                    before what it mounts, the release on every path, the volume kept
-                    until verify's outcome is saved, an
-                    uncertain removal raised as SandboxCleanupUncertainError; the
-                    journal and verify-step protocols (#272, #269 implement them);
-                    the seed step's end binding the git input to the seed's digest,
-                    saved before any journal entry, and the seed handed on only
-                    while its manifest keeps it (#269); no workflow (#268)
-git_input.py        a launch's git input (ADR 0013 D4): the bound revision, typed and
-                    immutable (phase, launch, repository, object format, seed, lower
-                    boundary, carried commit, seed manifest digest), its entry and
-                    persisted identity, the seed manifest's digest; plain data (#269)
-candidate_artifact.py  an exported artifact (manifest and pack), the export bound, and
-                    its strict, bounded, idempotent import into the shared store
-                    (quarantine, index-pack --strict, ancestry and closure checks,
-                    publication streamed under L1, D7.5 re-hash); the store checks of
-                    a bound revision; git only, no workflow (#269)
-candidate_source.py the engine's candidate source (ADR 0013 D5): each phase's bound
-                    revision as a git input, the launch's export directory, the verify
-                    step for an exported artifact (its origin authenticated first), the
-                    run's candidate receipts beside state.json (seed identity, outcome,
-                    carried commit), the two candidate reads (worktree HEAD for bwrap
-                    and disabled, the imported artifact otherwise) (#269)
-sandbox_policy.py   which host resources a launch gets by launch class (ADR 0005 §2.5):
-                    LaunchFacts from the engine, ProviderRequirements from an adapter,
-                    the SandboxPlan, the path-valued environment rewrite (D8.2),
-                    executable and install-root resolution; no provider branch, no
-                    workflow decision, launches nothing (#168)
 agent_worktree.py   the agent worktree's git surface: registry
                     binding and listing (D6.4, #223), candidate read through the
                     common dir (D6.3), the uncommitted-change reads through the bound
@@ -181,10 +128,6 @@ materialize.py      byte-exact export of a candidate commit from the shared obje
                     read in a git directory of the controller's own so a partial
                     clone's missing object is refused, never fetched (#505),
                     and its hash-back proof; the pre-merge export's writer (ADR 0006 D6, #171),
-                    also into a directory the caller holds open, each directory it
-                    writes checked first by the caller's check_directory, and a proof
-                    run again (materialize_into, prove_tree: a launch's staging root,
-                    #292);
                     a working tree's blob-by-blob comparison with a commit, a gitlink
                     matching only as an empty directory (tree_differences), and on
                     request a file in the CRLF form the commit's own eol=crlf gives it,
@@ -326,13 +269,7 @@ prompts/            file-based templates ({{VAR}}): common.md (trust boundary), 
   the package, and no import of `sdk_helpers/`, whose helper programs are
   separate executables (ADR 0007 D2.1, D2.2);
   no workflow semantics or JSON in `executor.py` or `executor_duplex.py`,
-  and none in `sandbox.py`, `sandbox_bwrap.py`, `sandbox_backend.py` or
-  `sandbox_lifecycle.py` either; no `bwrap` flag outside `sandbox_bwrap.py`,
-  and no import of it outside `sandbox_backend.py` (#268); no
-  provider branch or process in
-  `sandbox_policy.py` (an adapter declares `sandbox_requirements` as data
-  and never emits a mount, and `sandboxed()` is the one place an
-  adapter's launch is described); a REMOTE agent's candidate (what the controller verifies,
+  a REMOTE agent's candidate (what the controller verifies,
   pushes or publishes) is read only through `agent_worktree.py`, never
   through the worktree's agent-writable `.git` file;
   no raw `gh --json` dictionaries crossing out of `github.py`; no large
@@ -408,22 +345,6 @@ sdk_policy.py, sdk_assets.py, providers.py
 doctor.py (the SDK rows)                          -> docs/sdk-policy.md + docs/adr/0007-sdk-
                                                      providers-isolated-helpers-and-
                                                      interaction-contract.md
-sandbox.py, sandbox_bwrap.py                      -> docs/agent-guides/architecture.md
-                                                     (Executor) + docs/adr/0005-outer-
-                                                     sandbox-and-host-resource-capability-
-                                                     model.md and ADR 0002 §4e
-sandbox_backend.py, sandbox_lifecycle.py,
-git_input.py, candidate_artifact.py,
-candidate_source.py                               -> the same, + docs/adr/0013-container-
-                                                     sandbox-backend-lifecycle-trust-
-                                                     boundaries-and-rollout.md (D4, D5,
-                                                     D13; retired by #628, so a record
-                                                     of the seam's design only)
-sandbox_policy.py, providers.py
-(sandbox_requirements), engine.py (the issue's
-controller-owned directories)                     -> docs/agent-guides/architecture.md
-                                                     (Launch routing) + ADR 0005 and
-                                                     docs/configuration.md (Outer sandbox)
 agent_worktree.py, git_workspace.py, engine.py
 (strict import, candidate read, checkout anchor) -> docs/agent-guides/github-safety.md
                                                      and state-and-recovery.md + ADR 0005

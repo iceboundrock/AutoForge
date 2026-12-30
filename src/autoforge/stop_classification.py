@@ -210,7 +210,6 @@ class StopReasonCode(Enum):
     # A launch or its result (the phase unchanged).
     EXECUTION_FAILED = "execution-failed"
     EXECUTION_TIMEOUT = "execution-timeout"
-    SANDBOX_LAUNCH_REFUSED = "sandbox-launch-refused"
     INTERACTION_REQUIRED = "interaction-required"
     CONTROL_RESULT_INVALID = "control-result-invalid"
     VERIFICATION_FAILED = "verification-failed"
@@ -221,7 +220,6 @@ class StopReasonCode(Enum):
     # Refusals before the command acted (exit 2).
     CONFIGURATION_INVALID = "configuration-invalid"
     CONFIGURATION_DRIFT = "configuration-drift"
-    SANDBOX_CAPABILITY = "sandbox-capability"
     SCHEDULER_OWNED = "scheduler-owned"
     STATE_INVALID = "state-invalid"
     STATE_PROTOCOL = "state-protocol"
@@ -286,7 +284,6 @@ REASON_FAMILY: dict[StopReasonCode, ReasonFamily] = {
     _C.PARTIAL_FIX: _F.AGENT,
     _C.EXECUTION_FAILED: _F.EXECUTION,
     _C.EXECUTION_TIMEOUT: _F.EXECUTION,
-    _C.SANDBOX_LAUNCH_REFUSED: _F.EXECUTION,
     _C.INTERACTION_REQUIRED: _F.EXECUTION,
     _C.CONTROL_RESULT_INVALID: _F.EXECUTION,
     _C.VERIFICATION_FAILED: _F.EXECUTION,
@@ -294,7 +291,6 @@ REASON_FAMILY: dict[StopReasonCode, ReasonFamily] = {
     _C.RUN_LOG_REFUSED: _F.EXECUTION,
     _C.CONFIGURATION_INVALID: _F.CONFIGURATION,
     _C.CONFIGURATION_DRIFT: _F.CONFIGURATION,
-    _C.SANDBOX_CAPABILITY: _F.CONFIGURATION,
     _C.SCHEDULER_OWNED: _F.CONFIGURATION,
     _C.STATE_INVALID: _F.STATE,
     _C.STATE_PROTOCOL: _F.STATE,
@@ -364,7 +360,6 @@ def _rerouted(
 REFUSAL_ROUTES: dict[StopReasonCode, tuple[OperatorRoute, ...]] = {
     _C.CONFIGURATION_INVALID: (_R.REPEAT,),
     _C.CONFIGURATION_DRIFT: (_R.REPEAT,),
-    _C.SANDBOX_CAPABILITY: (_R.REPEAT,),
     _C.SCHEDULER_OWNED: (_R.SCHEDULER,),
     # A missing state is a new run; a corrupt one is repaired or moved aside
     # by 'run --force'. Which of the two it is, nothing typed says.
@@ -543,7 +538,6 @@ EXCEPTION_CLASSES: dict[type[errors.AutoForgeError], tuple[StopOutcome, StopReas
     errors.ConfigurationDriftError: (_O.REFUSED, _C.CONFIGURATION_DRIFT),
     errors.EpicBindingError: (_O.REFUSED, _C.CONFIGURATION_INVALID),
     errors.EpicRebindError: (_O.REFUSED, _C.CONFIGURATION_INVALID),
-    errors.SandboxCapabilityError: (_O.REFUSED, _C.SANDBOX_CAPABILITY),
     errors.SchedulerStateDirError: (_O.REFUSED, _C.SCHEDULER_OWNED),
     errors.SchedulerOwnedIssueError: (_O.REFUSED, _C.SCHEDULER_OWNED),
     errors.StateError: (_O.REFUSED, _C.STATE_INVALID),
@@ -566,9 +560,7 @@ EXCEPTION_CLASSES: dict[type[errors.AutoForgeError], tuple[StopOutcome, StopReas
     # #434: never relaunched at once; 'resume' once the limit has reset.
     errors.ProviderUsageLimitError: (_O.RESUMABLE_ERROR, _C.PROVIDER_USAGE_LIMIT),
     errors.ChildStdinClosedError: (_O.RESUMABLE_ERROR, _C.EXECUTION_FAILED),
-    errors.SandboxLaunchRefusedError: (_O.RESUMABLE_ERROR, _C.SANDBOX_LAUNCH_REFUSED),
-    # The launch ran, its result is not used, and the next entry reconciles.
-    errors.SandboxCleanupUncertainError: (_O.RESUMABLE_ERROR, _C.EXECUTION_FAILED),
+    errors.LaunchPreparationError: (_O.RESUMABLE_ERROR, _C.EXECUTION_FAILED),
     errors.ControlResultError: (_O.RESUMABLE_ERROR, _C.CONTROL_RESULT_INVALID),
     errors.ControlResultValidationError: (_O.RESUMABLE_ERROR, _C.CONTROL_RESULT_INVALID),
     errors.GitHubError: (_O.RESUMABLE_ERROR, _C.GITHUB_ERROR),
@@ -596,7 +588,6 @@ EXCEPTION_CLASSES: dict[type[errors.AutoForgeError], tuple[StopOutcome, StopReas
     errors.GitLockTimeout: (_O.UNKNOWN, _C.UNKNOWN),
     errors.LockOrderError: (_O.UNKNOWN, _C.UNKNOWN),
     errors.WorkerStartupError: (_O.UNKNOWN, _C.UNKNOWN),
-    errors.SandboxPolicyError: (_O.UNKNOWN, _C.UNKNOWN),
     errors.SnapshotRefused: (_O.UNKNOWN, _C.UNKNOWN),
     errors.ValidationDefinitionError: (_O.UNKNOWN, _C.UNKNOWN),
 }

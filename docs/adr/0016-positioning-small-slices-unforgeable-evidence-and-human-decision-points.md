@@ -1106,8 +1106,8 @@ configuration section, which is now an unknown key, left the package.
 The backend-neutral lifecycle seam (`sandbox_backend.py`,
 `sandbox_lifecycle.py`), the git input and the candidate source stay,
 because every `bwrap` launch runs through them and they write persisted
-records. ADR 0013's retired-status line and "The retired container
-backend" in `docs/agent-guides/architecture.md` record the rest.
+records. ADR 0013's retired-status line records the rest. #682 removed the seam,
+the git input and the candidate source with `bwrap` (§12).
 
 ### A7. An agent's `failure` is a claim; the controller owns what follows
 
@@ -1348,8 +1348,11 @@ ADR 0012 and ADR 0005 §12 are amended in a change of their own; until
 then they describe the old class, and nothing of either is implemented.
 
 **Sequencing.** The change that adds this section makes everything an
-operator sees. The enforced launch path, the `bwrap` backend and its
-lifecycle seam, CI's `sandbox` job, the seeded-candidate path left from
-the retired container backend and the sandbox errors and stop codes are
-removed after it, as the plan on #682 lists. Until then that code stays
-in the package but no configuration reaches it.
+operator sees. Two changes after it removed what no configuration reached
+any more: the engine's enforced launch path first, then the `bwrap`
+backend with its lifecycle seam, CI's `sandbox` job, the seeded-candidate
+path left from the retired container backend, and the sandbox errors with
+their two stop codes. What stays is what holds without a sandbox:
+`SandboxTamperError` and its `sandbox-tamper` code for a refused object
+import, the pin a run records, and the evidence loader's reading of
+records an enforced launch wrote.

@@ -2448,7 +2448,7 @@ redirect these close needs only the `.git` file every agent can write:
   `lstat` as the candidate read: a `HEAD` that is a link is refused before
   any git process runs, so nothing is packed or imported and the
   candidate is refused with it, and an attached `HEAD` imports nothing
-  (`test_sandbox_routing.py::test_a_head_link_written_inside_is_never_followed_by_the_import`).
+  (`test_agent_worktree.py::test_a_head_link_is_never_followed_by_the_import`).
   The directory is walked first without following a link; a directory that is
   not a real one reached from the common dir through real directories (a
   link, another file type, one that cannot be checked), an alternates file,

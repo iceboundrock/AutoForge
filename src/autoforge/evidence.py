@@ -16,8 +16,8 @@ A ``ValidationRecord`` is what the controller observed when it ran one
 definition against one candidate under one policy (D10.1). It has one of
 two shapes, chosen by its ``outcome``:
 
-- **observed** (``PASS``, ``FAIL``, ``TIMEOUT``): the enforcement facts the
-  executor returned, the exit status, the timing, ADR 0002's leftovers and
+- **observed** (``PASS``, ``FAIL``, ``TIMEOUT``): that nothing contained the
+  launch (:data:`UNENFORCED`), the exit status, the timing, ADR 0002's leftovers and
   the bounded output;
 - **interrupted** (``INTERRUPTED``): built by the resume path from a
   leftover attempt marker alone (D10.7). It claims no launch and is never
@@ -64,7 +64,6 @@ from .record_fields import string as _str
 from .redaction import MAX_GROWTH_FACTOR, redact, redact_argv
 from .result_parser import MAX_URL_CHARS
 from .runlog import RUN_ID_RE, STEP_DIR_RE
-from .sandbox import SandboxFacts
 from .validation import parse_comment_url, parse_pr_url
 
 # -- bounds (D10.3) --------------------------------------------------------------------
@@ -129,6 +128,15 @@ ALLOWLIST_ENCODING = "autoforge-validation-env-names-v1"
 # The template under ``sandbox.mode: disabled``: there is no outer sandbox,
 # so there is nothing of one to describe (D8.1).
 NO_SANDBOX_TEMPLATE: Mapping[str, object] = {"outer_sandbox": "none"}
+# D8.2: what every record says of containment since the outer sandbox was
+# removed (#682). An enforced record of an earlier release still loads.
+UNENFORCED: Mapping[str, object] = {
+    "enforced": False,
+    "backend": "",
+    "backend_version": "",
+    "network": "",
+    "teardown": "",
+}
 
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
@@ -1066,30 +1074,6 @@ def pinned_seqs(
 # -- writers ---------------------------------------------------------------------------
 
 
-def _clip(text: str, limit: int) -> str:
-    """``SandboxFacts``' rule for an over-long display fact: cut, with an ellipsis."""
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-def enforcement_facts(facts: SandboxFacts | None) -> dict:
-    """D8.2: what of the executor's facts a record copies; a launch with none is unenforced."""
-    if facts is None:
-        return {
-            "enforced": False,
-            "backend": "",
-            "backend_version": "",
-            "network": "",
-            "teardown": "",
-        }
-    return {
-        "enforced": bool(facts.enforced),
-        "backend": _clip(redact(facts.backend), MAX_BACKEND_CHARS),
-        "backend_version": _clip(redact(facts.backend_version), MAX_BACKEND_CHARS),
-        "network": facts.network if facts.network in NETWORKS else "",
-        "teardown": _clip(redact(facts.teardown), MAX_TEARDOWN_CHARS),
-    }
-
-
 def _escape(char: str) -> str:
     if char in "\n\t" or not _UNESCAPED_RE.match(char):
         return char
@@ -1147,7 +1131,7 @@ def observed_record(
         "policy": policy.stored(),
         "outcome": outcome.value,
         "run_log": run_log,
-        "enforcement": enforcement_facts(result.sandbox),
+        "enforcement": dict(UNENFORCED),
         "exit_code": None if outcome is Outcome.TIMEOUT else result.exit_code,
         "started_at": result.started_at,
         "finished_at": result.finished_at,

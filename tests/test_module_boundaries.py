@@ -515,7 +515,7 @@ def test_a_new_importer_of_the_engine_or_the_cli_fails(tmp_path):
 @pytest.mark.parametrize(
     ("module", "imported", "rule", "permitted"),
     [
-        ("executor", "state", "the executor knows no workflow", "sandbox"),
+        ("executor", "state", "the executor knows no workflow", "errors"),
         ("executor_duplex", "transitions", "the executor knows no workflow", "executor"),
         ("providers", "github", "the provider layer knows no workflow state", "config"),
         ("pi_rpc", "state", "the provider layer knows no workflow state", "redaction"),

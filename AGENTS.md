@@ -255,9 +255,8 @@ docs/adr/                              accepted design records (LOCAL mode works
                                        they start, advice records kept apart, and the advisor launch class
                                        ADR 0005 §12 specifies;
                                        the container sandbox backend (accepted with
-                                       required changes, retired in #628): the
-                                       lifecycle seam, which no launch runs
-                                       through since #682, and a record of the rest;
+                                       required changes, retired in #628, its
+                                       lifecycle seam removed in #682): a record;
                                        remote execution sandboxes (accepted as a
                                        no-go, nothing in the package): the provider
                                        comparison, the remote contract R1 to R10, the
@@ -416,9 +415,8 @@ matches none of them needs only this file and the scoped `AGENTS.md`.
   `src/autoforge/evidence_bundle.py`, and #663's offline export of it,
   `src/autoforge/stop_export.py`, are implemented): read it, and
   ADR 0005 §12 for the advisor launch class, before building any of it.
-- If adding or changing an outer-sandbox backend, or the backend seam
-  (its lifecycle steps, journal and reconciliation, the git input or an
-  exported artifact), read
+- If proposing an outer-sandbox backend (the package has none since #682),
+  read
   `docs/adr/0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md`
   in addition to
   `docs/adr/0005-outer-sandbox-and-host-resource-capability-model.md`.
@@ -468,10 +466,7 @@ locked install, then `pytest`, `ruff check`, `ruff format --check`,
 `mypy src`) in the local environment on one interpreter; CI runs `pytest` on
 every Python in its matrix (`.github/workflows/ci.yml`), which
 `make check-matrix` reproduces locally when a change could be
-interpreter-sensitive. CI's `sandbox` job also measures its runner and runs
-the outer sandbox's real-backend tests (`make test-sandbox-measured`),
-required wherever the runner can enforce; on a capable host
-`make test-sandbox` requires them outright. See `Makefile` and `docs/development.md`.
+interpreter-sensitive. See `Makefile` and `docs/development.md`.
 `make test-fast` runs the tests your changed paths map to, for feedback
 while working; it is never evidence and replaces none of these (ADR 0010).
 Also inspect `git status --short` and `git diff --stat`. Do not claim tests, lint, type

@@ -88,28 +88,48 @@ REMOVED_WITH_THE_PROTOCOL_23_BASELINE = {
 }
 
 
+# The tests the audit names for the outer sandbox's seam, which #682 removed.
+# The audit's status note pins them to 74ef889d, a commit that holds them.
+REMOVED_WITH_THE_OUTER_SANDBOX = {
+    ("tests/test_sandbox.py", "test_the_sandbox_modules_know_no_workflow"),
+    ("tests/test_sandbox_backend.py", "test_only_the_seam_imports_the_bwrap_backend"),
+}
+REMOVED = REMOVED_WITH_THE_PROTOCOL_23_BASELINE | REMOVED_WITH_THE_OUTER_SANDBOX
+
+
 def _defined(module: str, function: str) -> bool:
     return (REPO_ROOT / module).is_file() and function in _test_functions(module)
 
 
 @pytest.mark.parametrize(
     ("module", "function"),
-    [ref for ref in _named_tests() if ref not in REMOVED_WITH_THE_PROTOCOL_23_BASELINE],
+    [ref for ref in _named_tests() if ref not in REMOVED],
 )
 def test_every_named_test_exists(module, function):
     assert (REPO_ROOT / module).is_file(), f"{module} does not exist"
     assert function in _test_functions(module), f"{module} has no test {function}"
 
 
-def test_the_tests_637_removed_stay_named_and_gone_and_the_audit_says_so():
+@pytest.mark.parametrize(
+    ("removed", "note", "commit"),
+    [
+        (
+            REMOVED_WITH_THE_PROTOCOL_23_BASELINE,
+            "- **Removed since (2026-12-03).** #637 ",
+            "4bcda83",
+        ),
+        (REMOVED_WITH_THE_OUTER_SANDBOX, "- **Removed since (2026-12-30).** #682 ", "74ef889d"),
+    ],
+    ids=["637", "682"],
+)
+def test_the_removed_tests_stay_named_and_gone_and_the_audit_says_so(removed, note, commit):
     """The exemption is exact: each exempted test is still named by the audit
     and is no test of the suite, and the status note pins the removal."""
-    removed = REMOVED_WITH_THE_PROTOCOL_23_BASELINE
     assert sorted(removed - set(_named_tests())) == []
     assert sorted(ref for ref in removed if _defined(*ref)) == []
     status = _audit().split("\n## ", 1)[0]
-    assert "- **Removed since (2026-12-03).** #637 " in status
-    assert "`4bcda83`" in status
+    assert note in status
+    assert f"`{commit}`" in status
 
 
 def test_the_findings_are_numbered_in_order_from_f1():

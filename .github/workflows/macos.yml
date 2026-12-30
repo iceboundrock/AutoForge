@@ -12,7 +12,7 @@
 # It runs what `ci.yml`'s `test` job runs before its duration report:
 # `make test`'s command after the locked install, on the same interpreters, so
 # a regression only macOS shows (no child subreaper, no /proc, no O_TMPFILE,
-# the darwin statfs branch, no outer-sandbox backend) is caught on `main`,
+# the darwin statfs branch) is caught on `main`,
 # on tags, or by hand. No duration report: Linux's history is keyed by
 # interpreter alone, so a second platform would mix into that baseline.
 # Intel Macs stay untested. On a private fork these minutes are billed at a

@@ -313,7 +313,7 @@ scripted agents. It never calls a real model and never merges a real PR.
 | Parallel EPIC scheduler (`autoforge epic ...`) | **Experimental**: verified offline only; has not driven a real EPIC. Workers never merge. ([Running an EPIC in parallel](docs/usage.md#running-an-epic-in-parallel)) |
 | Pi provider (`provider: pi`) | **Experimental, opt-in**: no built-in profile uses it. ([Pi guide](docs/pi.md)) |
 | `claude-sdk` provider | **Experimental, opt-in**: launches on one pinned SDK pair; no model has been called through it. ([SDK policy](docs/sdk-policy.md)) |
-| `opencode-sdk` provider, container sandbox backend | **Not yet**: `opencode-sdk` refuses every launch; no configuration can select the container backend |
+| `opencode-sdk` provider | **Not yet**: it refuses every launch |
 | Unattended production operation; the merge gate consulting branch rules; merge queues | **Not yet** |
 
 The supported path keeps the merge gate closed: a human reviews and merges
