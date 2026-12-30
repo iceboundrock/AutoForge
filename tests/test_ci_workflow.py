@@ -468,8 +468,19 @@ def test_the_macos_job_runs_make_test_on_every_ci_python_on_apple_silicon():
         "workflow_dispatch": None,
     }, triggers
     assert data["permissions"] == {"contents": "read"}
+    # Only a newer push to `main` cancels a run: a tag's or a manual run is
+    # someone's evidence for one ref and finishes.
+    assert data["concurrency"] == {
+        "group": "macos-${{ github.event_name }}-${{ github.ref }}",
+        "cancel-in-progress": (
+            "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+        ),
+    }
     macos_code = _strip_comments(raw)
     assert _job_names(macos_code) == [MACOS_JOB]
+    assert "permissions" not in data["jobs"][MACOS_JOB], (
+        "a job's own permissions replace the workflow's contents: read"
+    )
     job = _job(macos_code, MACOS_JOB)
     assert f"runs-on: {MACOS_RUNNER}" in job
     assert "name: test-macos (py${{ matrix.python-version }})" in job.splitlines()[1]
