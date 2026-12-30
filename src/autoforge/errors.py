@@ -559,6 +559,17 @@ class CheckoutDriftError(VerificationError):
     """
 
 
+class RecordDriftError(VerificationError):
+    """A record the controller relies on changed while an agent ran (#682).
+
+    The state file, the configuration file, a local branch or the worktree
+    registry (:mod:`autoforge.record_watch`). Raised by the engine once the
+    launch ended, before its result is used; the step enters BLOCKED with the
+    message as its reason. The launch's own failure, if it had one, is the
+    ``__cause__``.
+    """
+
+
 class SandboxTamperError(VerificationError):
     """An issue's private object directory holds what no git object store does.
 

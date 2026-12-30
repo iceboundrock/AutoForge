@@ -201,6 +201,7 @@ class StopReasonCode(Enum):
     REVIEW_NOT_BACKED = "review-not-backed"
     # The operator's checkout and the agent worktree.
     CHECKOUT_DRIFT = "checkout-drift"
+    RECORD_DRIFT = "record-drift"
     SANDBOX_TAMPER = "sandbox-tamper"
     # The agent's own CONTROL_RESULT status.
     AGENT_BLOCKED = "agent-blocked"
@@ -278,6 +279,7 @@ REASON_FAMILY: dict[StopReasonCode, ReasonFamily] = {
     _C.REVIEW_CERTIFICATE: _F.MERGE_GATE,
     _C.REVIEW_NOT_BACKED: _F.MERGE_GATE,
     _C.CHECKOUT_DRIFT: _F.WORKSPACE,
+    _C.RECORD_DRIFT: _F.WORKSPACE,
     _C.SANDBOX_TAMPER: _F.WORKSPACE,
     _C.AGENT_BLOCKED: _F.AGENT,
     _C.AGENT_FAILURE: _F.AGENT,
@@ -578,6 +580,7 @@ EXCEPTION_CLASSES: dict[type[errors.AutoForgeError], tuple[StopOutcome, StopReas
     errors.PROwnerError: (_O.RESUMABLE_ERROR, _C.PR_OWNER),
     errors.VerificationError: (_O.RESUMABLE_ERROR, _C.VERIFICATION_FAILED),
     errors.CheckoutDriftError: (_O.RESUMABLE_ERROR, _C.CHECKOUT_DRIFT),
+    errors.RecordDriftError: (_O.RESUMABLE_ERROR, _C.RECORD_DRIFT),
     errors.SandboxTamperError: (_O.RESUMABLE_ERROR, _C.SANDBOX_TAMPER),
     errors.CandidateNotMaterializableError: (_O.RESUMABLE_ERROR, _C.VERIFICATION_FAILED),
     errors.MaterializationError: (_O.RESUMABLE_ERROR, _C.VERIFICATION_FAILED),

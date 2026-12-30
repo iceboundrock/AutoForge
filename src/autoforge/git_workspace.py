@@ -199,6 +199,24 @@ class GitWorkspace:
             )
         return name
 
+    def branches(self) -> dict[str, str]:
+        """Every local branch of the repository (``refs/heads/*``) and what it names (#682).
+
+        The commit, or ``-> <ref>`` for a symbolic one. Read with
+        ``for-each-ref``, so whichever ref store the repository uses. A
+        reference git cannot read is left out, as git leaves it out: one that
+        was listed before and is not now has changed.
+        """
+        res = self._git(
+            ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/heads"]
+        )
+        found: dict[str, str] = {}
+        for line in (res.stdout or "").splitlines():
+            name, _, rest = line.partition("\0")
+            commit, _, target = rest.partition("\0")
+            found[name.removeprefix("refs/heads/")] = f"-> {target}" if target else commit
+        return found
+
     def _anchor_read_failure(self, what: str, res: ExecutionResult) -> str:
         detail = (res.stderr or res.stdout or "").strip().splitlines()
         return (

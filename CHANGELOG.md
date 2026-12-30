@@ -5,6 +5,21 @@ so.
 
 ## Unreleased
 
+### A run stops when its records change while an agent runs (#682)
+
+Around each agent launch AutoForge now compares the run's `state.json`, the
+`--config` file, the local branches and the worktree registry. A difference
+stops the run at `BLOCKED` with the new stop code `record-drift`, names what
+changed and does not use the launch's result. It detects and does not
+prevent
+([what it covers and misses](docs/security.md#agents-run-as-you)).
+
+**This can stop a run over your own work.** While an agent runs, committing
+on another local branch, deleting one, adding or removing a worktree, or
+editing the configuration file counts as a change, in every worktree of the
+repository. Use another clone, or `unblock` and `resume` afterwards. No
+configuration key or state field changes, and the state protocol stays 25.
+
 ### The outer sandbox is removed: `sandbox.mode: required` and `preferred` are refused (#682)
 
 AutoForge no longer has an outer sandbox. `sandbox.mode: disabled`,

@@ -230,8 +230,9 @@ autoforge --config autoforge.yaml run \
 ```
 
 While a run is in progress, don't commit or switch branches in this
-checkout. The controller compares HEAD before and after every agent launch,
-and stops at `BLOCKED` if it moved.
+checkout, move other local branches, add or remove worktrees, or edit the
+configuration file. The controller compares all of these around every agent
+launch, and stops at `BLOCKED` if one changed.
 
 **4. See where it stopped, and continue.**
 

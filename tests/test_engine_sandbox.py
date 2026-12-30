@@ -263,8 +263,9 @@ def test_a_registry_replaced_by_a_link_is_refused_until_the_operator_repairs_it(
 ):
     """#223, ``sandbox.mode: disabled``: the agent commits, then moves the
     repository's registry ``<common>/worktrees`` outside and leaves a link
-    to it in its place. The candidate is refused, naming the link, and the
-    relaunch is refused before it is made: the registry listing does not
+    to it in its place. The launch's records changed (#682), so the step
+    blocks, naming the link, before the candidate is read. A run that went
+    on regardless is refused before a launch: the registry listing does not
     read through the link. Once the operator puts the directory back the
     run goes on with the agent's commit."""
     registry = Path(os.path.realpath(tmp_state_dir.parent)) / ".git" / "worktrees"
@@ -284,11 +285,12 @@ def test_a_registry_replaced_by_a_link_is_refused_until_the_operator_repairs_it(
         origin=True,
     )
     assert eng.step().next_phase == "ANALYZE_EXECUTE"
-    # The candidate refusal's correction stops at the launch preflight, whose
-    # git no longer finds the repository through the link; a 'resume' stops
-    # at the registry listing, before the worktree is reused.
-    with pytest.raises(ConfigurationError, match="cannot read the git configuration"):
-        eng.step()
+    assert eng.step().next_phase == "BLOCKED"
+    assert f"{registry} is a link" in eng.state.block_reason
+    assert eng.state.stop_code == "record-drift"
+    # As 'unblock' would leave it, with the registry not repaired.
+    eng.state.phase, eng.state.block_reason, eng.state.stop_code = Phase.ANALYZE_EXECUTE, "", ""
+    eng.save()
     for _ in range(2):
         with pytest.raises(VerificationError, match=re.escape(f"{registry} is a link")):
             eng.step()

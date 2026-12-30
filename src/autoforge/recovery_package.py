@@ -796,6 +796,12 @@ DIAGNOSES: dict[StopReasonCode, Diagnosis] = {
         "the operator's checkout (its HEAD or branch) moved while an agent ran",
         f"inspect the checkout and put it back, and the agent's GitHub work, {_UNBLOCK_AFTER}",
     ),
+    StopReasonCode.RECORD_DRIFT: Diagnosis(
+        "a record the controller relies on (its state file, the configuration file, a local "
+        "branch or the worktree registry) changed while an agent ran; the launch's result was "
+        "not used",
+        f"inspect and repair what the reason names before any other command, {_UNBLOCK_AFTER}",
+    ),
     StopReasonCode.SANDBOX_TAMPER: Diagnosis(
         "the issue's private object directory names another object store or holds what no "
         "store does (ADR 0005 D6.5); nothing was read from it",

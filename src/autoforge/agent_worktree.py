@@ -180,6 +180,7 @@ class _RegistryEntry:
     admin: Path
     gitdir: str
     locked: bool
+    commondir: str
 
 
 def _registry_entries(
@@ -232,9 +233,10 @@ def _registry_entries(
                         locked = True
                     except OSError:
                         locked = False
+                    commondir = _read_pointer("commondir", admin_fd) or ""
                 finally:
                     os.close(admin_fd)
-                found.append(_RegistryEntry(registry / entry.name, value, locked))
+                found.append(_RegistryEntry(registry / entry.name, value, locked, commondir))
     except OSError as exc:
         raise refuse(f"{registry} cannot be read ({exc.strerror})") from None
     finally:
@@ -328,6 +330,26 @@ def registered_worktree_roots(common: Path) -> set[Path]:
             continue  # prunable: nothing at its path is a worktree
         roots.add(Path(os.path.realpath(os.path.join(entry.admin, _less_dotgit(entry.gitdir)))))
     return roots
+
+
+def registry_pointers(common: Path) -> dict[str, tuple[str, str]]:
+    """What each live registry entry names: its working tree's root and its common dir (#682).
+
+    By entry name, for a comparison around a launch, read as
+    :func:`registered_worktree_roots` reads it and leaving out the same
+    entries, so git pruning a worktree that was already gone changes nothing.
+    """
+
+    def refuse(what: str) -> VerificationError:
+        return VerificationError(f"cannot read the repository's worktree registry: {what}")
+
+    found: dict[str, tuple[str, str]] = {}
+    for entry in _registry_entries(common / "worktrees", refuse) or ():
+        dotgit = os.path.join(entry.admin, entry.gitdir)
+        if os.path.lexists(dotgit) or entry.locked:
+            root = os.path.realpath(os.path.join(entry.admin, _less_dotgit(entry.gitdir)))
+            found[entry.admin.name] = (root, entry.commondir)
+    return found
 
 
 @dataclass(frozen=True)

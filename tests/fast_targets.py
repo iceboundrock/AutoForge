@@ -189,6 +189,7 @@ COVERAGE: Mapping[str, Entry] = {
         "test_doctor",
     ),
     # status's recovery package (#374), and #375's matrix of it
+    "src/autoforge/record_watch.py": ("test_record_watch", "test_engine", "test_engine_sandbox"),
     "src/autoforge/recovery_package.py": (
         "test_cli",
         "test_recovery_evaluation",

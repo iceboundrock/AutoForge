@@ -1076,6 +1076,35 @@ before a launch it refuses the launch (`LaunchPreparationError`, before
 anything is saved), after one it refuses the candidate, which the agent is
 asked to correct.
 
+### The controller's records around a launch (#682)
+
+`RecordWatch` (`src/autoforge/record_watch.py`) reads `state.json`, the
+`--config` file, `refs/heads/*` and the worktree registry immediately
+before the adapter runs and immediately after, and any difference is a
+`RecordDriftError`: `BLOCKED`, code `record-drift`, before the launch's
+reply, its failure or a relaunch is looked at. Rules a change must keep:
+
+- **Nothing the controller writes falls between the two readings,** so
+  there is no list of exclusions to maintain. The attempt is saved before
+  the first; the kept reply (#479), the strict import and every effect come
+  after the second. A controller write moved inside a launch would block
+  every run.
+- **The set holds no file another controller process writes.** A
+  scheduler's `claim.json` is out for that reason. The one exception is the
+  registry entry another issue's worker adds under the controller's
+  worktree root, accepted only in a scheduler's worker and only for
+  appearing.
+- **Branches are those of the invocation's first reading,** less the one
+  the operator's checkout is on (`checkout-drift` covers it). A branch the
+  agent creates is the candidate check's to refuse and correct; its
+  appearing, moving or going is no stop.
+- **A set that cannot be read** before the launch launches nothing; one
+  that cannot be read after it has changed.
+
+It detects and does not prevent. The first reading is in memory only, so a
+launch the controller did not outlive, or that was interrupted, is not
+compared.
+
 ### Per-issue scheduler namespaces
 
 The parallel EPIC scheduler

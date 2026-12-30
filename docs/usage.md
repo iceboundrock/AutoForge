@@ -1965,6 +1965,11 @@ Before and after each invocation, including before every
 relaunch within a step, the controller reads HEAD and the checked-out branch
 of its own checkout; a change enters `BLOCKED` with the drift in the reason,
 nothing is rolled back, and `unblock` reconciles the agent's GitHub work.
+Around each launch it also compares its own records: the state file, the
+configuration file, the local branches and the worktree registry. A change
+enters `BLOCKED` (`record-drift`) with each one named and the launch's
+result unused. Your own commit on another branch, or a `git worktree add`,
+counts too ([what it covers and misses](security.md#agents-run-as-you)).
 This is process and filesystem-level separation, not a sandbox: the agent
 still runs as the operator with network access
 ([Outer sandbox](#outer-sandbox)).
