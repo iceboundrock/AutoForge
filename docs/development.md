@@ -854,7 +854,7 @@ every other run of its commit.
 
 ## What a green `ci` does and does not prove
 
-It proves the suite passed on GitHub's runners for that commit, which is
+It proves the suite passed on GitHub's Linux runners for that commit, which is
 strictly more than an agent's claim that it ran the tests. It is not a
 signal independent of the PR: the workflow that defines the check, and the
 code the check runs, both come from the PR. Four things bound that.
