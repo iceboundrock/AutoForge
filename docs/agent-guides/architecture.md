@@ -75,7 +75,7 @@ Provider adapters own:
   provider's key is never handed to another provider's CLI)
 - what its CLI needs from the host inside the outer sandbox, as data
   (`AgentProvider.sandbox_requirements`, ADR 0005 D13.1; see
-  [Launch routing](#launch-routing-adr-0005-168))
+  [Launch routing](#launch-routing-adr-0005-682))
 
 Every invocation is an argv list: there is no `os.system` / `shell=True`
 anywhere, so shell metacharacters in issue text cannot be interpreted. The
