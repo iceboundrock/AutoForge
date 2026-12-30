@@ -177,6 +177,16 @@ A refusal's routes depend on its code (`REFUSAL_ROUTES`), and none of them
 is `resume` or `unblock`. Whether acting on the route needs live facts
 re-read first is per outcome, and conservative for `unknown`.
 
+**Amended by #682.** One saved fact beside the outcome changes a loaded
+state's routes: a sandbox pin that names a removed mode. `step`, `resume`,
+`unblock`, `epic recheck` and a scheduler's worker refuse such a run in
+every phase, so a route that continues it is replaced by the one that ends
+it (`ABANDONED_ROUTES`): a new run, or `archive` (`epic archive` alone) for
+a namespace, whose usual `scheduler` route also names `epic resume`. The
+merge gate's route is dropped and a merge by hand stays. The outcome, the
+code and the source are what they are without the pin
+(`test_a_run_pinned_to_a_removed_mode_keeps_its_stop_and_loses_every_continuation`).
+
 ### D5. No code is persisted
 
 The issue asks to decide first whether a persisted code is necessary. It is

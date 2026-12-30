@@ -262,13 +262,11 @@ the agents. Before a real run, know these facts:
   access and the model credentials you give them. They work in a per-issue
   `git worktree` with an allow-listed environment. That is logical
   isolation, not a sandbox: an agent can read whatever your user can read.
-- **The OS sandbox is opt-in and Linux-only.** `sandbox.mode: required`
-  runs every agent and validation command inside a `bwrap` sandbox,
-  provided the host supports it: Linux 6.12+ with Landlock ABI 6,
-  unprivileged user, PID and IPC namespaces, and bubblewrap 0.11+. On a host that can't
-  enforce it, macOS included, the step is refused rather than run unsandboxed. Even
-  enforced, agents keep your UID and the host network. `doctor` shows what
-  your host supports. ([Outer sandbox](docs/usage.md#outer-sandbox))
+- **There is no OS sandbox.** AutoForge's `bwrap` outer sandbox was
+  removed (#682); isolating your machine is left to the agent CLIs, which
+  AutoForge neither configures nor observes. A configuration that sets
+  `sandbox.mode: required` is refused.
+  ([Security boundaries](docs/security.md#there-is-no-outer-sandbox))
 - **Issue and PR text is untrusted input.** Anyone who can write the
   issue, its comments or the code an agent reads can try to steer that
   agent, and an injected instruction runs as you. Use repositories and
@@ -278,8 +276,7 @@ the agents. Before a real run, know these facts:
 - **Agents never get a GitHub credential, and never merge.** The
   controller makes every GitHub write itself and keeps its `gh` login away
   from agents. One caveat: an agent's same-user read of a credential
-  *file* by absolute path is outside this guarantee unless the sandbox is
-  enforced.
+  *file* by absolute path is outside this guarantee.
 - **Merging is off by default.** A controller merge requires both
   `safety.allow_merge: true` in the config *and* `--allow-merge` on the
   command line. Even then, the controller re-verifies the PR on GitHub and
@@ -311,7 +308,7 @@ scripted agents. It never calls a real model and never merges a real PR.
 | Durable state, `resume`, `unblock`, journal-first recovery of an interrupted push or PR creation | **Supported** |
 | `doctor`, dry run, redacted per-invocation logs | **Supported** |
 | Controller-run candidate validation (`validation.commands`) | **Opt-in**: nothing runs until you configure it |
-| Outer sandbox (`sandbox.mode: required`, Linux `bwrap`) | **Opt-in, experimental**: off by default, and enforced only on a capable host |
+| Outer sandbox (`sandbox.mode: required`, Linux `bwrap`) | **Removed** (#682): `disabled` is the only mode |
 | Controller-owned `MERGE` behind the merge gate, and `UPDATE_EPIC` | **Experimental**: verified only against the in-memory fake; never merged a real PR or edited a real EPIC |
 | Parallel EPIC scheduler (`autoforge epic ...`) | **Experimental**: verified offline only; has not driven a real EPIC. Workers never merge. ([Running an EPIC in parallel](docs/usage.md#running-an-epic-in-parallel)) |
 | Pi provider (`provider: pi`) | **Experimental, opt-in**: no built-in profile uses it. ([Pi guide](docs/pi.md)) |

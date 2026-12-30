@@ -650,6 +650,32 @@ def test_an_applied_rebind_changes_the_binding_alone_and_a_repeat_is_already_bou
     assert fakes["gh"].calls == []
 
 
+def test_a_run_pinned_to_a_removed_mode_is_not_rebound(tmp_path, capsys, fakes):
+    """#682 (PR #683): a rebind ends in "continue with: ... resume", which refuses a
+    run pinned to a removed ``sandbox.mode``; so the rebind refuses it first, dry
+    run or not, with nothing read from GitHub or written, and ``status`` offers no
+    preview of one."""
+    flags = _at_ready_for_merge(tmp_path, capsys, fakes)
+    sd = tmp_path / ".autoforge"
+    assert cli.main([*flags, "status"]) == 0
+    assert "Preview a rebind" in capsys.readouterr().out
+    state = load_state(sd / "state.json")
+    state.sandbox_pin = {**state.sandbox_pin, "mode": "required"}
+    save_state(state, sd / "state.json")
+    fakes["gh"].calls.clear()
+    before = state_tree(sd)
+    for dry in (["--dry-run"], []):
+        assert cli.main([*flags, *_rebind(), *dry]) == 2
+        captured = capsys.readouterr()
+        assert "'rebind-epic' refuses before any phase executes; nothing was written" in (
+            captured.err
+        )
+        assert "continue with:" not in captured.out
+    assert state_tree(sd) == before and fakes["gh"].calls == []
+    assert cli.main([*flags, "status"]) == 0
+    assert "Preview a rebind" not in capsys.readouterr().out
+
+
 def test_a_conflicting_repeat_is_refused_with_nothing_changed(tmp_path, capsys, fakes):
     flags = _at_ready_for_merge(tmp_path, capsys, fakes)
     sd = tmp_path / ".autoforge"

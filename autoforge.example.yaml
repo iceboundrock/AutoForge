@@ -267,8 +267,8 @@ merge:
 # one exact REMOTE candidate, a commit already in the shared object store and
 # the tree it names. Each command, in order, runs in a fresh byte-exact export
 # of that tree (no `.git`, no worktree, nothing fetched), under the
-# repository commands' allow-list, `execution.command_timeout_seconds` and, with
-# `sandbox.mode: required`, the outer sandbox; the set stops at the first
+# repository commands' allow-list and `execution.command_timeout_seconds`, as
+# your UID with no outer sandbox (#682); the set stops at the first
 # command that does not exit 0. Each run leaves a ValidationRecord in the
 # state file. ANALYZE_EXECUTE, FIX and REPLAN_REEXECUTE validate a candidate
 # before it is pushed, and REVIEW requires that evidence for the PR head
@@ -280,8 +280,8 @@ validation:
   # At most 16 argv ARRAYS, each at most 32 non-blank elements of at most
   # 1,024 characters and 4,096 in all. Argv is stored and shown redacted but
   # digested as written: never put a secret in it (pass one through
-  # `execution.command_env_allowlist_extra`). Changing a command, the timeout, the
-  # allow-list or `sandbox.mode` makes earlier records not apply.
+  # `execution.command_env_allowlist_extra`). Changing a command, the timeout or
+  # the allow-list makes earlier records not apply.
   commands: []
   #  - ["uv", "run", "--frozen", "pytest", "-q"]
   #  - ["make", "lint"]
@@ -518,47 +518,13 @@ scheduler:
   stop_grace_seconds: 30    # a stop or first Ctrl-C waits this long, 10-600
 
 sandbox:
-  # The outer sandbox (ADR 0005, #168, #169): an OS-enforced filesystem,
-  # process and IPC boundary around what AutoForge launches, on top of the
-  # logical isolation of `execution.env_allowlist` (docs/configuration.md,
-  # "Outer sandbox"; docs/usage.md, "Outer sandbox"). `autoforge doctor`
-  # shows whether this host can enforce it.
-  #   disabled  -- (the default) logical isolation only: launches run as your
-  #                UID without the outer sandbox; doctor reports it as a risk.
-  #   required  -- every agent launch (Pi's auth preflight included), every
-  #                `validation.commands` entry and every
-  #                `merge.verification_commands` entry runs inside
-  #                the sandbox, never without it. Linux only: `bwrap` on PATH,
-  #                unprivileged user, PID and IPC namespaces, overlay mounts,
-  #                Landlock ABI 6. A host that cannot enforce is refused at the
-  #                start of the step, before anything is saved, charged or
-  #                launched (exit 2, naming what the host lacks).
-  #   preferred -- an alias of `required`: enforced where the host can
-  #                enforce, refused where it cannot, never a fallback.
-  # Launches see the system runtime, a private home and /tmp, their workspace
-  # and what their provider declares; a toolchain under your home or in /opt
-  # is not visible unless listed in `read_only_paths`. A Claude subscription
-  # login cannot be refreshed inside: use a dedicated CLAUDE_CONFIG_DIR or a
-  # token variable; Pi needs a PI_CODING_AGENT_DIR of its own.
-  # Whatever the mode, the controller reads an issue worktree's HEAD through
-  # the git common dir and imports the agent's objects strictly.
-  # Under `required` or `preferred` (#280): keep this file outside the
-  # checkout and every worktree of the repository (e.g. ~/.config/autoforge/),
-  # where an enforced launch could rewrite it -- every command and doctor
-  # refuse it there; and pass it to every command of a run, which is pinned
-  # to the mode it was created under: a weaker mode (the built-in `disabled`
-  # of a command without --config included) is refused unless repeated with
-  # --accept-config-change.
+  # `disabled` is the only mode (#682): the outer sandbox (`required`,
+  # `preferred`) and its `validation_network`, `premerge_network` and
+  # `read_only_paths` were removed, and a file that sets any of them is
+  # refused. Agents and repository-defined commands run as your UID, with
+  # the logical isolation of `execution.env_allowlist` only
+  # (docs/security.md, "Agents run as you"). Whatever the mode, the
+  # controller reads an issue worktree's HEAD through the git common dir and
+  # imports the agent's objects strictly. A run created under `required`
+  # or `preferred` is refused by step, resume and unblock: start a new one.
   mode: disabled
-  # `isolated`: `validation.commands` / `merge.verification_commands` run in
-  # a network namespace of their own (no host loopback service, no
-  # download). Agents always share the host network. Read only when the
-  # sandbox is enabled.
-  validation_network: host    # host | isolated
-  premerge_network: host      # host | isolated
-  # Absolute paths every launch sees read-only, at the same path (ADR 0005
-  # D15.4): a toolchain outside /usr, a CA bundle, a registry configuration.
-  # Refused at load: your home or an ancestor, ~/.ssh, ~/.gnupg, ~/.netrc,
-  # the gh and git configuration, keyrings, /run, /proc, /dev, /sys. A token
-  # in a listed file (~/.npmrc) is readable by every tool in the sandbox.
-  read_only_paths: []         # e.g. ["/opt/toolchain", "/home/me/.npmrc"]

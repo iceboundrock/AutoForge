@@ -21,6 +21,12 @@
   container backend". A backend proposed later starts from a new record,
   not from this one. Reopening container execution is #266's decision,
   not this record's.
+- **The seam retired too (2026-12-29, #682).** With the bwrap outer
+  sandbox removed (ADR 0005's status, ADR 0016 §12), no launch runs
+  through the seam, and it leaves the package after #682's first pull
+  request. The journal never existed (the engine runs with `NO_JOURNAL`),
+  and no candidate receipt is written without a seeding backend, so its
+  removal changes nothing on disk.
 - **Status:** accepted with required changes, which makes the acceptance
   conditional. The maintainer accepted this record and its dated
   amendments on 2026-11-08

@@ -928,7 +928,7 @@ alone knows, as data (D13.1, D13.2):
   configuration roots (D7.2); and its path-valued variable names
   (`path_names`, D8.2). Claude Code, OpenCode and Pi each override it; what
   they declare is in
-  [Configuration](../configuration.md#provider-credentials-under-required).
+  [Configuration](../configuration.md#outer-sandbox).
   `AgentProvider.sandboxed()` is the one place a declaration meets the
   plan: it builds the declaration from the process's environment, compiles
   through `SandboxPlan.describe` and names the executable by its resolved

@@ -364,23 +364,6 @@ def _refusal_cases():
         w.write_config({"github": {"timeout_seconds": 77}})  # edited since the start
         return replace(args, config=w.config_path)
 
-    def config_in_the_checkout(w, args):
-        path = w.repo / "autoforge.json"  # a tree an enforced launch writes (#280)
-        path.write_text(json.dumps({"sandbox": {"mode": "required"}}), encoding="utf-8")
-        w.config_path = str(path)
-        w.start_scheduler()  # the digest matches; where the file lies does not
-        return replace(args, config=w.config_path)
-
-    def config_through_a_dotdot(w, args):
-        path = w.repo / "autoforge.json"  # opened through a link and a .. (#280, R2-F1)
-        path.write_text(json.dumps({"sandbox": {"mode": "required"}}), encoding="utf-8")
-        (w.repo / "conf").mkdir()
-        (w.tmp_path / "operator").mkdir()
-        (w.tmp_path / "operator" / "alias").symlink_to(w.repo / "conf")
-        w.config_path = f"{w.tmp_path}/operator/alias/../autoforge.json"
-        w.start_scheduler()
-        return replace(args, config=w.config_path)
-
     def l0_identity(w, args):
         return replace(args, l0_fd=os.open(w.tmp_path, os.O_RDONLY | os.O_DIRECTORY))
 
@@ -406,8 +389,6 @@ def _refusal_cases():
         "invocation": (invocation, "invocation"),
         "scheduler-invocation": (scheduler_invocation, "scheduler.json names invocation"),
         "config-digest": (config_digest_changed, "digest differs"),
-        "config-in-the-checkout": (config_in_the_checkout, "autoforge.json lies in"),
-        "config-through-a-dotdot": (config_through_a_dotdot, "/../autoforge.json is reached"),
         "l0-identity": (l0_identity, "names another object"),
         "l2-identity": (l2_identity, "names another object"),
         "l0-not-held": (l0_not_held, "nothing holds it"),
@@ -436,35 +417,6 @@ def test_a_mismatched_start_is_refused_before_any_state_access(world, capsys, ca
     # A refusal leaves the descriptors it was given open and untouched.
     os.fstat(args.l0_fd)
     os.fstat(args.l2_fd)
-
-
-def test_a_config_in_a_providers_writable_directory_is_refused_at_the_start(
-    world, capsys, monkeypatch
-):
-    """#280 (R3-F1): as every command refuses it. A dedicated
-    ``CLAUDE_CONFIG_DIR`` is writable to every enforced Claude Code launch,
-    outside the repository, so a configuration file there may say what an
-    agent wrote; the worker's environment declares it as its launches would
-    get it."""
-    w = world({})
-    to_ready(w)
-    args = w.admit()
-    directory = w.tmp_path / "claude-autoforge"
-    directory.mkdir()
-    path = directory / "autoforge.json"
-    path.write_text(json.dumps({"sandbox": {"mode": "required"}}), encoding="utf-8")
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(directory))
-    w.config_path = str(path)
-    w.start_scheduler()  # the digest matches; where the file lies does not
-    args = replace(args, config=w.config_path)
-    before = w.tree()
-    assert w.run(args) == 2
-    err = capsys.readouterr().err
-    assert "refused to start, nothing was read or written" in err
-    assert f"autoforge.json lies in {directory}, the Claude Code configuration directory" in err
-    assert w.tree() == before
-    assert not w.ns.state_dir.exists()
-    assert w.provider.calls == [] and w.gh.calls == []
 
 
 @pytest.mark.parametrize(
@@ -736,6 +688,29 @@ def test_a_resumed_state_passes_the_recorded_configuration_gate(world, capsys):
     assert w.run(args) == 0
     assert w.state().phase is Phase.READY_FOR_MERGE
     assert w.provider.calls[-1].profile.model == "openai/another-model"
+
+
+def test_a_worker_refuses_a_run_pinned_to_a_removed_mode(world, capsys):
+    """#682 (PR #683 R1): a worker refuses a resumed run pinned to a removed
+    mode with nothing written, and names the scheduler's release of the issue,
+    never a standalone ``run --force`` (which refuses a namespace's state)."""
+    w = world({})
+    _requesting(w, lambda: request_stop(w.root, 1, StopMode.DRAIN))
+    assert w.run(w.admit()) == 0
+    assert w.state().phase is Phase.REVIEW
+    w.end_worker()
+    os.unlink(stop_request_path(w.root, 1))
+    data = json.loads(w.ns.state_file.read_text())
+    data["sandbox_pin"]["mode"] = "required"
+    w.ns.state_file.write_text(json.dumps(data))
+    before = w.ns.state_file.read_bytes()
+    capsys.readouterr()
+    assert w.run(w.admit()) == 2
+    err = capsys.readouterr().err
+    assert "a mode removed with the outer sandbox (#682)" in err
+    assert f"epic archive {EPIC} 2' releases the issue for the scheduler" in err
+    assert "run --force" not in err
+    assert w.ns.state_file.read_bytes() == before
 
 
 # -- parity -------------------------------------------------------------------------------

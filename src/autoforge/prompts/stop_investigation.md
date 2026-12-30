@@ -74,6 +74,8 @@ The routes a stopped run can have:
   reads GitHub again and re-enters a phase, or refuses and stays blocked.
 - `new_run`: the operator gives this run up and starts another.
 - `scheduler`: the EPIC scheduler's commands continue the issue or release it.
+- `archive`: the EPIC scheduler releases the issue for a fresh run; nothing
+  continues this one.
 - `investigate`: no command follows from the outcome alone.
 
 Mark every statement that no fact above supports as an assumption.

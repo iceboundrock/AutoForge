@@ -652,7 +652,7 @@ from .sandbox_lifecycle import (
     Verified,
     enter,
 )
-from .sandbox_pin import MODE_KEY, SandboxPin
+from .sandbox_pin import MODE_KEY, SandboxPin, refuse_removed_pin
 from .sandbox_pin import SOURCE_ACCEPTED as PIN_ACCEPTED
 from .sandbox_pin import SOURCE_STRENGTHENED as PIN_STRENGTHENED
 from .sandbox_pin import SOURCE_UPGRADED as PIN_UPGRADED
@@ -2376,6 +2376,10 @@ class ControllerEngine:
                     f"resolved from the checkout's git directory ({exc})"
                 )
             changes = recorded.fingerprint.changes(current)
+        # Every stronger pin is removed (#682): the downgrade below goes with the enforced path.
+        refuse_removed_pin(
+            state, words, self.cli_global_flags, scheduler=bool(self.continue_command)
+        )
         pin = SandboxPin.from_dict(state.sandbox_pin) if state.sandbox_pin else None
         mode = self.config.sandbox.mode
         direction = pin.direction(mode) if pin is not None else 0
@@ -2390,8 +2394,6 @@ class ControllerEngine:
             if changes:
                 assert recorded is not None
                 refusals.append(self._config_drift_refusal(recorded, changes, words))
-            if pin is not None and downgrade is not None:
-                refusals.append(self._sandbox_downgrade_refusal(pin, words))
             refusal = "\n".join(refusals)
             raise ConfigurationDriftError(f"{refusal}\n{unresolved}" if unresolved else refusal)
         # Built first: a record that could not be read back is refused, in a
@@ -2506,27 +2508,6 @@ class ControllerEngine:
                 f"{pin.mode}) with this command's next save; {weaker}"
             )
         return out
-
-    def _sandbox_downgrade_refusal(self, pin: SandboxPin, words: Sequence[str]) -> str:
-        """Why ``words`` refuses a weaker ``sandbox.mode`` than the run's pin (#280)."""
-        state = self._require_state()
-        mode = self.config.sandbox.mode
-        command = words[0] if words else "this command"
-        return (
-            f"run {state.run_id} is pinned to sandbox.mode {pin.describe()}, and this "
-            f"command's sandbox.mode, {mode}, contains its launches less, so '{command}' "
-            "refuses before any phase executes; nothing was written. A run's later launches "
-            "get less containment than its earlier ones only by the operator's decision: a "
-            "command run without the run's --config falls back to the built-in default, "
-            "disabled, and a sandboxed agent must not be able to turn the sandbox off by "
-            "rewriting a configuration file (#280). Changed (pinned -> this command):\n"
-            f'  {MODE_KEY}: "{pin.mode}" -> "{mode}"\n'
-            f"To continue under the pinned mode, run it with a configuration that sets "
-            f"sandbox.mode: {pin.mode}.\n"
-            "To continue under this command's mode instead, repeat it with "
-            "--accept-config-change: the change is written to the run log, and the run is "
-            f"pinned to sandbox.mode {mode}."
-        )
 
     def _config_origin(self) -> str:
         """This invocation's configuration, for a message: its file or the built-in defaults."""

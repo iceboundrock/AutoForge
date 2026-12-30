@@ -54,14 +54,13 @@ releases of each tool.
 |---|---|---|
 | Linux x86_64 | **supported** | `test (py3.11)`, `test (py3.12)`: the suite, with real git, local processes, file locks and process containment. `dist (py3.11)`, `dist (py3.12)`: the built wheel installed outside the checkout and run. Both on `ubuntu-latest`. |
 | Linux ARM64 (aarch64) and other architectures | untested | No CI job or recorded run. AutoForge is pure Python with no architecture-specific code, but nothing has proved it on such a host. |
-| macOS on Apple Silicon | **supported**, with the limits here; not by the first prerelease | `test-macos (py3.11)`, `test-macos (py3.12)` in `macos.yml` (runs on pushes to `main`, `v*` tags, and manual dispatch, not on pull requests): the suite on `macos-latest` (arm64), with real git, local processes and file locks; the tests of Linux-only behaviour (the child subreaper, `/proc`, `O_TMPFILE`, the mount ids a container launch's source staging reads, abstract sockets, the outer sandbox's backend) skip there. No `dist` job runs on macOS, so the built wheel is installed and run only on Linux. Also run by the maintainer; [#482](https://github.com/iceboundrock/AutoForge/pull/482) fixed the stop Apple's git caused at every launch. The code has fallbacks (no child subreaper, so a process that leaves its group may outlive the invocation and is reported as `orphans_unchecked`; an `O_TMPFILE` fallback; a darwin `statfs` branch), but there is no outer sandbox (`sandbox.mode: required` is refused) and process containment is weaker than on Linux ([ADR 0002](adr/0002-executor-nothing-outlives-the-invocation.md), [Security boundaries](security.md#other-limits)). No parity with Linux is claimed. |
+| macOS on Apple Silicon | **supported**, with the limits here; not by the first prerelease | `test-macos (py3.11)`, `test-macos (py3.12)` in `macos.yml` (runs on pushes to `main`, `v*` tags, and manual dispatch, not on pull requests): the suite on `macos-latest` (arm64), with real git, local processes and file locks; the tests of Linux-only behaviour (the child subreaper, `/proc`, `O_TMPFILE`, the mount ids a container launch's source staging reads, abstract sockets, the outer sandbox's backend) skip there. No `dist` job runs on macOS, so the built wheel is installed and run only on Linux. Also run by the maintainer; [#482](https://github.com/iceboundrock/AutoForge/pull/482) fixed the stop Apple's git caused at every launch. The code has fallbacks (no child subreaper, so a process that leaves its group may outlive the invocation and is reported as `orphans_unchecked`; an `O_TMPFILE` fallback; a darwin `statfs` branch) and process containment is weaker than on Linux ([ADR 0002](adr/0002-executor-nothing-outlives-the-invocation.md), [Security boundaries](security.md#other-limits)). No parity with Linux is claimed. |
 | macOS on Intel | untested | No CI job or recorded run. The same code paths as Apple Silicon, with the same limits. |
 | Windows | **unsupported** | `src/autoforge/locking.py` imports `fcntl` unconditionally (POSIX `flock`), so AutoForge does not start, and the executor's process containment is POSIX-only. |
 | WSL2 | untested | Not measured ([ADR 0005 §4](adr/0005-outer-sandbox-and-host-resource-capability-model.md#4-platform-behaviour)). |
 
-AutoForge itself needs no minimum Linux kernel that is known; the outer
-sandbox does ([below](#outer-sandbox)). The runner's kernel is recorded in
-the `sandbox` job's summary on every run.
+AutoForge needs no minimum Linux kernel that is known. The outer sandbox,
+which needed 6.12 or newer, was removed ([below](#outer-sandbox)).
 
 ## Python
 
@@ -73,16 +72,11 @@ the `sandbox` job's summary on every run.
 | PyPy and other implementations | untested | Not in the CI matrix. |
 | CPython 3.10 and older | **unsupported** | Below `requires-python`; the code uses 3.11's standard library (`tomllib`, among others). |
 
-A build of a supported interpreter can still lack a call the outer
-sandbox needs. uv's CPython 3.12.13 build (as installed in June 2026) has
-no `os.memfd_create`: AutoForge runs on it, but cannot enforce the outer
-sandbox there, so `doctor` names that Python as what the host lacks and
-`sandbox.mode: required` refuses every step that launches (#389). The
-default `disabled` is unaffected. It also has no `os.pidfd_open`, so the
-executor waits for a child by polling. uv's 3.11.17, 3.12.16 and 3.13.16
-builds and Fedora's 3.14.8, measured on the same host, have both
-([ADR 0009 C.5](adr/0009-removing-local-mode-strict-refusal-protocol-and-sequencing.md#c5-the-regression-on-the-final-candidate));
-`doctor`'s capability row shows whether a given Python can enforce.
+uv's CPython 3.12.13 build (as installed in June 2026) has no
+`os.pidfd_open`, so the executor waits for a child by polling. uv's
+3.11.17, 3.12.16 and 3.13.16 builds and Fedora's 3.14.8, measured on the
+same host, have it
+([ADR 0009 C.5](adr/0009-removing-local-mode-strict-refusal-protocol-and-sequencing.md#c5-the-regression-on-the-final-candidate)).
 
 The supported interpreters are the CI matrix: the Makefile's
 `CI_PYTHON_VERSIONS`, which `tests/test_ci_workflow.py` keeps equal to
@@ -172,15 +166,17 @@ shape surfaces as a provider failure of the step, not as a wrong state.
 
 ## Outer sandbox
 
-`sandbox.mode: required`, and its alias `preferred`, need a host that can
-enforce ADR 0005's outer sandbox. The default, `disabled`, needs
-none of this. Supported on Linux x86_64 above does **not** mean that every
-Linux host can use `required`: that is a property of the host, established
-by a real minimal launch, never by a version number
-([ADR 0005 D14.1](adr/0005-outer-sandbox-and-host-resource-capability-model.md#214-platform-capability-levels-item-14)).
+There is none. `sandbox.mode: disabled`, logical isolation only, is the
+only mode on every host. The bubblewrap outer sandbox (`required` and its
+alias `preferred`, Linux 6.12 or newer) was removed in #682, and a
+configuration that names either is refused
+([Configuration: outer sandbox](configuration.md#outer-sandbox),
+[Security](security.md#there-is-no-outer-sandbox)). Its host measurements
+are kept in
+[ADR 0005 §4](adr/0005-outer-sandbox-and-host-resource-capability-model.md#4-platform-behaviour)
+as a record.
 
-One backend exists, Bubblewrap, and everything in this section is about
-it. A container backend, running agents and repository commands in a
+A container backend, running agents and repository commands in a
 rootless Docker Engine or Podman container, was designed in
 [ADR 0013](adr/0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md),
 never made selectable, and retired in #628: no launch uses a container
@@ -194,80 +190,13 @@ compares the providers from their documentation, sets out what one would
 have to meet, and records the maintainer's decision not to build an
 adapter now.
 
-The outer sandbox is experimental: it is opt-in enforcement on a host that
-can enforce it, and it becomes supported only once a `make test-sandbox`
-run on a capable host is recorded at the release candidate
-([#255 C4](https://github.com/iceboundrock/AutoForge/issues/255#issuecomment-6377402004)).
-The host table below therefore says *capable* where a host enforced, not
-**supported**.
-
-`doctor` reports it in two rows. `outer sandbox: capability (one minimal
-sandboxed launch)` says `supported (bwrap <version>)`, or `unsupported:
-this host cannot provide <capability> (<reason>)`, naming the first
-requirement below that the probe found missing, in the words of the table's
-second column. `outer sandbox: mode (<mode>)` says what the configured mode
-does on this host: enforced, or refused before anything is saved or
-launched.
-
-| Requirement | How `doctor` names it when missing |
-|---|---|
-| Linux | `a Linux kernel (the only platform with a backend)` |
-| a Python with `os.memfd_create`, through which the backend hands `bwrap` a launch's options; uv's CPython 3.12.13 build has none ([Python](#python)) | `a Python with os.memfd_create, through which bwrap gets a launch's options` |
-| `bwrap` (bubblewrap) on the controller's `PATH` | `bwrap (bubblewrap) on the controller's PATH` |
-| unprivileged user namespaces; refused, for example, by Ubuntu 23.10 and later's `kernel.apparmor_restrict_unprivileged_userns` or Debian's `kernel.unprivileged_userns_clone=0` | `an unprivileged user namespace` |
-| PID namespaces | `a PID namespace` |
-| IPC namespaces | `an IPC namespace` |
-| a new procfs (rootless podman refuses one by default) | `a new procfs` |
-| the sandbox's bind and tmpfs mounts | `the sandbox's bind and tmpfs mounts` |
-| an unprivileged overlay mount, and a `bwrap` whose build can mount one (`--overlay`, bubblewrap 0.11 or later) | `an unprivileged overlay mount` |
-| Landlock ABI 6 with Landlock enabled: Linux 6.12 or later | `the Landlock abstract-socket scope (Landlock ABI 6, Linux 6.12 or later)` |
-| a new session keyring | `a new session keyring` |
-
-A recent kernel can still lack the Landlock scope, so for Landlock the
-reason in parentheses says what the kernel answered when asked for its ABI:
-
-- `the kernel's Landlock ABI is 5`: Landlock runs, but its ABI is older
-  than 6; the kernel is older than 6.12.
-- `Landlock looks disabled at boot` (`EOPNOTSUPP`): the kernel answers so
-  when Landlock is built in but not among the security modules it booted
-  with. The answer is not proof of that: a seccomp filter can return the
-  same errno without the call reaching the kernel, and nothing in the
-  answer tells the two apart.
-  If Landlock is disabled, it is enabled by the kernel's `CONFIG_LSM` or by
-  adding `landlock` to the `lsm=` boot parameter
-  ([the kernel's Landlock documentation](https://docs.kernel.org/userspace-api/landlock.html#boot-time-configuration)).
-  `lsm=` replaces the kernel's whole list of security modules, so add
-  `landlock` to the list it boots with and keep every module already in
-  it: the `lsm=` in `/proc/cmdline` when there is one, else the kernel's
-  `CONFIG_LSM`. On a command line with no `lsm=`, `lsm=landlock` alone
-  would turn off the modules of `CONFIG_LSM` it leaves out, such as
-  AppArmor or SELinux and Yama. After a reboot, `landlock: Up and running.`
-  in the kernel log confirms it. A container runs on its host's kernel, so
-  for a container this is the host's boot setting.
-- `the kernel has no Landlock call` (`ENOSYS`): a kernel before 5.13 or
-  one built without Landlock, or a seccomp filter that hides the call.
-- `the kernel did not report its Landlock ABI`, with the errno: any other
-  refusal, such as a seccomp filter's `EPERM`.
-
-| Host | Status | Evidence or reason |
-|---|---|---|
-| Fedora 44, kernel 7.2.x, SELinux enforcing, bubblewrap 0.12.0 | capable (enforces); experimental | Recorded: ADR 0005 §4 and `make test-sandbox` on the maintainer's host. Experimental until a release candidate records such a run ([#255 C4](https://github.com/iceboundrock/AutoForge/issues/255#issuecomment-6377402004)). |
-| `ubuntu-latest` (hosted CI) | measured on every run | The `sandbox` job records bwrap's version and `--overlay`, the user-namespace policy, an unprivileged namespace launch and the Landlock ABI in its summary, and requires the real-backend tests wherever the runner measures capable. There is no fixed answer: each run's summary is the record ([Development](development.md#the-outer-sandbox)). |
-| a kernel before 6.12 (for example the default kernels of Ubuntu 24.04 and Debian 12) | **unsupported** | No Landlock ABI 6. |
-| a kernel with Landlock built in but disabled at boot, whatever its version | **unsupported** | No Landlock ABI at all: the kernel answers `EOPNOTSUPP`. |
-| an LXC container on a Proxmox VE kernel (`7.0.14-20-pve`) | **unsupported** as measured; the cause and the remedy are not verified | Inside the container the call for the Landlock ABI failed with `EOPNOTSUPP` ([#349](https://github.com/iceboundrock/AutoForge/issues/349)); `bwrap` 0.12.0 with `--overlay` and unprivileged user and PID namespaces were there. That answer does not show that Landlock is disabled: the container runs under a seccomp filter, which can return the same errno, and cannot read the boot list of security modules, so whether the Proxmox host booted without Landlock or the filter refused the call is not known. Whether adding `landlock` to the Proxmox host's `lsm=` boot parameter is enough inside the container, and what the probe finds missing after that, is not measured. |
-| unprivileged user namespaces disabled by a sysctl or an LSM policy | **unsupported** | Until the policy allows them. |
-| rootless podman, default settings | **unsupported** | A new procfs is refused (measured, ADR 0005 §4); it works with `--security-opt unmask=/proc/* --security-opt label=disable`. |
-| Docker (default seccomp profile), WSL2 | untested | Not measured. |
-| macOS, Windows | **unsupported** | There is no backend. |
-
 ## Filesystem
 
 | Requirement | Status | Evidence or reason |
 |---|---|---|
 | The state directory (`.autoforge/` by default, or `--state-dir` / `state_dir`) on a filesystem with hard links | **supported** on the Linux runner's filesystem (`test (py3.11)`, `test (py3.12)`), on the macOS runner's (`test-macos (py3.11)`, `test-macos (py3.12)`) and on XFS (the maintainer's host, `make check`) | Run logs and other controller files are published with `link(2)` so that a crash never leaves one half-written, and there is no non-atomic fallback. |
 | A state directory on vfat/exFAT, or on a FUSE, SMB/CIFS or overlay mount without hard links | **unsupported** | `doctor`'s `state dir writable` row fails and names the requirement; a run refuses the directory the same way. |
-| The worktrees (`<git common dir>/autoforge/worktrees/<n>` by default) | as the repository's own filesystem | Created with `git worktree`; under `required`, `doctor`'s `outer sandbox: hard links in writable trees` row reports regular files with more than one link there. |
+| The worktrees (`<git common dir>/autoforge/worktrees/<n>` by default) | as the repository's own filesystem | Created with `git worktree`. |
 
 ## Provider authentication and billing
 
@@ -276,9 +205,7 @@ telemetry. Each agent CLI uses the credential you gave it yourself, under
 your account with its vendor, and everything an agent reads goes to that
 vendor ([Security boundaries](security.md#your-content-goes-to-model-vendors)).
 The variables each provider receives are in
-[Configuration: agent environment](configuration.md#agent-environment);
-what the outer sandbox projects is in
-[Provider credentials under `required`](configuration.md#provider-credentials-under-required).
+[Configuration: agent environment](configuration.md#agent-environment).
 
 | Provider | Credential | Who pays |
 |---|---|---|

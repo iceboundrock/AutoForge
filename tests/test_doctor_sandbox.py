@@ -98,7 +98,7 @@ def _rows(results) -> dict[str, object]:
 
 def test_remote_doctor_appends_the_sandbox_rows(tmp_path, host):
     repo = git_repo(tmp_path / "repo")
-    rows = _rows(_doctor(repo, host).sandbox_checks())
+    rows = _rows(doctor_sandbox.sandbox_checks(_doctor(repo, host)))
     assert "policy, REMOTE agent" in rows and "policy, export command" in rows
 
 
@@ -219,9 +219,10 @@ def test_loopback_and_wildcard_listeners_are_listed_and_x11_flagged(tmp_path, ho
 # -- REMOTE's rows (ADR 0009 A.2.3 E, #386) -------------------------------------
 # Each test below is the REMOTE replacement of a LOCAL one deleted with LOCAL
 # (#388): the same row through ``sandbox_checks()``, which ``run_all``
-# (``autoforge doctor``) appends, with REMOTE's facts: its launch classes, the
-# profiles a REMOTE run reaches, its issue worktrees and per-issue sandbox
-# directories, and its denied roots, the operator's checkout among them.
+# (``autoforge doctor``) appended until #682 removed the rows, with REMOTE's
+# facts: its launch classes, the profiles a REMOTE run reaches, its issue
+# worktrees and per-issue sandbox directories, and its denied roots, the
+# operator's checkout among them.
 
 
 def _remote_doctor(repo: Path, host, monkeypatch, **kwargs) -> Doctor:
@@ -257,7 +258,7 @@ def test_remote_doctor_shows_every_sandbox_row_and_never_calls_github(tmp_path, 
     runner = Runner()
     d = _remote_doctor(repo, host, monkeypatch, runner=runner)
     d.config.sandbox.premerge_network = "isolated"
-    results = d.sandbox_checks()
+    results = doctor_sandbox.sandbox_checks(d)
     assert all(r.name.startswith("outer sandbox: ") for r in results)
     rows = _rows(results)
     assert rows["capability (one minimal sandboxed launch)"].detail == (
@@ -310,7 +311,7 @@ def test_a_token_across_the_version_clip_leaves_no_fragment_in_remote(
     repo = git_repo(tmp_path / "repo")
     runner = Runner(stdout=f"{prefix}{token} trailing\nsecond line\n")
     d = _remote_doctor(repo, host, monkeypatch, runner=runner)
-    results = d.sandbox_checks()
+    results = doctor_sandbox.sandbox_checks(d)
     providers = [r for r in results if r.name.startswith("outer sandbox: provider ")]
     assert len(providers) == 2 and all(r.ok for r in providers)
     assert all("inside the sandbox: xxx" in r.detail for r in providers)
@@ -334,7 +335,9 @@ def test_an_unsupported_capability_is_named_for_a_remote_run(
     sandbox_probe.unsupported(Capability.USER_NAMESPACE, "userns disabled by sysctl")
     repo = git_repo(tmp_path / "repo")
     runner = Runner()
-    rows = _rows(_remote_doctor(repo, host, monkeypatch, runner=runner).sandbox_checks())
+    rows = _rows(
+        doctor_sandbox.sandbox_checks(_remote_doctor(repo, host, monkeypatch, runner=runner))
+    )
     capability = rows["capability (one minimal sandboxed launch)"]
     assert capability.label == "WARN"
     assert "an unprivileged user namespace (userns disabled by sysctl)" in capability.detail
@@ -361,7 +364,9 @@ def test_a_python_without_memfd_create_is_reported_not_raised(tmp_path, host, mo
     monkeypatch.delattr(os, "memfd_create", raising=False)
     repo = git_repo(tmp_path / "repo")
     runner = Runner()
-    rows = _rows(_remote_doctor(repo, host, monkeypatch, runner=runner).sandbox_checks())
+    rows = _rows(
+        doctor_sandbox.sandbox_checks(_remote_doctor(repo, host, monkeypatch, runner=runner))
+    )
     capability = rows["capability (one minimal sandboxed launch)"]
     assert capability.label == "WARN"
     assert "cannot provide a Python with os.memfd_create" in capability.detail
@@ -387,7 +392,9 @@ def test_a_dir_rw_login_the_policy_refuses_is_named_with_the_alternatives_in_rem
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(root))
     repo = git_repo(tmp_path / "repo")
     runner = Runner()
-    rows = _rows(_remote_doctor(repo, host, monkeypatch, runner=runner).sandbox_checks())
+    rows = _rows(
+        doctor_sandbox.sandbox_checks(_remote_doctor(repo, host, monkeypatch, runner=runner))
+    )
     (claude,) = [r for n, r in rows.items() if n.startswith("provider claude")]
     assert claude.label == "FAIL"
     assert "every launch of it is refused" in claude.detail
@@ -413,7 +420,9 @@ def test_an_operator_opencode_config_dir_is_replaced_as_at_every_remote_launch(
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(own))
     repo = git_repo(tmp_path / "repo")
     runner = Runner()
-    rows = _rows(_remote_doctor(repo, host, monkeypatch, runner=runner).sandbox_checks())
+    rows = _rows(
+        doctor_sandbox.sandbox_checks(_remote_doctor(repo, host, monkeypatch, runner=runner))
+    )
     (opencode,) = [r for n, r in rows.items() if n.startswith("provider opencode")]
     assert opencode.ok and "inside the sandbox: fake-cli 1.2.3" in opencode.detail, opencode.detail
     req, present = runner.launch_of("opencode")
@@ -442,7 +451,9 @@ def test_a_linked_claude_config_dir_is_spelled_where_it_leads_inside_in_remote(
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(alias))
     repo = git_repo(tmp_path / "repo")
     runner = Runner()
-    rows = _rows(_remote_doctor(repo, host, monkeypatch, runner=runner).sandbox_checks())
+    rows = _rows(
+        doctor_sandbox.sandbox_checks(_remote_doctor(repo, host, monkeypatch, runner=runner))
+    )
     (claude,) = [r for n, r in rows.items() if n.startswith("provider claude")]
     assert claude.ok, claude.detail
     req, present = runner.launch_of("claude")
@@ -469,7 +480,9 @@ def test_a_shebang_through_a_link_is_reached_as_written_in_remote(tmp_path, host
     (host["bin"] / "claude").write_text(f"#!{alias}\necho fake-cli 1.2.3\n")
     repo = git_repo(tmp_path / "repo")
     runner = Runner()
-    rows = _rows(_remote_doctor(repo, host, monkeypatch, runner=runner).sandbox_checks())
+    rows = _rows(
+        doctor_sandbox.sandbox_checks(_remote_doctor(repo, host, monkeypatch, runner=runner))
+    )
     (claude,) = [r for n, r in rows.items() if n.startswith("provider claude")]
     assert claude.ok, claude.detail
     assert f"reached as written, through its links: {alias}" in claude.detail
@@ -505,7 +518,7 @@ def test_hard_links_in_the_remote_issue_worktrees_are_listed_by_path(
     os.link(outside, repo / "in-the-checkout.txt")
     d = _remote_doctor(repo, host, monkeypatch)
     d.config.execution.worktree_dir = configured
-    row = _rows(d.sandbox_checks())["hard links in writable trees"]
+    row = _rows(doctor_sandbox.sandbox_checks(d))["hard links in writable trees"]
     assert row.label == "WARN"
     assert str(worktree / "linked.txt") in row.detail
     assert "plain.txt" not in row.detail and "in-the-checkout.txt" not in row.detail
@@ -527,7 +540,7 @@ def test_the_remote_sandbox_directories_and_their_sizes_are_listed(tmp_path, hos
     (sandbox / "7" / "cache").mkdir(parents=True)
     (sandbox / "7" / "cache" / "blob").write_bytes(b"x" * 2048)
     (sandbox / "8" / "objects").mkdir(parents=True)
-    rows = _rows(_remote_doctor(repo, host, monkeypatch).sandbox_checks())
+    rows = _rows(doctor_sandbox.sandbox_checks(_remote_doctor(repo, host, monkeypatch)))
     sizes = rows["sandbox directories"]
     assert sizes.ok
     assert f"{sandbox / '7'} 2.0 KiB" in sizes.detail and f"{sandbox / '8'} 0 B" in sizes.detail
@@ -562,12 +575,12 @@ def test_remote_operator_paths_over_a_denied_root_are_named(tmp_path, host, monk
         (worktree, worktree),
     ):
         d.config.sandbox.read_only_paths = [str(path)]
-        row = _rows(d.sandbox_checks())[name]
+        row = _rows(doctor_sandbox.sandbox_checks(d))[name]
         assert row.label == "FAIL" and "overlaps" in row.detail, (path, row.detail)
         if named is not None:
             assert f"overlaps {str(named)!r}" in row.detail, (path, row.detail)
     d.config.sandbox.read_only_paths = [str(base / "opt")]
-    row = _rows(d.sandbox_checks())[name]
+    row = _rows(doctor_sandbox.sandbox_checks(d))[name]
     assert row.ok and "readable by every tool in the sandbox" in row.detail
 
 
@@ -608,7 +621,7 @@ def test_a_provider_declaration_over_a_remote_denied_root_is_refused_before_its_
     d = _remote_doctor(repo, host, monkeypatch, runner=runner, state_dir=explicit)
     if configured:
         d.config.state_dir = configured
-    rows = _rows(d.sandbox_checks())
+    rows = _rows(doctor_sandbox.sandbox_checks(d))
     (opencode,) = [r for n, r in rows.items() if n.startswith("provider opencode")]
     assert opencode.label == "FAIL" and "every launch of it is refused" in opencode.detail
     assert f"lies in the denied root {os.path.realpath(repo / denied)}" in opencode.detail
@@ -623,6 +636,6 @@ def test_outside_a_repository_the_remote_layout_rows_are_skipped(tmp_path, host,
     deleted with LOCAL (#388)."""
     plain = tmp_path / "plain"
     plain.mkdir()
-    rows = _rows(_remote_doctor(plain, host, monkeypatch).sandbox_checks())
+    rows = _rows(doctor_sandbox.sandbox_checks(_remote_doctor(plain, host, monkeypatch)))
     assert rows["hard links in writable trees"].label == "SKIP"
     assert rows["sandbox directories"].label == "SKIP"
