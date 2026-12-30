@@ -187,6 +187,20 @@ class SandboxPin:
         return cls(mode=mode, source=source, recorded_at=at)
 
 
+def removed_pin(state: AutoForgeState) -> SandboxPin | None:
+    """``state``'s pin when it names a mode the outer sandbox's removal took (#682), else None.
+
+    The one test of a run no command continues: what refuses such a run
+    (:func:`refuse_removed_pin`) and what advises about it (the stop's routes,
+    ``status``'s recovery package, ``epic status``) all ask it, so advice cannot
+    name a command that refuses.
+    """
+    if not state.sandbox_pin:
+        return None
+    pin = SandboxPin.from_dict(state.sandbox_pin)
+    return pin if pin.removed else None
+
+
 def removed_mode_refusal(pin: SandboxPin, run_id: str, words: Sequence[str], restart: str) -> str:
     """Why ``words`` refuses a run pinned to a mode the outer sandbox's removal took (#682).
 

@@ -40,7 +40,12 @@ from autoforge.github import GitHubClient
 from autoforge.locking import repository_lock_path
 from autoforge.run_namespace import issue_namespace
 from autoforge.state import load_state, load_state_and_digest, save_state
-from autoforge.stop_classification import OUTCOME_ROUTES, SCHEDULER_ROUTES, StopOutcome
+from autoforge.stop_classification import (
+    ABANDONED_ROUTES,
+    OUTCOME_ROUTES,
+    SCHEDULER_ROUTES,
+    StopOutcome,
+)
 from autoforge.stop_export import (
     CHECKLIST,
     CLAIM_TEXT,
@@ -835,6 +840,7 @@ def test_every_claim_key_and_route_has_its_fixed_words():
     assert named - eb.CLAIM_KEYS == {"approve", "bind", "decline", "stale", "evidence", "written"}
     routes = {*OUTCOME_ROUTES[StopOutcome.BLOCKED], *OUTCOME_ROUTES[StopOutcome.FAILED]}
     routes |= {scheduled for r in routes if (scheduled := SCHEDULER_ROUTES.get(r))}
+    routes |= {ended for r in routes if (ended := ABANDONED_ROUTES.get(r))}
     template = prompts.load_template(TEMPLATE)
     for route in routes:
         assert f"\n- `{route.value}`: " in template

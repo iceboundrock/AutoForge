@@ -34,8 +34,10 @@ from autoforge.errors import ExecutionTimeoutError
 from autoforge.providers import AgentExecutionResult, ScriptedProvider
 from autoforge.roadmap import RoadmapError
 from autoforge.safefs import UnsafePathError
+from autoforge.sandbox_pin import SOURCE_CREATED, SandboxPin
 from autoforge.state import AutoForgeState, load_state
 from autoforge.stop_classification import (
+    ABANDONED_ROUTES,
     EXCEPTION_CLASSES,
     LIVE_FACTS_REQUIRED,
     OUTCOME_ROUTES,
@@ -106,6 +108,10 @@ def test_every_table_is_total():
     assert set(LIVE_FACTS_REQUIRED) == set(StopOutcome)
     assert set(ROUTE_TEXT) == set(OperatorRoute)
     assert set(SCHEDULER_ROUTES) <= set(OperatorRoute)
+    # Every route that continues a run is mapped for one no command continues (#682),
+    # and none of the routes it is mapped to does.
+    assert set(ABANDONED_ROUTES) == {R.UNBLOCK, R.RESUME, R.MERGE_GATE, R.SCHEDULER}
+    assert not set(ABANDONED_ROUTES) & set(ABANDONED_ROUTES.values())
     # Every refusal an error can be has routes of its own.
     refused = {code for outcome, code in EXCEPTION_CLASSES.values() if outcome is Out.REFUSED}
     assert refused <= set(REFUSAL_ROUTES)
@@ -357,6 +363,39 @@ def test_a_loaded_state_classifies_by_its_phase_and_settlement(phase):
         assert scheduler.routes == (R.UNBLOCK, R.SCHEDULER)
 
 
+@pytest.mark.parametrize("pinned", ["required", "preferred"])
+@pytest.mark.parametrize("phase", list(Phase), ids=lambda p: p.value)
+def test_a_run_pinned_to_a_removed_mode_keeps_its_stop_and_loses_every_continuation(phase, pinned):
+    """#682 (PR #683): every command that continues a run refuses this one, so
+    no view's route names one; the outcome, the code and its source are what
+    they are without the pin, and a pin to ``disabled`` changes nothing."""
+    code = {Phase.BLOCKED: "agent-blocked", Phase.FAILED: "agent-failure"}.get(phase, "")
+    plain = _state(phase, stop_code=code)
+    held = _state(phase, stop_code=code)
+    kept = _state(phase, stop_code=code)
+    held.sandbox_pin = SandboxPin(pinned, SOURCE_CREATED, "2026-12-01T00:00:00Z").to_dict()
+    kept.sandbox_pin = SandboxPin("disabled", SOURCE_CREATED, "2026-12-01T00:00:00Z").to_dict()
+    ended = {
+        Phase.BLOCKED: ((R.NEW_RUN,), (R.ARCHIVE,), (R.INVESTIGATE,)),
+        Phase.FAILED: ((R.INVESTIGATE, R.NEW_RUN), (R.INVESTIGATE, R.ARCHIVE), (R.INVESTIGATE,)),
+        Phase.READY_FOR_MERGE: ((R.MERGE,), (R.MERGE,), (R.MERGE,)),
+        Phase.DONE: ((), (), ()),
+    }.get(phase, ((R.NEW_RUN,), (R.ARCHIVE,), (R.INVESTIGATE,)))
+    for view, routes in zip((False, True, None), ended, strict=True):
+        was, now = classify_state(plain, scheduler=view), classify_state(held, scheduler=view)
+        assert classify_state(kept, scheduler=view) == was
+        assert (now.outcome, now.code, now.source, now.evidence) == (
+            was.outcome,
+            was.code,
+            was.source,
+            was.evidence,
+        )
+        assert now.routes == routes
+        assert now.as_dict()["routes"] == [r.value for r in routes]
+        for command in ("unblock", "resume", "allow-merge"):
+            assert command not in now.line()
+
+
 def test_a_namespace_ready_for_merge_is_merged_by_hand_never_resumed():
     """A scheduler worker stops at READY_FOR_MERGE whatever the merge gate
     says (ADR 0008 D15.3), and a standalone 'resume' refuses its state
@@ -502,7 +541,8 @@ def test_only_the_sinks_and_the_cli_import_the_classification():
     assert package_importers == {"cli", "evidence_bundle", "stop_export"}
     own = _imports(SRC / "stop_classification.py")
     stdlib = {"__future__", "collections.abc", "dataclasses", "enum", "typing"}
-    assert own - stdlib == {"errors", "transitions", "state"}  # state: typing only
+    # state: typing only; sandbox_pin: the pure test of a removed pin (#682).
+    assert own - stdlib == {"errors", "sandbox_pin", "transitions", "state"}
 
 
 def test_the_engine_only_names_codes_and_never_reads_a_route():

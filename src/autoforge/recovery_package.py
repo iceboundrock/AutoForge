@@ -65,7 +65,7 @@ from .evidence import canonical_json
 from .loop_guard import step_budget_reason
 from .pr_description import pr_update_set_text, pr_update_words
 from .redaction import redact
-from .sandbox_pin import SandboxPin
+from .sandbox_pin import SandboxPin, removed_pin
 from .state import MAX_DECLINES_PER_ROUND, AutoForgeState
 from .stop_classification import (
     REASON_FAMILY,
@@ -917,6 +917,16 @@ def diagnosis_in(code: StopReasonCode, state: AutoForgeState) -> Diagnosis:
     return diagnosis_of(code)
 
 
+#: The remedy of a ``BLOCKED`` run pinned to a removed ``sandbox.mode`` (#682), in
+#: place of its code's, which ends in an ``unblock`` that refuses.
+ABANDONED_REMEDY = (
+    "abandon the run: it is pinned to a sandbox.mode removed with the outer sandbox (#682), so "
+    "no repair lets 'unblock', 'resume' or a scheduler's worker continue it. Start a new run, or "
+    "release a scheduler's issue with 'epic archive'; repair the cause first where the new run "
+    "would meet it too"
+)
+
+
 def _saved_analyze_plan(effects: PhaseEffects) -> bool:
     """Whether ``effects`` hold a saved ANALYZE_EXECUTE plan of the push and its PR."""
     return isinstance(effects.context, AnalyzeContext) and any(
@@ -1298,7 +1308,11 @@ def _diagnosis_document(
         "code": stop.code.value,
         "family": stop.family.value,
         "meaning": found.meaning,
-        "remedy": found.remedy,
+        "remedy": (
+            ABANDONED_REMEDY
+            if stop.abandoned and stop.outcome is StopOutcome.BLOCKED
+            else found.remedy
+        ),
         "source": saved,
         "freshness": (Freshness.SNAPSHOT if known else Freshness.UNKNOWN).value,
         "observed_at": at if known else None,
@@ -1385,6 +1399,9 @@ class _Builder:
         self.preserve: list[Claim] = []
         self.steps: list[Step] = []
         self.guide = ""
+        # No command continues the run: FAILED has no outgoing edge, and every
+        # command refuses a run pinned to a removed sandbox.mode (#682).
+        self.ended = stop.outcome is StopOutcome.FAILED or stop.abandoned
         # A saved FIX plan that defers a finding to the run's own issue, on the stop
         # its completion names for it: 'unblock' cannot complete it (PR #470 R6-F1).
         self.self_deferral = (
@@ -1426,13 +1443,6 @@ class _Builder:
         )
 
     # -- the sections ---------------------------------------------------------------------
-    def removed_pin(self) -> SandboxPin | None:
-        """The run's pin when it names a mode the outer sandbox's removal took (#682)."""
-        if not self.state.sandbox_pin:
-            return None
-        pin = SandboxPin.from_dict(self.state.sandbox_pin)
-        return pin if pin.removed else None
-
     def abandoned(self, pin: SandboxPin) -> None:
         """A run no command continues (#682): what it holds, then a new run.
 
@@ -1445,8 +1455,8 @@ class _Builder:
         self.forbidden.append(
             self.snap(
                 "sandbox-pin",
-                f"'step', 'resume' and 'unblock', and the scheduler's workers: the run is "
-                f"pinned to sandbox.mode {pin.describe()}, a mode removed with the outer "
+                "'step', 'resume', 'unblock', 'epic recheck' and the scheduler's workers: the "
+                f"run is pinned to sandbox.mode {pin.describe()}, a mode removed with the outer "
                 "sandbox (#682), and each refuses it, --accept-config-change or not",
             )
         )
@@ -1458,7 +1468,7 @@ class _Builder:
     def build(self) -> None:
         self.facts()
         outcome = self.stop.outcome
-        pin = self.removed_pin()
+        pin = removed_pin(self.state)
         if pin is not None and outcome in (
             StopOutcome.BLOCKED,
             StopOutcome.IN_PROGRESS,
@@ -1548,8 +1558,10 @@ class _Builder:
             self.proven.append(
                 self.snap(
                     "validation-attempt",
-                    "a validation attempt is marked pending: the next step or resume records "
-                    "it INTERRUPTED and runs it again",
+                    "a validation attempt is marked pending"
+                    if self.ended
+                    else "a validation attempt is marked pending: the next step or resume "
+                    "records it INTERRUPTED and runs it again",
                 )
             )
         spent = " (reached)" if s.step_count >= self.policy.max_total_steps else ""
@@ -1664,7 +1676,7 @@ class _Builder:
         # A FIX plan whose resolutions write nothing is saved as its context alone.
         if not self.records and not isinstance(self.effects.context, FixContext):
             return
-        if self.stop.outcome is StopOutcome.FAILED:
+        if self.ended:
             use = "kept for the record; a new run replaces it, and what it sent stays on GitHub"
         elif self.self_deferral:
             use = (
@@ -1726,7 +1738,7 @@ class _Builder:
                         "handed it as evidence; do not edit or delete it",
                     )
                 )
-        if self.stop.outcome is StopOutcome.FAILED or self.self_deferral:
+        if self.ended or self.self_deferral:
             return
         for record in self.records:
             if record.stage is Stage.OBSERVED and record.kind not in _ACTION_KINDS:
@@ -1800,11 +1812,7 @@ class _Builder:
         """The worktree, when no unpushed candidate already names it."""
         if any(c.key == "worktree" for c in self.preserve):
             return
-        works = (
-            "a new run's agents work in it"
-            if self.stop.outcome is StopOutcome.FAILED
-            else "a resumed phase works in it"
-        )
+        works = "a new run's agents work in it" if self.ended else "a resumed phase works in it"
         self.preserve.append(
             self.conf(
                 "worktree",
@@ -2914,7 +2922,7 @@ class _Builder:
             )
         )
         # 'resume' refuses a run pinned to a removed mode, so only the hand merge stands.
-        if self.scheduler is False and self.removed_pin() is None:
+        if self.scheduler is False and not self.stop.abandoned:
             gate = "true" if self.policy.allow_merge else "false"
             self.steps.append(
                 Step(

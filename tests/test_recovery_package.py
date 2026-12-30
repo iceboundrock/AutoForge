@@ -34,6 +34,7 @@ from autoforge.locking import ControllerLock, IssueRunLock, repository_lock_path
 from autoforge.pr_description import PR_UPDATE_WORDS
 from autoforge.providers import AgentExecutionResult, ProviderRegistry, ScriptedProvider
 from autoforge.recovery_package import (
+    ABANDONED_REMEDY,
     CLAIM_AMBIGUOUS_UNBOUND,
     DIAGNOSES,
     GUIDE_BLOCKED,
@@ -3227,6 +3228,37 @@ def test_a_context_only_fix_plan_is_kept_and_named_as_saved(tmp_state_dir):
     [journal] = [c for c in package.preserve if c.key == "journal"]
     assert "(its completion context; no effect record)" in journal.text
     assert package.diagnosis["meaning"].startswith("the saved FIX plan of review round 1")
+
+
+@pytest.mark.parametrize("scheduler", [False, True, None])
+@pytest.mark.parametrize("scenario", sorted(BLOCKED_SCENARIOS))
+def test_a_blocked_run_pinned_to_a_removed_mode_is_only_abandoned(
+    tmp_state_dir, scenario, scheduler
+):
+    """#682 (PR #683): whatever blocked it, and with whatever plan saved, the
+    package of a run every command refuses keeps the cause and what to
+    preserve, and neither its remedy, its steps nor what it says of a saved
+    plan promises an 'unblock' or a 'resume'."""
+    eng = BLOCKED_SCENARIOS[scenario](tmp_state_dir)
+    state = load_state(eng.paths.state_file)
+
+    def package(mode):
+        state.sandbox_pin = SandboxPin(mode, SOURCE_CREATED, state.created_at).to_dict()
+        stop = classify_state(state, scheduler=scheduler)
+        return build_package(stop, state, commands=_commands_of(eng), policy=_POLICY)
+
+    was, now = package("disabled"), package("required")
+    assert now.diagnosis == {**was.diagnosis, "remedy": ABANDONED_REMEDY}
+    assert "Start a new run" in ABANDONED_REMEDY and "'epic archive'" in ABANDONED_REMEDY
+    [step] = now.next
+    for word in ("unblock", "resume"):
+        assert word not in step.command + step.text
+        assert not [c for c in now.preserve if word in c.text]
+    assert "sandbox-pin" in [c.key for c in now.forbidden]
+    assert [p.position for p in now.pending] == [p.position for p in was.pending]
+    assert {c.key for c in was.preserve if c.key in ("journal", "worktree")} <= {
+        c.key for c in now.preserve
+    }
 
 
 @pytest.mark.parametrize(

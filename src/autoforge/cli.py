@@ -188,7 +188,7 @@ from .review_provenance import ProvenanceReport, unjournaled_review_report
 from .review_provenance import applies as unjournaled_review_applies
 from .run_binding import EpicBinding
 from .run_namespace import inside_scheduler_root, namespace_issue_of_state_dir
-from .sandbox_pin import SandboxPin, refuse_removed_pin
+from .sandbox_pin import refuse_removed_pin, removed_pin
 from .sandbox_policy import absolute_spelling
 from .scheduler import EpicScheduler, SchedulerInputs
 from .scheduler_stop import StopMode
@@ -2979,10 +2979,8 @@ def _render_outer_sandbox(state: AutoForgeState, config: AutoForgeConfig) -> lis
     ``required`` or ``preferred`` is shown, because step, resume and unblock
     refuse that run whatever this configuration says.
     """
-    if not state.sandbox_pin:
-        return []
-    pin = SandboxPin.from_dict(state.sandbox_pin)
-    if not pin.removed:
+    pin = removed_pin(state)
+    if pin is None:
         return []
     return [
         "",
@@ -3073,8 +3071,12 @@ def _render_validation_evidence(
         marker = parse_marker(state.validation_attempt)
         lines.append(
             f"  Pending attempt: definition [{marker.index}] {' '.join(marker.argv)!r} for "
-            f"{marker.candidate.describe()}, marked {state.validation_attempt['marked_at']} "
-            "(the next step or resume records it INTERRUPTED and runs it again)"
+            f"{marker.candidate.describe()}, marked {state.validation_attempt['marked_at']}"
+            + (
+                ""  # no step or resume runs it again (#682)
+                if removed_pin(state) is not None
+                else " (the next step or resume records it INTERRUPTED and runs it again)"
+            )
         )
     if state.validation_override_seq is not None:
         lines.append(f"  Override watermark: seq {state.validation_override_seq}")

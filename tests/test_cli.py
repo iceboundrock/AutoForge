@@ -6386,7 +6386,11 @@ def test_status_offers_no_continuation_of_a_run_pinned_to_a_removed_mode(
     _pin_removed(sd, "required", phase)
     capsys.readouterr()
     assert cli.main(["--state-dir", sd, "status", "--json"]) == 0
-    steps = json.loads(capsys.readouterr().out)["recovery"]["next"]
+    document = json.loads(capsys.readouterr().out)
+    steps = document["recovery"]["next"]
+    assert document["stop"]["routes"] == (
+        ["merge"] if phase is Phase.READY_FOR_MERGE else ["new_run"]
+    )
     commands = [step["command"] for step in steps]
     assert not any(" resume" in c or " unblock" in c or " step" in c for c in commands), steps
     assert cli.main(["--state-dir", sd, "status"]) == 0
@@ -6403,6 +6407,45 @@ def test_status_offers_no_continuation_of_a_run_pinned_to_a_removed_mode(
     assert (
         "autoforge resume" not in out and "autoforge --state-dir" + " " + sd + " resume" not in out
     )
+
+
+def test_every_part_of_status_agrees_that_a_blocked_run_with_a_removed_pin_is_abandoned(
+    tmp_path, capsys, monkeypatch, fakes
+):
+    """#682 (PR #683): the stop line, ``stop.routes`` and the diagnosis's remedy
+    of a typed BLOCKED name no 'unblock' and no 'resume' once the run is pinned
+    to a removed mode, as ``recovery.next`` does not; the outcome, the code and
+    the saved cause stay."""
+    monkeypatch.chdir(tmp_path)
+    fakes["handler"] = lambda req: _stopping("blocked", "need a decision")
+    sd = str(tmp_path / "custom")
+    assert cli.main(["--state-dir", sd, "run", "--epic", EPIC, "--issue", ISSUE]) == 1
+    capsys.readouterr()
+
+    def status() -> tuple[dict, str]:
+        assert cli.main(["--state-dir", sd, "status", "--json"]) == 0
+        document = json.loads(capsys.readouterr().out)
+        assert cli.main(["--state-dir", sd, "status"]) == 0
+        out = capsys.readouterr().out
+        return document, next(x for x in out.splitlines() if x.startswith("Stop:"))
+
+    was, line = status()
+    assert was["stop"]["routes"] == ["unblock", "new_run"] and "'unblock --reason" in line
+    assert "'unblock'" in was["recovery"]["diagnosis"]["remedy"]
+    _pin_removed(sd)
+    now, line = status()
+    monkeypatch.undo()
+    assert now["stop"] == {**was["stop"], "routes": ["new_run"]}
+    assert line == (
+        "Stop:       blocked (reason agent-blocked, from state: phase BLOCKED, settlement "
+        "terminal, with the code its stop's sink saved); next: a new run ('run' replaces this "
+        "one, and needs --force when it owns a PR, holds operator actions or is unreadable)"
+    )
+    before, after = was["recovery"]["diagnosis"], now["recovery"]["diagnosis"]
+    assert after["remedy"].startswith("abandon the run: it is pinned to a sandbox.mode removed")
+    for key in ("code", "family", "meaning", "source", "freshness"):
+        assert after[key] == before[key]
+    assert [s["command"].split()[3:5] for s in now["recovery"]["next"]] == [["run", "--force"]]
 
 
 def test_the_scheduler_worker_entry_point_is_hidden_and_routed(monkeypatch, capsys):

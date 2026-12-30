@@ -2170,7 +2170,7 @@ the run recorded, `pr.head.current` the one GitHub returned, and
 
 | Facts | Where they come from |
 |---|---|
-| `stop.outcome`, `stop.code`, `stop.family`, `stop.source`, `stop.view`, `stop.routes` | the stop's classification: the saved phase and `stop_code`. An unknown code says whether none was saved, the sink named none, or this controller does not know it. The reason's text is never read for one |
+| `stop.outcome`, `stop.code`, `stop.family`, `stop.source`, `stop.view`, `stop.routes` | the stop's classification: the saved phase and `stop_code`. An unknown code says whether none was saved, the sink named none, or this controller does not know it. The reason's text is never read for one. The routes of a run pinned to a removed `sandbox.mode` only end it: `new_run`, or `archive` for a scheduler's issue |
 | `stop.meaning` | the controller's fixed text for the code. Withheld where the package's text is made from the saved plan, since that quotes branches and URLs |
 | `stop.reason_saved` | whether `block_reason` holds a text; `status` shows it |
 | `stop.unblocks`, `stop.state_sha256` | the number of `unblock_history` entries, and the digest of the state file as read. With the run id, the phase and the code they identify the stop |
