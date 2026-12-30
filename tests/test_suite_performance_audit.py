@@ -113,7 +113,37 @@ def test_every_item_has_a_verdict_and_one_met_or_held_names_a_test(heading: str)
         assert tests or verdict == verdicts[-1], f"{subject!r} is {verdict} and names no test"
 
 
-@pytest.mark.parametrize("module, function", _named_tests(), ids=lambda value: value)
+# The tests the audit names that #682 removed with the outer sandbox. The
+# audit's status note pins them to 74ef889d, a commit that holds them.
+REMOVED_WITH_THE_OUTER_SANDBOX = {
+    (
+        "tests/test_ci_workflow.py",
+        "test_the_sandbox_job_measures_the_runner_and_requires_the_backend_where_it_can",
+    ),
+    ("tests/test_sandbox.py", "test_a_socket_is_bound_at_a_path_longer_than_sun_path"),
+}
+
+
+def test_the_tests_682_removed_stay_named_and_gone_and_the_audit_says_so():
+    """The exemption is exact: each is still named, is no test of the suite,
+    and no item is left with only removed tests to name."""
+    removed = REMOVED_WITH_THE_OUTER_SANDBOX
+    assert sorted(removed - set(_named_tests())) == []
+    for module, function in removed:
+        assert not (REPO_ROOT / module).is_file() or function not in _test_functions(module)
+    for heading, (_, _, verdicts) in LISTS.items():
+        for subject, (verdict, tests) in items(_audit(), heading).items():
+            assert verdict == verdicts[-1] or set(tests) - removed, subject
+    status = _audit().split("\n## ", 1)[0]
+    assert "- **Removed since (2026-12-30).** #682 " in status
+    assert "`74ef889d`" in status
+
+
+@pytest.mark.parametrize(
+    "module, function",
+    [ref for ref in _named_tests() if ref not in REMOVED_WITH_THE_OUTER_SANDBOX],
+    ids=lambda value: value,
+)
 def test_every_test_the_audit_names_exists(module: str, function: str):
     """A renamed or deleted test fails here, naming the module it was in."""
     assert (REPO_ROOT / module).is_file(), f"{module} does not exist"
@@ -400,7 +430,7 @@ def test_removals_reads_the_last_commit_that_removed_a_function_from_its_module(
 # Options that put pytest on pytest-xdist's workers, or load xdist explicitly.
 _WORKER_OPTION = re.compile(r"(?:^|\s)(?:-n\s*\S|--numprocesses\b|--dist\b|-p\s*xdist\b)")
 # Every gate that runs the suite.
-_GATES = ("test", "check-matrix", "test-sandbox", "test-sandbox-measured")
+_GATES = ("test", "check-matrix")
 # Where a make started under this suite reads a worker count or variables
 # from besides its own command line: the environment, and the command-line
 # assignments and flags a make running the suite hands its recipe
@@ -450,9 +480,8 @@ def test_workers_stay_opt_in_and_every_gate_runs_the_suite_serially(
     code = _code()
     assert "test-parallel" not in code
     assert "PYTEST_ADDOPTS" not in code and "PYTEST_PLUGINS" not in code
-    for job in ("test", "sandbox"):
-        for line in _job(code, job).splitlines():
-            assert not _WORKER_OPTION.search(line), f"CI's {job} job runs {line.strip()!r}"
+    for line in _job(code, "test").splitlines():
+        assert not _WORKER_OPTION.search(line), f"CI's test job runs {line.strip()!r}"
     assert _WORKER_OPTION.search("uv run pytest -n 4 --dist=load")
     assert _WORKER_OPTION.search("uv run pytest -nauto")
     assert _WORKER_OPTION.search("uv run pytest -p xdist")

@@ -724,7 +724,7 @@ def test_a_kept_review_whose_diff_moved_before_the_restart_stops_safely(
     """R2-F1 of PR #481: the review was kept with the revision it decided on,
     then, before the restart, the PR's base was retargeted (or its base
     rewritten, so the merge base moved) while its HEAD stayed. The restart's
-    REVIEW entry binds the PR again as it is (bwrap or disabled), so the kept
+    REVIEW entry binds the PR again as it is, so the kept
     verdict would certify another diff: a safe stop, no comment, no round
     recorded, no reviewer launched, and the reply dropped."""
     from .conftest import MERGE_BASE, MERGE_BASE_B, SHA_A, review_result

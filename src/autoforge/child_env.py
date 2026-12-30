@@ -95,9 +95,9 @@ of launch the same way.
 What this does not do (docs/agent-guides/github-safety.md, "Threat
 model"): it hides nothing from a process that deliberately opens a
 credential file, a keychain or a socket by absolute path, or runs ``ssh``
-or a credential helper of its own choosing; that is the outer sandbox's
-(ADR 0005). ``HOME`` is still passed: the agent CLIs keep their own sign-in
-there. So an interactive ``bash`` still reads ``~/.bashrc`` and a fish or
+or a credential helper of its own choosing; keeping it from doing so is
+the agent CLI's (#682). ``HOME`` is still passed: the agent CLIs keep their
+own sign-in there. So an interactive ``bash`` still reads ``~/.bashrc`` and a fish or
 csh-family shell started by name still reads its configuration; neither is
 started by a launch through ``SHELL``. Claude Code sources ``~/.zshrc`` or
 ``~/.bashrc`` itself for the functions and aliases its Bash tool runs
@@ -435,29 +435,6 @@ def child_overrides(
 def override_names() -> tuple[str, ...]:
     """The names :func:`child_overrides` sets, sorted (values vary by launch)."""
     return tuple(sorted(child_overrides("", "", "", "", "", "")))
-
-
-# The names of :func:`child_overrides` whose value is a path: a sandboxed
-# launch keeps one only when what it names is visible inside (ADR 0005 D8.2).
-OVERRIDE_PATH_NAMES = (
-    "GH_CONFIG_DIR",
-    "GIT_CONFIG_GLOBAL",
-    "CURL_HOME",
-    "WGETRC",
-    "WGET2RC",
-    "ZDOTDIR",
-    "SHELL",
-)
-
-
-def overrides_directory(overrides: Mapping[str, str]) -> str:
-    """The directory :func:`isolated_overrides` made for ``overrides``, "" for none.
-
-    A sandboxed launch sees it read-only (ADR 0005 D8.3), so that the
-    configuration it names is the one the child reads.
-    """
-    config = overrides.get("GIT_CONFIG_GLOBAL", "")
-    return os.path.dirname(config) if config.startswith("/") else ""
 
 
 def undoes_isolation(name: str) -> bool:

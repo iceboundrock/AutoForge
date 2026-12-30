@@ -10,8 +10,11 @@
   launch runs under `disabled`, logical isolation only, and none is
   `enforced`. D6.3 and D6.5 (the candidate read through the git common
   dir and the strict import of private objects) still hold in every
-  mode. The rest of this record decides nothing for new work; its code
-  leaves the package in the pull requests that follow #682's first.
+  mode. The rest of this record decides nothing for new work, and its
+  code, its tests and CI's `sandbox` job are gone: every module, test and
+  target it names below is to be read at `74ef889d`, a commit that holds
+  them. `tests/test_advisor_launch_class.py` still holds §12's tables,
+  which EPIC #660 reads until its own amendment.
 - **Status:** accepted. This is a design record. #167's part is implemented
   (`src/autoforge/sandbox.py`, `src/autoforge/sandbox_bwrap.py`, the
   optional description on both executor requests, ADR 0002 §4e), and so

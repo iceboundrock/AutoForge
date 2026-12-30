@@ -35,7 +35,6 @@ from autoforge.evidence import (
     RemoteCandidate,
     set_digest,
 )
-from autoforge.sandbox import SandboxFacts
 from autoforge.state import AutoForgeState
 from autoforge.transitions import Phase
 
@@ -48,11 +47,11 @@ from .test_evidence import (
     REPO,
     RUN,
     TREE,
+    enforced_record,
     local_candidate,
     local_certificate,
     policy,
     record,
-    result,
     workspace_record,
 )
 
@@ -481,8 +480,7 @@ def test_every_named_record_must_be_eligible_under_the_policy_in_force():
     assert "record #1 it names is not evidence for definition [0]" in certificate_problem(
         cert, state, configured(DEF0, pol=required)
     )
-    facts = SandboxFacts(enforced=True, backend="bwrap", network="host")
-    enforced = record(1, candidate=candidate(), pol=required, res=result(0, sandbox=facts))
+    enforced = enforced_record(record(1, candidate=candidate(), pol=required))
     cert = issue([enforced], binding([enforced], pol=required))
     state = remote_state([enforced], review_certificate=cert)
     assert certificate_problem(cert, state, configured(DEF0, pol=required)) == ""

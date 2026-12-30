@@ -33,6 +33,11 @@ What changes for an existing setup:
 - `doctor` has no outer-sandbox rows, `status` shows an outer-sandbox
   section only for a run pinned to a removed mode, and `status --json`
   has no `outer_sandbox` key.
+- The stop codes `sandbox-launch-refused` and `sandbox-capability` are
+  gone. A launch whose issue directories or object import the controller
+  could not prepare now stops with `execution-failed`; `resume` tries it
+  again, as before.
+- `execution.json` and `events.jsonl` have no `sandbox` key.
 
 ### Export a stopped run as a Markdown prompt, offline (#663)
 

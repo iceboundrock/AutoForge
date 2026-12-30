@@ -405,10 +405,10 @@ REVIEWED_IMPORTS: Mapping[str, Reviewed] = {
     ),
     "ctypes": Reviewed(
         launch=frozenset({"util"}),  # find_library runs ldconfig and a compiler
-        only=frozenset({"executor", "locking", "sandbox_bwrap"}),
+        only=frozenset({"executor", "locking"}),
         note=(
             "a foreign-function interface can call anything in libc, which no check "
-            "follows, so its three users are pinned and read by hand"
+            "follows, so its two users are pinned and read by hand"
         ),
     ),
     "asyncio": Reviewed(
@@ -567,7 +567,7 @@ BOUNDARIES: tuple[Boundary, ...] = (
             "'independent of workflow semantics'"
         ),
         modules=EXECUTOR_MODULES,
-        may_import=frozenset({"errors", "executor", "sandbox", "sandbox_backend"}),
+        may_import=frozenset({"errors", "executor"}),
         instead="Pass what the launch needs in its ExecutionRequest.",
     ),
     Boundary(
@@ -657,7 +657,6 @@ DEFERRED_IMPORTS: Mapping[tuple[str, str], str] = {
     ("worker", "cli"): "the other half: print_step_outcome is the CLI's",
     ("config", "providers"): "a profile is validated by its adapter, and providers imports config",
     ("errors", "validation"): "one error formats a PR URL, and validation imports errors",
-    ("sandbox_bwrap", "executor"): "bwrap's probes run through the executor, which imports it",
 }
 
 
@@ -780,7 +779,7 @@ FLAG_OWNER = "providers"
 # spelling says nothing about a provider.
 SHARED_FLAGS: Mapping[str, str] = {
     "--json": "gh's and AutoForge's own",
-    "--version": "every program doctor and the sandbox probe ask for a version",
+    "--version": "every program doctor asks for a version",
 }
 # The git options engine.py spells itself, in the two git calls it builds.
 ENGINE_GIT_FLAGS = frozenset({"--show-toplevel", "--git-common-dir", "--detach"})

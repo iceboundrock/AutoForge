@@ -23,8 +23,9 @@
   not this record's.
 - **The seam retired too (2026-12-29, #682).** With the bwrap outer
   sandbox removed (ADR 0005's status, ADR 0016 §12), no launch runs
-  through the seam, and it leaves the package after #682's first pull
-  request. The journal never existed (the engine runs with `NO_JOURNAL`),
+  through the seam, and it left the package with the git input and the
+  candidate source; the modules named below are to be read at
+  `74ef889d`. The journal never existed (the engine runs with `NO_JOURNAL`),
   and no candidate receipt is written without a seeding backend, so its
   removal changes nothing on disk.
 - **Status:** accepted with required changes, which makes the acceptance

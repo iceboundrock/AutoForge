@@ -1851,38 +1851,6 @@ def test_claude_sdk_now_launches_and_opencode_sdk_is_still_refused(tmp_path):
         opencode.integration_preflight(("PATH",))
 
 
-def test_the_staged_helper_and_the_environment_are_declared_to_the_sandbox(tmp_path):
-    env_root = tmp_path / "env"
-    (env_root / "bin").mkdir(parents=True)
-    (env_root / "lib").mkdir()
-    (env_root / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
-    python = env_root / "bin" / "python"
-    python.symlink_to(os.path.realpath(os.sys.executable))
-    staged = tmp_path / "stage" / "claude_helper.py"
-    needs = ClaudeSdkProvider().sandbox_requirements(
-        _profile(str(python)),
-        [str(python), "-I", str(staged)],
-        {"PATH": "/usr/bin", "ANTHROPIC_API_KEY": KEY},
-        str(tmp_path / "home"),
-    )
-    assert str(staged.parent) in needs.config
-    assert str(env_root) in needs.install_roots
-    assert str(python) in needs.spelled_paths
-    assert needs.executable == os.path.realpath(os.sys.executable)
-
-
-def test_the_engines_state_directory_is_not_declared_twice():
-    from autoforge.providers import _without_engine_state
-    from autoforge.sandbox_policy import AuthItem, AuthMode, ProviderRequirements
-
-    own = AuthItem(AuthMode.DIR_RW, "root", "/c/autoforge/sandbox/7/sdk/claude-sdk/config")
-    other = AuthItem(AuthMode.DIR_RW, "other", "/elsewhere")
-    needs = ProviderRequirements(auth=(own, other), state=("/c/x",))
-    kept = _without_engine_state(needs, (own.source, "/c/x"))
-    assert kept.auth == (other,) and kept.state == ()
-    assert _without_engine_state(needs, ()) is needs
-
-
 def test_concurrent_records_never_reach_the_parser_unbounded(tmp_path, sdk_python, launch_env):
     """A result past the stdout bound is tail-bounded, as every adapter's."""
     adapter = ClaudeSdkProvider(max_text_bytes=1024)
@@ -1923,34 +1891,10 @@ def test_the_engine_makes_the_providers_state_directories_in_every_mode(tmp_stat
     assert sorted(p.name for p in Path(base).iterdir()) == before
 
 
-def test_a_provider_state_directory_is_an_engine_carve_out_inside_the_sandbox(tmp_path):
-    from autoforge.sandbox import Access, Origin
-    from autoforge.sandbox_policy import LaunchClass, LaunchFacts, sandbox_request
-
-    common = tmp_path / "repo" / ".git"
-    state = common / "autoforge" / "sandbox" / "7" / "sdk" / "claude-sdk" / "config"
-    facts = LaunchFacts(
-        launch_class=LaunchClass.REMOTE_AGENT,
-        workspace=str(common / "autoforge" / "worktrees" / "7"),
-        home=str(tmp_path / "home"),
-        controller_env={},
-        git_entry=str(common / "autoforge" / "worktrees" / "7" / ".git"),
-        git_dir=str(common / "worktrees" / "7"),
-        common_dir=str(common),
-        private_objects=str(tmp_path / "o"),
-        overlay_work=str(tmp_path / "w"),
-        provider_state=(str(state),),
-    )
-    request = sandbox_request(facts)
-    (projection,) = [p for p in request.projections if p.source == str(state)]
-    assert projection.access is Access.WRITABLE and projection.origin is Origin.ENGINE
-    assert projection.carve_out
-
-
 def test_a_launch_is_handed_its_providers_state_directory(tmp_state_dir):
     """Through a real step: the engine makes the directories the provider
     names before every launch, a correction's included, and hands the issue's
-    sandbox directory over; a CLI provider gets none."""
+    own directory over; a CLI provider gets none."""
     from autoforge.errors import ControlResultValidationError
     from autoforge.providers import ProviderRegistry, ScriptedProvider
 

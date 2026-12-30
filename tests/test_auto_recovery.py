@@ -131,8 +131,7 @@ def _limited(reset: str = "") -> BaseException:
         (_failed(kind=LaunchEndKind.FAILED_EXIT), RecoveryCategory.UNTYPED_EXIT),
         (ExecutionError("spawn failed"), RecoveryCategory.UNTYPED_EXIT),
         (errors.ControlResultValidationError("x"), RecoveryCategory.RESULT_REFUSED),
-        (errors.SandboxLaunchRefusedError("x"), RecoveryCategory.SANDBOX_REFUSED),
-        (errors.SandboxCleanupUncertainError("x"), RecoveryCategory.SANDBOX_CLEANUP),
+        (errors.LaunchPreparationError("x"), RecoveryCategory.PREPARATION),
         (GitHubUnavailableError("x"), RecoveryCategory.GITHUB),
         (errors.GitHubError("x"), RecoveryCategory.GITHUB),
         (errors.GitTransportError("x"), RecoveryCategory.GITHUB),
@@ -160,7 +159,7 @@ def test_only_the_allowlist_is_ever_relaunched():
         _failed(kind=LaunchEndKind.FAILED_EXIT, transient_failure="x"),
         GitHubUnavailableError("x"),
         errors.ControlResultValidationError("x"),
-        errors.SandboxLaunchRefusedError("x"),
+        errors.LaunchPreparationError("x"),
     ):
         decision = decide(exc, GOOD)
         assert decision.refusal is Refusal.NOT_ALLOWLISTED, exc

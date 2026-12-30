@@ -373,13 +373,13 @@ from .errors import (
     GitLockTimeout,
     GitTransportError,
     InteractionRequiredError,
+    LaunchPreparationError,
     LockError,
     LockOrderError,
     MaterializationError,
     NamespaceError,
     ProviderUsageLimitError,
     PROwnerError,
-    SandboxLaunchRefusedError,
     SandboxTamperError,
     SnapshotRefused,
     StateError,
@@ -2727,7 +2727,7 @@ class ControllerEngine:
         try:
             self._import_agent_objects(worktree, self._import_exclusions())
         except ObjectImportError as exc:
-            raise SandboxLaunchRefusedError(
+            raise LaunchPreparationError(
                 f"the agent was not launched: {exc}. The issue's private object directory "
                 f"{self._private_objects()} holds objects the controller cannot import; "
                 "inspect it before resuming"
@@ -2787,7 +2787,7 @@ class ControllerEngine:
         except LockOrderError:
             raise  # a controller bug (D11.2), never a launch refusal to retry
         except (AutoForgeError, OSError) as exc:
-            raise SandboxLaunchRefusedError(
+            raise LaunchPreparationError(
                 f"the agent was not launched: its directory {common / relbase} cannot be "
                 f"prepared ({type(exc).__name__}: {exc})"
             ) from exc

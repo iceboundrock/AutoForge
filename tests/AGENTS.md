@@ -55,9 +55,8 @@ read it before adding tests for a listed area.
   something else expects `NOTHING_LEFT` as its launch's leftovers, and
   `CHILD_SUBREAPER` says which this host is). A test of Linux's branch of
   code that reads `sys.platform`, with everything else it depends on faked,
-  simulates Linux instead of skipping, so that macOS keeps the coverage
-  (`linux_host` in `tests/test_sandbox_host.py`), and the other branch has
-  a test of its own. A test of behaviour both have reads it in a way that
+  simulates Linux instead of skipping, so that macOS keeps the coverage,
+  and the other branch has a test of its own. A test of behaviour both have reads it in a way that
   works on both, as `_process_state` there reads a process's state through
   `ps` where there is no procfs, and `_processes_naming` in
   `tests/test_scheduler.py` lists the processes through `ps`: a missing
@@ -546,15 +545,6 @@ loop detector (unit and end to end)   test_loop_detect.py (adapters: test_provid
                                       test_pi_rpc.py, test_claude_stream.py)
 executor, lock, redaction, run logs   test_executor.py, test_executor_duplex.py, test_lock.py,
                                       test_redaction.py, test_runlog.py
-outer sandbox: the retired modules,   test_sandbox.py (real bwrap, skipped with the probe's
-until #682's next pull request        reason where the host cannot enforce:
-deletes them                          test_sandbox_bwrap.py, test_sandbox_routing.py,
-                                      test_sandbox_parity.py; `make test-sandbox` fails
-                                      instead), test_sandbox_policy.py,
-                                      test_sandbox_host.py (the host measurement),
-                                      test_sandbox_backend.py, test_sandbox_lifecycle.py,
-                                      test_candidate_artifact.py, test_candidate_source.py,
-                                      test_git_input.py
 the agent worktree's git surface      test_agent_worktree.py, test_engine_sandbox.py (through
                                       the engine)
 config, CLI, doctor, CI drift guards  test_config.py, test_cli.py, test_doctor.py, test_ci_workflow.py, test_gitignore.py
@@ -655,7 +645,7 @@ ADR 0012)                             every outcome that needs recovery, its gat
                                       resolving), test_evidence_bundle.py (#662),
                                       test_stop_export.py (#663: the offline Markdown export and
                                       the file it writes), and
-                                      test_sandbox_policy.py (ADR 0005 §12's advisor column
+                                      test_advisor_launch_class.py (ADR 0005 §12's advisor column
                                       takes every row of D5.1's table, one env credential, and
                                       an environment of exact names that no prefix and no
                                       execution allow-list widens)
@@ -739,8 +729,4 @@ for feedback while working, and replaces neither. `make check` runs the
 same commands as CI (including the lockfile check) on one local
 interpreter, and `make check-matrix` runs `pytest` on every CI Python. `test_ci_workflow.py` keeps the Makefile and
 `.github/workflows/ci.yml` matching in both directions, and pins the
-`sandbox` job to `make test-sandbox-measured` and the `dist` job to
-`make dist-check` on every CI Python. `make test-sandbox` runs the
-real-backend sandbox modules on a host that must be able to enforce;
-`make test-sandbox-measured`, which CI runs, first measures the host
-(`tests/sandbox_host.py`) and requires them exactly where it can.
+`dist` job to `make dist-check` on every CI Python.

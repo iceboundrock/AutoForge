@@ -59,11 +59,14 @@
     refused whatever the command says, so D7's `preferred` as `required`
     holds only for what the evidence policy still reads. The tests C.6 and
     D.1 name for such a pin, for the pre-launch gate, for `doctor`'s
-    sandbox rows and for a `--config` file an enforced launch could
+    sandbox rows, for the policy compiler's launch classes, for CI's
+    `sandbox` job and for a `--config` file an enforced launch could
     rewrite went with that behaviour; those mentions are to be read at
-    `74ef889d`, which holds them all. Two invariants C.6 attests were about
-    the sandbox alone and are retired with it: *`doctor`'s sandbox rows are
-    right* and *Sandbox pinning and enforcement*.
+    `74ef889d`, which holds them all. Three invariants C.6 attests were
+    about the sandbox alone and are retired with it: *`doctor`'s sandbox
+    rows are right*, *Sandbox pinning and enforcement* and *Launch-class
+    declarations stay read-only, and a provider cannot rewrite its
+    `--config`*.
     `tests/test_sandbox_pin.py` and `tests/test_config.py` hold the
     refusals that replaced the modes.
 - **Decides:** #384 (RET-A1), for EPIC #383.

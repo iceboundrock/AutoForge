@@ -140,7 +140,6 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/change_size.py": LOOP,
     "src/autoforge/path_contract.py": LOOP,
     "src/autoforge/evidence.py": (*LOOP, "test_unblock"),
-    "src/autoforge/git_input.py": ("test_sandbox_lifecycle", "test_candidate_source"),
     "src/autoforge/git_transport.py": (*LOOP, "test_replan", "test_validation_gates"),
     "src/autoforge/git_workspace.py": LOOP,
     "src/autoforge/interaction.py": LOOP,
@@ -158,8 +157,6 @@ COVERAGE: Mapping[str, Entry] = {
     # -- the package: one feature each ----------------------------------------
     "src/autoforge/AGENTS.md": ("test_packaging",),  # package data or deliberately not
     "src/autoforge/CLAUDE.md": ("test_packaging",),
-    "src/autoforge/candidate_artifact.py": ("test_candidate_source", "test_sandbox_lifecycle"),
-    "src/autoforge/candidate_source.py": ("test_sandbox_lifecycle",),
     "src/autoforge/claude_sdk.py": ("test_claude_sdk",),
     "src/autoforge/claude_stream.py": ("test_providers", "test_claude_sdk"),
     "src/autoforge/cli.py": (),
@@ -203,12 +200,7 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/roadmap.py": ("test_engine",),
     "src/autoforge/run_binding.py": ("test_cli", "test_state_root"),  # run's EPIC (#293)
     "src/autoforge/run_namespace.py": ("test_engine",),
-    "src/autoforge/sandbox.py": ("test_providers",),
-    "src/autoforge/sandbox_backend.py": ("test_sandbox_lifecycle",),
-    "src/autoforge/sandbox_bwrap.py": ("test_sandbox_backend",),
-    "src/autoforge/sandbox_lifecycle.py": ("test_candidate_source",),
     "src/autoforge/sandbox_pin.py": ("test_cli", "test_state", "test_worker", "test_engine"),
-    "src/autoforge/sandbox_policy.py": ("test_providers", "test_sandbox_lifecycle"),
     "src/autoforge/scheduler.py": ("test_worker",),
     "src/autoforge/scheduler_state.py": (),
     "src/autoforge/scheduler_stop.py": (),
@@ -244,7 +236,6 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/parallel_bench.py": ("test_suite_performance_audit",),  # via suite_comparison
     "tests/pi_fake.py": (),
     "tests/claude_sdk_fake.py": ("test_claude_sdk",),
-    "tests/sandbox_host.py": (),
     "tests/scheduler_worker.py": ("test_scheduler", "test_epic_commands", "test_epic_recovery"),
     "tests/suite_comparison.py": (),
     "tests/fixtures/review_eval/": ("test_review_eval",),

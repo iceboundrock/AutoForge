@@ -104,9 +104,7 @@ High-priority coverage includes:
   object-format read or a git process the executor could not launch, an
   `OSError` creating the directory) gets one fresh attempt and is then
   inconclusive with nothing written, while a commit or a blob missing
-  from the store is refused without one; a sandbox refusal under
-  `required` leaves the state byte-identical and is not retried as a
-  materialization failure; an interrupt leaves the marker, `status` and
+  from the store is refused without one; an interrupt leaves the marker, `status` and
   the dry run report it without writing, and the next step records it;
   a file missing one of the six fields is refused;
   `validation.commands` beyond the bounds, a scope other than
@@ -288,8 +286,8 @@ High-priority coverage includes:
   and the real `statfs`. No launch inherits a lock descriptor. With real git
   (D12.5): concurrent worktree creation, fetches and an import beside a
   read-only export hold L1 in disjoint sections and leave `git fsck --full`
-  clean; concurrent sandbox directories for different issues also hold L1 in
-  disjoint sections; an enforced REMOTE launch creates its sandbox
+  clean; concurrent controller-owned directories for different issues also hold L1 in
+  disjoint sections; a launch that needs them creates its issue's
   directories under L1 and launches its agent without it, and one that
   cannot get L1 in time is refused and proceeds on the next step; agents'
   concurrent commits take no L1;
@@ -764,274 +762,10 @@ High-priority coverage includes:
   is built, raised as itself; a contained invocation also releases the
   containment, its reaper thread included
 
-### Outer sandbox (#167, #168, #169, ADR 0005)
-
-No launch of the controller uses it since #682; these tests hold the
-modules until its next pull request deletes them. The real-backend modules
-call `real_sandbox_backend()`,
-which skips with the probe's typed reason, or fails under
-`AUTOFORGE_REQUIRE_SANDBOX_BACKEND=1` (`make test-sandbox`), and under
-`auto` (`make test-sandbox-measured`, hosted CI's `sandbox` job) fails
-exactly when `tests/sandbox_host.py` measures the host capable
-([development.md](../development.md#the-outer-sandbox)).
-
-- `tests/test_sandbox_host.py` covers that measurement against a fake
-  `bwrap` on `PATH`: an old `bwrap` without `--overlay`, with user
-  namespaces refused and a Landlock ABI below 6, is measured incapable and
-  each lack named; a kernel that gives no Landlock ABI is recorded with its
-  answer (`EOPNOTSUPP` or `ENOSYS`, each recorded as possibly a seccomp
-  filter's, or another errno; #349); a
-  capable one is measured capable; no `bwrap` is named; a Python without
-  `os.memfd_create` is measured incapable, and `auto` skips the
-  real-backend tests it runs, naming it (#389);
-  the measurement is printed and appended to the CI job summary. It also
-  covers what each value of the variable makes of a probe that says
-  "unsupported": unset skips, `1` fails, `auto` fails on a host measured
-  capable and skips with the measurement otherwise, and any other value
-  fails. `tests/test_ci_workflow.py` pins the `sandbox` job to
-  `make test-sandbox-measured`, that target to the measurement and then
-  every real-backend module under `auto`, and the module list to the one
-  `make test-sandbox` requires.
-- `tests/test_sandbox.py` runs on any host with Python (the fake-backend
-  part on any Linux). It covers:
-  - the policy compiler on paths under `tmp_path`: every refusal of D4.2,
-    D4.3 and D7.2 names the path and the rule, never quotes a file, and
-    happens with process creation disabled; what compiles is ordered
-    parents first; C4 masks a denied root that is a direct child of a
-    writable projection; C6 records a covered read-only declaration; a
-    spelled path (#225) gets each link on its way recreated in the empty
-    root, the private temp or the private home, relative contents and
-    all, and nothing beside it, and each directory it leaves by `..` made
-    there, empty (`--dir`), unless a link below it makes it (PR #232
-    R2-F1), needs none when a projection shows its links, and is refused
-    through a link in a mask, a denied root, `~/.ssh` or `/proc`, leaving
-    a directory in a denied root or `~/.ssh`, or to an interpreter
-    nothing shows;
-  - the backend's options: the namespaces and `--die-with-parent` always,
-    `--unshare-net` only on request, never `--disable-userns`,
-    `--new-session` or `--as-pid-1`; masks remounted read-only after their
-    carve-outs; `--clearenv` then exactly the environment;
-  - two drift guards: no `bwrap` flag in any other source module, and no
-    workflow import in the sandbox modules;
-  - the executor and duplex wiring against a fake `bwrap` on `PATH`, which
-    reads its options from `--args`, runs the command and writes `bwrap`'s
-    status records, or fails its setup. Here a setup failure is a typed
-    refusal and exit 1 is not; no environment value is on a command line;
-    the facts are recorded; and a refusal leaves no descriptor and no held
-    containment. Also refused: the platforms without a backend, a Python
-    without `os.memfd_create` (#389: before anything is spawned, typed as
-    the `interpreter` capability by the launch, the probe, the engine's
-    gate and `doctor`, on every interpreter, the call removed for the
-    test; the tests that need the call skip on a Python without it), a
-    missing `bwrap`, a backend without overlays, a kernel without Landlock ABI 6,
-    an unknown architecture and a failing process scope. The Landlock
-    refusal, launched and probed, is tested on each answer of a scripted
-    `landlock_create_ruleset`, errno included: an ABI below 6, Landlock
-    disabled at boot (`EOPNOTSUPP`), no Landlock call (`ENOSYS`) or another
-    errno, each named as answered, and only an ABI below 6 told that it
-    needs Linux 6.12 (#349). The `EOPNOTSUPP` refusal is not stated as
-    certain, since a seccomp filter can return that errno, and is the only
-    one with a boot remedy, which says to keep the modules the kernel boots
-    with because `lsm=` replaces the whole list (PR #408 R1-F1, R1-F2);
-  - the typed capability probe (#169, D14.1): each refusal text (this
-    module's own and `bwrap` 0.12's) classified as the capability it
-    names; on the fake backend, a probe that passes with a real launch's
-    shape, a setup failure named by its step (procfs, bind, overlay, the
-    user namespace), a generic "Creating new namespace failed" narrowed
-    to the user, PID or IPC namespace by one launch per namespace, a
-    missing `bwrap` and one without overlays, and nothing left behind;
-  - the launch's own process scope failing in the child of a real
-    `Popen` (PR #231 R2-F4): the real scope with its kernel calls scripted
-    to refuse `keyctl`, `prctl`, `landlock_create_ruleset` or
-    `landlock_restrict_self`. Python's preexec error is generic, but the
-    refusal names the call and its errno, and the probe types it as the
-    session keyring or Landlock. `bwrap` never runs.
-- `tests/test_sandbox_bwrap.py` runs real `bwrap`. A session fixture runs
-  `sandbox_bwrap.probe()` once and skips the whole module with the probe's
-  reason when this host cannot enforce. Causes include: no `bwrap`,
-  unprivileged user namespaces refused (Ubuntu's AppArmor restriction), a
-  kernel before Landlock ABI 6 (Linux 6.12), or no `/usr/bin/python3` to
-  run the fake commands inside. It skips rather than fails because
-  capability is a property of the host (ADR 0005 D14.1): a host that
-  cannot enforce refuses every sandboxed launch, which `test_sandbox.py`
-  already covers. `make test-sandbox` fails instead. It covers the real
-  probe's success (supported, the version, nothing left in the temporary
-  directory) and:
-  - forbidden sentinels under a fake operator home, a fake agent socket, a
-    planted symlink and `..`;
-  - read-only, writable, masked, carved-out, pinned and single-file binds
-    (`EROFS`, `EXDEV`, `EBUSY`);
-  - an overlay that leaves its lower layer intact and puts writes and a
-    whiteout in its upper layer;
-  - a bounded temp;
-  - SysV IPC, a session-keyring key made by a helper in a keyring of its
-    own, and a host abstract socket (`EPERM`, while one made inside
-    works);
-  - an isolated network;
-  - a nested namespace that cannot unmask or remount;
-  - ADR 0005 D6.1's git common-dir layout with a linked worktree, for both
-    ref backends git supports;
-  - host processes invisible;
-  - the processes a command leaves behind, gone after exit, timeout and
-    stop, with and without containment;
-  - `kill(0, SIGKILL)` as an abnormal end;
-  - duplex through the backend;
-  - the spawn-thread invariant;
-  - a missing bind source and an exec failure as refusals.
-- `tests/test_runlog.py` checks that the facts reach `execution.json` and
-  `events.jsonl`, redacted, and only for a sandboxed launch.
-- `tests/test_sandbox_backend.py` (the backend seam, ADR 0013 D13, #268)
-  needs no runtime. Only `sandbox_backend.py` imports `sandbox_bwrap.py`,
-  and the seam's modules import no workflow. bwrap's run step and probe
-  are `sandbox_bwrap`'s own and its plan is the compiler; its other steps
-  do nothing, and it never reports an object removed. A launch bound to a
-  backend is prepared by that backend with its handle, never by its type,
-  and one bound to no backend is refused. On a fake backend the launch is
-  bound to, the executor and the duplex executor hand it exactly the
-  command, its cwd and the selected
-  environment (nothing outside the allow-list); the command reads its
-  stdin byte for byte and streams records, while a liveness descriptor
-  of the backend's is never its stdin and receives nothing; a stop ends
-  it as the executor's own; a refusal to prepare and a launch type no
-  backend registered spawn nothing; a setup failure after the spawn is a
-  refusal; and `close()` runs on every exit path, `KeyboardInterrupt` and
-  an exception inside the launch guard included. `SandboxFacts` names its
-  backend, a bwrap record keeps exactly its keys, and a container's facts
-  carry its runtime, rootlessness, image, staging and watch fact.
-- `tests/test_sandbox_lifecycle.py` sequences a fake container backend
-  over a fake runtime that accepts a bind, a volume or a network only in a
-  container's create call and, as Docker and Podman do, refuses to remove
-  a volume a container still references, running or not; with a fake
-  journal and a fake verify step and its save; one event list orders all
-  four. At a command's entry: the
-  runtime check, reconciliation, then the probe, and a refused runtime
-  check writes and reconciles nothing. For
-  one launch, in both staging forms: the seed step given the launch's
-  inputs and its compiled launch; no journal entry and no runtime call
-  before the seed step ends, and none when it fails; one journal write
-  naming every object before the staging root is written; the staging
-  root proved before the volume's create, that before the stager
-  container's, that before the launch container's; every mount and
-  network in a create call and in no later call; the stager container
-  offline and without the projection; its start, copy-in, stager and
-  prover, and its journaled removal, before the launch container starts;
-  every create and removal journaled first; every removal taking each
-  container before what it mounts, reconciliation's included, so a launch
-  with nothing to export removes its volume at the release and succeeds;
-  a launch container or stager container not verified removed keeping
-  the volume it mounts, with no removal of it issued, while the
-  projection still goes; the release after the run on
-  every path; the exporter's own entry before its create; the volume
-  removed only after verify's outcome is saved; a failed export an
-  outcome that keeps the volume until it is saved, and so is a launch
-  handed an export directory whose backend makes no exporter, while one
-  handed none skips the export (R3-F1). A refusal at each step
-  before the run removes what was made and starts nothing, and an
-  environment that failed is never made again; a later process of the
-  launch runs in the environment already made; an uncertain release, an
-  exporter not verified removed and an uncertain final clean-up each raise
-  `SandboxCleanupUncertainError` with the entry left open (no export after
-  the first, no artifact returned after the second), and never mask an
-  exception already ending the launch; D13's rules refuse bad objects
-  before any journal write; without a journal a backend that makes an
-  object is refused before it makes one; bwrap does nothing but the plan
-  and the run. A `SandboxPlan` compiles before the environment is made and
-  binds the backend and the handle; a plan the policy refuses makes and
-  starts nothing. OpenCode's adapter and the real executor run its command
-  in exactly the launch container created and staged for the launch,
-  prepared by the backend that planned it; a backend that needs an
-  environment refuses a launch no lifecycle made one for. For the seed step:
-  the input completed with the seed's digest and saved before any journal
-  entry, in both staging forms.
-- `tests/test_candidate_artifact.py` (#269) runs real git on a store and
-  an agent repository in `tmp_path`, with no runtime: a valid artifact
-  imported under L1 (the one write, `index-pack --stdin` streamed from
-  the quarantined file) and re-hashed; a re-import publishing nothing; a
-  seed with an empty pack; a relaunch above a carried commit. Each of
-  these is refused with nothing published and no ref moved: an extra
-  commit that does not descend from the seed (alone or merged in), an
-  object the candidate does not reach, a candidate reaching an object the
-  pack omits that only the shared store holds (a blob named by a new tree,
-  an unrelated merge parent, a host-only commit claimed with an empty
-  pack, a blob above a relaunch's carried commit), a claimed `HEAD` that is not a
-  commit or is below the seed, a pack that fails `--strict`, a corrupt
-  pack, a pack missing an object, a thin pack, a pack over the size or
-  object-count bound (the over-size one sparse, refused with no
-  quarantine, no read past its size and a small memory peak), a pack its
-  manifest does not describe, a bad header, a manifest that disagrees with
-  the git input in any field, one that does not parse (bytes that are not
-  UTF-8 or JSON, an integer past the interpreter's digit limit, nesting
-  past the decoder's depth, each an `ObjectImportError`), names refs or
-  paths or is oversized, a directory or file reached through a link, a
-  FIFO, a planted extra entry, a missing pack, a candidate that does not
-  read as its own bytes, and a lock not obtained. Crash windows: before
-  L1, during `index-pack` and after publication, each followed by a
-  re-import giving the same candidate. The bound revision's store checks
-  (seed, merge base, carried commit, ancestry), read without the
-  container's objects.
-- `tests/test_candidate_source.py` (#269): each phase's rule
-  (`bound_git_input`), the receipts (bound once, an outcome saved
-  idempotently, the carried commit the latest accepted launch's import and
-  never taken away by a later refusal, a bounded number of launches that
-  keeps the latest accepted one, a file that does not parse or is a link
-  refused), the verify step over real artifacts (accepted and saved, a
-  crash before the save verifying again to the same outcome, a refusal
-  saved and never carried, a handle of another launch, no git input, a
-  failed export saved as a refusal), the artifact's origin (a correctly
-  labelled artifact from another path, from another launch's export
-  directory, under a name the controller never makes for the launch, with
-  no journaled origin, or through a link, each refused before it is read), a
-  relaunch carrying the committed `HEAD` and no uncommitted file, and the
-  two candidate reads.
-- `tests/test_git_input.py` (#269): the git input's invariants, its
-  entry, its persisted identity read back strictly, and the seed
-  manifest's digest (a swapped manifest, a link, a FIFO and an oversized
-  file refused).
-- `tests/test_sandbox_lifecycle.py` also refuses, at a command's entry, a
-  runtime that reports itself rootful or does not say, with nothing
-  reconciled, journaled or probed, and before the journal write a launch
-  container whose network is `host` or another container's.
-
-The existing executor and duplex suites are the no-description regression:
-they run unchanged.
-
 ### Launch routing and the agent worktree's git surface (#168, ADR 0005)
 
-Four more files, the same split by what they need from the host:
+ADR 0005 is retired but for this (#682):
 
-- `tests/test_sandbox_policy.py` launches nothing: each test compiles a
-  description from real paths under `tmp_path` and reads it. It covers:
-  - the §2.5 mapping per launch class: a REMOTE agent's writable worktree,
-    read-only `.git`, writable admin dir, read-only common dir, the masks
-    and the overlay over the shared object store; no persistent cache for
-    a REVIEW; an agent that never runs without a network; an export
-    command that sees only its tree;
-  - the D8.2 rewrite: a path-valued name passes only when what it names is
-    visible; a value, a `PATH` entry or an auth item's variable reached
-    through a link the sandbox does not show (in the private home or
-    where the root is empty), or naming the relocated cache, is set to
-    where it is inside, with no further host path shown; one through a
-    link the sandbox recreates (`/bin`) keeps its spelling;
-  - the D7.2 refusals, each naming the path and the rule: a declared
-    writable directory on an operator root, a keyring login, a declared
-    path inside a denied root; an auth directory named by its variable;
-  - the C6 refusal of a provider path inside a projection: one under the
-    cache at `~/.cache`, read-only or writable, names the cache directory
-    and `~/.cache` (a launch without the cache projects it in the private
-    home), and one inside a projection at its own path names that path
-    (#301);
-  - install roots (the package or the directory, a prefix with its `lib`,
-    never the home) and a script's interpreter; an absolute `#!` through
-    a link outside every root as a spelled path whose one link is
-    recreated, not its directory, which `PATH` loses too, an `env` there
-    included, the system's or one in its own prefix, whose root is
-    projected while `env` still finds its name on `PATH` (#225);
-  - each adapter's declaration: Claude Code's login, settings and shell
-    file, its login and settings at their home paths when they are links
-    into a dotfiles directory, its own `CLAUDE_CONFIG_DIR` writable and the
-    operator's refused;
-    OpenCode's own database and configuration directory; Pi's
-    `PI_CODING_AGENT_DIR`, never the operator's.
 - `tests/test_agent_worktree.py` runs real git on real repositories. It
   covers:
   - the D6.4 binding: a registry entry binds the worktree, with relative
@@ -1081,59 +815,14 @@ Four more files, the same split by what they need from the host:
   operator's repair (#223); a registry the agent replaced with a link,
   refusing the candidate and every relaunch until the operator puts it
   back (#223); and the dry-run note.
-- `tests/test_sandbox_routing.py` runs real `bwrap` and skips its whole
-  module with the probe's reason when this host cannot enforce, as
-  `test_sandbox_bwrap.py` does (also off Linux and without
-  `/usr/bin/python3`). It covers: a REMOTE agent, for each of Claude
-  Code's text and `stream-json` paths and OpenCode, that reaches its read
-  context, cache and temp (and Claude alone its login file), finds no SSH
-  key or agent socket, checkout, state directory, neighbouring worktree or
-  its admin dir, gets `EROFS` writing the common dir's HEAD, a branch ref,
-  the configuration, a hook, its `.git` or `commondir`, leaves no process
-  behind, and commits through the overlay into the private directory,
-  where the candidate names no commit until the strict import ran; an
-  alternates file written through the overlay as tampering; an
-  export command that sees its tree and no network when isolated; a
-  `HEAD` an agent replaced with a link to a file invisible inside, which
-  the import refuses before git reads it,
-  leaving the commit out of the shared store; such a `HEAD` link, or a
-  reference a regular `HEAD` names, to a FIFO on the host that neither the
-  import, the candidate read, the registry listing nor the binding opens
-  (#223); and the linked provider
-  paths found inside: Pi's auth preflight (a fake that is ready only when
-  it reads `$PI_CODING_AGENT_DIR/auth.json`) with the directory or a link
-  to it, a fake Claude Code reading and writing through a linked
-  `CLAUDE_CONFIG_DIR` and reading linked default login and settings files,
-  and a fake OpenCode creating its database through a linked directory.
-  A fake agent whose absolute `#!` names a link outside every root, one
-  link, one passing through a directory it leaves by `..` (PR #232
-  R2-F1), or a Homebrew-shaped `opt/` to `Cellar/` chain, runs inside with
-  its interpreter seeing that spelling, and every directory on the way
-  holds only the next link, the one left by `..` nothing; so does one
-  whose `#!` names a link there to `env`, the system's or a copy in its
-  own prefix, that finds the interpreter on `PATH` (#225).
-- `tests/test_sandbox_parity.py` (#169, D13.5) runs real `bwrap` and skips
-  as the other two do. One probe runs in every launch path: Claude Code
-  text and `stream-json`, OpenCode, Pi's RPC child and its `auth check`
-  preflight, a provider-neutral adapter (the base class's launch and
-  declaration alone) and an export command.
-  Every path must report the same: the operator's SSH key and `gh`
-  configuration, the state directory, a neighbouring worktree and the
-  controller's directory absent; its workspace, `/tmp` and private home
-  writable; `/usr` and `/etc` read-only; `/run/user` absent; a host
-  abstract socket refused by the Landlock scope; new user, PID and IPC
-  namespaces with the host network; no `XDG_RUNTIME_DIR` or
-  `SSH_AUTH_SOCK`; and the same recorded facts.
-
-`test_integration.py`'s full loops and `test_replan.py`'s hard-threshold
-replan run in both modes, and every launch under `required` carries a
-description. `test_config.py` pins the section (`disabled` by default,
-both formats read, `preferred` read as `required` (ADR 0009 D7), any other mode
-refused, `read_only_paths` read and each forbidden source, the home or an
-ancestor, a kernel root, a link to a forbidden source and an overlap
-refused at load) and the example file; `test_evidence.py` pins which
-modes require enforced evidence; `test_prompts.py` pins the narrowed-view wording `common.md`
-carries in every mode.
+`test_config.py` pins the `sandbox` section (`disabled` by default and
+alone accepted, each removed value and key refused at load by name);
+`test_sandbox_pin.py` the refusal of a run pinned to a removed mode;
+`test_evidence.py` that a new record says unenforced, that an enforced one
+of an earlier release still loads, and which modes require enforced
+evidence; `test_prompts.py` the narrowed-view wording `common.md` carries.
+`test_advisor_launch_class.py` holds ADR 0005 §12's tables, which describe
+a launch class nothing implements.
 
 ### Agent isolation (REMOTE)
 
@@ -1190,8 +879,7 @@ a stated reason it has none. The coverage that must keep working:
 - a name listed for one class of launch reaches that class alone (#286),
   seen from inside the launch: an agent (`test_engine.py`), a validator
   (`test_validation_evidence.py`), a pre-merge command and its preflight's
-  login shells (`test_engine.py`), an enforced command's description
-  (`test_engine_sandbox.py`) and doctor's probes (`test_doctor.py`); a config
+  login shells (`test_engine.py`) and doctor's probes (`test_doctor.py`); a config
   that sets no class key keeps one list, and policy P holds the commands'
   names alone (`test_config.py`, `test_validation_evidence.py`,
   `test_review_certificate.py`)
@@ -1265,8 +953,7 @@ a stated reason it has none. The coverage that must keep working:
   `CLAUDE_CODE_SHELL_PREFIX`, the repository's settings `env`), while the
   same launch without the adapter's isolation does, and keeps the launch's
   `PATH` in a login shell whose startup file sets it outright (as Debian's
-  `/etc/profile` does, #347; in a sandbox, the `PATH` as rewritten
-  there); a launch whose Claude
+  `/etc/profile` does, #347); a launch whose Claude
   user settings or global configuration set a variable that would undo
   its isolation, or cannot be read, is refused before the CLI starts,
   naming the file and the variable, never the value (`test_providers.py`,
@@ -1451,10 +1138,7 @@ a stated reason it has none. The coverage that must keep working:
   directory of the controller's own, at the store's object directory
   (a linked worktree's and an alternate's objects still read), with no
   system or global configuration, `GIT_NO_LAZY_FETCH` and
-  `protocol.allow=never`. `materialize_into()`'s caller check runs on every directory
-  the writer uses (the root, each tree and gitlink), on its descriptor,
-  empty and before its mode is set, and one it refuses is left empty with
-  its `mkdir`'s mode, nothing written past it (PR #504 R2-F1). Its comparison of a working tree with a commit
+  `protocol.allow=never`. Its comparison of a working tree with a commit
   (`tree_differences`, PR #444 R3-F1) lists a changed byte, a flipped
   execute bit, a retargeted link, a deletion and a retyped file by raw
   path, and takes a gitlink as the commit's only as an empty real
@@ -2714,15 +2398,13 @@ handle. Keep covered:
   policy's variables, #165's shell isolation, no other provider's or
   credential-shaped variable), the refusals before anything starts (no key,
   a refused route, no state directory, a helper that is not the manifest's,
-  an `env` left in the persistent root), and the sandbox declaration (the
-  staged helper, the environment's prefix and spelled interpreter, the
-  engine's state directory dropped);
+  an `env` left in the persistent root);
 - the structure: no SDK or `sdk_helpers` import in the controller, the
   helper's imports and Python 3.10 floor, the manifest's digest, the lock.
 
 `tests/test_claude_sdk_probe.py` is the opt-in gate probe of an installed
 pinned pair (`AUTOFORGE_CLAUDE_SDK_PROBE_PYTHON`), against a loopback
-stand-in, with and without `bwrap`; its results are ADR 0007 §3's
+stand-in; its results are ADR 0007 §3's
 amendment.
 
 ### SDK profiles (#150, docs/configuration.md "SDK profiles")

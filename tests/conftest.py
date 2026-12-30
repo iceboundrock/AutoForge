@@ -87,13 +87,10 @@ from autoforge.validation import parse_issue_url  # noqa: E402
 from tests import tmp_path_retention  # noqa: E402
 
 # macOS's temporary directory is under /var, a link to /private/var (#501).
-# The controller refuses a controller-owned path that passes through a link
-# (C2, src/autoforge/sandbox.py), such as a launch's own directory from
-# tempfile.mkdtemp, and only a launch with a sandbox backend checks it: no
-# macOS host has one, but the tests that launch with a fake backend run
-# there too. So the process's temporary directory is the resolved one, as
-# pytest's tmp_path already is (PR #509 R1-F1). Where it is no link, as on
-# Linux, nothing changes.
+# The controller compares the paths it is given with the ones git and the
+# kernel report, which are resolved, so the process's temporary directory is
+# the resolved one, as pytest's tmp_path already is (PR #509 R1-F1). Where it
+# is no link, as on Linux, nothing changes.
 tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 
 # Whether the controller can make itself a child subreaper here, which only
@@ -2529,8 +2526,7 @@ def scripted(*steps) -> Callable:
 
 
 # Collaborators every engine :func:`make_engine` builds is constructed with, by
-# constructor parameter (``lifecycle_journal``, ``candidate_source``): a fixture
-# that stands one in for all of its test's engines sets it with
+# constructor parameter: a fixture that stands one in for all of its test's engines sets it with
 # ``monkeypatch.setitem``, and it goes with the test.
 ENGINE_COLLABORATORS: dict[str, object] = {}
 
@@ -2922,60 +2918,6 @@ def _no_operator_claude_config(monkeypatch, _isolation_root):
     config_dir = Path(tempfile.mkdtemp(prefix="claude-", dir=_isolation_root))
     files = [config_dir / "settings.json", config_dir / ".claude.json"]
     monkeypatch.setattr(providers_module, "claude_config_files", lambda env: files)
-
-
-# Set to 1 where the real backend must run (a capable development host, a
-# runner known to provide one): a real-backend module that would skip fails
-# instead, so a host that lost its capability cannot pass silently (#169).
-# Set to auto where whether it can is measured (the hosted `sandbox` CI job,
-# `make test-sandbox-measured`): it fails instead of skipping exactly when
-# tests/sandbox_host.py, independently of the backend's probe, measures the
-# host capable. Any other non-empty value is refused, never read as "skip".
-REQUIRE_SANDBOX_BACKEND = "AUTOFORGE_REQUIRE_SANDBOX_BACKEND"
-# What the real-backend tests run their fake commands with, inside.
-SYSTEM_PYTHON = "/usr/bin/python3"
-
-
-def real_sandbox_backend(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """The real backend's version, after its own probe; skip, with the reason, without one.
-
-    For the module- or session-scoped ``backend`` fixture of every test that
-    launches real ``bwrap``. The skip reason is the probe's typed result
-    (``pytest -rs`` prints it), so a CI log says which capability the runner
-    lacks; with :data:`REQUIRE_SANDBOX_BACKEND` set to 1 the test fails
-    instead, and set to ``auto`` it fails when the host measures capable
-    (:mod:`tests.sandbox_host`) and skips with the measurement otherwise.
-    """
-    import os
-
-    from autoforge import sandbox_bwrap
-    from tests import sandbox_host
-
-    def unavailable(reason: str) -> None:
-        require = os.environ.get(REQUIRE_SANDBOX_BACKEND, "")
-        if require == "1":
-            pytest.fail(f"{REQUIRE_SANDBOX_BACKEND}=1, but {reason}")
-        if require == "auto":
-            host = sandbox_host.measure()
-            if host.capable:
-                pytest.fail(
-                    f"{REQUIRE_SANDBOX_BACKEND}=auto, and tests/sandbox_host.py measures that "
-                    f"{host.verdict()}, but {reason}"
-                )
-            pytest.skip(f"{reason}; measured: {host.verdict()}")
-        if require:
-            pytest.fail(f"{REQUIRE_SANDBOX_BACKEND}={require!r} is neither 1 nor auto; {reason}")
-        pytest.skip(reason)
-
-    if not sys.platform.startswith("linux"):
-        unavailable("the outer sandbox's backend is Linux-only")
-    if not Path(SYSTEM_PYTHON).exists():
-        unavailable(f"{SYSTEM_PYTHON} is not installed, so no fake command can run inside")
-    home = tmp_path_factory.mktemp("probe-home")
-    result = sandbox_bwrap.probe(home=str(home), environ={})
-    if not result.supported:
-        unavailable(f"this host cannot enforce the outer sandbox: {result.describe()}")
-    return result.version
 
 
 # The modules that test durability itself, and so write through the real

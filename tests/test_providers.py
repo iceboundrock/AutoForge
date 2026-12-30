@@ -3164,56 +3164,10 @@ def test_the_launchs_path_comes_back_in_a_login_shell_only(tmp_path, shell):
     assert path_in(["-c"], line + show) == path_in(["-c"], show)
 
 
-@pytest.mark.parametrize("output_format", ["stream-json", "text"])
-@pytest.mark.parametrize(
-    ("env_set", "env_unset", "restored"),
-    [
-        ((("PATH", "/inside/bin:/usr/bin"),), (), "/inside/bin:/usr/bin"),
-        ((), ("PATH",), None),
-    ],
-    ids=["moved", "unset"],
-)
-def test_the_path_a_claude_login_shell_gets_back_is_the_sandboxs(
-    monkeypatch, output_format, env_set, env_unset, restored
-):
-    """Inside a sandbox, which keeps only the ``PATH`` entries visible there
-    and spells them as they are seen there (D8.2), the line holds that
-    ``PATH``, and there is none when the sandbox unsets it."""
-    from autoforge import providers
-    from autoforge.sandbox import LaunchDescription
-
-    class Launched(Exception):
-        pass
-
-    texts = []
-
-    def launch(req):
-        texts.append(Path(req.env["CLAUDE_ENV_FILE"]).read_text())
-        raise Launched
-
-    description = LaunchDescription(mounts=(), env_set=env_set, env_unset=env_unset)
-    monkeypatch.setattr(
-        ClaudeCodeProvider, "sandboxed", lambda self, req, command, env: (command, description)
-    )
-    monkeypatch.setattr(providers, "start_duplex", launch)
-    profile = default_config().profile("fix")
-    if output_format == "text":
-        profile = _text(profile)
-    req = AgentRequest("FIX", "p", "/tmp", profile, None, 7, env_allowlist=("PATH",))
-    with pytest.raises(Launched):
-        ClaudeCodeProvider(runner=launch).execute(req)
-    expected = CLAUDE_SHELL_CLEANER + (claude_login_path(restored) if restored else "")
-    assert texts == [expected]
-
-
-def test_a_launchs_started_environment_is_the_one_the_executor_and_the_sandbox_give(
-    monkeypatch,
-):
+def test_a_launchs_started_environment_is_the_one_the_executor_gives(monkeypatch):
     """:meth:`AgentProvider.started_environment` composes what the CLI starts
-    with as the executor and the sandbox backend do."""
+    with as the executor does."""
     from autoforge.executor import _child_environment
-    from autoforge.sandbox import LaunchDescription
-    from autoforge.sandbox_bwrap import _environment
 
     monkeypatch.setenv("PATH", "/host/bin:/usr/bin")
     monkeypatch.setenv("CLAUDE_CODE_PASSED", "1")
@@ -3223,14 +3177,8 @@ def test_a_launchs_started_environment_is_the_one_the_executor_and_the_sandbox_g
     profile = default_config().profile("fix")
     req = AgentRequest("FIX", "p", "/tmp", profile, None, 7, env_allowlist=("PATH",), env=env)
     child = _child_environment(provider.environment_allowlist(req), env)
-    assert provider.started_environment(req, env, None) == child
+    assert provider.started_environment(req, env) == child
     assert child["CLAUDE_CODE_PASSED"] == "1" and "NOT_ALLOWED" not in child
-    description = LaunchDescription(
-        mounts=(), env_set=(("PATH", "/inside/bin"),), env_unset=("GH_CONFIG_DIR",)
-    )
-    started = provider.started_environment(req, env, description)
-    assert started == _environment(description, child)
-    assert started["PATH"] == "/inside/bin" and "GH_CONFIG_DIR" not in started
 
 
 @pytest.mark.usefixtures("_no_operator_claude_shell")

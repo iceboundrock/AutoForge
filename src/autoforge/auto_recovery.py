@@ -26,7 +26,7 @@ worker) do that ``resume`` itself, once per step, under a fixed rule:
   limit killed the launch (an authentication or permission refusal, a
   protocol violation: the timeout that followed is not its cause), a
   known-transient failure whose in-step bound is spent (D6), a request for
-  a human decision, a sandbox refusal, a GitHub failure or drift (D6), a
+  a human decision, a launch the controller could not prepare, a GitHub failure or drift (D6), a
   failed verification, an untyped exit and anything unknown.
 - **One shared allowance per step** (:data:`MAX_AUTOMATIC_RELAUNCHES_PER_STEP`,
   D1, D7), persisted in the run's state (:class:`RecoveryJournal`), so a
@@ -216,8 +216,9 @@ class RecoveryCategory(StrEnum):
     INTERACTION_REQUIRED = "interaction-required"
     UNTYPED_EXIT = "untyped-exit"
     RESULT_REFUSED = "result-refused"
-    SANDBOX_REFUSED = "sandbox-refused"
-    SANDBOX_CLEANUP = "sandbox-cleanup"
+    # The value predates the outer sandbox's removal (#682) and is persisted in
+    # a run's journal, which reads its categories strictly: it stays.
+    PREPARATION = "sandbox-refused"
     GITHUB = "github"
     RECONCILIATION = "reconciliation"
     UNKNOWN = "unknown"
@@ -260,8 +261,10 @@ CATEGORY_TEXT: Mapping[RecoveryCategory, str] = {
     _RC.RESULT_REFUSED: (
         "the agent's CONTROL_RESULT was missing or refused after its bounded corrections"
     ),
-    _RC.SANDBOX_REFUSED: "the outer sandbox could not be established for the launch",
-    _RC.SANDBOX_CLEANUP: "an object of the launch's sandbox could not be verified removed",
+    _RC.PREPARATION: (
+        "what the controller prepares for the launch (the issue's own directories, the "
+        "import of its earlier objects) could not be prepared"
+    ),
     _RC.GITHUB: (
         "a GitHub or git read or write failed after the in-step retries; drift and "
         "propagation stay the operator's"
@@ -277,8 +280,7 @@ CATEGORY_TEXT: Mapping[RecoveryCategory, str] = {
 _CLASS_CATEGORIES: Mapping[type[BaseException], RecoveryCategory] = {
     errors.ProviderUsageLimitError: _RC.PROVIDER_USAGE_LIMIT,
     errors.InteractionRequiredError: _RC.INTERACTION_REQUIRED,
-    errors.SandboxLaunchRefusedError: _RC.SANDBOX_REFUSED,
-    errors.SandboxCleanupUncertainError: _RC.SANDBOX_CLEANUP,
+    errors.LaunchPreparationError: _RC.PREPARATION,
     errors.ExecutionTimeoutError: _RC.TIMEOUT_UNTYPED,
     errors.ExecutionError: _RC.UNTYPED_EXIT,
     errors.ControlResultError: _RC.RESULT_REFUSED,

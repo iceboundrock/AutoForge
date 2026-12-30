@@ -3,6 +3,7 @@
 import builtins
 import dataclasses
 import json
+import os
 import re
 import sys
 import tomllib
@@ -13,7 +14,12 @@ import pytest
 
 from autoforge import __prompt_version__, config
 from autoforge.child_env import FORBIDDEN_ENV_NAMES, FORBIDDEN_ENV_PREFIXES, forbidden_env_entry
-from autoforge.config import default_config, load_config_file, validate_required_profiles
+from autoforge.config import (
+    absolute_spelling,
+    default_config,
+    load_config_file,
+    validate_required_profiles,
+)
 from autoforge.config_fingerprint import fingerprint_routing
 from autoforge.errors import ConfigurationError
 from autoforge.executor import select_environment
@@ -3101,3 +3107,14 @@ def test_the_example_yaml_documents_the_scheduler_defaults(no_pyyaml):
         cfg.scheduler.stop_grace_seconds,
     ) == (2, 60, 30)
     assert "\nscheduler:\n" in example.read_text(encoding="utf-8")
+
+
+def test_the_absolute_spelling_keeps_every_dotdot_and_joins_the_working_directory(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    here = os.getcwd()
+    assert absolute_spelling("alias/../a.yaml") == f"{here}/alias/../a.yaml"
+    assert absolute_spelling("../x/./a.yaml") == f"{here}/../x/a.yaml"
+    assert absolute_spelling("/operator//alias/../a.yaml") == "/operator/alias/../a.yaml"
+    assert absolute_spelling(Path("/operator/a.yaml")) == "/operator/a.yaml"

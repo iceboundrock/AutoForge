@@ -21,10 +21,7 @@ with guidance; G-C5 a limit interrupts a running tool and the run ends
 within the wind-down; G-C9 nothing the launch started is left; G-C10 a hook
 waiting for the operator is not timed out by Claude Code. The Bash tool runs
 no function or alias of a shell startup file (#165's isolation, with a
-control run that sees both without it). The ``sandboxed``
-variants run the same launch inside the outer sandbox (``bwrap``, a REMOTE
-agent's facts, the configuration and session root an engine carve-out) and
-skip with the backend probe's reason where the host cannot enforce.
+control run that sees both without it).
 """
 
 from __future__ import annotations
@@ -40,7 +37,6 @@ from pathlib import Path
 
 import pytest
 
-from autoforge import sandbox_bwrap
 from autoforge.config import ProfileConfig
 from autoforge.interaction import (
     Allow,
@@ -51,10 +47,7 @@ from autoforge.interaction import (
     QuestionResponse,
 )
 from autoforge.providers import AgentRequest, ClaudeSdkProvider
-from autoforge.sandbox_policy import LaunchClass, LaunchFacts, SandboxPlan
 from autoforge.sdk_policy import CLAUDE_SDK, ClaudeSdkRoots, interaction_settings
-
-from .conftest import real_sandbox_backend
 
 PYTHON = os.environ.get("AUTOFORGE_CLAUDE_SDK_PROBE_PYTHON", "")
 pytestmark = pytest.mark.skipif(
@@ -186,69 +179,11 @@ def _git(*args: str) -> None:
     subprocess.run(["git", *args], check=True, capture_output=True)
 
 
-_OVERLAYS: list[Path] = []
-
-
-@pytest.fixture(autouse=True)
-def _removable_overlays() -> Iterator[None]:
-    """bwrap's overlay work directory is left unreadable; make it removable."""
-    yield
-    while _OVERLAYS:
-        sandbox_bwrap._make_removable(str(_OVERLAYS.pop()))
-
-
-def _sandbox(tmp_path: Path) -> tuple[Path, Path, SandboxPlan]:
-    """An issue worktree, its sandbox directory with the state root, and the
-    REMOTE agent's sandbox plan for it, laid out as the engine lays them out."""
-    base = Path(os.path.realpath(tmp_path))
-    repo = base / "repo"
-    _git("init", "-q", "-b", "main", str(repo))
-    _git(
-        "-C",
-        str(repo),
-        "-c",
-        "user.name=p",
-        "-c",
-        "user.email=p@example.invalid",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "initial",
-    )
-    common = repo / ".git"
-    work = common / "autoforge" / "worktrees" / "7"
-    _git("-C", str(repo), "worktree", "add", "-q", "--detach", str(work), "HEAD")
-    state = common / "autoforge" / "sandbox" / "7"
-    for name in ("objects", "overlay-work", "cache"):
-        (state / name).mkdir(parents=True)
-    _OVERLAYS.append(state / "overlay-work")
-    roots = ClaudeSdkRoots.under(state)
-    roots.config.mkdir(parents=True)
-    facts = LaunchFacts(
-        launch_class=LaunchClass.REMOTE_AGENT,
-        workspace=str(work),
-        home=os.environ["HOME"],
-        controller_env=dict(os.environ),
-        git_entry=str(work / ".git"),
-        git_dir=str(common / "worktrees" / "7"),
-        common_dir=str(common),
-        private_objects=str(state / "objects"),
-        overlay_work=str(state / "overlay-work"),
-        cache=str(state / "cache"),
-        denied_roots=(str(repo), str(common / "autoforge")),
-        provider_state=(str(roots.config),),
-    )
-    return work, state, SandboxPlan(facts)
-
-
 def _launch(
     tmp_path: Path,
     script: list[list[dict]],
     options=None,
     resolver=None,
-    *,
-    sandboxed: bool = False,
     **limits,
 ):
     _StandIn.script = script
@@ -258,14 +193,10 @@ def _launch(
     )
     adapter = ClaudeSdkProvider()
     adapter.validate_profile(profile)
-    plan = None
-    if sandboxed:
-        work, state, plan = _sandbox(tmp_path)
-    else:
-        work = tmp_path / "work"
-        work.mkdir(exist_ok=True)
-        subprocess.run(["git", "init", "-q", str(work)], check=True)
-        state = tmp_path / "sandbox"
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    state = tmp_path / "sandbox"
     roots = ClaudeSdkRoots.under(state)
     roots.config.mkdir(parents=True, exist_ok=True)
     settings = interaction_settings(options, "probe")
@@ -282,7 +213,6 @@ def _launch(
         env_allowlist=("PATH", "HOME", "ANTHROPIC_BASE_URL"),
         interaction=broker,
         state_dir=str(state),
-        sandbox=plan,
     )
     adapter.integration_preflight(req.env_allowlist)
     started = time.monotonic()
@@ -426,42 +356,6 @@ def test_g_c10_a_waiting_hook_is_not_timed_out(tmp_path, stand_in):
     assert result.provider_failure is None
     (outcome,) = _tool_results()
     assert outcome["content"] == "late" and not outcome.get("is_error")
-
-
-@pytest.fixture(scope="module")
-def backend(tmp_path_factory: pytest.TempPathFactory) -> str:
-    return real_sandbox_backend(tmp_path_factory)
-
-
-def test_sandboxed_g_c1_g_c4_a_decided_turn_completes_inside_the_sandbox(
-    tmp_path, stand_in, backend
-):
-    call = {"command": "echo inside", "description": "i"}
-    script = [
-        [{"type": "tool_use", "id": "toolu_b", "name": "Bash", "input": call}],
-        [{"type": "text", "text": FINAL}],
-    ]
-    options = {"interaction_policy": "prompt", "ask_tools": "Bash"}
-    result, roots, _, _ = _launch(tmp_path, script, options, _Scripted(Allow()), sandboxed=True)
-    assert result.sandbox is not None and result.sandbox.enforced
-    assert result.provider_failure is None and result.stdout == FINAL
-    (outcome,) = _tool_results()
-    assert outcome["content"] == "inside"
-    session = result.provider_summary["session_id"]
-    assert [path.name for path in roots.config.rglob("*.jsonl")] == [f"{session}.jsonl"]
-
-
-def test_sandboxed_g_c5_g_c9_a_limit_inside_the_sandbox_leaves_nothing(tmp_path, stand_in, backend):
-    marker = f"sleep 62.{os.getpid()}"
-    script = [
-        [{"type": "tool_use", "id": "toolu_s", "name": "Bash", "input": {"command": marker}}],
-        [{"type": "text", "text": FINAL}],
-    ]
-    result, _, took, _ = _launch(tmp_path, script, ceiling=8, sandboxed=True)
-    assert result.sandbox is not None and result.sandbox.enforced
-    assert result.timed_out and result.provider_summary["outcome"] == "interrupted"
-    assert took < 8 + ClaudeSdkProvider().interrupt_seconds
-    _nothing_left(marker)
 
 
 _SHELL_PROBE = "type sentinelfn 2>&1 | head -1; alias | grep -c sentinel; declare -F | wc -l"

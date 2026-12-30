@@ -13,6 +13,12 @@
   nothing else of GitHub: no child issue, pull request, review, CI run or
   artifact. So this audit says of those only what #338's comments and
   `main`'s commit messages say.
+- **Removed since (2026-12-30).** #682 removed the bwrap outer sandbox
+  with its tests, CI's `sandbox` job and the `make test-sandbox` targets,
+  so I2's "independent measured real-backend sandbox job" no longer
+  exists; the rest of I2 stands. What this audit says of them is evidence
+  of what it measured and is to be read at `74ef889d`, a commit that
+  holds them.
 
 The verdicts for an exit criterion:
 

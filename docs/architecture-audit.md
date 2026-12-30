@@ -114,6 +114,12 @@
 
 `tests/test_architecture_audit.py` keeps every test this document names
 existing, and every finding labelled.
+- **Removed since (2026-12-30).** #682 removed the bwrap outer sandbox:
+  its modules, the lifecycle seam, the candidate source, `doctor`'s
+  sandbox rows, CI's `sandbox` job and their tests. The mentions of them
+  below (§2.3's "Outer sandbox behind one seam" boundary, §3's import and
+  coverage figures, the engine's injected `candidate_source`) are evidence
+  at the pin and are to be read at `74ef889d`, a commit that holds them.
 
 ## 1. Conclusions
 

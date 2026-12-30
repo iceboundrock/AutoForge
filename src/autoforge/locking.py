@@ -147,7 +147,7 @@ GIT_LOCK_FILENAME = "git.lock"  # L1, beside controller.lock (ADR 0008 D5.3)
 # `index-pack` (agent_worktree.IMPORT_TIMEOUT_SECONDS) is as long, the
 # worktree check-then-create is a few local git reads and one `worktree
 # add` of 120 s each (tests/test_lock_domains.py keeps the three in step),
-# and the sandbox directories' creation is a few `mkdir`s.
+# and the issue directories' creation is a few `mkdir`s.
 SHARED_GIT_LOCK_WAIT_SECONDS = NETWORK_TIMEOUT_SECONDS + 60
 # How often a waiter retries its non-blocking attempt.
 SHARED_GIT_LOCK_POLL_SECONDS = 0.05
@@ -902,7 +902,7 @@ class SharedGitLock:
 
     A context manager around exactly one critical section of ADR 0008 D12.1:
     the agent worktree's check-then-create, the controller's fetch, the
-    strict import's ``index-pack``, or the REMOTE sandbox directories'
+    strict import's ``index-pack``, or the issue's own directories'
     creation. Taken ``LOCK_EX`` by a poll of non-blocking attempts until
     :data:`SHARED_GIT_LOCK_WAIT_SECONDS` have passed, then
     :class:`~autoforge.errors.GitLockTimeout` (transient; the

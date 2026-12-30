@@ -225,7 +225,7 @@ def test_an_agent_status_is_the_controller_applied_outcome(status, outcome, code
     [
         (errors.ExecutionTimeoutError("t"), Out.RESUMABLE_ERROR, C.EXECUTION_TIMEOUT),
         (errors.InteractionRequiredError("q"), Out.RESUMABLE_ERROR, C.INTERACTION_REQUIRED),
-        (errors.SandboxLaunchRefusedError("s"), Out.RESUMABLE_ERROR, C.SANDBOX_LAUNCH_REFUSED),
+        (errors.LaunchPreparationError("s"), Out.RESUMABLE_ERROR, C.EXECUTION_FAILED),
         (errors.ControlResultValidationError("c"), Out.RESUMABLE_ERROR, C.CONTROL_RESULT_INVALID),
         (errors.GitHubUnavailableError("502"), Out.RESUMABLE_ERROR, C.GITHUB_UNAVAILABLE),
         (errors.GitHubChecksAccessError("403"), Out.RESUMABLE_ERROR, C.GITHUB_CHECKS_REFUSED),
@@ -235,7 +235,6 @@ def test_an_agent_status_is_the_controller_applied_outcome(status, outcome, code
         # #414: a step blocks on it; it ends a command only from outside a step.
         (errors.PROwnerError("o"), Out.RESUMABLE_ERROR, C.PR_OWNER),
         (errors.ConfigurationDriftError("d"), Out.REFUSED, C.CONFIGURATION_DRIFT),
-        (errors.SandboxCapabilityError("s"), Out.REFUSED, C.SANDBOX_CAPABILITY),
         (errors.SchedulerOwnedIssueError("o"), Out.REFUSED, C.SCHEDULER_OWNED),
         (
             errors.StateProtocolError("r", headline="h", label="'99'", support="x"),
@@ -1187,17 +1186,14 @@ def test_adr_0012_advisor_requirements_are_amendments_of_adr_0005():
 def test_adr_0012_advisory_diagnosis_is_not_implemented():
     """ADR 0012 D13.12 (#661, #662, #663): only the bundle and its offline
     export exist of it. No advisor module, configuration section or launch
-    exists, ``advise`` has no way to ask for one, and the policy compiler
-    keeps its two launch classes, until the implementing issues land and
-    change this test with the record."""
+    exists, and ``advise`` has no way to ask for one, until the implementing
+    issues land and change this test with the record."""
     import argparse
 
     from autoforge.cli import build_parser
     from autoforge.config import default_config
-    from autoforge.sandbox_policy import LaunchClass
 
     assert sorted(path.name for path in SRC.rglob("advis*")) == []
-    assert {member.name for member in LaunchClass} == {"REMOTE_AGENT", "EXPORT_COMMAND"}
     assert not hasattr(default_config(), "advisor")
     commands: set[str] = set()
     parsers = [build_parser()]

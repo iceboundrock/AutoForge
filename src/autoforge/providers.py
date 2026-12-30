@@ -260,7 +260,7 @@ neither can keep off refuses the launch before it starts
 
 The SDK providers ``claude-sdk`` and ``opencode-sdk`` (ADR 0007) have their
 static surface here: names, option keys and validation, the launch
-allow-list, the sandbox declaration, the helper's argv and a dry run's
+allow-list, the helper's argv and a dry run's
 plan notes, and the commands ``doctor``'s read-only version probes run
 (#150; the OpenCode runtime is never run, its version is read from its
 package). Their policy (tools, permissions, setting sources, configuration
@@ -307,7 +307,6 @@ calibration figures join ``provider_summary`` in every mode.
 
 from __future__ import annotations
 
-import dataclasses
 import enum
 import hashlib
 import json
@@ -388,14 +387,6 @@ from .pi_rpc import PiConversation, encodable
 from .progress import ProgressEvent, ProgressKind, ProgressSink, clean, guarded
 from .redaction import redact
 from .result_parser import holds_control_result
-from .sandbox import LaunchDescription, SandboxFacts
-from .sandbox_policy import (
-    AuthItem,
-    AuthMode,
-    ProviderRequirements,
-    SandboxPlan,
-    executable_requirements,
-)
 from .sdk_assets import (
     CLAUDE_ENVIRONMENT_PROBE,
     CLAUDE_ENVIRONMENT_PROBE_FLAGS,
@@ -468,11 +459,6 @@ class AgentRequest:
     # passes ``execution.loop_detection``, and the request keeps it with the
     # mode its own provider and phase run under (#199).
     loop_detection: LoopDetectionConfig = field(default_factory=LoopDetectionConfig)
-    # The outer sandbox every process of the launch runs in (ADR 0005, #168):
-    # the engine's facts, to which the adapter adds its CLI's declaration
-    # (:meth:`AgentProvider.sandbox_requirements`). ``None`` launches as
-    # before the sandbox existed (``sandbox.mode: disabled``).
-    sandbox: SandboxPlan | None = None
     # Where the adapter takes the agent's requests for a decision (ADR 0007
     # D5.2, #134): the launch's broker, created by the engine for a provider
     # whose ``interaction_settings`` names a policy, as it hands over
@@ -480,12 +466,11 @@ class AgentRequest:
     # what the directive says; it never sees the policy. ``None`` (every
     # provider through which nothing can ask) keeps today's behaviour.
     interaction: InteractionBroker | None = None
-    # The issue's controller-owned sandbox directory
+    # The issue's controller-owned directory
     # (``<git common dir>/autoforge/sandbox/<worktree>``), under which the
     # engine created the directories :meth:`AgentProvider.state_directories`
     # names for this provider, persistent and per issue, before the launch
-    # (#151); a sandboxed launch has each projected writable as an engine
-    # carve-out. "" for a provider that names none.
+    # (#151). "" for a provider that names none.
     state_dir: str = ""
 
     def __post_init__(self) -> None:
@@ -602,9 +587,6 @@ class AgentExecutionResult:
     # What the loop detector found (#194): the finding it killed for, or the
     # strongest it warned about; ``None`` when neither. Names and counts only.
     loop: LoopReport | None = None
-    # What the outer sandbox recorded for a sandboxed launch (ADR 0005
-    # D10.4), for the run log; ``None`` without one. Never read for a decision.
-    sandbox: SandboxFacts | None = None
     # How an invocation through which the agent could ask ended (ADR 0007
     # D10.5, #134): ``completed``, ``failed`` (the adapter also reports
     # ``provider_failure``, and the engine raises InteractionRequiredError,
@@ -685,7 +667,6 @@ class AgentExecutionResult:
             effort=profile.effort,
             timeout_limit=res.timeout_limit,
             last_activity_at=res.last_activity_at,
-            sandbox=res.sandbox,
         )
 
 
@@ -822,28 +803,6 @@ def _name_refused(
     return result
 
 
-def _without_engine_state(
-    needs: ProviderRequirements, engine_state: tuple[str, ...]
-) -> ProviderRequirements:
-    """``needs`` without a writable directory the engine itself projects (#151):
-    a provider state directory of :meth:`AgentProvider.state_directories` lies
-    under the masked ``<git common dir>/autoforge``, where only the engine may
-    carve out (ADR 0005 C5), and the engine's projection already shows it
-    writable at its host path, so a variable naming it stays true inside."""
-    if not engine_state:
-        return needs
-    own = set(engine_state)
-    return dataclasses.replace(
-        needs,
-        state=tuple(path for path in needs.state if path not in own),
-        auth=tuple(
-            item
-            for item in needs.auth
-            if not (item.mode is AuthMode.DIR_RW and item.source in own and item.target is None)
-        ),
-    )
-
-
 def _truthy(value: str | None, default: bool) -> bool:
     if value is None or value == "":
         return default
@@ -872,9 +831,6 @@ class AgentProvider:
     # The variables :meth:`integration_isolation` sets for this CLI, names
     # only (the run log records them; the values vary by launch).
     isolation_names: tuple[str, ...] = ()
-    # The variables this CLI reads that name a path (ADR 0005 D8.2): a
-    # sandboxed launch keeps one only when what it names is visible inside.
-    path_names: tuple[str, ...] = ()
     # The prompt template holding what an agent must be told of this CLI alone,
     # rendered into common.md's {{PROVIDER_SECTION}}; "" for none (#440).
     prompt_section: str = ""
@@ -908,8 +864,7 @@ class AgentProvider:
     ) -> None:
         """Finish what :meth:`integration_isolation` prepared for one launch
         once ``environment``, everything its CLI starts with
-        (:meth:`started_environment`), is known: after the sandbox's
-        description and before the CLI starts. One that cannot is an
+        (:meth:`started_environment`), is known, before the CLI starts. One that cannot is an
         :class:`ExecutionError`, and nothing is launched. The base adapter has
         nothing to finish.
         """
@@ -966,11 +921,10 @@ class AgentProvider:
 
     def state_directories(self, profile: ProfileConfig) -> tuple[str, ...]:
         """The directories a launch of ``profile`` keeps its provider state in,
-        relative to the issue's sandbox directory (#151): the engine creates
-        them through its filesystem boundary before the launch, in every
-        sandbox mode, passes the sandbox directory as
-        :attr:`AgentRequest.state_dir` and, under an enforced mode, projects
-        each writable as an engine carve-out. Persistent and per issue, never
+        relative to the issue's controller-owned directory (#151): the engine
+        creates them through its filesystem boundary before the launch and
+        passes that directory as :attr:`AgentRequest.state_dir`. Persistent
+        and per issue, never
         inside a working tree; AutoForge never deletes them. Names only: the
         engine knows nothing of what they hold. None for a CLI adapter.
         """
@@ -1004,78 +958,17 @@ class AgentProvider:
                 f"{', '.join(unknown)} (accepted: {', '.join(self.option_keys) or 'none'})"
             )
 
-    def sandbox_requirements(
-        self, profile: ProfileConfig, command: list[str], env: Mapping[str, str], home: str
-    ) -> ProviderRequirements:
-        """What a sandboxed launch of ``command`` needs from the host, as data (ADR 0005 D13.1).
-
-        ``env`` is the launch's environment (the allow-listed variables, the
-        controller's overrides and :meth:`integration_isolation`'s) and
-        ``home`` the operator's home. The base declaration is the executable,
-        resolved on the launch's ``PATH`` as the spawn would resolve it, its
-        install root and its interpreter's, an absolute ``#!`` path as
-        written (a spelled path, #225), and :attr:`path_names`; an
-        adapter adds its configuration, credential and state items. Names
-        and paths only: no file is read but an executable's first line.
-        """
-        executable, roots, path_dirs, spelled = executable_requirements(
-            command[0], home=home, search_path=env.get("PATH")
-        )
-        return ProviderRequirements(
-            executable=executable,
-            install_roots=roots,
-            path_dirs=path_dirs,
-            spelled_paths=spelled,
-            path_names=self.path_names,
-        )
-
     # -- shared behaviour -------------------------------------------------
     def build_command(self, req: AgentRequest) -> list[str]:
         return self.build_command_for(req.profile, req.prompt)
 
-    def sandboxed(
-        self, req: AgentRequest, command: list[str], env: Mapping[str, str] | None
-    ) -> tuple[list[str], LaunchDescription | None]:
-        """``command`` as it runs inside the request's sandbox, and its description.
-
-        Unchanged, and ``None``, without :attr:`AgentRequest.sandbox`. Inside,
-        the executable is named by its resolved host path, which the
-        description shows read-only (D13.1). ``env`` is what the adapter sets
-        over the allow-listed environment for this process. A launch the
-        policy refuses raises
-        :class:`~autoforge.errors.SandboxLaunchRefusedError` before anything
-        is spawned.
-        """
-        description: LaunchDescription | None = None
-        if req.sandbox is not None:
-            launch_env = {**self.launch_environment(req.env_allowlist), **(env or {})}
-            needs = self.sandbox_requirements(
-                req.profile, command, launch_env, req.sandbox.facts.home
-            )
-            needs = _without_engine_state(needs, req.sandbox.facts.provider_state)
-            description = req.sandbox.describe(needs, launch_env)
-            if needs.executable:
-                command = [needs.executable, *command[1:]]
-        return command, description
-
     def started_environment(
-        self,
-        req: AgentRequest,
-        env: Mapping[str, str] | None,
-        description: LaunchDescription | None,
+        self, req: AgentRequest, env: Mapping[str, str] | None
     ) -> dict[str, str]:
         """Everything the CLI of ``req`` starts with: the variables of this
-        process its allow-list passes, ``env`` (what :meth:`sandboxed` was
-        given) over them and, in a sandbox, ``description``'s over those
-        (D8.2), as the executor and the backend compose them."""
-        started = {**self.launch_environment(req.env_allowlist), **(env or {})}
-        if description is None:
-            return started
-        started = {
-            name: value for name, value in started.items() if name not in description.env_unset
-        }
-        started.update(description.env_set)
-        return started
+        process its allow-list passes and ``env`` over them, as the executor
+        composes them."""
+        return {**self.launch_environment(req.env_allowlist), **(env or {})}
 
     def launch_allowlist(self, base: tuple[str, ...]) -> tuple[str, ...]:
         """``base`` (the configured allow-list) plus this provider's own names.
@@ -1108,8 +1001,7 @@ class AgentProvider:
         self.integration_preflight(req.env_allowlist)
         with self.integration_isolation() as isolation:
             env = {**(req.env or {}), **isolation} if isolation else req.env
-            command, description = self.sandboxed(req, command, env)
-            self.complete_isolation(isolation, self.started_environment(req, env, description))
+            self.complete_isolation(isolation, self.started_environment(req, env))
             res = self._runner(
                 ExecutionRequest(
                     command=command,
@@ -1125,7 +1017,6 @@ class AgentProvider:
                     on_output=_activity_hook(req.progress),
                     on_chunk=on_chunk,
                     stop=stop,
-                    sandbox=description,
                 )
             )
         result = AgentExecutionResult.from_execution(res, req.profile)
@@ -1364,7 +1255,7 @@ def claude_shell_isolation() -> Iterator[dict[str, str]]:
 
 def complete_claude_isolation(isolation: Mapping[str, str], environment: Mapping[str, str]) -> None:
     """Add :func:`claude_login_path` of the ``PATH`` Claude Code starts with
-    (inside a sandbox, as rewritten there) to the launch's
+    to the launch's
     ``CLAUDE_ENV_FILE``; nothing when it starts with no ``PATH``, or
     :func:`claude_shell_isolation` named no such file (#347)."""
     env_file = isolation.get("CLAUDE_ENV_FILE")
@@ -1470,67 +1361,9 @@ class ClaudeCodeProvider(AgentProvider):
     sign_in_names = ("ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
     option_keys = ("permission_mode", "output_format", "session_persistence")
     isolation_names = tuple(sorted({**claude_isolation_env("", ""), **CLAUDE_LIFECYCLE_ENV}))
-    path_names = ("CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL", "CLAUDE_CONFIG_DIR")
     # The end of a turn does not end this CLI while a background task is
     # pending, which is true of no other adapter's (#440).
     prompt_section = "claude_background_work.md"
-
-    def sandbox_requirements(
-        self, profile: ProfileConfig, command: list[str], env: Mapping[str, str], home: str
-    ) -> ProviderRequirements:
-        """Claude Code's declaration (ADR 0005 D7.1, D13.1).
-
-        The launch's ``CLAUDE_ENV_FILE`` read-only. With ``CLAUDE_CONFIG_DIR``
-        set to an absolute path, that directory writable where it resolves
-        (``dir-rw``: the CLI rewrites its login there; the variable names it
-        there inside), refused when it is or lies in ``~/.claude`` (D7.2).
-        Without it, the login file ``~/.claude/.credentials.json`` read-only
-        (``file-ro``; a token the CLI must refresh cannot be written back)
-        and the user settings ``~/.claude/settings.json`` read-only, both
-        when present, each at that path in the private home, where the CLI
-        looks for it, even when the host path is a link to a file elsewhere.
-        A key in ``ANTHROPIC_*`` or ``CLAUDE_CODE_OAUTH_TOKEN`` is an ``env``
-        item. ``~/.claude`` and ``~/.claude.json`` are the operator
-        configuration roots.
-        """
-        needs = super().sandbox_requirements(profile, command, env, home)
-        root = os.path.join(home, ".claude")
-        config: list[str] = []
-        home_config: list[str] = []
-        auth = [
-            AuthItem(AuthMode.ENV, name)
-            for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
-            if env.get(name)
-        ]
-        env_file = env.get("CLAUDE_ENV_FILE", "")
-        if env_file.startswith("/"):
-            config.append(env_file)
-        explicit = env.get("CLAUDE_CONFIG_DIR", "")
-        if explicit.startswith("/"):
-            auth.append(
-                AuthItem(
-                    AuthMode.DIR_RW,
-                    "the Claude Code configuration directory ($CLAUDE_CONFIG_DIR)",
-                    explicit,
-                    env_name="CLAUDE_CONFIG_DIR",
-                )
-            )
-        else:
-            login = os.path.join(root, ".credentials.json")
-            if os.path.isfile(login):
-                auth.append(
-                    AuthItem(AuthMode.FILE_RO, "the Claude Code login", login, target=login)
-                )
-            settings = os.path.join(root, "settings.json")
-            if os.path.isfile(settings):
-                home_config.append(settings)
-        return dataclasses.replace(
-            needs,
-            config=(*needs.config, *config),
-            home_config=(*needs.home_config, *home_config),
-            auth=tuple(auth),
-            operator_config_roots=(root, os.path.join(home, ".claude.json")),
-        )
 
     @contextmanager
     def integration_isolation(self) -> Iterator[dict[str, str]]:
@@ -1680,10 +1513,9 @@ class ClaudeCodeProvider(AgentProvider):
         self.integration_preflight(req.env_allowlist)
         with self.integration_isolation() as isolation:
             env = {**(req.env or {}), **isolation}
-            command, description = self.sandboxed(req, self.build_command(req), env)
-            self.complete_isolation(isolation, self.started_environment(req, env, description))
+            self.complete_isolation(isolation, self.started_environment(req, env))
             duplex = DuplexRequest(
-                command=command,
+                command=self.build_command(req),
                 cwd=req.cwd,
                 env_allowlist=self.environment_allowlist(req),
                 env=env,
@@ -1696,7 +1528,6 @@ class ClaudeCodeProvider(AgentProvider):
                 stdin_pipe=False,
                 # Nothing an agent starts outlives its invocation (ADR 0002).
                 contain_orphans=True,
-                sandbox=description,
             )
             with start_duplex(duplex) as child:
                 cut = _read_claude_stream(child, stream, monitor)
@@ -1796,7 +1627,6 @@ class ClaudeCodeProvider(AgentProvider):
             provider_summary=summary,
             timeout_limit="" if replied else res.timeout_limit,
             last_activity_at=res.last_activity_at,
-            sandbox=res.sandbox,
         )
         result = _finish_loop(result, monitor, killed=cut is _Cut.LOOP)
         # A refusal never ends a -p run (claude_stream.py): the agent goes on
@@ -2112,51 +1942,6 @@ class OpenCodeProvider(AgentProvider):
     sign_in_names = ("ANTHROPIC_AUTH_TOKEN",)
     option_keys = ("output_format", "auto_approve")
     isolation_names = tuple(sorted(opencode_isolation_env("")))
-    path_names = ("OPENCODE_CONFIG_DIR", "OPENCODE_DB")
-
-    def sandbox_requirements(
-        self, profile: ProfileConfig, command: list[str], env: Mapping[str, str], home: str
-    ) -> ProviderRequirements:
-        """OpenCode's declaration (ADR 0005 D7.1, D13.1).
-
-        The launch's empty ``OPENCODE_CONFIG_DIR`` writable (it is the
-        launch's own, removed afterwards). An absolute ``OPENCODE_DB``: its
-        directory writable at its own path (``dir-rw``: the database holds
-        the login and is rewritten), refused when it is or lies in the
-        operator's data directory (D7.2). A relative or ``:memory:`` one
-        names a database inside the private home. The providers' API keys
-        are ``env`` items. The configuration, data and cache directories
-        OpenCode loads settings, organizations and code from are the
-        operator configuration roots.
-        """
-        needs = super().sandbox_requirements(profile, command, env, home)
-        state: list[str] = []
-        auth = [AuthItem(AuthMode.ENV, name) for name in env if name.endswith("_API_KEY")]
-        config_dir = env.get("OPENCODE_CONFIG_DIR", "")
-        if config_dir.startswith("/"):
-            state.append(config_dir)
-        database = env.get("OPENCODE_DB", "")
-        if database.startswith("/"):
-            auth.append(
-                AuthItem(
-                    AuthMode.DIR_RW,
-                    "the OpenCode database directory ($OPENCODE_DB)",
-                    os.path.dirname(database),
-                )
-            )
-        config_home = env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
-        cache_home = env.get("XDG_CACHE_HOME") or os.path.join(home, ".cache")
-        roots = (
-            os.path.join(config_home, "opencode"),
-            str(opencode_data_dir({**env, "HOME": home})),
-            os.path.join(cache_home, "opencode"),
-        )
-        return dataclasses.replace(
-            needs,
-            state=(*needs.state, *state),
-            auth=tuple(auth),
-            operator_config_roots=roots,
-        )
 
     @contextmanager
     def integration_isolation(self) -> Iterator[dict[str, str]]:
@@ -2567,34 +2352,6 @@ class PiProvider(AgentProvider):
         "PI_TELEMETRY",
     )
     option_keys = ("require_oauth", "tools", "context_files")
-    path_names = ("PI_CODING_AGENT_DIR",)
-
-    def sandbox_requirements(
-        self, profile: ProfileConfig, command: list[str], env: Mapping[str, str], home: str
-    ) -> ProviderRequirements:
-        """Pi's declaration (ADR 0005 D7.1, D13.1; docs/pi-policy.md §8).
-
-        An absolute ``PI_CODING_AGENT_DIR``: that directory writable at its
-        own path (``dir-rw``: Pi writes ``auth.json`` and
-        ``models-store.json`` there by rename at startup), refused when it is
-        or lies in ``~/.pi/agent``, the operator configuration root (D7.2).
-        Without one, Pi finds no login inside, and its auth preflight says
-        so. A provider key is an ``env`` item.
-        """
-        needs = super().sandbox_requirements(profile, command, env, home)
-        auth = [AuthItem(AuthMode.ENV, name) for name in PI_API_KEY_NAMES if env.get(name)]
-        agent_dir = env.get("PI_CODING_AGENT_DIR", "")
-        if agent_dir.startswith("/"):
-            auth.append(
-                AuthItem(
-                    AuthMode.DIR_RW,
-                    "Pi's agent directory ($PI_CODING_AGENT_DIR)",
-                    agent_dir,
-                    env_name="PI_CODING_AGENT_DIR",
-                )
-            )
-        default = os.path.join(home, PI_DEFAULT_AGENT_DIR.removeprefix("~/"))
-        return dataclasses.replace(needs, auth=tuple(auth), operator_config_roots=(default,))
 
     def validate_profile(self, profile: ProfileConfig) -> None:
         super().validate_profile(profile)
@@ -2721,9 +2478,8 @@ class PiProvider(AgentProvider):
             cwd=req.cwd,
             loop=monitor,
         )
-        command, description = self.sandboxed(req, self.build_command(req), req.env)
         duplex = DuplexRequest(
-            command=command,
+            command=self.build_command(req),
             cwd=req.cwd,
             env_allowlist=allowlist,
             env=req.env,
@@ -2735,7 +2491,6 @@ class PiProvider(AgentProvider):
             max_pending_bytes=PI_MAX_PENDING_BYTES,
             # Pi's bash tool starts every command detached (ADR 0003 §6).
             contain_orphans=True,
-            sandbox=description,
         )
         with start_duplex(duplex) as child:
             cut_short = self._converse(child, conversation, monitor)
@@ -2809,7 +2564,6 @@ class PiProvider(AgentProvider):
             provider_summary=summary,
             timeout_limit=(res.timeout_limit or cut_limit) if timed_out else "",
             last_activity_at=res.last_activity_at,
-            sandbox=res.sandbox,
         )
         return _finish_loop(result, monitor, killed=res.stopped)
 
@@ -2853,19 +2607,15 @@ class PiProvider(AgentProvider):
         result whose ``provider_failure`` quotes only the check's fields;
         its output is never kept.
         """
-        # In the launch's own sandbox, with the same declaration: the check
-        # must find the credential exactly where Pi will (ADR 0005 D3.1).
-        command, description = self.sandboxed(req, self.auth_check_command(req.profile), req.env)
         res = self._runner(
             ExecutionRequest(
-                command=command,
+                command=self.auth_check_command(req.profile),
                 cwd=req.cwd,
                 timeout_seconds=PI_AUTH_CHECK_SECONDS,
                 max_output_bytes=PI_AUTH_CHECK_MAX_OUTPUT_BYTES,
                 env_allowlist=allowlist,
                 env=req.env,
                 contain_orphans=True,
-                sandbox=description,
             )
         )
         if res.timed_out:
@@ -2894,7 +2644,6 @@ class PiProvider(AgentProvider):
             orphans_unchecked=res.orphans_unchecked,
             provider_failure=f"pi: the auth preflight refused the launch: {detail}",
             provider_summary={"auth_preflight": "refused"},
-            sandbox=res.sandbox,
         )
 
     @staticmethod
@@ -3412,7 +3161,7 @@ CLAUDE_SDK_CAPABILITIES = Capabilities(
     interrupt=True,
     unsupported=frozenset({DecisionKind.ALLOW_SESSION}),
 )
-# Where a launch's state directory lies under the issue's sandbox directory
+# Where a launch's state directory lies under the issue's controller-owned one
 # (ClaudeSdkRoots.under): ``sdk/claude-sdk/config``.
 CLAUDE_SDK_STATE_DIR = f"{SDK_ROOT_DIR}/{CLAUDE_SDK}/config"
 
@@ -3458,21 +3207,6 @@ def _staged_helper(pin: HelperPin) -> Iterator[str]:
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def _spelled_interpreter(command: str, search_path: str | None) -> str:
-    """The absolute path ``command`` is started by, links not followed, or ""."""
-    found = command if "/" in command else shutil.which(command, path=search_path)
-    return os.path.abspath(found) if found and os.path.isabs(found) else ""
-
-
-def _python_environment(interpreter: str) -> str:
-    """The virtual environment whose ``bin/`` ``interpreter`` lies in (its
-    ``pyvenv.cfg`` beside ``bin/``), or "" when it lies in none."""
-    if not interpreter:
-        return ""
-    prefix = os.path.dirname(os.path.dirname(interpreter))
-    return prefix if os.path.isfile(os.path.join(prefix, "pyvenv.cfg")) else ""
-
-
 class _SdkCut(enum.Enum):
     """Why :meth:`ClaudeSdkProvider._converse` ended a helper still running."""
 
@@ -3505,7 +3239,6 @@ class ClaudeSdkProvider(_SdkProvider):
     # The SDK's bundled Claude Code is the CLI #165 isolates: its Bash tool
     # gets the same shell isolation (docs/sdk-policy.md §2, "startup scripts").
     isolation_names = tuple(sorted(claude_isolation_env("", "")))
-    path_names = ("CLAUDE_CONFIG_DIR", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL")
     passthrough = CLAUDE_SDK_PASSTHROUGH
     transport_issue = "151"
     transport_landed = True
@@ -3609,79 +3342,6 @@ class ClaudeSdkProvider(_SdkProvider):
         hooks from running, and ``-B`` writes no bytecode."""
         return [profile.command, *CLAUDE_ENVIRONMENT_PROBE_FLAGS, "-c", CLAUDE_ENVIRONMENT_PROBE]
 
-    def sandbox_requirements(
-        self, profile: ProfileConfig, command: list[str], env: Mapping[str, str], home: str
-    ) -> ProviderRequirements:
-        """``claude-sdk``'s declaration (ADR 0005 D7.1, D13.1; ADR 0007 D10.2).
-
-        ``ANTHROPIC_API_KEY`` is an ``env`` item; there is no login file and
-        no keyring item, ever. The policy's ``CLAUDE_CONFIG_DIR``
-        (:class:`autoforge.sdk_policy.ClaudeSdkRoots`) writable at its own
-        path (``dir-rw``), refused when it is or lies in ``~/.claude``
-        (D7.2). ``~/.claude`` and ``~/.claude.json`` are the operator
-        configuration roots.
-        """
-        needs = super().sandbox_requirements(profile, command, env, home)
-        # The staged helper's directory (D2.2), read-only like #165's
-        # overrides: ``[interpreter, -I, <staged helper>]``.
-        staged = command[-1] if len(command) > 1 else ""
-        config = (os.path.dirname(staged),) if os.path.isabs(staged) else ()
-        # The launch's CLAUDE_ENV_FILE (#165's shell cleaner), read-only.
-        env_file = env.get("CLAUDE_ENV_FILE", "")
-        if env_file.startswith("/"):
-            config = (*config, env_file)
-        # The helper environment (D2.3): its prefix read-only, and its
-        # interpreter as spelled, which must lead inside where it leads here.
-        spelled = _spelled_interpreter(command[0], env.get("PATH"))
-        environment = _python_environment(spelled)
-        roots = (*needs.install_roots, environment) if environment else needs.install_roots
-        spelled_paths = (
-            (*needs.spelled_paths, spelled)
-            if spelled and spelled != needs.executable
-            else needs.spelled_paths
-        )
-        auth = (
-            [AuthItem(AuthMode.ENV, CLAUDE_SDK_CREDENTIAL)]
-            if env.get(CLAUDE_SDK_CREDENTIAL)
-            else []
-        )
-        config_dir = env.get("CLAUDE_CONFIG_DIR", "")
-        if config_dir.startswith("/"):
-            auth.append(
-                AuthItem(
-                    AuthMode.DIR_RW,
-                    "the claude-sdk configuration and session root ($CLAUDE_CONFIG_DIR)",
-                    config_dir,
-                    env_name="CLAUDE_CONFIG_DIR",
-                )
-            )
-        return dataclasses.replace(
-            needs,
-            install_roots=tuple(dict.fromkeys(roots)),
-            spelled_paths=spelled_paths,
-            config=(*needs.config, *config),
-            auth=tuple(auth),
-            operator_config_roots=(
-                os.path.join(home, ".claude"),
-                os.path.join(home, ".claude.json"),
-            ),
-        )
-
-    def sandboxed(
-        self, req: AgentRequest, command: list[str], env: Mapping[str, str] | None
-    ) -> tuple[list[str], LaunchDescription | None]:
-        """As every adapter's, but the interpreter keeps the path ``command``
-        spells (:meth:`sandbox_requirements` declares it): CPython finds its
-        virtual environment's ``pyvenv.cfg`` beside the path it was started
-        by, so the resolved base interpreter would run without the helper
-        environment and its SDK (seen under ``bwrap``)."""
-        launch_path = {**self.launch_environment(req.env_allowlist), **(env or {})}.get("PATH")
-        spelled = _spelled_interpreter(command[0], launch_path)
-        command, description = super().sandboxed(req, command, env)
-        if description is not None and spelled:
-            command = [spelled, *command[1:]]
-        return command, description
-
     # -- the launch (#151) ---------------------------------------------------
     def execute(self, req: AgentRequest) -> AgentExecutionResult:
         """One helper, one session, one query, one final text (ADR 0007 D1.1).
@@ -3693,7 +3353,7 @@ class ClaudeSdkProvider(_SdkProvider):
         helper runs under the duplex handle with the allow-listed
         environment, the controller's overrides and the policy's variables
         (``CLAUDE_CONFIG_DIR`` in the issue's state directory), the idle limit
-        and the ceiling, ``contain_orphans`` and the request's sandbox: one
+        and the ceiling and ``contain_orphans``: one
         containment owner for the helper, the SDK's Claude Code and
         everything that starts (D3.2).
 
@@ -3761,11 +3421,9 @@ class ClaudeSdkProvider(_SdkProvider):
         asked: list[str] = []
         with _staged_helper(pin) as helper, self.integration_isolation() as isolation:
             env = {**(req.env or {}), **isolation, **policy.environment(roots)}
-            command = [req.profile.command, *self.interpreter_flags, helper]
-            command, description = self.sandboxed(req, command, env)
-            self.complete_isolation(isolation, self.started_environment(req, env, description))
+            self.complete_isolation(isolation, self.started_environment(req, env))
             duplex = DuplexRequest(
-                command=command,
+                command=[req.profile.command, *self.interpreter_flags, helper],
                 cwd=req.cwd,
                 env_allowlist=self.environment_allowlist(req),
                 env=env,
@@ -3777,7 +3435,6 @@ class ClaudeSdkProvider(_SdkProvider):
                 max_pending_bytes=2 * self.max_record_bytes,
                 # Nothing an agent starts outlives its invocation (ADR 0002).
                 contain_orphans=True,
-                sandbox=description,
             )
             with start_duplex(duplex) as child:
                 cut = self._converse(child, session, req.interaction, monitor, asked)
@@ -4088,7 +3745,6 @@ class ClaudeSdkProvider(_SdkProvider):
             provider_summary=summary,
             timeout_limit=(res.timeout_limit or cut_limit) if timed_out else "",
             last_activity_at=res.last_activity_at,
-            sandbox=res.sandbox,
             interaction=interaction,
         )
         result = _finish_loop(result, monitor, killed=cut is _SdkCut.LOOP)
@@ -4107,7 +3763,6 @@ class OpenCodeSdkProvider(_SdkProvider):
     name = OPENCODE_SDK
     environment_names = ()
     option_keys = OPENCODE_SDK_OPTION_KEYS
-    path_names = ("OPENCODE_CONFIG_DIR",)
     transport_issue = "152"
     interpreter = "Node executable"
     runtime_decision = "D2.5"
@@ -4152,31 +3807,6 @@ class OpenCodeSdkProvider(_SdkProvider):
             return ()
         return (self.policy(profile).credential_env,)
 
-    def sandbox_requirements(
-        self, profile: ProfileConfig, command: list[str], env: Mapping[str, str], home: str
-    ) -> ProviderRequirements:
-        """``opencode-sdk``'s declaration (ADR 0005 D7.1, D13.1; ADR 0007 D10.2).
-
-        The profile's ``credential_env`` is an ``env`` item, the only
-        credential; no OpenCode store is projected. The policy's roots
-        (:class:`autoforge.sdk_policy.OpenCodeSdkRoots`) are #152's to
-        project. The operator's OpenCode configuration, data and cache
-        directories are the operator configuration roots.
-        """
-        needs = super().sandbox_requirements(profile, command, env, home)
-        credential = self.policy(profile).credential_env
-        auth = (AuthItem(AuthMode.ENV, credential),) if env.get(credential) else ()
-        return dataclasses.replace(
-            needs,
-            auth=auth,
-            operator_config_roots=(
-                os.path.join(home, ".config", "opencode"),
-                os.path.join(home, ".local", "share", "opencode"),
-                os.path.join(home, ".cache", "opencode"),
-                os.path.join(home, ".opencode"),
-            ),
-        )
-
 
 ScriptHandler = Callable[[AgentRequest], str]
 
@@ -4203,17 +3833,12 @@ class ScriptedProvider(AgentProvider):
         self.exit_code = exit_code
         self.stderr = stderr
         self.calls: list[AgentRequest] = []
-        # The description each sandboxed request compiled to: the engine's
-        # facts alone, since a scripted agent declares nothing (ADR 0005).
-        self.descriptions: list[LaunchDescription] = []
 
     def build_command_for(self, profile: ProfileConfig, prompt: str) -> list[str]:
         return ["scripted-agent", f"--profile={profile.name}", "--", prompt]
 
     def execute(self, req: AgentRequest) -> AgentExecutionResult:
         self.calls.append(req)
-        if req.sandbox is not None:
-            self.descriptions.append(req.sandbox.describe(ProviderRequirements(), req.env or {}))
         if self._handler is not None:
             stdout = self._handler(req)
         elif self._queue:

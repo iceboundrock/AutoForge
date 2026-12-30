@@ -73,9 +73,6 @@ Provider adapters own:
 - the names of the environment variables its CLI reads
   (`AgentProvider.environment_names`, added to the engine's allow-list so a
   provider's key is never handed to another provider's CLI)
-- what its CLI needs from the host inside the outer sandbox, as data
-  (`AgentProvider.sandbox_requirements`, ADR 0005 D13.1; see
-  [Launch routing](#launch-routing-adr-0005-168))
 
 Every invocation is an argv list: there is no `os.system` / `shell=True`
 anywhere, so shell metacharacters in issue text cannot be interpreted. The
@@ -212,9 +209,8 @@ and what its check cannot see.
 #### SDK providers and interactions (partly implemented, ADR 0007)
 
 #149's policy is implemented: `sdk_policy.py` and the two adapters'
-static surface (names, option keys, validation, the launch allow-list and
-the sandbox declaration). #134's interaction contract and broker are
-implemented (`interaction.py`, below). #151 implements `claude-sdk`'s
+static surface (names, option keys, validation and the launch
+allow-list). #134's interaction contract and broker are implemented (`interaction.py`, below). #151 implements `claude-sdk`'s
 launch: the helper program `sdk_helpers/claude_helper.py`, its envelope and
 session reducer in `claude_sdk.py`, and `ClaudeSdkProvider.execute`, which
 stages the helper, drives it over the duplex handle and maps each ask
@@ -235,16 +231,14 @@ ADR 0007 decides how an SDK provider fits these boundaries:
 - **No SDK in the controller.** An SDK runs only inside a helper process
   (a Python helper around `ClaudeSDKClient`, or a Node bridge over
   `@opencode-ai/sdk`). The helper is launched like any agent, through the
-  duplex handle, the allow-listed environment, containment and the outer
-  sandbox, under the idle timeout and the ceiling.
+  duplex handle, the allow-listed environment and containment, under the
+  idle timeout and the ceiling.
 - **The helper owns its runtime.** The CLI or `opencode serve` the helper
   starts is its child, in its process group, under one containment owner.
 - **The engine makes the provider's state directories, provider-neutrally.**
   An adapter names them (`AgentProvider.state_directories`, relative to
-  the issue's sandbox directory); the engine creates them before every
-  launch, in every mode, passes the sandbox directory as
-  `AgentRequest.state_dir`, and under an enforced mode projects each one
-  writable as an engine carve-out (`LaunchFacts.provider_state`). The
+  the issue's controller-owned directory); the engine creates them before
+  every launch and passes that directory as `AgentRequest.state_dir`. The
   engine knows nothing of what they hold.
 - **Pinned pairs.** SDK and runtime versions are pinned exactly, and a
   mismatch is a provider failure.
@@ -326,8 +320,8 @@ Pi's #132 policy) or, where a flag does not reach, the variables of
 `AgentProvider.integration_isolation` set over the controller's
 (OpenCode's empty configuration directory, Claude Code's
 `CLAUDE_ENV_FILE` cleaner and shell), which
-`AgentProvider.complete_isolation` finishes once the sandbox has rewritten
-the launch's environment (Claude Code's file gets the `PATH` the CLI starts
+`AgentProvider.complete_isolation` finishes from the
+launch's environment (Claude Code's file gets the `PATH` the CLI starts
 with, for a login shell, #347); an integration neither reaches is
 refused by `AgentProvider.integration_preflight`, which the engine calls
 with the credential preflight (OpenCode's connected organization, Claude
@@ -530,307 +524,13 @@ truncated result as a failure, the way it treats a timeout; the executor's
 agent stdout is in
 [control-result-protocol.md](control-result-protocol.md).
 
-#### The outer sandbox (ADR 0005, #167)
-
-Both `ExecutionRequest` and `DuplexRequest` take an optional `sandbox`: a
-`LaunchDescription` (`src/autoforge/sandbox.py`) that says what one launch
-can reach. A request without one takes exactly the path it took before.
-The description is typed, immutable and backend-neutral, and it knows no
-workflow, provider or GitHub: a projection is a host path, an access mode
-(read-only or writable) and the path it appears at; then come the masks,
-the overlays, the private home and temp, the environment overrides for the
-path-valued names (`HOME`, `XDG_*`, `TMPDIR`), the network position and
-the `/proc`, `/dev` and `/sys` policy.
-
-The policy compiler (`compile_launch`, same module) is the only way to
-build one from facts. Its input, a `SandboxRequest`, is plain data: the
-controller's facts (the operator's home, its environment for the
-forbidden locations, the denied roots, the engine's projections, masks and
-overlays) and the declared requirements (`Origin.DECLARED` projections, the
-operator configuration roots, keyring logins). It applies ADR 0005's rules
-before anything is spawned:
-
-- D4.2 C1–C7: resolved sources; a controller-owned source that is or passes
-  through a link is refused; directories and regular files only; denied
-  roots masked or refused; carve-outs are the engine's; overlaps refused,
-  except a declared read-only path already visible, which is dropped and
-  recorded in `covered`; relocations only into the private home;
-- D4.3: the forbidden sources (the home and its ancestors, the gh and git
-  configuration and credentials, `~/.ssh`, `~/.gnupg`, keyrings, the
-  password store, `/run`, `$XDG_RUNTIME_DIR`);
-- D7.2: keyring logins, and writable declarations on an operator
-  configuration root.
-
-A refusal is `SandboxPolicyError`, naming the path and the rule, never a
-file's contents. The compiler is pure except for `realpath`, `lstat` and
-`readlink` of the paths it is given and of the fixed system paths. Which
-paths a launch class gets is the engine's (#168), not the compiler's.
-
-The Linux backend is `src/autoforge/sandbox_bwrap.py`, the only module
-that knows a `bwrap` flag (a test pins it). `prepare()` turns a description
-and a command into a `BwrapLaunch`, and the executor spawns that in the
-command's place, through the backend seam (below): the same
-`start_new_session`, pipes, limits, containment, group kill and exit
-grace. Every launch gets:
-
-- user, mount, PID and IPC namespaces; `--unshare-net` only when the
-  description asks for an isolated network;
-- a new procfs and a minimal `/dev`;
-- an empty tmpfs root with exactly the description's mounts, with masks
-  made read-only after their carve-outs;
-- `--clearenv` and exactly the computed environment, passed with every
-  option through a memory file (`--args`), so no value is on a command
-  line;
-- `--die-with-parent`;
-- in the launch's own process, never in the controller: a new session
-  keyring and a Landlock domain that scopes abstract Unix sockets.
-
-Whether the command ran is read from `--json-status-fd`. A `bwrap` that
-exited by itself without an `exit-code` record is a setup failure, raised
-as `SandboxLaunchRefusedError` (an `ExecutionError`, on the
-failure-to-spawn path) with nothing attributed to the command. A `bwrap`
-ended by a signal the executor did not send is the command's abnormal
-end.
-
-Launches are refused, never run unsandboxed:
-
-- on a platform that is not Linux;
-- without `bwrap` on `PATH`;
-- on a kernel without Landlock ABI 6;
-- on an architecture whose keyring call is unknown.
-
-`probe()` is the minimal launch that proves a host can enforce; its
-operator-facing use is #169's.
-
-What changes for a sandboxed launch (ADR 0002 §4e):
-
-- When the command exits or `bwrap` is killed, the kernel kills
-  everything left in the namespace at once. Inner processes get no grace,
-  and they are never counted.
-- `ExecutionResult.sandbox` / `DuplexResult.sandbox` (`SandboxFacts`)
-  records the outcome, and the run log writes it to `execution.json` and
-  `events.jsonl` (`ExecutionRecord.sandbox`):
-  - whether the sandbox was enforced;
-  - the backend and its version;
-  - the teardown ("removed by namespace teardown, uncounted");
-  - the network position;
-  - the tmpfs bounds;
-  - the unset variable names;
-  - a setup failure's bounded, redacted reason.
-- The thread that spawns a sandboxed launch must outlive it, because
-  `--die-with-parent` fires when that *thread* exits. That thread calls
-  `execute()` and waits, or calls `start_duplex()` and holds the handle
-  until `finish()`.
-
-The executor still owns no policy: it does not decide whether a launch is
-sandboxed, which paths it gets, or what happens when the host cannot
-enforce. That was the engine's routing, which #682 removed: no request
-the controller builds carries a description any more ("Launch routing"
-below), and this support goes with the backend in #682's next pull
-request. The facts are for the log, and the controller never reads them
-(D16.1).
-
-#### The backend seam (ADR 0013 D13, #268)
-
-A bwrap launch is one process whose death ends the sandbox; a container
-is not. So the seam between the controller and a backend is a lifecycle,
-in two modules, and nothing but the first imports `sandbox_bwrap.py` (a
-test pins it):
-
-- **`sandbox_backend.py`** (executor layer) is the interface a backend
-  implements, `SandboxBackend`: at a command's entry the read-only
-  `runtime_check()`, a remove-only `reconcile()` and the `probe()`; for one
-  launch `plan()`, `seed()`, `objects()` and `make()` (the create step),
-  `stage()` and `start()`, the run step's `prepare()`, `exporter()` and
-  `export()`, and `remove()`, which answers `REMOVED` only for an object
-  verified gone and `UNCERTAIN` otherwise. The steps hand each other
-  explicit data of one launch: the plan's compiled launch and the
-  launch's `LaunchInputs` (its owner, worktree and read context) go to
-  `seed()`, `objects()` and `make()`, and the `LaunchHandle` of what the
-  create and stage steps made goes to `prepare()`, which runs the command
-  in exactly that launch container. The run step keeps the existing
-  prepare seam: executor requests are not wrapped. The compiled launch
-  carries a `LaunchBinding` (the backend that planned it and the handle)
-  to the executor, and `sandbox_backend.prepare()` asks that backend for
-  a `PreparedLaunch` (the protocol `BwrapLaunch` satisfies). Only a launch
-  no plan step bound (one built by hand) is dispatched by its type, to
-  bwrap alone; a type no backend registered, or a binding that names no
-  backend, is refused rather than run unsandboxed. `BwrapBackend` puts
-  bwrap behind it: plan is `compile_launch`, run `sandbox_bwrap.prepare`,
-  probe `sandbox_bwrap.probe`, and every other step does nothing, so no
-  byte of a bwrap launch changes. It is the only backend, and
-  `default_backend()` returns it. No other backend is planned: ADR 0013's
-  rollout (#271, #273) will not happen (the retirement note below).
-- **`sandbox_lifecycle.py`** (engine layer) is the order, and the only
-  caller of the steps. `enter()` runs the runtime check, then
-  reconciliation, then the probe (D16). `LaunchLifecycle.launch()` runs
-  the provider's launch, whose `SandboxPlan` the engine bound to the
-  lifecycle: the plan step compiles first, pure, so a policy refusal makes
-  nothing; then `establish()` runs seed, create and stage for what it
-  compiled and returns the handle (a later process of the same launch,
-  Pi's after its auth check, is planned too and runs in the environment
-  already made); then the run; then the release, on every path, `Ctrl-C`
-  included. `export()` follows for a change-producing launch, and, once
-  the caller saved verify's outcome (`saved()`), the final clean-up.
-  Before the create it checks D13's rules (the stager container offline
-  and without the projection, the launch container with it, every mount
-  an object of the launch), writes one journal entry per object in one
-  write, then makes them in D13's order; every removal is journaled first
-  and closed only once verified, and a change-producing launch keeps its
-  volume until `saved()`. Every removal, reconciliation's included, takes
-  each container before any object it mounts (`REMOVAL_ORDER`): a runtime
-  refuses to remove a volume a container still references, even a
-  stopped one. A volume whose container was not verified gone is not
-  removed at all and is uncertain; a bind source (the projection, the
-  staging root) is removed regardless, so the credential leaves the host.
-  A removal that cannot be verified keeps its
-  entry open and is `SandboxCleanupUncertainError` where it happened: in
-  place of the launch's result after the release (nothing is exported
-  then: the launch container may still write the volume), in place of the
-  artifact after the export (nothing verifies what an exporter may still
-  write), and after the final clean-up. An exception already ending the
-  launch propagates instead, with a note naming the objects. The journal
-  is a protocol, `LifecycleJournal`; until #272 stores one, the engine's
-  is `NO_JOURNAL`, which refuses every write, so a backend that makes an
-  object is refused before it makes one. The verify step is a protocol
-  too, `CandidateSource` (`verify()`, then `save()`); the engine's is
-  #269's `ArtifactCandidateSource` (below). At the end of the seed step,
-  for a backend that seeds (not bwrap, whose `NO_SEED` binds nothing),
-  `establish()` completes the launch's git input with the seed manifest's
-  digest, which must be the one the seed step names, and hands it to the
-  engine to save (`on_seed`), before any journal entry; the seed is then
-  handed on only while its manifest still has that digest, checked before
-  the create step and again before the stage step, so a seed swapped
-  after the input was bound never reaches a container.
-
-**The candidate source and the launch's git input (ADR 0013 D4, D5;
-#269)**, in three modules:
-
-- **`git_input.py`** (plain data, executor layer): `LaunchGitInput`, one
-  launch's bound revision, typed and immutable: the phase, the launch's
-  identity (run key, issue, launch id), the repository and its object
-  format, the expected seed commit, its lower boundary (the bound merge
-  base for `REVIEW` and `FIX`, the base otherwise, none for an export
-  command), the carried commit and, once the seed is built, the seed
-  manifest's digest (`with_seed_manifest()`, once). Its `entry` is what
-  every relaunch of one phase entry shares (run, issue, phase, seed,
-  lower, and the engine's `entry_label`: the review or fix round within
-  the execution lifecycle, the lifecycle being the execution attempt and
-  the PR number, so a replacement PR's rounds restarting at one are
-  entries of their own; or the replan transaction; so that two entries
-  binding the same revision never share a carried commit); its
-  `identity()` is ADR 0013 D19's persisted "seed's identity".
-  `LaunchInputs.git_input` carries it to the seed step, which builds the
-  seed from it and chooses no revision of its own.
-- **`candidate_artifact.py`** (git, no workflow): what an exported
-  artifact is (exactly `manifest.json` and `candidate.pack`, regular
-  files, opened without following a link), the export bound
-  (`EXPORT_DEADLINE_SECONDS`, `MAX_ARTIFACT_PACK_BYTES`,
-  `MAX_ARTIFACT_OBJECTS`), and `import_artifact()`, the strict import of
-  ADR 0005 D6.5 generalized to a pack someone else wrote: the manifest
-  size-checked, parsed strictly and compared field by field with the git
-  input; the pack's size and header checked against the bound and the
-  manifest before a byte is copied; the pack copied in bounded chunks into
-  a controller-owned quarantine, hashed as it is copied, and indexed there
-  with `index-pack --strict` against the shared store; then, with the
-  quarantine as an alternate, the claimed `HEAD` a commit descending from
-  the seed, every commit of the pack between the seed and that `HEAD`,
-  every object of the pack reachable from it above the seed, and the
-  closure: every object the `HEAD` reaches above the seed and the carried
-  commit, commits and their parents included, in the pack (the strict
-  index resolves a link in the shared store, which holds objects no launch
-  was given; an artifact naming one without carrying it is refused); then the
-  objects the store lacks published by `index-pack --stdin --strict`,
-  streamed from the quarantined file (`ExecutionRequest.stdin_path`),
-  under L1, the only write; then the candidate re-hashed from the store
-  alone (ADR 0004 D7.5). Re-running it on the same artifact gives the same
-  candidate or the same refusal, whatever point an earlier run reached.
-  `bound_revision_problem()` checks, before any journal entry, that the
-  shared store can seed the input.
-- **`candidate_source.py`** (engine layer): `bound_git_input()`, the
-  per-phase rule; `CandidateReceipts`, the run's receipts
-  (`candidates/<entry>.json` beside `state.json`, never part of it): each
-  launch's seed identity, saved by the seed step, and its verify outcome,
-  a failed export's refusal included, saved before the volume is removed;
-  the carried commit is the candidate of the entry's latest launch whose
-  artifact was accepted, so a later refusal takes nothing away.
-  `ArtifactCandidateSource` is the verify step: it takes the export
-  step's outcome (`Exported`), whose `origin` is the export directory the
-  lifecycle journaled for the launch, and reads an artifact only from the
-  launch's own export directory: the one the engine chose
-  (`LaunchInputs.export_dir`, `export_location()`:
-  `<git common dir>/autoforge/sandbox/<key>/export/<launch id>-<token>`,
-  ADR 0005 D8.4 as amended, a fresh random token per launch), which the
-  lifecycle's export step requires the exporter's export directory to be,
-  opened from the common dir one component at a time. An artifact from any
-  other path or launch is refused before it is read, whatever its
-  manifest says. `WorktreeHead` and `ImportedArtifact` are the two
-  candidate reads.
-
-Since #682 the engine reaches no backend and runs nothing through this
-seam: it holds no gate, no lifecycle, no journal and no candidate source,
-binds no git input and reads every candidate as the worktree's `HEAD`
-after the strict import. The modules above are unused by the controller
-and leave the package in #682's next pull request.
-
-**The retired container backend (#628).** The container backend that ADR
-0013 designed was never selectable: no configuration key chose it, and
-`sandbox_backend.default_backend()` and `engine.launch_backend()` return
-bwrap alone. Its container-exclusive modules were deleted in #628, on the
-maintainer's decision recorded on #625 and #574 (F17 of
-`docs/architecture-audit.md`): `sandbox_container.py` (the container
-security policy, #270), `container_measure.py` (its in-container
-measurement, #270), `container_auth.py` with every adapter's
-`credential_routes()` and its route tables (the credential mapping,
-#290), `seed_pack.py` and `source_staging.py` (the seed and the staged
-source, #292), the `sandbox.container` configuration section that only
-the seed read, and `safefs.is_temporary_name()`, which only the staging
-root called. Their tests went with them, except
-`test_the_materialize_path_still_fetches_a_partial_clones_blob_lazily`,
-which characterized the retained `materialize()` path rather than the
-container's: it moved to `tests/test_materialize.py`, where it recorded
-the limitation #505 then fixed (a partial clone's missing blob was
-fetched lazily from its promisor remote) and was turned around to assert
-that nothing is fetched. None of them wrote a persisted record. Two production modules outside that set imported them, and both
-imports were dormant: `config.py` imported `seed_pack`'s `SeedSettings`,
-history depth and seed bounds only to parse and validate
-`sandbox.container`, and nothing outside the tests called the
-`seed_settings()` that turned that section into a seed's settings;
-`providers.py` imported `container_auth`'s route types only to declare
-each adapter's `credential_routes()`, and nothing outside the tests called
-`credential_routes()` or `container_auth.plan_credentials()`. Neither
-import reached a launch path, so removing the section, the method and the
-imports changed no launch.
-
-What stays, and why:
-
-- **The seam** (`sandbox_backend.py`, `sandbox_lifecycle.py`): every
-  enforced launch ran through it, bwrap behind it, until #682. Its seed, create,
-  stage and export steps and the container object kinds and checks of
-  `sandbox_lifecycle.py` are the interface the lifecycle journal's
-  records were written under; removing them changes what a persisted
-  record may hold, which waits for or joins #576's part B (#184 rule 3).
-  `tests/test_sandbox_lifecycle.py` drives them through fake backends.
-- **The candidate source** (`git_input.py`, `candidate_artifact.py`,
-  `candidate_source.py`): the git input the engine binds and saves and the
-  candidate receipts beside `state.json` are persisted, and the strict
-  import holds every bwrap candidate.
-- **Shared safeguards** used by the deleted modules and by active code
-  alike: `child_env.undoes_isolation()` and `credential_looking_word()`,
-  `sandbox.NetworkPosition` and `check_declared_path()`,
-  `sandbox_policy`'s `AuthItem`, `AuthMode`, `LaunchClass` and
-  `ProviderRequirements`, `materialize` (which, since #505, reads the
-  store without ever fetching a partial clone's missing object), `agent_worktree.alternate_entry()`,
-  `git_transport`'s local requests, `locking.SharedGitLock` and `safefs`.
-
 #### Launch routing (ADR 0005, #682)
 
 Every launch runs as the operator, with logical isolation only: the
 per-issue worktree, the allow-listed environment and the controller's own
 `gh`, git and shell configuration. `sandbox.mode: disabled` is the only
-mode the loader accepts, the engine puts no description on an
-`AgentRequest` or an `ExecutionRequest`, and there is no gate, probe or
-`doctor` row to consult. What the engine still derives from the git
+mode the loader accepts, and there is no gate, probe or `doctor` row to
+consult. What the engine still derives from the git
 directories is the issue's controller-owned directories
 (`_issue_dirs`, under `<git common dir>/autoforge/sandbox/<key>/`, a name
 kept so that an existing run finds its files): an SDK provider's state
@@ -890,7 +590,7 @@ the mode. Every git process is the controller's own `local_git_request`
   neither a directory, a regular file nor an overlay whiteout, is
   `SandboxTamperError` too. The engine
   imports before every REMOTE launch (`_import_before_launch`: a failed
-  import refuses the launch with `SandboxLaunchRefusedError`, before
+  import refuses the launch with `LaunchPreparationError`, before
   anything is saved) and after every launch that exited cleanly, before
   its result is parsed (`_import_after_launch`: a failure is not retried,
   and the candidate read refuses the candidate with it, a correction). The
@@ -899,7 +599,7 @@ the mode. Every git process is the controller's own `local_git_request`
 
 **Refusal paths.** A controller-owned directory that cannot be prepared
 and a strict import that fails before a launch are
-`SandboxLaunchRefusedError`, an `ExecutionError` on the failure-to-spawn
+`LaunchPreparationError`, an `ExecutionError` on the failure-to-spawn
 path: recorded, then raised with the phase unchanged and #189's "State
 unchanged." text. Tampering with the private object directory is
 `SandboxTamperError`, a `VerificationError` that `_step_once` turns into
@@ -1154,12 +854,11 @@ own tripwire.
 
 What a test may replace in the engine is a constructor argument of
 `ControllerEngine` (#576): `runner`, `github`, `providers` and `sleep`, and
-`git_remote` (the remote of the controller's own transport),
-`lifecycle_journal`, `candidate_source` (a factory, called for each launch
-that exports an artifact) and `crash_point`. The last is a hook told of each
+`git_remote` (the remote of the controller's own transport) and
+`crash_point`. The last is a hook told of each
 `crash_points.CrashPoint` a step passes; it returns nothing the engine uses,
 so it can stop or race a step but cannot stand in for the save beside it. No
-module of the package passes the last four, which a test holds.
+module of the package passes the last two, which a test holds.
 
 Code that moves out of `ControllerEngine` takes its points and its patched
 names with it (ADR 0016 §8, A2): the new module is handed the hook, and each

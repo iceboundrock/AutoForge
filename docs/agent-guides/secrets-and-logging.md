@@ -371,22 +371,10 @@ has to remember to. The writers that redact before persistence are:
   marker's argv (element by element, `redact_argv`) and each stream's
   output tail. The tail is redacted over the whole captured stream before
   it is cut to 2,000 characters, so a secret straddling the cut is not
-  half-kept, then control characters are escaped; the enforcement facts
-  are redacted and clipped. A definition's digest is over the argv as
-  configured, a one-way SHA-256 that stores no argv, which is also why a
+  half-kept, then control characters are escaped. A definition's digest
+  is over the argv as configured, a one-way SHA-256 that stores no argv, which is also why a
   secret belongs in the allow-listed environment and never in a validation
   argv ([Configuration](../configuration.md#candidate-validation)).
-- the candidate receipts' writer (`CandidateReceipts.record`,
-  `candidate_source.py`, #269): a launch's refusal, which can quote an
-  exporter's failure, a container runtime's message, the paths an
-  artifact's origin named or the strict import's diagnostics. The receipt
-  (`candidates/<entry>.json`, beside `state.json`) is written in the clear,
-  so `receipt_refusal` redacts the whole refusal and only then cuts it to
-  `candidate_source.MAX_REFUSAL_CHARS`. The verify step's outcome itself is
-  not rewritten: where the engine persists text that quotes it (the run
-  log, a block reason) that writer redacts it. `tests/test_candidate_source.py`
-  puts credentials in an exporter's failure and in an origin's path, and
-  one across the bound.
 
 `GitHubClient._run_gh` additionally redacts the `gh` stderr tail where it
 builds a `GitHubError` / `GitHubNotFoundError` / `GitHubUnavailableError`
@@ -504,18 +492,6 @@ redacted like a progress event's. `tests/test_loop_detect.py` seeds a token
 into a looping agent's commands, results and output lines and checks that
 neither it, the raw strings nor the digests reach any line or file the run
 writes.
-
-A sandboxed launch's facts (`sandbox` in `execution.json` and
-`events.jsonl`, #167, ADR 0005 D10.4; since #168 also for a launch the
-policy refused) carry names, paths, sizes, the backend
-version and, for a setup failure, the last lines of `bwrap`'s own message,
-redacted and bounded. They never carry an environment value. The
-environment the sandboxed command gets is handed to `bwrap` through a
-memory file (`--args`), never on a command line any process could read
-from `/proc/<pid>/cmdline`. `tests/test_sandbox.py` and
-`tests/test_sandbox_bwrap.py` check that a value passed to a sandboxed
-command appears on no command line, and `tests/test_runlog.py` that a
-token in a setup failure's reason reaches no file.
 
 `stdout.log` and `stderr.log` hold what the executor captured, which is
 bounded (`executor.DEFAULT_MAX_OUTPUT_BYTES` per stream): past the bound the

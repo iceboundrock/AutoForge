@@ -3,8 +3,8 @@
 What the engine reads from the checkout it runs in, and from an agent
 worktree: the working tree's root, its git directories, ``HEAD``, the
 checked-out branch and ``git status``'s records. The engine uses them for
-the agent worktree's root and its creation, the sandbox's facts and denied
-roots, the candidate read, the checkout anchor around an invocation and the
+the agent worktree's root and its creation, the candidate read, the
+checkout anchor around an invocation and the
 uncommitted-work note. Nothing here reads the configuration (ADR 0009 C1).
 
 Everything here is a *read*: nothing is committed, staged, reset, checked

@@ -45,7 +45,6 @@ from autoforge.evidence import (
     definition_digest,
     definition_problem,
     definitions,
-    enforcement_facts,
     interrupted_record,
     next_seq,
     observed_record,
@@ -62,8 +61,6 @@ from autoforge.evidence import (
 )
 from autoforge.executor import ExecutionResult
 from autoforge.materialize import METHOD
-from autoforge.sandbox import NetworkPosition, SandboxFacts
-from autoforge.sandbox_policy import LaunchClass, LaunchFacts, launch_template, template_facts
 from autoforge.state import MAX_STATE_FILE_BYTES
 
 REPO = "owner/repo"
@@ -189,6 +186,18 @@ def redigest(rec: dict) -> dict:
     return rec
 
 
+def enforced_record(rec: dict, **over: str) -> dict:
+    """``rec`` as a release with the outer sandbox (#682) wrote it of an enforced launch."""
+    enforcement = {
+        "enforced": True,
+        "backend": "bwrap",
+        "backend_version": "0.12.0",
+        "network": "host",
+        "teardown": "",
+    }
+    return redigest(rec | {"enforcement": enforcement | over})
+
+
 # -- definitions and digests (D3.5, D10.3) ----------------------------------------------
 
 
@@ -305,43 +314,6 @@ def test_preferred_requires_enforcement_as_required_does():
     assert policy(mode="preferred", method="in-place").requires_enforcement
     assert policy(mode="required", method="in-place").requires_enforcement
     assert policy(mode="preferred").digest != policy(mode="required").digest
-
-
-def test_the_template_is_the_concrete_request_with_every_path_a_role(tmp_path):
-    """Two concrete launches, in two directories, are one template once their
-    paths are spelled as roles; the template itself names no concrete path."""
-    launch_class = LaunchClass.EXPORT_COMMAND
-    template = launch_template(template_facts(launch_class, NetworkPosition.HOST))
-    for name in ("one", "two"):
-        root = tmp_path / name
-        paths = {
-            "/@candidate-root": str(root / "export"),
-            "/@home": str(root / "home"),
-            "/@controller-config": str(root / "cfg"),
-            "/@denied-roots": str(root / "denied"),
-            "/@cache": str(root / "cache"),
-        }
-        facts = LaunchFacts(
-            launch_class=launch_class,
-            workspace=paths["/@candidate-root"],
-            home=paths["/@home"],
-            controller_env={},
-            controller_config=paths["/@controller-config"],
-            denied_roots=(paths["/@denied-roots"],),
-        )
-        text = json.dumps(launch_template(facts))
-        for role, concrete in sorted(paths.items(), key=lambda kv: -len(kv[1])):
-            text = text.replace(concrete, role)
-        assert json.loads(text) == template
-    assert str(tmp_path) not in json.dumps(template)
-
-
-def test_the_template_changes_with_the_network_and_only_the_export_command_has_one():
-    host = launch_template(template_facts(LaunchClass.EXPORT_COMMAND, NetworkPosition.HOST))
-    isolated = launch_template(template_facts(LaunchClass.EXPORT_COMMAND, NetworkPosition.ISOLATED))
-    assert json.dumps(host, sort_keys=True) != json.dumps(isolated, sort_keys=True)
-    with pytest.raises(ValueError, match="no policy template"):
-        template_facts(LaunchClass.REMOTE_AGENT, NetworkPosition.HOST)
 
 
 # -- outcomes (D10.4) ------------------------------------------------------------------
@@ -564,31 +536,15 @@ def test_a_seq_loads_at_its_bound_and_not_past_it():
 # -- enforcement facts (D8.2) ----------------------------------------------------------
 
 
-def test_enforcement_facts_are_copied_redacted_and_clipped():
-    facts = SandboxFacts(
-        enforced=True,
-        backend="bwrap " + "b" * 100,
-        backend_version="0.9",
-        teardown=f"removed {SECRET} " + "t" * 200,
-        network="isolated",
-    )
-    out = enforcement_facts(facts)
-    assert out["enforced"] is True and out["network"] == "isolated"
-    assert len(out["backend"]) == ev.MAX_BACKEND_CHARS and out["backend"].endswith("…")
-    assert len(out["teardown"]) == ev.MAX_TEARDOWN_CHARS and out["teardown"].endswith("…")
-    assert SECRET not in json.dumps(out)
-    assert enforcement_facts(None) == {
+def test_a_record_under_disabled_says_unenforced():
+    rec = record()
+    assert rec["enforcement"] == {
         "enforced": False,
         "backend": "",
         "backend_version": "",
         "network": "",
         "teardown": "",
     }
-
-
-def test_a_record_under_disabled_says_unenforced():
-    rec = record(res=result(0, sandbox=None))
-    assert rec["enforcement"]["enforced"] is False
     assert "unsandboxed" in record_summary(parse_record(rec))
 
 
@@ -744,8 +700,8 @@ def test_under_required_an_unenforced_record_does_not_apply():
     required = policy(mode="required")
     unenforced = parse_record(record(pol=required))
     assert not ev.applicable(unenforced, remote(), DEF0.digest, required)
-    facts = SandboxFacts(enforced=True, backend="bwrap", network="host")
-    enforced = parse_record(record(pol=required, res=result(0, sandbox=facts)))
+    enforced = parse_record(enforced_record(record(pol=required)))
+    assert "sandbox enforced" in record_summary(enforced)
     assert ev.applicable(enforced, remote(), DEF0.digest, required)
 
 
@@ -1047,13 +1003,10 @@ def test_next_seq_never_reuses_an_evicted_seq():
 
 
 def _worst_record(seq: int) -> dict:
-    """The largest record the writers can produce: every bounded field at its bound."""
+    """The largest record the loader accepts: every bounded field at its bound."""
     argv = tuple("é" * MAX_ARGV_ELEMENT_CHARS for _ in range(4))
     noisy = "\x01" * 10_000
-    facts = SandboxFacts(
-        enforced=True, backend="b" * 200, backend_version="v" * 64, teardown="t" * 300
-    )
-    return observed_record(
+    rec = observed_record(
         seq=seq,
         candidate=RemoteCandidate(
             "o" * 99 + "/" + "r" * 100,
@@ -1064,8 +1017,14 @@ def _worst_record(seq: int) -> dict:
         ),
         definition=Definition(15, argv),
         policy=policy(mode="required"),
-        result=result(1, stdout=noisy, stderr=noisy, sandbox=facts),
+        result=result(1, stdout=noisy, stderr=noisy),
         run_log=f"{RUN}/" + "9" * 200 + "-x-1",
+    )
+    return enforced_record(
+        rec,
+        backend="b" * ev.MAX_BACKEND_CHARS,
+        backend_version="v" * ev.MAX_BACKEND_CHARS,
+        teardown="t" * ev.MAX_TEARDOWN_CHARS,
     )
 
 
