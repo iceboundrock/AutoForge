@@ -148,9 +148,9 @@ class PendingAction:
     ``state`` is the state ``status`` already gives the record's kind
     (``awaiting_approval``, ``pending``, ``conflict``, ...), or the record's
     stage for a kind without one; ``required`` is what has to be true before
-    the plan goes on, and ``observed`` what the controller last recorded of
-    it (``status``'s label, or a conflict's reason). The payload is
-    referenced, never quoted.
+    the plan goes on (:data:`ENDED_REQUIRED` when it never does), and
+    ``observed`` what the controller last recorded of it (``status``'s label,
+    or a conflict's reason). The payload is referenced, never quoted.
     """
 
     position: int
@@ -927,6 +927,15 @@ ABANDONED_REMEDY = (
 )
 
 
+#: ``required`` of every record of an ended run's plan (``_Builder.ended``, #682): what
+#: the record would wait for in a run that goes on is not asked of the operator here,
+#: since an approval, a decline, a post or a restored text could complete nothing.
+ENDED_REQUIRED = (
+    "nothing: no command completes this run's plan, so the record is history and asks for no "
+    "approval and no edit on GitHub"
+)
+
+
 def _saved_analyze_plan(effects: PhaseEffects) -> bool:
     """Whether ``effects`` hold a saved ANALYZE_EXECUTE plan of the push and its PR."""
     return isinstance(effects.context, AnalyzeContext) and any(
@@ -1665,8 +1674,12 @@ class _Builder:
                 f"the agent worktree {self.commands.worktree}: it may hold a FIX candidate no "
                 "saved record names (FIX stopped before its plan was saved); do not reset, "
                 "clean or remove it. Inspect it read-only first: 'git log --oneline "
-                f"{reviewed}..HEAD' and 'git status' in it. A FIX that runs again is "
-                "launched in it as it is",
+                f"{reviewed}..HEAD' and 'git status' in it. "
+                + (
+                    "A new run's agents work in it"
+                    if self.ended
+                    else "A FIX that runs again is launched in it as it is"
+                ),
             )
         )
 
@@ -1715,27 +1728,37 @@ class _Builder:
                 continue
             if record.kind is EffectKind.PR_BODY_UPDATE:
                 digest = (record.observed or {}).get("body_sha256", "-")
-                edited = (
-                    "; it changed since, so restore exactly that payload or decline the update, "
-                    "and make no other edit"
-                    if self.k12_edited(record)
-                    else "; do not edit it"
-                )
+                changed = self.k12_edited(record)
+                if self.ended:
+                    use = (
+                        "no command completes the plan, so nothing reads it for this action again"
+                        + ("; it changed since, and that edit stays as it is" if changed else "")
+                    )
+                else:
+                    use = "FIX reads it again before it completes" + (
+                        "; it changed since, so restore exactly that payload or decline the "
+                        "update, and make no other edit"
+                        if changed
+                        else "; do not edit it"
+                    )
                 self.preserve.append(
                     self.snap(
                         f"evidence-{record.action_id}",
                         f"the description of {record.target.get('pr_url', '-')}, verified at "
-                        f"sha256 {digest} for {record.action_id}: FIX reads it again before "
-                        f"it completes{edited}",
+                        f"sha256 {digest} for {record.action_id}: {use}",
                     )
                 )
             else:
                 url = (record.observed or {}).get("url", "-")
+                use = (
+                    "kept on GitHub for the record; no review of this run is handed it"
+                    if self.ended
+                    else "the next review is handed it as evidence; do not edit or delete it"
+                )
                 self.preserve.append(
                     self.snap(
                         f"evidence-{record.action_id}",
-                        f"comment {url}, verified for {record.action_id}: the next review is "
-                        "handed it as evidence; do not edit or delete it",
+                        f"comment {url}, verified for {record.action_id}: {use}",
                     )
                 )
         if self.ended or self.self_deferral:
@@ -1933,6 +1956,8 @@ class _Builder:
                 "the object the conflict names repaired or removed, so that 'unblock' finds "
                 "exactly the record's object, or none"
             )
+        if self.ended:
+            required = ENDED_REQUIRED
         return PendingAction(
             position=record.position,
             kind=kind.value,

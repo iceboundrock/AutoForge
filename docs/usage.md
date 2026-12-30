@@ -2068,7 +2068,10 @@ in:
   it still requires, and a reference to its payload (`status --action <id>`,
   its length and SHA-256). An approval already recorded, yours or the
   policy's, is reported as satisfied, never asked for again; an acceptance
-  comment also needs the run's issue open in the run's repository;
+  comment also needs the run's issue open in the run's repository. In a run
+  no command continues (`FAILED`, or pinned to a removed `sandbox.mode`)
+  each record is history and requires nothing: do not undo a later edit on
+  GitHub for it;
 - **forbidden:** what would be refused or would lose work: `resume` on a
   `BLOCKED` run, `unblock` on any other, approving an operator action, an
   approval naming another id, an approval while its setting

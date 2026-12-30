@@ -37,6 +37,7 @@ from autoforge.recovery_package import (
     ABANDONED_REMEDY,
     CLAIM_AMBIGUOUS_UNBOUND,
     DIAGNOSES,
+    ENDED_REQUIRED,
     GUIDE_BLOCKED,
     GUIDE_PAUSE,
     GUIDE_PR_BODY,
@@ -3231,15 +3232,19 @@ def test_a_context_only_fix_plan_is_kept_and_named_as_saved(tmp_state_dir):
 
 
 @pytest.mark.parametrize("scheduler", [False, True, None])
-@pytest.mark.parametrize("scenario", sorted(BLOCKED_SCENARIOS))
+@pytest.mark.parametrize(
+    "scenario",
+    # The two left out are not BLOCKED.
+    sorted(set(HUMAN_SCENARIOS) - {"k10-kept-by-a-failed-run", "k12-saved-in-a-fix-that-died"}),
+)
 def test_a_blocked_run_pinned_to_a_removed_mode_is_only_abandoned(
     tmp_state_dir, scenario, scheduler
 ):
     """#682 (PR #683): whatever blocked it, and with whatever plan saved, the
     package of a run every command refuses keeps the cause and what to
     preserve, and neither its remedy, its steps nor what it says of a saved
-    plan promises an 'unblock' or a 'resume'."""
-    eng = BLOCKED_SCENARIOS[scenario](tmp_state_dir)
+    plan promises an 'unblock' or a 'resume'; what is pending asks for nothing."""
+    eng = HUMAN_SCENARIOS[scenario](tmp_state_dir)
     state = load_state(eng.paths.state_file)
 
     def package(mode):
@@ -3255,10 +3260,49 @@ def test_a_blocked_run_pinned_to_a_removed_mode_is_only_abandoned(
         assert word not in step.command + step.text
         assert not [c for c in now.preserve if word in c.text]
     assert "sandbox-pin" in [c.key for c in now.forbidden]
-    assert [p.position for p in now.pending] == [p.position for p in was.pending]
+    # Every fact of a record stays (its id, state, digest and conflict); only what it
+    # would wait for goes.
+    assert now.pending == tuple(replace(p, required=ENDED_REQUIRED) for p in was.pending)
+    assert not [c for c in now.preserve if "restore" in c.text or "decline" in c.text]
     assert {c.key for c in was.preserve if c.key in ("journal", "worktree")} <= {
         c.key for c in now.preserve
     }
+
+
+@pytest.mark.parametrize("ended", ["removed-pin", "failed"])
+def test_an_ended_run_asks_for_no_edit_of_a_description_changed_since(
+    tmp_state_dir, status_cli, capsys, ended
+):
+    """PR #683: a verified description a human edited since, in a run no command
+    continues (pinned to a removed mode, or FAILED). ``status`` keeps the action, its
+    digest and the unpushed candidate, and asks neither for the payload back over the
+    human's edit nor for a decline that 'unblock' refuses, in JSON and in the human
+    Recovery block alike."""
+    eng = _k12_verified_then_edited(tmp_state_dir)
+    record = _k12(eng)
+    action, digest = record.action_id, (record.observed or {})["body_sha256"]
+    state = load_state(eng.paths.state_file)
+    if ended == "failed":
+        state.phase = Phase.FAILED
+    else:
+        state.sandbox_pin = SandboxPin("required", SOURCE_CREATED, state.created_at).to_dict()
+    save_state(state, eng.paths.state_file)
+    package = _recovery(status_cli, eng, capsys)
+    [kept] = [c for c in package["preserve"] if c["key"] == f"evidence-{action}"]
+    assert digest in kept["text"] and "no command completes the plan" in kept["text"]
+    [tree] = [c for c in package["preserve"] if c["key"] == "worktree"]
+    assert _push_sha(eng) in tree["text"]
+    assert {p["required"] for p in package["pending"]} == {ENDED_REQUIRED}
+    if ended == "removed-pin":
+        assert "that edit stays as it is" in kept["text"]
+        [pending] = [p for p in package["pending"] if p["action_id"] == action]
+        assert pending["state"] == "changed_after_verification" and digest in pending["observed"]
+    rc, out, err = status_cli(eng, "status", capsys=capsys)
+    assert rc == 0, err
+    block = out[out.index("\nRecovery") :]
+    assert digest in block and _push_sha(eng) in block
+    for ask in ("restore", "back to exactly the payload", "decline", "FIX again"):
+        assert ask not in block, ask
 
 
 @pytest.mark.parametrize(
