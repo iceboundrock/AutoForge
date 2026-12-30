@@ -104,9 +104,7 @@ High-priority coverage includes:
   object-format read or a git process the executor could not launch, an
   `OSError` creating the directory) gets one fresh attempt and is then
   inconclusive with nothing written, while a commit or a blob missing
-  from the store is refused without one; a sandbox refusal under
-  `required` leaves the state byte-identical and is not retried as a
-  materialization failure; an interrupt leaves the marker, `status` and
+  from the store is refused without one; an interrupt leaves the marker, `status` and
   the dry run report it without writing, and the next step records it;
   a file missing one of the six fields is refused;
   `validation.commands` beyond the bounds, a scope other than
@@ -146,7 +144,7 @@ High-priority coverage includes:
   from the observed comment); a needs-fix round issues none; a
   binding of another round, a non-`PASS` record, another head or PR, a
   comment URL that does not parse, or no binding issues none and blocks; a
-  set or policy changed after presentation (timeout, sandbox mode,
+  set or policy changed after presentation (timeout,
   allow-list, the set; with a set and an empty one) issues it from the
   binding and blocks, after which `unblock` decides `REVIEW` under the new
   configuration and `READY_FOR_MERGE` under the restored one;
@@ -190,7 +188,7 @@ High-priority coverage includes:
   hand-built clean reviews): in `READY_FOR_MERGE` and in `MERGE`, an
   applicable certificate continues to the existing merge with every live
   gate, `merge.verification_commands` and its cache included; none held, a
-  set or policy changed since issuance (timeout, sandbox mode, allow-list,
+  set or policy changed since issuance (timeout, allow-list,
   the set), and each other requirement failing alone (digest, PR, base,
   merge base, comment, round, a missing or non-`PASS` record) block in one
   write naming it, before the comment is re-read or any command runs, with
@@ -288,8 +286,8 @@ High-priority coverage includes:
   and the real `statfs`. No launch inherits a lock descriptor. With real git
   (D12.5): concurrent worktree creation, fetches and an import beside a
   read-only export hold L1 in disjoint sections and leave `git fsck --full`
-  clean; concurrent sandbox directories for different issues also hold L1 in
-  disjoint sections; an enforced REMOTE launch creates its sandbox
+  clean; concurrent controller-owned directories for different issues also hold L1 in
+  disjoint sections; a launch that needs them creates its issue's
   directories under L1 and launches its agent without it, and one that
   cannot get L1 in time is refused and proceeds on the next step; agents'
   concurrent commits take no L1;
@@ -1125,13 +1123,14 @@ Four more files, the same split by what they need from the host:
   namespaces with the host network; no `XDG_RUNTIME_DIR` or
   `SSH_AUTH_SOCK`; and the same recorded facts.
 
+No test drives the controller through an enforced launch:
 `test_integration.py`'s full loops and `test_replan.py`'s hard-threshold
-replan run in both modes, and every launch under `required` carries a
-description. `test_config.py` pins the section (`disabled` by default,
-both formats read, `preferred` read as `required` (ADR 0009 D7), any other mode
-refused, `read_only_paths` read and each forbidden source, the home or an
-ancestor, a kernel root, a link to a forbidden source and an overlap
-refused at load) and the example file; `test_evidence.py` pins which
+replan run under `disabled`, the only mode. The backend tests above launch
+through the providers, the executor and the sandbox modules, never the
+engine, so a green suite says nothing about enforcement by the controller.
+`test_config.py` pins the section (`disabled` by default and alone
+accepted, in both formats; each removed mode and key refused at load by
+name, and any other value); `test_evidence.py` pins which
 modes require enforced evidence; `test_prompts.py` pins the narrowed-view wording `common.md`
 carries in every mode.
 
@@ -1190,8 +1189,7 @@ a stated reason it has none. The coverage that must keep working:
 - a name listed for one class of launch reaches that class alone (#286),
   seen from inside the launch: an agent (`test_engine.py`), a validator
   (`test_validation_evidence.py`), a pre-merge command and its preflight's
-  login shells (`test_engine.py`), an enforced command's description
-  (`test_engine_sandbox.py`) and doctor's probes (`test_doctor.py`); a config
+  login shells (`test_engine.py`) and doctor's probes (`test_doctor.py`); a config
   that sets no class key keeps one list, and policy P holds the commands'
   names alone (`test_config.py`, `test_validation_evidence.py`,
   `test_review_certificate.py`)
