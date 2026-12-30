@@ -1,5 +1,17 @@
 # ADR 0005. Outer sandbox: provider-neutral host-resource capability model
 
+- **Retired (2026-12-29, #682).** The maintainer decided to remove the
+  outer sandbox and leave isolation of the operator's machine to the
+  agent CLIs ([ADR 0016](0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md)
+  §12). `sandbox.mode: required` and `preferred`, `validation_network`,
+  `premerge_network` and `read_only_paths` are refused at load, and a
+  run pinned to `required` or `preferred` is refused (D12.3 as #280
+  amended it no longer offers `--accept-config-change` for it). Every
+  launch runs under `disabled`, logical isolation only, and none is
+  `enforced`. D6.3 and D6.5 (the candidate read through the git common
+  dir and the strict import of private objects) still hold in every
+  mode. The rest of this record decides nothing for new work; its code
+  leaves the package in the pull requests that follow #682's first.
 - **Status:** accepted. This is a design record. #167's part is implemented
   (`src/autoforge/sandbox.py`, `src/autoforge/sandbox_bwrap.py`, the
   optional description on both executor requests, ADR 0002 §4e), and so

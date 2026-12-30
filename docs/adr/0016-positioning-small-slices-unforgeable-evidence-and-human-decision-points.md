@@ -36,6 +36,13 @@
   replace on the run's own PR is the title beside the description. It
   adds no routing, bound, verdict input or gate. Implemented with
   protocol 25 by the change that adds this section.
+- **Amended (2026-12-29, #682).** §12 records the maintainer's decision
+  to remove the `bwrap` outer sandbox: isolation of the operator's
+  machine is left to the agent CLIs, and `sandbox.mode: disabled` is the
+  only mode. D2's "`bwrap` (ADR 0005) stays" is superseded and marked.
+  No protocol number changes. The change that adds this section makes
+  the operator-visible part; the code goes in the pull requests that
+  follow it.
 - **Written at:** `main` `17c0d54` (2026-11-29). Every figure in §1.2 not
   attributed to the local audit was measured there.
 - **Changes no code, configuration key, state field, protocol number,
@@ -288,7 +295,9 @@ that; they do not close it.
 - Not a sandbox platform. `bwrap` (ADR 0005) stays; further backends
   stay frozen. *Superseded in part on 2026-12-04 (§8, A6):* the
   container backend is retired, not frozen, and #628 removed its code.
-  `bwrap` stays and no other backend is pursued.
+  `bwrap` stays and no other backend is pursued. *Superseded in part on
+  2026-12-29 (§12, #682):* `bwrap` is removed too. No other backend is
+  pursued, and AutoForge has no outer sandbox.
 
 ### D3. The kernel stays, stops growing, and its workarounds expire
 
@@ -1286,3 +1295,61 @@ back.
 already lets FIX replace, under the same authorization and the same
 read-back. Without it a finding about the description closes only with an
 operator copying text the agent already wrote.
+
+## 12. Amendment of 2026-12-29: the outer sandbox removed (#682)
+
+D2 kept `bwrap` (ADR 0005) as the outer sandbox. On 2026-12-29 the
+maintainer decided to remove it, on #682
+([the decisions](https://github.com/iceboundrock/AutoForge/issues/682#issuecomment-8170641347),
+[the plan](https://github.com/iceboundrock/AutoForge/issues/682#issuecomment-8171157041)).
+Every launch runs through Claude Code, OpenCode or Pi, and isolating the
+operator's machine is left to them. Building that isolation in AutoForge
+cost more than it returned: 5,769 lines of sandbox-only source and 11,612
+of tests at `74ef889d`, a Linux 6.12 kernel, no macOS, and 25 commits to
+`sandbox*.py` since 2026-09-01. That is the layer §1.2 says the model
+vendors hold the advantage in.
+
+**What was decided.**
+
+- Nobody runs `sandbox.mode: required`. The outer sandbox protected no
+  run in use, so removing it takes away no protection anyone had.
+- `sandbox.mode: disabled` is the only mode. A configuration file that
+  names `required`, `preferred`, `validation_network`, `premerge_network`
+  or `read_only_paths` is refused at load, not read as a no-op.
+- A run pinned to `required` or `preferred` is refused by every command
+  that would continue it (`step`, `resume`, `unblock`, `rebind-epic`,
+  `epic recheck`, a scheduler's worker), `--accept-config-change` or not. The operator abandons
+  it with `run --force` or `epic archive`. The pin still loads, so no
+  protocol number changes.
+- `bwrap` is removed, not frozen. `doctor` loses its outer-sandbox rows,
+  and `status --json` loses its `outer_sandbox` key.
+- The strict import of an agent's private objects (ADR 0005 D6.5) and the
+  candidate read through the git common dir (D6.3) stay, in every mode.
+
+**What it costs.** Under `required` an agent could not write the
+controller's own records: `state.json`, the effect journal, the
+configuration, the refs of the git common dir. Under `disabled` it can,
+and none of them carries a keyed integrity check (`docs/security.md`,
+"Agents run as you"). That was already true of every run. #682's first
+step, detection of an unexplained change to those records around each
+invocation, is wanted on its own merits and does not gate this removal.
+A launch is never described as sandboxed or `enforced`: AutoForge cannot
+observe whether an agent CLI's own sandbox ran.
+
+The planned advisor of EPIC #660 loses its launch class: ADR 0012 D7 and
+D13.5 and ADR 0005 §12 required it to run only in an enforced launch. The
+maintainer decided its replacement on 2026-12-29
+([#660](https://github.com/iceboundrock/AutoForge/issues/660#issuecomment-8174378681)):
+a read-only investigation launched like `REVIEW`, in the issue's worktree
+under the agent CLI's read-only mode, reading GitHub through a read
+context the controller writes, and holding no credential but its model's.
+Its safety rests on advice holding no authority, which does not change.
+ADR 0012 and ADR 0005 §12 are amended in a change of their own; until
+then they describe the old class, and nothing of either is implemented.
+
+**Sequencing.** The change that adds this section makes everything an
+operator sees. The enforced launch path, the `bwrap` backend and its
+lifecycle seam, CI's `sandbox` job, the seeded-candidate path left from
+the retired container backend and the sandbox errors and stop codes are
+removed after it, as the plan on #682 lists. Until then that code stays
+in the package but no configuration reaches it.

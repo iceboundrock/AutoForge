@@ -12,11 +12,9 @@ Commands:
           goes back to REVIEW when its PR moved off the reviewed revision (#447);
           step, resume and unblock refuse a REMOTE run whose recorded
           configuration (profile routing, agent worktree root) this invocation's
-          differs from, and any run whose pinned sandbox.mode this invocation's
-          is weaker than, unless --accept-config-change (#219, #280). Under
-          sandbox.mode required or preferred every command refuses a --config
-          file inside a tree the repository's sandboxed launches write, or a
-          directory a provider's launches are given read-write (#280)
+          differs from, unless --accept-config-change (#219), and any run
+          pinned to sandbox.mode required or preferred, which the outer
+          sandbox's removal took, even with it (#682)
   unblock the operator's explicit exit from BLOCKED: the controller re-inspects
           live GitHub state, re-enters a phase through validate_transition or
           refuses and stays BLOCKED; the reason is recorded in state and the log.
@@ -68,7 +66,7 @@ import sys
 import termios
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,7 +105,6 @@ from .engine import (
     StepPlan,
     UnblockOutcome,
     rereview_carry,
-    sandbox_mode_summary,
 )
 from .epic_commands import (
     DRAIN_HELP,
@@ -191,7 +188,7 @@ from .review_provenance import ProvenanceReport, unjournaled_review_report
 from .review_provenance import applies as unjournaled_review_applies
 from .run_binding import EpicBinding
 from .run_namespace import inside_scheduler_root, namespace_issue_of_state_dir
-from .sandbox_pin import SandboxPin
+from .sandbox_pin import refuse_removed_pin, removed_pin
 from .sandbox_policy import absolute_spelling
 from .scheduler import EpicScheduler, SchedulerInputs
 from .scheduler_stop import StopMode
@@ -547,10 +544,9 @@ def _add_accept_config_change(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "continue a REMOTE run although this invocation's profile routing or agent "
-            "worktree root differs from the configuration the run was recorded under, or any "
-            "run although this invocation's sandbox.mode is weaker than the one it is pinned "
-            "to: the change is written to the run log and becomes the run's configuration "
-            "(#219, #280)"
+            "worktree root differs from the configuration the run was recorded under: the "
+            "change is written to the run log and becomes the run's configuration (#219); a "
+            "run pinned to a removed sandbox.mode is refused even with it (#682)"
         ),
     )
 
@@ -851,15 +847,29 @@ def _check_configuration(engine: ControllerEngine, args, *words: str, dry_run: b
     """The recorded-configuration and sandbox-pin gate of ``step``, ``resume`` and ``unblock``.
 
     Refuses (``ConfigurationDriftError``, exit 2) before any phase executes
-    when this invocation's configuration differs from the run's (#219) or
-    its ``sandbox.mode`` is weaker than the run's pin (#280), unless
-    ``--accept-config-change``; prints the engine's notice on stderr.
+    when this invocation's configuration differs from the run's (#219),
+    unless ``--accept-config-change``, and (``ConfigurationError``, exit 2)
+    when the run is pinned to a removed ``sandbox.mode`` (#682), whatever
+    the flag says; prints the engine's notice on stderr. The commands refuse
+    that pin earlier too, in every phase (:func:`_refuse_removed_pin`).
     """
     notice = engine.check_run_configuration(
         words, accept_change=bool(getattr(args, "accept_config_change", False)), dry_run=dry_run
     )
     if notice:
         print(redact(f"autoforge: {notice}"), file=sys.stderr)
+
+
+def _refuse_removed_pin(engine: ControllerEngine, words: Sequence[str]) -> None:
+    """:func:`refuse_removed_pin` of the loaded run, its restart spelled as this process was run."""
+    state = engine.state
+    assert state is not None, "the run is loaded first"
+    refuse_removed_pin(
+        state,
+        words,
+        engine.cli_global_flags,
+        scheduler=bool(engine.continue_command),
+    )
 
 
 def _guard_scheduler_ownership(engine: ControllerEngine, issue_url: str, command: str) -> None:
@@ -1766,11 +1776,15 @@ def _existing_run_guard(
     if existing is None:
         return None, False, None
     if existing.phase not in TERMINAL_PHASES and not force:
+        route = (
+            "use 'resume' to continue or"
+            if removed_pin(existing) is None
+            else f"{_REMOVED_PIN_ENDS_IT}: use"
+        )
         print(
             redact(
                 f"autoforge: error: existing run {existing.run_id} "
-                f"in phase {existing.phase.value} — use 'resume' to continue "
-                f"or '{command} --force' to discard it"
+                f"in phase {existing.phase.value} — {route} '{command} --force' to discard it"
             ),
             file=sys.stderr,
         )
@@ -1781,6 +1795,12 @@ def _existing_run_guard(
             print(redact(refusal), file=sys.stderr)
             return 2, False, None
     return None, False, existing
+
+
+#: Why a plain ``run`` names no way to continue a run pinned to a removed mode (#682).
+_REMOVED_PIN_ENDS_IT = (
+    "nothing continues a run pinned to a sandbox.mode removed with the outer sandbox (#682)"
+)
 
 
 def _keeping_refusal(state: AutoForgeState, command: str) -> str:
@@ -1811,14 +1831,18 @@ def _keeping_refusal(state: AutoForgeState, command: str) -> str:
     if owned:
         left.append(_owned_prs_left(state, owned))
     discard = f"'{command} --force' to discard the run ({'; '.join(left)})"
-    if state.phase is Phase.BLOCKED and not state.replan_transaction:
+    abandoned = removed_pin(state) is not None
+    if state.phase is Phase.BLOCKED and not state.replan_transaction and not abandoned:
         route = f"'unblock' and then 'resume' continue it (see 'status'), or use {discard}"
     else:
         # FAILED has no outgoing edge, and 'unblock' refuses a run whose
-        # replan journal is recorded: a new run is the only way on.
+        # replan journal is recorded or whose pin names a removed mode: a new
+        # run is the only way on.
         why = (
             "nothing continues a FAILED run"
             if state.phase is Phase.FAILED
+            else _REMOVED_PIN_ENDS_IT
+            if abandoned
             else "'unblock' cannot continue a run with a replan journal"
         )
         route = f"{why}: see 'status', then use {discard}"
@@ -2034,6 +2058,7 @@ def cmd_step(args) -> int:
     if args.dry_run:
         # Read-only: no lock, nothing written.
         state = engine.load()
+        _refuse_removed_pin(engine, ("step",))
         if state.phase not in TERMINAL_PHASES:
             _check_configuration(engine, args, "step", dry_run=True)
         outcome = engine.step(dry_run=True, allow_merge=args.allow_merge)
@@ -2048,6 +2073,7 @@ def cmd_step(args) -> int:
         engine.require_checkpoint_owner(standalone="step")
         state = engine.load()
         _guard_scheduler_ownership(engine, state.current_issue_url, "step")
+        _refuse_removed_pin(engine, ("step",))
         if state.phase not in TERMINAL_PHASES:
             _check_configuration(engine, args, "step", dry_run=False)
         _attach_terminal(engine)
@@ -2061,6 +2087,9 @@ def cmd_resume(args) -> int:
     if args.dry_run:
         # Read-only: no lock, nothing written.
         state = engine.load()
+        # Before the held and terminal answers below, which would otherwise report
+        # success for, or name a continuation of, a run every command refuses (#682).
+        _refuse_removed_pin(engine, ("resume",))
         rc = _resume_holding_state(engine, state, args.allow_merge, dry_run=True)
         if rc is not None:
             return rc
@@ -2078,6 +2107,7 @@ def cmd_resume(args) -> int:
         engine.require_checkpoint_owner(standalone="resume")
         state = engine.load()
         _guard_scheduler_ownership(engine, state.current_issue_url, "resume")
+        _refuse_removed_pin(engine, ("resume",))
         rc = _resume_holding_state(engine, state, args.allow_merge)
         if rc is not None:
             return rc
@@ -2115,6 +2145,7 @@ def cmd_unblock(args) -> int:
     if args.dry_run:
         # Reads GitHub; writes nothing (no state, no run log, no lock).
         state = engine.load()
+        _refuse_removed_pin(engine, words)
         if state.phase == Phase.BLOCKED:
             _check_configuration(engine, args, *words, dry_run=True)
         outcome = engine.unblock(
@@ -2137,6 +2168,7 @@ def cmd_unblock(args) -> int:
         engine.require_checkpoint_owner()
         state = engine.load()
         _guard_scheduler_ownership(engine, state.current_issue_url, "unblock")
+        _refuse_removed_pin(engine, words)
         if state.phase == Phase.BLOCKED:
             _check_configuration(engine, args, *words, dry_run=False)
         outcome = engine.unblock(
@@ -2198,6 +2230,8 @@ def cmd_rebind_epic(args) -> int:
         # Reads the state, the scheduler's files, the lock's state and
         # GitHub; writes nothing (no state, no run log, no journal, no lock).
         state = engine.load()
+        # It would end naming a 'resume' that refuses (#682).
+        _refuse_removed_pin(engine, (REBIND_COMMAND,))
         report = engine.rebind_epic(
             request, dry_run=True, preflight_problems=_rebind_preflight_problems(engine, state)
         )
@@ -2223,6 +2257,7 @@ def cmd_rebind_epic(args) -> int:
         engine.require_checkpoint_owner(allow_external=False, standalone=REBIND_COMMAND)
         state = engine.load()
         _guard_scheduler_ownership(engine, state.current_issue_url, REBIND_COMMAND)
+        _refuse_removed_pin(engine, (REBIND_COMMAND,))
         report = engine.rebind_epic(request)
     _print_rebind(report)
     if report.decision == "rebound":
@@ -2645,10 +2680,6 @@ def cmd_status(args) -> int:
             "unjournaled_review": review.document() if review is not None else None,
             "stop": stop.as_dict(),
             "recovery": package.as_dict(),
-            "outer_sandbox": {
-                "mode": engine.config.sandbox.mode,
-                "summary": sandbox_mode_summary(engine.config.sandbox),
-            },
         }
         print(json.dumps(redact_dict(document), indent=2, sort_keys=True))
         return 0
@@ -2919,6 +2950,8 @@ class _ParentCheck:
                 "A scheduler namespace's run keeps the EPIC whose graph admitted it; "
                 "rebind-epic acts on standalone runs only."
             )
+        elif removed_pin(state) is not None:
+            hint = ""  # rebind-epic refuses the run, as every command does (#682)
         elif self.parent is not None:
             hint = "Preview a rebind (read-only): " + engine.cli_command(
                 *preview_words(state.current_issue_url, state.epic_url, self.parent.canonical)
@@ -2958,30 +2991,23 @@ _STATUS_TAIL_CHARS = 200
 
 
 def _render_outer_sandbox(state: AutoForgeState, config: AutoForgeConfig) -> list[str]:
-    """``sandbox.mode`` for ``status`` (ADR 0005 D12.4): configuration only, no probe.
+    """``status``'s line for a run pinned to a mode the outer sandbox's removal took (#682).
 
-    A ``disabled`` run reads "logical isolation only". Whether this host
-    can enforce is ``doctor``'s to show.
+    Every other run says nothing: the only mode left is ``disabled``, and
+    ``docs/security.md`` says what it does not protect. A pin that names
+    ``required`` or ``preferred`` is shown, because step, resume and unblock
+    refuse that run whatever this configuration says.
     """
-    summary = sandbox_mode_summary(config.sandbox)
-    return ["", "Outer sandbox:", f"  {summary}", f"  {_sandbox_pin_line(state, config)}"]
-
-
-def _sandbox_pin_line(state: AutoForgeState, config: AutoForgeConfig) -> str:
-    """The run's sandbox pin (#280) for ``status``, and whether this configuration keeps it."""
-    if not state.sandbox_pin:
-        return (
-            "pinned: none (the run was created without a pin); the next step, resume or unblock "
-            "pins the sandbox.mode it runs under"
-        )
-    pin = SandboxPin.from_dict(state.sandbox_pin)
-    line = f"pinned: {pin.describe()}"
-    if pin.direction(config.sandbox.mode) < 0:
-        return (
-            f"{line}; this configuration's sandbox.mode, {config.sandbox.mode}, is weaker, so "
-            "step, resume and unblock refuse it unless --accept-config-change"
-        )
-    return f"{line}; step, resume and unblock refuse a weaker sandbox.mode"
+    pin = removed_pin(state)
+    if pin is None:
+        return []
+    return [
+        "",
+        "Outer sandbox:",
+        f"  pinned: {pin.describe()}, a mode removed with the outer sandbox (#682); step, "
+        "resume and unblock refuse this run, --accept-config-change or not: abandon it and "
+        "start a new one",
+    ]
 
 
 def _review_certificate_check(
@@ -3064,8 +3090,12 @@ def _render_validation_evidence(
         marker = parse_marker(state.validation_attempt)
         lines.append(
             f"  Pending attempt: definition [{marker.index}] {' '.join(marker.argv)!r} for "
-            f"{marker.candidate.describe()}, marked {state.validation_attempt['marked_at']} "
-            "(the next step or resume records it INTERRUPTED and runs it again)"
+            f"{marker.candidate.describe()}, marked {state.validation_attempt['marked_at']}"
+            + (
+                ""  # no step or resume runs it again (#682)
+                if removed_pin(state) is not None
+                else " (the next step or resume records it INTERRUPTED and runs it again)"
+            )
         )
     if state.validation_override_seq is not None:
         lines.append(f"  Override watermark: seq {state.validation_override_seq}")

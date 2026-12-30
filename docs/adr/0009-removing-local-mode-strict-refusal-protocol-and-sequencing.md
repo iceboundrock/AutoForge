@@ -54,6 +54,15 @@
     refused as that older run, so `run --force` and `epic archive` leave
     it in place, and D4's unknown-mode refusal applies to a LOCAL file
     labelled 23 or with no label (E2 names the test that holds both).
+  - *Outer sandbox removed since (2026-12-29, #682):* `sandbox.mode`
+    `required` and `preferred` are refused, and a run pinned to either is
+    refused whatever the command says, so D7's `preferred` as `required`
+    holds only for what the evidence policy still reads. The tests C.6 and
+    D.1 name for refusing `disabled` under such a pin and for `preferred`
+    in the configuration and the pin went with that behaviour; those
+    mentions are to be read at `74ef889d`, the last commit that holds
+    them. `tests/test_sandbox_pin.py` and `tests/test_config.py` hold the
+    refusals that replaced them.
 - **Decides:** #384 (RET-A1), for EPIC #383.
 - **Planned against:** `main` `02ce244` (2026-10-30). Every line number in
   this record is at that commit. The inventory was taken at `4b03151`;

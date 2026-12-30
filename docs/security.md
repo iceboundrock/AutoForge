@@ -14,16 +14,16 @@ AutoForge launches coding agents (Claude Code, OpenCode, Pi) that **run as
 you**: your user ID, your network, and the model credentials you give
 them. It holds your GitHub credential itself and keeps it from those
 agents, makes every GitHub write itself, and merges nothing unless you open
-the merge gate twice. It does **not** sandbox agents unless you set
-`sandbox.mode: required` on a Linux host that can enforce it, so by default
-an agent, or whoever steers it through the issues, comments and code it
-reads, can do anything your user can do on your machine without a GitHub
-credential: read your files, use the network, spend your model budget.
+the merge gate twice. It does **not** sandbox agents: its outer sandbox
+was removed ([below](#there-is-no-outer-sandbox)), so an agent, or whoever
+steers it through the issues, comments and code it reads, can do anything
+your user can do on your machine without a GitHub credential: read your
+files, use the network, spend your model budget.
 
 Treat every agent run as running code from the people who can write the
 issue, its comments and the repository: run AutoForge on repositories and
-issues whose authors you trust, or inside a dedicated user, VM or container,
-or under the outer sandbox.
+issues whose authors you trust, or inside a dedicated user, VM or
+container.
 
 ## What AutoForge protects
 
@@ -89,18 +89,6 @@ or under the outer sandbox.
   processes escape it, and the executor cannot report those
   ([Other limits](#other-limits)).
   ([ADR 0002](adr/0002-executor-nothing-outlives-the-invocation.md))
-- **The outer sandbox, when you enable it.** Under `sandbox.mode: required`
-  every agent, validation command and pre-merge command runs inside
-  bubblewrap and Landlock or is refused before the step: an empty root with
-  the system runtime, its worktree, read-only git metadata, a private home
-  and what its provider declares. Your home, your `gh` and git credential
-  files, `~/.ssh`, the SSH agent, the session bus, controller state, the
-  lock and other worktrees are absent. A run keeps the mode it was started
-  under unless you accept a weaker one, and a configuration file a launch
-  could rewrite is refused
-  ([below](#the-outer-sandbox-is-opt-in-and-linux-only)).
-  ([Usage: outer sandbox](usage.md#outer-sandbox),
-  [GitHub safety: outer sandbox threat model](agent-guides/github-safety.md#outer-sandbox-threat-model-adr-0005))
 
 ## What AutoForge does not protect
 
@@ -109,8 +97,7 @@ These are limits by design. Each has a mitigation in
 
 ### Agents run as you
 
-Under the default `sandbox.mode: disabled` an agent is an ordinary process
-of your user with network access, and it runs unattended: Claude Code
+An agent is an ordinary process of your user with network access, and it runs unattended: Claude Code
 profiles run with `--permission-mode bypassPermissions`, OpenCode's shell
 and edit tools run without asking, and Pi runs its tools. An agent can:
 
@@ -160,62 +147,42 @@ candidate only once someone allowed to change the EPIC's sub-issues adds
 it; mentioning it in the EPIC body is not enough. The run's first issue
 is the one you name.
 
-### The outer sandbox is opt-in and Linux-only
+### There is no outer sandbox
 
-`sandbox.mode` defaults to `disabled`: logical isolation only, which is not
-a sandbox. `required` needs a Linux host that can enforce it (`bwrap`,
-unprivileged user, PID and IPC namespaces, an overlay mount, Landlock ABI 6;
-in practice a 6.12 or newer kernel) and refuses a host that cannot;
-`autoforge doctor` shows which you have. Hosted CI cannot enforce it, so its
-real-backend tests run only on a capable host (`make test-sandbox`). Even
-enforced, an agent still runs as your UID, keeps the host network (loopback
-services included) and can read the model credential its provider is
-given. There is no sandbox on macOS.
+AutoForge used to offer an outer sandbox on Linux (`sandbox.mode:
+required`, bubblewrap and Landlock). It was removed in
+[#682](https://github.com/iceboundrock/AutoForge/issues/682): nobody ran it,
+it needed a 6.12 or newer kernel and could not run on macOS or hosted CI,
+and isolating your machine is better left to the agent CLIs. `disabled`,
+logical isolation only, is the only mode, and it is not a sandbox.
 
-Every enforced launch writes a tree of the repository: the issue's agent
-worktree, and the repository's sandbox directories. A launch also writes the
-directory its provider is given read-write, which lies wherever you put
-it and outlives the launch: a dedicated `CLAUDE_CONFIG_DIR`,
-`PI_CODING_AGENT_DIR` or OpenCode database directory (`OPENCODE_DB`'s).
-AutoForge reads its configuration file again at every command, so a file
-an agent could rewrite would decide what the next command runs,
-`sandbox.mode`, `github.command` and the profiles' commands included, and
-a rewrite that keeps `sandbox.mode` as it was is not seen by the pin
-below. Under `required` or `preferred` every command, a scheduler's worker
-and `autoforge doctor` therefore refuse a `--config` file that lies in the
-checkout, in any worktree registered to it or in a provider's read-write
-directory, that is reached through a symbolic link in one, or that has a
-second hard link; the refusal names the file, the directory and the fix
-(move it outside, for example to `~/.config/autoforge/`, or set
-`sandbox.mode: disabled`), and `doctor` runs none of the commands such a
-file names. The path is followed as the command opens it, never tidied
-first: a `..` after a symbolic link is taken where the link leads, and a
-path that passes through such a directory and leaves it again by `..` is
-refused too, since an agent could replace the entry it passes through.
+- A configuration file that sets `sandbox.mode: required` or `preferred`,
+  or `sandbox.validation_network`, `premerge_network` or
+  `read_only_paths`, is refused at load and says why. Delete the keys.
+- A run created under `required` or `preferred` is refused by `step`,
+  `resume` and `unblock`, even with `--accept-config-change`, because
+  continuing would give its later launches less containment than its
+  earlier ones. Start a new run (`run --issue ... --force` with the old
+  run's `--config` and `--state-dir`, or `epic archive` for an issue of a
+  scheduler's namespace). `status`
+  shows such a pin.
+- Isolation of the machine is the agent CLI's, if it has any. Claude Code
+  can sandbox the commands its shell tools run, through its own settings;
+  its Read, Edit and Write tools stay outside that sandbox, and its
+  documentation says that it is not a security boundary. OpenCode and Pi have no OS-level sandbox. AutoForge neither
+  configures nor observes any of them, and never reports a launch as
+  sandboxed or enforced.
 
-The providers' directories are the ones every provider AutoForge knows
-would be given under the environment the command runs in, the one its own
-launches inherit: those of the providers the file's profiles name, and
-those of the others too, since an agent that rewrote the file could name
-them and another configuration's launches write their directories. A
-directory a provider was given only under another environment (a
-`CLAUDE_CONFIG_DIR` exported in one shell and not in the one a later
-command runs from) is not known to that command. Run every command of a
-run, and `doctor`, from the same environment.
-
-A run is also pinned to the `sandbox.mode` it was created under. A later
-`step`, `resume` or `unblock` under a weaker mode is refused before
-anything runs: `required` or `preferred` (an alias of `required`) to
-`disabled`. That includes a command run without the run's `--config`,
-which falls back to the built-in `disabled`. To continue under the weaker
-mode anyway, repeat the command with `--accept-config-change`: the change
-is written to the run log first, and the run is pinned to the new mode.
-A stronger mode is pinned without asking. `autoforge status` shows the pin.
+What the outer sandbox also kept from an agent were the controller's own
+records: `state.json`, the effect journal, the configuration file, the
+lock and the refs of the repository's git directory. An agent can write
+all of them ([Agents run as you](#agents-run-as-you)), as it always could
+under `disabled`.
 
 ### There is no container backend
 
-bwrap is the only sandbox backend. A second one, rootless Docker or
-Podman containers, was designed
+A second sandbox backend, rootless Docker or Podman containers, was
+designed
 ([ADR 0013](adr/0013-container-sandbox-backend-lifecycle-trust-boundaries-and-rollout.md))
 and partly built, but no configuration ever selected it, and its code was
 retired in [#628](https://github.com/iceboundrock/AutoForge/issues/628).
@@ -249,22 +216,19 @@ Once it ships, it is meant to work like this:
 - Its advice grants nothing. Every recovery step is still your command,
   decided again by the controller from its own reads. Nothing the advice
   says is run, applied or posted for you.
-- It runs only inside an enforced outer sandbox. Under `sandbox.mode:
-  disabled`, or on a host that cannot enforce, it is refused. Its
-  working directory is private and empty, and it reads one
-  controller-built evidence file. That file holds facts the controller
-  recorded, never the text of the stop's reason, which can quote command
-  output. It gets no repository, no git, no controller state and no GitHub
-  credential.
-- It gets one model credential, as an environment variable. A sign-in kept
-  in a file, a provider directory or a keyring is refused, because the
-  advisor could read more there than the credential, or leave something for
-  a later agent. Its environment is a short list of exact names, and the
-  controller sets most of the values itself, the locale included. No
-  variable reaches it because its name starts like a listed one, and neither
-  do your `execution` allow-list entries or your provider settings.
-- It has the host network every agent has. So the evidence file and that
-  one credential can still leave over the network.
+- It reads, and is kept from writing only by the agent CLI's read-only
+  mode (Claude Code's plan mode, for example), which is not a security
+  boundary. It runs in the issue's worktree, so it can read the code and
+  the candidate, and it reads the issue and the pull request from files
+  the controller fetched for it, as `REVIEW` does. It gets no GitHub or
+  git credential. This replaced an earlier design that required the
+  outer sandbox, which no longer exists
+  ([above](#there-is-no-outer-sandbox); the
+  [decision on #660](https://github.com/iceboundrock/AutoForge/issues/660#issuecomment-8174378681)).
+  ADR 0012 D7 and ADR 0005 §12 still describe that earlier design until
+  they are amended.
+- It runs as you, like every agent, with the host network. So what it
+  reads can leave over the network.
 
 ### Redaction is a baseline
 
@@ -320,8 +284,7 @@ repository's default `GITHUB_TOKEN` permissions to read-only.
   name of your own (`MY_GITHUB_PAT`) is only warned about, at config load and in
   `doctor`, and is passed if you list it or a provider's prefix covers it
   (`OPENAI_GITHUB_PAT`). The warning goes by words in a name, so it misses a
-  token under a name without one (`MY_GH_KEY`). An enforced sandbox does not stop
-  a listed variable: the launch still receives it.
+  token under a name without one (`MY_GH_KEY`).
   ([Configuration: agent environment](configuration.md#agent-environment))
 - **Repository commands are the PR's code.** `validation.commands` and
   `merge.verification_commands` come from your configuration, but what
@@ -330,8 +293,8 @@ repository's default `GITHUB_TOKEN` permissions to read-only.
   the host network.
 - **The committed tree is not filtered.** Only commit messages are checked;
   review and you own what a PR changes.
-- **Same-user state.** An agent under `disabled` can change the
-  controller's files by absolute path; the controller detects some of it
+- **Same-user state.** An agent can change the controller's files by
+  absolute path; the controller detects some of it
   (a moved checkout, a commit that is not the worktree's own, a GitHub write
   it did not journal) and blocks, not all of it.
 - **Processes that outlive an invocation.** Process containment covers
@@ -341,19 +304,13 @@ repository's default `GITHUB_TOKEN` permissions to read-only.
   handed to a service manager or another session's process (`systemd-run`,
   `at`, a container runtime, an SSH host) is outside containment
   altogether. The executor does not see either, so it reports neither. An
-  unsandboxed agent also outlives a controller killed with SIGKILL. Under
-  an enforced sandbox the kernel removes everything left in the launch's
-  PID namespace when it ends, a self-made subreaper included, but not what
-  the launch started through a service outside the namespace that it can
-  still reach.
-  ([ADR 0002 §4b](adr/0002-executor-nothing-outlives-the-invocation.md#4b-amendment-processes-that-leave-the-group-132),
-  [§4e](adr/0002-executor-nothing-outlives-the-invocation.md#4e-amendment-sandboxed-launches-167-2026-10-12))
+  agent also outlives a controller killed with SIGKILL.
+  ([ADR 0002 §4b](adr/0002-executor-nothing-outlives-the-invocation.md#4b-amendment-processes-that-leave-the-group-132))
 - **Shared hosts.** Claude Code receives its prompt on its command line,
   which other local users can read from `/proc` unless the host hides
   other users' processes. Prompts carry redacted project text and paths,
   not your credentials.
-- **macOS.** There is no outer sandbox (`required` is refused), process
-  containment has no subreaper, so a process that leaves its group may
+- **macOS.** Process containment has no subreaper, so a process that leaves its group may
   outlive the invocation (reported as `orphans_unchecked`), and `gh`'s
   keychain is a same-user resource (a launch's placeholder `GH_TOKEN` keeps
   `gh` from asking it).
@@ -378,7 +335,7 @@ release carries yet.
 
 | Issue | Severity | What happens today | Until it is fixed |
 |---|---|---|---|
-| [#280](https://github.com/iceboundrock/AutoForge/issues/280) | Critical | *Fixed in `0.1.0a0`.* Under `sandbox.mode: required` or `preferred`, every command, a scheduler's worker and `doctor` refuse a `--config` file an enforced launch could rewrite (in the checkout or a worktree of the repository, in a provider's read-write directory such as a dedicated `CLAUDE_CONFIG_DIR`, reached through a link in one, passing through one before a `..`, or with a second hard link), and a run is pinned to the `sandbox.mode` it was created under: a later command under a weaker one is refused unless `--accept-config-change`, which the run log records | Run every command of a run, and `doctor`, from the same environment: a provider directory given only under another one is not known ([why](#the-outer-sandbox-is-opt-in-and-linux-only)) |
+| [#280](https://github.com/iceboundrock/AutoForge/issues/280) | Critical | *Fixed in `0.1.0a0`.* Under `sandbox.mode: required` or `preferred`, every command, a scheduler's worker and `doctor` refuse a `--config` file an enforced launch could rewrite (in the checkout or a worktree of the repository, in a provider's read-write directory such as a dedicated `CLAUDE_CONFIG_DIR`, reached through a link in one, passing through one before a `..`, or with a second hard link), and a run is pinned to the `sandbox.mode` it was created under: a later command under a weaker one is refused unless `--accept-config-change`, which the run log records | None since #682: the outer sandbox is removed, so neither mode exists and a run pinned to one is refused ([why](#there-is-no-outer-sandbox)) |
 | [#281](https://github.com/iceboundrock/AutoForge/issues/281) | High | *Fixed in `0.1.0a0`.* A step's result is redacted string by string before it is printed as JSON on the terminal and in a scheduler worker's log, and so is the replan escalation `status` and a dry run print; a quoted assignment value behind an escaped quote (`GH_TOKEN=\"...\"`, as an agent's result reads in its `stdout.log`) is redacted in the run logs, state and the CLI's output, and refused in published text | Redaction is still a baseline ([why](#redaction-is-a-baseline)): treat run logs and worker logs as sensitive and never commit or share them ([how](#keep-autoforges-files-out-of-git)) |
 | [#282](https://github.com/iceboundrock/AutoForge/issues/282) | High | *Fixed in `0.1.0a0`.* A Google API key (`AIza` and 35 characters), under any name or none, in a URL's query string and after an escape sequence, is redacted in the run logs (`stdout.log` and `stderr.log` included), state and the CLI's output, and refused in published text and commit messages | OpenCode launches still receive `GEMINI_*` and `GOOGLE_*`, and a value of no known shape under such a name is not recognised (#285): keep such variables out of the shell you run AutoForge from unless a profile needs them ([why](#redaction-is-a-baseline)) |
 | [#283](https://github.com/iceboundrock/AutoForge/issues/283) | High | *Fixed in `0.1.0a0`.* Every `gh` the controller starts runs in an empty directory of its own with `GIT_DIR` naming that directory, so any git it runs finds no repository, and none relies on its working directory to name one; `merge.delete_branch: true` no longer passes `--delete-branch` (which deletes the local branch too, checking out and pulling another first, in the directory `gh` runs in): after a verified merge the controller deletes the PR's head branch on GitHub only, once, through `DELETE repos/<owner>/<repo>/git/refs/heads/<branch>`, never for a fork's head, the base or the default branch, nor once the branch moved past the merged HEAD | `merge.delete_branch: false` (the default) still deletes nothing; `gh auth git-credential`, the credential helper of the controller's own fetch and push, still runs in the private git directory the controller made for that transfer ([how](agent-guides/github-safety.md#controller-owned-effects), [the deletion](agent-guides/github-safety.md#deleting-the-merged-head-branch)) |
@@ -623,8 +580,7 @@ repository's `.gitignore` does not know them:
   every prompt and agent output, and the read context), or whatever
   `--state-dir` or `state_dir` names inside the checkout;
 - `autoforge.yaml` and `autoforge.local.*` (your configuration and local
-  overrides, if you keep them in the checkout; under `sandbox.mode:
-  required` or `preferred` AutoForge refuses a configuration file there).
+  overrides, if you keep them in the checkout).
 
 The run logs and read context are redacted, but only to a baseline: never
 commit them. Add them to the repository's `.gitignore`, or, to keep the
@@ -635,7 +591,7 @@ printf '%s\n' '.autoforge/' 'autoforge.yaml' 'autoforge.local.*' >> .git/info/ex
 ```
 
 AutoForge's other files (the lock, agent worktrees, scheduler namespaces,
-sandbox directories) are under `.git/autoforge/`, which git never tracks.
+SDK providers' state directories) are under `.git/autoforge/`, which git never tracks.
 
 ## Recommended settings for a repository you care about
 
@@ -643,13 +599,11 @@ sandbox directories) are under `.git/autoforge/`, which git never tracks.
    on a repository where you control who can comment. On a public
    repository, consider GitHub's interaction limits while a run is active.
 2. **Isolate the agent's user.** Run AutoForge as a dedicated OS user, or
-   in a VM or container, holding only the credentials it needs; or use
-   `sandbox.mode: required` on a Linux host that can enforce it (check with
-   `autoforge doctor`). Keep the `--config` file outside the repository,
-   its worktrees and every directory you give a provider read-write, which
-   that mode requires, and pass it to every command of a run, from the
-   same environment: a weaker `sandbox.mode` is refused
-   ([why](#the-outer-sandbox-is-opt-in-and-linux-only)).
+   in a VM or container, holding only the credentials it needs. AutoForge
+   has no sandbox of its own ([why](#there-is-no-outer-sandbox)). Keep the
+   `--config` file outside the repository and its worktrees, where an
+   agent is less likely to rewrite it, and pass it to every command of a
+   run.
 3. **Use dedicated, spend-limited model keys,** not the keys you use
    elsewhere, so that a leaked or misused key costs little and can be
    revoked alone.
@@ -681,5 +635,4 @@ sandbox directories) are under `.git/autoforge/`, which git never tracks.
    it was built from. The distribution is `autoforge-cli`; the `autoforge`
    distribution on PyPI is an unrelated project.
 9. **Run `autoforge doctor` first,** and read the launch environment, the
-   credential-looking allow-list entries, the credential preflight and the
-   sandbox rows.
+   credential-looking allow-list entries and the credential preflight.

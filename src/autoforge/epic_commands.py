@@ -99,6 +99,7 @@ from .run_namespace import (
     list_issue_namespaces,
     load_issue_namespace,
 )
+from .sandbox_pin import refuse_removed_pin, removed_pin
 from .scheduler import SPAWN_FAILURE_DETAILS
 from .scheduler_state import (
     ArchiveAction,
@@ -445,6 +446,16 @@ def categorize(
     claim = facts.open_claim
     resume = command(flags, "epic", "resume", epic_url)
     archive = command(flags, "epic", "archive", epic_url, str(facts.number))
+    pin = None if state is None else removed_pin(state)
+    # What a row that would continue the run says in place of how, for a run
+    # every worker, 'epic recheck' and 'unblock' refuse (#682).
+    abandon = (
+        ""
+        if pin is None
+        else f"the run is pinned to sandbox.mode {pin.describe()}, a mode removed with the outer "
+        "sandbox (#682), so no worker, 'epic recheck' or 'unblock' continues it: 'epic archive' "
+        "releases the issue, and 'epic resume' then starts a fresh run of it"
+    )
 
     def row(
         category: Category | None,
@@ -582,8 +593,8 @@ def categorize(
         return row(
             Category.CLAIMED,
             f"{_claim_line(claim)} is open and no live process holds its run lock ({phase}): "
-            "its scheduler ended without closing it; 'epic resume' classifies it",
-            steps=(resume,),
+            f"its scheduler ended without closing it; {abandon or _RESUME_CLASSIFIES}",
+            steps=(archive, resume) if abandon else (resume,),
         )
     settlement = None if classification is None else classification.settlement
     closed = verdict is not None and verdict.kind is VerdictKind.CLOSED
@@ -607,17 +618,30 @@ def categorize(
     if state is not None and state.phase is Phase.READY_FOR_MERGE:
         pr = state.current_pr_url or "its PR"
         recheck = command(flags, "epic", "recheck", epic_url, str(facts.number))
-        return row(
-            Category.READY_FOR_MERGE,
+        merge = (
             f"{pr} is at READY_FOR_MERGE: a human merges it (scheduler workers never "
             "merge); its dependents become ready once the issue is closed as completed. "
-            "After a push to the PR branch, 'epic recheck' on the issue, while no scheduler "
-            "runs (it takes the controller lock), reads the PR and sends one that moved back "
-            "to REVIEW; 'epic resume' then reviews the new head (#447)",
+        )
+        if abandon:
+            return row(
+                Category.READY_FOR_MERGE,
+                f"{merge}If the PR moved since its clean review, that review is not of what "
+                f"would be merged, and {abandon}",
+                steps=(archive, resume),
+            )
+        return row(
+            Category.READY_FOR_MERGE,
+            f"{merge}After a push to the PR branch, 'epic recheck' on the issue, while no "
+            "scheduler runs (it takes the controller lock), reads the PR and sends one that "
+            "moved back to REVIEW; 'epic resume' then reviews the new head (#447)",
             steps=(recheck, resume),
         )
     if state is not None and state.phase is Phase.BLOCKED and namespace is not None:
         reason = _bounded(state.block_reason or "no reason recorded", MAX_BLOCK_REASON_CHARS)
+        if abandon:
+            return row(
+                Category.BLOCKED, f"BLOCKED: {reason}. But {abandon}", steps=(archive, resume)
+            )
         unblock = command(
             flags,
             "--state-dir",
@@ -664,12 +688,16 @@ def categorize(
     if classification is not None and classification.kind is ClassificationKind.RESUMABLE:
         return row(
             Category.RESUMABLE,
-            f"{classification.detail}: the next admission resumes it",
-            steps=(resume,),
+            f"{classification.detail}: {abandon or 'the next admission resumes it'}",
+            steps=(archive, resume) if abandon else (resume,),
         )
     if verdict is not None and verdict.kind is VerdictKind.READY:
         return row(Category.READY, verdict.explain())
     return row(None, "a namespace holding no claim and no state: nothing to do")
+
+
+#: What a ``claimed`` row says its next step does.
+_RESUME_CLASSIFIES = "'epic resume' classifies it"
 
 
 def _settled(phase: Phase, settlement: Settlement) -> bool:
@@ -1737,7 +1765,10 @@ def recheck_issue(
        refused (StateTransitionError) with nothing read from GitHub.
     3. ``engine_for`` builds the engine on the namespace's state, which must
        load in READY_FOR_MERGE (else StateTransitionError, nothing read: a
-       step of another phase could launch an agent), run under
+       step of another phase could launch an agent) and not be pinned to a
+       removed ``sandbox.mode`` (else ConfigurationError, nothing read: every
+       worker refuses such a run, so a REVIEW it moved to could never run,
+       #682), run under
        ``l0`` with the merge gate forced closed, as a worker's
        (:meth:`ControllerEngine.run` with ``recheck_held=True``, one step):
        the PR's identity read, then its merge base when HEAD and base are
@@ -1796,6 +1827,14 @@ def recheck_issue(
         engine = engine_for(namespace)
         with engine.locked(held=l0):
             loaded = engine.load()
+            # Before the PR is read: a PR that moved would take the run to a
+            # REVIEW every worker refuses (#682).
+            refuse_removed_pin(
+                loaded,
+                (*RECHECK_COMMAND.split(), epic.canonical, str(issue)),
+                engine.cli_global_flags,
+                scheduler=True,
+            )
             if loaded.phase is not Phase.READY_FOR_MERGE:
                 # The classification above read the same file under the same
                 # locks; a state that no longer says READY_FOR_MERGE was not

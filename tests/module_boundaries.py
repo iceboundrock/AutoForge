@@ -656,7 +656,6 @@ DEFERRED_IMPORTS: Mapping[tuple[str, str], str] = {
     ("cli", "worker"): "worker renders a step with the CLI, and the CLI starts the worker",
     ("worker", "cli"): "the other half: print_step_outcome is the CLI's",
     ("config", "providers"): "a profile is validated by its adapter, and providers imports config",
-    ("doctor", "doctor_sandbox"): "doctor's sandbox rows are built from doctor's own row type",
     ("doctor_sandbox", "doctor"): "the other half: CheckResult is doctor's",
     ("errors", "validation"): "one error formats a PR URL, and validation imports errors",
     ("sandbox_bwrap", "executor"): "bwrap's probes run through the executor, which imports it",

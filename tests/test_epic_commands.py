@@ -1390,6 +1390,79 @@ def test_a_push_to_an_issue_settled_at_ready_for_merge_is_rechecked_and_reviewed
         assert pickle.load(f).merges == []
 
 
+def _pin_to_removed_mode(b: Bench, n: int) -> bytes:
+    """Issue ``n``'s run as one created before #682 under ``required``; its bytes."""
+    path = b.ns(n).state_file
+    state = b.state(n)
+    state.sandbox_pin = {**state.sandbox_pin, "mode": "required"}
+    save_state(state, path)
+    return path.read_bytes()
+
+
+def test_a_recheck_of_a_run_pinned_to_a_removed_mode_is_refused_with_nothing_changed(epic):
+    """#682 (PR #683): every worker refuses the run, so a recheck that took it to
+    REVIEW would leave it where nothing can review it. Its PR moved or not, the
+    recheck is refused before the PR is read, the checkpoint byte for byte as it
+    was, and both the refusal and 'epic status' name 'epic archive', which
+    releases the issue."""
+    e = epic()
+    b = e.b
+    b.issue(2, world=str(world(b, 2)))
+    assert e.run()[0] == 0
+    assert b.state(2).phase is Phase.READY_FOR_MERGE
+    before = _pin_to_removed_mode(b, 2)
+    archive, resume = e.command("epic", "archive", EPIC, "2"), e.command("epic", "resume", EPIC)
+    for moved in (False, True):
+        if moved:
+            _rebase_and_force_push(b, 2)
+        with _WorldEngines(b, 2) as engines:
+            code, out, err = e.cli("epic", "recheck", EPIC, "2")
+        assert code == 2, out
+        assert "is pinned to sandbox.mode required" in err
+        assert "'epic recheck' refuses before any phase executes; nothing was written" in err
+        assert f"'{archive}' releases the issue for the scheduler" in err
+        assert "continue with:" not in out and "run --force" not in err
+        assert engines.calls == [] and b.ns(2).state_file.read_bytes() == before
+    row = e.rows()[2]
+    assert row["category"] == "ready-for-merge" and row["next"] == [archive, resume]
+    assert "a human merges it" in row["detail"]
+    assert "a mode removed with the outer sandbox (#682)" in row["detail"]
+    assert "sends one that moved back to REVIEW" not in row["detail"]
+    code, out, _ = e.cli("epic", "archive", EPIC, "2")
+    assert code == 0 and not b.ns(2).state_file.exists(), out
+
+
+@pytest.mark.parametrize(
+    ("phase", "category"),
+    [(Phase.REVIEW, "resumable"), (None, "claimed"), (Phase.BLOCKED, "blocked")],
+)
+def test_epic_status_offers_only_the_archive_of_a_run_pinned_to_a_removed_mode(
+    epic, phase, category
+):
+    """#682 (PR #683): a row whose usual next step continues the run names
+    'epic archive' first, never an 'unblock' or a bare 'epic resume'; its
+    category is still what the scheduler reads."""
+    e = epic()
+    b = e.b
+    if phase is None:
+        _crashed_scheduler_leaving_an_open_claim(b)
+    else:
+        b.issue(2, world=str(world(b, 2)))
+        assert e.run()[0] == 0
+        state = b.state(2)
+        state.phase = phase
+        save_state(state, b.ns(2).state_file)
+    usual = e.rows()[2]
+    _pin_to_removed_mode(b, 2)
+    row = e.rows()[2]
+    assert usual["category"] == row["category"] == category
+    archive, resume = e.command("epic", "archive", EPIC, "2"), e.command("epic", "resume", EPIC)
+    assert archive not in usual["next"] and row["next"] == [archive, resume]
+    assert "a mode removed with the outer sandbox (#682)" in row["detail"]
+    for promise in ("the next admission resumes it", "'epic resume' classifies it", "re-enters a"):
+        assert promise not in row["detail"]
+
+
 def test_a_recheck_whose_step_blocks_the_run_exits_1_with_its_typed_stop(epic):
     """R2-F1: the step for a moved PR is held to the run's step budget, and a
     recheck that leaves the run BLOCKED is no success.

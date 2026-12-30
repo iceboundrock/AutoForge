@@ -85,19 +85,6 @@ level Pi would clamp ([Provider and model](#provider-model-and-thinking-level)).
   credential boundary**, which is why the store is preferred. Under
   `execution.env_allowlist_extra`, it would reach those commands too.
 
-**Under the outer sandbox.** With `sandbox.mode: required`, or `preferred`
-(its alias), the sandbox hides your home and refuses an agent directory
-that is, contains or lies inside `~/.pi/agent`
-([Pi policy](pi-policy.md) §8). A sandboxed Pi launch therefore needs a
-**dedicated `PI_CODING_AGENT_DIR` holding its own credential**: export
-`PI_CODING_AGENT_DIR=/absolute/path` in the shell that runs `autoforge`,
-and give Pi the key once with that variable set. Run `doctor` with it set
-as well: its auth row runs outside the sandbox, so without the variable it
-checks `~/.pi/agent` and can report `ready` for a credential a sandboxed
-launch cannot see. A forwarded `DEEPSEEK_API_KEY` is an ordinary
-allow-listed variable and passes into the sandbox too. Neither sandboxed
-route has been run against the real DeepSeek API yet.
-
 **What is checked, and when.** `doctor`'s auth row passes on
 `status ready` with `authType api_key` for provider `deepseek`. With
 `require_oauth: false` a launch runs no auth check of its own (that check
@@ -135,10 +122,7 @@ the sign-in outside Pi:
 
 Pi's agent directory is `$PI_CODING_AGENT_DIR` when that variable is set in
 the shell that runs `autoforge` (the launch passes it on), otherwise
-`~/.pi/agent`. Under `sandbox.mode: required` the sandbox hides your home,
-so give AutoForge an agent directory of its own: export
-`PI_CODING_AGENT_DIR=/absolute/path`, then run `pi` and `/login openai`
-once with it set ([Pi policy](pi-policy.md) §8).
+`~/.pi/agent`.
 
 ## A profile to copy
 
@@ -278,13 +262,10 @@ The [Pi policy](pi-policy.md) is authoritative. In short:
   default, as for the other providers; the agent directory's `SYSTEM.md`
   and `APPEND_SYSTEM.md` always load, which `doctor` warns about.
 - **Pi's tools run as you, unconfined.** Pi has no approval or permission
-  layer: a Pi profile is like Claude Code under `bypassPermissions`. Under
-  the default `sandbox.mode: disabled` its tools run with your UID and your
-  files, as every provider's do
+  layer: a Pi profile is like Claude Code under `bypassPermissions`. Its
+  tools run with your UID and your files, as every provider's do
   ([Security boundaries: agents run as you](security.md#agents-run-as-you)):
-  run unattended phases in a container, a VM or under a dedicated user, or
-  set `sandbox.mode: required` on Linux
-  ([Configuration: outer sandbox](configuration.md#outer-sandbox)). A tool
+  run unattended phases in a container, a VM or under a dedicated user. A tool
   command can read `auth.json` in Pi's agent directory, which Pi needs for
   its own credential, and the value of any key you forward; it gets no
   GitHub or git credential.
@@ -336,8 +317,7 @@ ADR 0002 §4b and the [Pi policy](pi-policy.md) §10 record:
 - **On Linux**, Pi meets the same bar as the other providers: what its
   tools leave running is killed at the end of each launch, and an
   unattended Pi run is supported under the conditions every unattended run
-  needs: a container, a VM, a dedicated user or `sandbox.mode: required`,
-  and a repository you trust.
+  needs: a container, a VM or a dedicated user, and a repository you trust.
 - **On every other platform**, and on a Linux host whose security policy
   denies the controller the child subreaper (no child subreaper either
   way), Pi is **attended only**. A process a Pi tool command backgrounds

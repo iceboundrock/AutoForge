@@ -98,6 +98,10 @@ CLAIM_TEXT: Mapping[str, str] = {
         "a plain unblock is refused while the review rounds are at their limit"
     ),
     "forbidden.decline-operator-actions": "declining the plan's operator actions is refused",
+    "forbidden.sandbox-pin": (
+        "step, resume, unblock and the EPIC scheduler's workers refuse a run pinned to a "
+        "removed sandbox.mode, whatever is repaired; only a new run goes on"
+    ),
     "forbidden.standalone-commands": (
         "run, step and resume refuse this state: it belongs to the EPIC scheduler"
     ),

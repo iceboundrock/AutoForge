@@ -34,14 +34,17 @@ from autoforge.locking import ControllerLock, IssueRunLock, repository_lock_path
 from autoforge.pr_description import PR_UPDATE_WORDS
 from autoforge.providers import AgentExecutionResult, ProviderRegistry, ScriptedProvider
 from autoforge.recovery_package import (
+    ABANDONED_REMEDY,
     CLAIM_AMBIGUOUS_UNBOUND,
     DIAGNOSES,
+    ENDED_REQUIRED,
     GUIDE_BLOCKED,
     GUIDE_PAUSE,
     GUIDE_PR_BODY,
     GUIDE_READY,
     GUIDE_REPLAN,
     GUIDE_RESUME,
+    GUIDE_SANDBOX,
     GUIDE_SCHEDULER,
     GUIDE_STATE,
     GUIDE_STOPPED,
@@ -1219,7 +1222,7 @@ def test_two_status_runs_over_one_state_print_the_same(tmp_state_dir, status_cli
 def test_the_human_block_labels_every_claim(tmp_state_dir, status_cli, capsys):
     eng = _k10_blocked(tmp_state_dir)
     rc, out, _ = status_cli(eng, "status", capsys=capsys)
-    block = out[out.index("\nRecovery (blocked; ") : out.index("\nOuter sandbox:")]
+    block = out[out.index("\nRecovery (blocked; ") : out.index("\nValidation evidence:")]
     assert "\n  diagnosis: [snapshot] operator-actions (operator_wait): " in block
     for title in ("proven:", "pending:", "forbidden:", "do not touch:", "next:"):
         assert f"\n  {title}\n" in block
@@ -1247,7 +1250,9 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
     ``validation`` parses GitHub URLs and reads nothing: a saved FIX plan's deferral to
     the run's own issue is told by issue identity, as FIX tells it (PR #470 R6-F1).
     ``pr_description`` holds K12's operator text, pure, so a recovery step words a
-    title-only update as the engine does (PR #653 R1-F2)."""
+    title-only update as the engine does (PR #653 R1-F2). ``sandbox_pin`` parses the
+    run's pin, pure, which ``state`` already imports: a run pinned to a removed mode is
+    offered no continuation (PR #683 R3)."""
     tree = ast.parse((SRC / "recovery_package.py").read_text())
     imported = set()
     for node in ast.walk(tree):
@@ -1266,6 +1271,7 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
         ".loop_guard",
         ".pr_description",
         ".redaction",
+        ".sandbox_pin",
         ".state",
         ".stop_classification",
         ".transitions",
@@ -1281,6 +1287,7 @@ def test_the_package_module_reads_nothing_and_decides_nothing():
         GUIDE_REPLAN,
         GUIDE_STOPPED,
         GUIDE_RESUME,
+        GUIDE_SANDBOX,
         GUIDE_STATE,
         GUIDE_READY,
         GUIDE_PR_BODY,
@@ -2488,7 +2495,7 @@ def _human_status(status_cli, eng, capsys) -> tuple[str, str, str]:
     rc, out, err = status_cli(eng, "status", capsys=capsys)
     assert rc == 0, err
     start = out.index("\nRecovery (")
-    end = out.index("\nOuter sandbox:", start)
+    end = out.index("\nValidation evidence:", start)
     return out, out[start:end], out[:start] + out[end:]
 
 
@@ -2787,7 +2794,7 @@ def test_repeated_spaces_in_the_state_and_configuration_paths_survive_the_whole_
     rc, out, err = status_cli(eng, *flags, "status", capsys=capsys)
     assert rc == 0, err
     start = out.index("\nRecovery (")
-    block = out[start : out.index("\nOuter sandbox:", start)]
+    block = out[start : out.index("\nValidation evidence:", start)]
     assert _displayed_commands(block) == commands
     assert "state with spaces" not in out and "conf dir" not in out
     assert "autoforge config.yaml" not in out
@@ -3222,6 +3229,80 @@ def test_a_context_only_fix_plan_is_kept_and_named_as_saved(tmp_state_dir):
     [journal] = [c for c in package.preserve if c.key == "journal"]
     assert "(its completion context; no effect record)" in journal.text
     assert package.diagnosis["meaning"].startswith("the saved FIX plan of review round 1")
+
+
+@pytest.mark.parametrize("scheduler", [False, True, None])
+@pytest.mark.parametrize(
+    "scenario",
+    # The two left out are not BLOCKED.
+    sorted(set(HUMAN_SCENARIOS) - {"k10-kept-by-a-failed-run", "k12-saved-in-a-fix-that-died"}),
+)
+def test_a_blocked_run_pinned_to_a_removed_mode_is_only_abandoned(
+    tmp_state_dir, scenario, scheduler
+):
+    """#682 (PR #683): whatever blocked it, and with whatever plan saved, the
+    package of a run every command refuses keeps the cause and what to
+    preserve, and neither its remedy, its steps nor what it says of a saved
+    plan promises an 'unblock' or a 'resume'; what is pending asks for nothing."""
+    eng = HUMAN_SCENARIOS[scenario](tmp_state_dir)
+    state = load_state(eng.paths.state_file)
+
+    def package(mode):
+        state.sandbox_pin = SandboxPin(mode, SOURCE_CREATED, state.created_at).to_dict()
+        stop = classify_state(state, scheduler=scheduler)
+        return build_package(stop, state, commands=_commands_of(eng), policy=_POLICY)
+
+    was, now = package("disabled"), package("required")
+    assert now.diagnosis == {**was.diagnosis, "remedy": ABANDONED_REMEDY}
+    assert "Start a new run" in ABANDONED_REMEDY and "'epic archive'" in ABANDONED_REMEDY
+    [step] = now.next
+    for word in ("unblock", "resume"):
+        assert word not in step.command + step.text
+        assert not [c for c in now.preserve if word in c.text]
+    assert "sandbox-pin" in [c.key for c in now.forbidden]
+    # Every fact of a record stays (its id, state, digest and conflict); only what it
+    # would wait for goes.
+    assert now.pending == tuple(replace(p, required=ENDED_REQUIRED) for p in was.pending)
+    assert not [c for c in now.preserve if "restore" in c.text or "decline" in c.text]
+    assert {c.key for c in was.preserve if c.key in ("journal", "worktree")} <= {
+        c.key for c in now.preserve
+    }
+
+
+@pytest.mark.parametrize("ended", ["removed-pin", "failed"])
+def test_an_ended_run_asks_for_no_edit_of_a_description_changed_since(
+    tmp_state_dir, status_cli, capsys, ended
+):
+    """PR #683: a verified description a human edited since, in a run no command
+    continues (pinned to a removed mode, or FAILED). ``status`` keeps the action, its
+    digest and the unpushed candidate, and asks neither for the payload back over the
+    human's edit nor for a decline that 'unblock' refuses, in JSON and in the human
+    Recovery block alike."""
+    eng = _k12_verified_then_edited(tmp_state_dir)
+    record = _k12(eng)
+    action, digest = record.action_id, (record.observed or {})["body_sha256"]
+    state = load_state(eng.paths.state_file)
+    if ended == "failed":
+        state.phase = Phase.FAILED
+    else:
+        state.sandbox_pin = SandboxPin("required", SOURCE_CREATED, state.created_at).to_dict()
+    save_state(state, eng.paths.state_file)
+    package = _recovery(status_cli, eng, capsys)
+    [kept] = [c for c in package["preserve"] if c["key"] == f"evidence-{action}"]
+    assert digest in kept["text"] and "no command completes the plan" in kept["text"]
+    [tree] = [c for c in package["preserve"] if c["key"] == "worktree"]
+    assert _push_sha(eng) in tree["text"]
+    assert {p["required"] for p in package["pending"]} == {ENDED_REQUIRED}
+    if ended == "removed-pin":
+        assert "that edit stays as it is" in kept["text"]
+        [pending] = [p for p in package["pending"] if p["action_id"] == action]
+        assert pending["state"] == "changed_after_verification" and digest in pending["observed"]
+    rc, out, err = status_cli(eng, "status", capsys=capsys)
+    assert rc == 0, err
+    block = out[out.index("\nRecovery") :]
+    assert digest in block and _push_sha(eng) in block
+    for ask in ("restore", "back to exactly the payload", "decline", "FIX again"):
+        assert ask not in block, ask
 
 
 @pytest.mark.parametrize(

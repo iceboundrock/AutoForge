@@ -380,6 +380,7 @@ CLAIM_KEYS = frozenset(
         "journal",
         "replan-journal",
         "resume",
+        "sandbox-pin",
         "standalone-commands",
         "unblock",
         "unblock-budget",

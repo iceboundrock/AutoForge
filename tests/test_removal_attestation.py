@@ -17,10 +17,12 @@ So a test that is renamed or deleted takes the record with it, instead of
 leaving it attesting coverage the suite no longer has. Whether each named
 test passes is the suite's own business: they run in it.
 
-The one exception is the tests of D8's per-label rules, which #637's
-protocol-23 baseline replaced with one refusal of every older label. The
-record's status line pins them to the last commit that holds them, and the
-exemption holds only while each stays named and stays gone.
+Two exceptions: the tests of D8's per-label rules, which #637's
+protocol-23 baseline replaced with one refusal of every older label, and
+the tests of a pin to `required` or `preferred`, which #682 removed with
+the outer sandbox. The record's status line pins each set to the last
+commit that holds it, and the exemption holds only while each test stays
+named and stays gone.
 
 Three of the exit criteria are held by documents, not code, and the last
 tests here hold those documents: the legacy guide stays gone and nothing
@@ -197,9 +199,21 @@ REMOVED_WITH_THE_PROTOCOL_23_BASELINE = {
 }
 
 
+# The tests C.6 or D.1 names for a pin to `required` or `preferred` refusing
+# `disabled` and for `preferred` in the configuration and the pin, which #682
+# removed with the outer sandbox. The record's status line pins them to
+# 74ef889d, the last commit that holds them.
+REMOVED_WITH_THE_OUTER_SANDBOX = {
+    ("tests/test_config.py", "test_preferred_refuses_unenforced_exactly_as_required_does"),
+    ("tests/test_sandbox_pin.py", "test_a_remote_run_moves_between_required_and_preferred_freely"),
+    ("tests/test_sandbox_pin.py", "test_a_remote_run_refuses_disabled_with_nothing_written"),
+}
+REMOVED = REMOVED_WITH_THE_PROTOCOL_23_BASELINE | REMOVED_WITH_THE_OUTER_SANDBOX
+
+
 @pytest.mark.parametrize(
     "module, function",
-    [ref for ref in _named_tests() if ref not in REMOVED_WITH_THE_PROTOCOL_23_BASELINE],
+    [ref for ref in _named_tests() if ref not in REMOVED],
     ids=lambda value: value,
 )
 def test_every_test_an_attestation_names_exists(module: str, function: str):
@@ -208,12 +222,27 @@ def test_every_test_an_attestation_names_exists(module: str, function: str):
     assert function in _test_functions(module), f"{module} defines no {function}"
 
 
-def test_the_tests_637_removed_stay_named_and_gone_and_the_record_says_so():
+@pytest.mark.parametrize(
+    "removed, line, commit",
+    [
+        (
+            REMOVED_WITH_THE_PROTOCOL_23_BASELINE,
+            "*Protocol 23 baseline since (2026-12-03, #637):*",
+            "4bcda83",
+        ),
+        (
+            REMOVED_WITH_THE_OUTER_SANDBOX,
+            "*Outer sandbox removed since (2026-12-29, #682):*",
+            "74ef889d",
+        ),
+    ],
+    ids=["637", "682"],
+)
+def test_the_removed_tests_stay_named_and_gone_and_the_record_says_so(removed, line, commit):
     """The exemption is exact: each exempted test is still named by C.6 or
     D.1 and is no test of the suite, every attestation and every met
     criterion still names a test that exists, and the status line pins the
     removal to the last commit that holds those tests."""
-    removed = REMOVED_WITH_THE_PROTOCOL_23_BASELINE
     assert sorted(removed - set(_named_tests())) == []
     assert (
         sorted(
@@ -224,12 +253,12 @@ def test_the_tests_637_removed_stay_named_and_gone_and_the_record_says_so():
         == []
     )
     for invariant, tests in attestations(_record()).items():
-        assert set(tests) - removed, f"{invariant!r} names no test that exists"
+        assert set(tests) - REMOVED, f"{invariant!r} names no test that exists"
     for criterion, (verdict, tests) in exit_criteria(_record()).items():
-        assert verdict == "Open" or set(tests) - removed, f"{criterion!r} names no test that exists"
+        assert verdict == "Open" or set(tests) - REMOVED, f"{criterion!r} names no test that exists"
     status = _record().split("\n- **Decides:**", 1)[0]
-    assert "*Protocol 23 baseline since (2026-12-03, #637):*" in status
-    assert "`4bcda83`" in status
+    assert line in status
+    assert f"`{commit}`" in status
 
 
 def test_the_reader_refuses_what_it_should_not_take_for_an_attestation():

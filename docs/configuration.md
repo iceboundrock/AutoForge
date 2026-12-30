@@ -25,19 +25,8 @@ and `autoforge.local.*`; the repository you run AutoForge on does not, so
 add them, and the state directory `.autoforge/`, to its `.gitignore` or to
 `.git/info/exclude`
 ([Security boundaries](security.md#keep-autoforges-files-out-of-git)).
-Do not commit a config that names credentials or local paths. Under
-`sandbox.mode: required` or `preferred`, keep the file outside the
-repository, every worktree of it and every directory a provider is given
-read-write (a dedicated `CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR` or
-OpenCode database directory), for example in `~/.config/autoforge/`: an
-enforced launch writes those directories, the next command reads the file
-again, and so every command, and `autoforge doctor`, refuses a file there
-(one whose path passes through them, by a symbolic link or before a `..`,
-or with a second hard link, included), naming it and the fix. Pass the
-same file to every command of a run: the run is pinned to the
-`sandbox.mode` it was created under, and a command under a weaker one, the
-built-in `disabled` of a command without `--config` included, is refused
-unless repeated with `--accept-config-change` ([Security boundaries](security.md#the-outer-sandbox-is-opt-in-and-linux-only)).
+Do not commit a config that names credentials or local paths. Pass the
+same file to every command of a run.
 
 Edit the file to change model identifiers, effort, agent limits and provider
 options without touching controller source. Provider-specific flags are
@@ -217,7 +206,7 @@ probe file it creates and removes there.
 | `github` | the `gh` binary (a relative path, and a relative `PATH` entry a bare name is found through, is resolved against the directory AutoForge starts in: every `gh` runs in an empty directory of its own) and its timeout | [GitHub safety](agent-guides/github-safety.md#controller-owned-effects) |
 | `validation` | REMOTE candidate validation (#172): `commands` (argv lists, empty by default), `scope` (`candidate-tree`, the only value) | [Candidate validation](#candidate-validation) below, [State and recovery](agent-guides/state-and-recovery.md#validation-evidence) |
 | `scheduler` | the parallel EPIC scheduler (#182, `autoforge epic`): `max_parallel` (1-4, default 2; `epic run --max-parallel` overrides it), `poll_interval_seconds` (15-3600, default 60), `stop_grace_seconds` (10-600, default 30) | [Parallel EPIC scheduler](#parallel-epic-scheduler) below, [Workflow](agent-guides/workflow.md#scheduler-execution-policy) |
-| `sandbox` | the outer sandbox (#168, #169): `mode` (`disabled`, the default, `preferred` or `required`), `validation_network` and `premerge_network` (`host`, the default, or `isolated`), `read_only_paths` | [Outer sandbox](#outer-sandbox) below, [Architecture](agent-guides/architecture.md#launch-routing-adr-0005-168) |
+| `sandbox` | `mode: disabled`, the only value; the outer sandbox and its other keys were removed (#682) and are refused | [Outer sandbox](#outer-sandbox) below |
 
 ## Profiles
 
@@ -250,10 +239,8 @@ command that restores the recorded one. `--accept-config-change` makes the
 new values the run's, and the change is recorded in the run log. Every
 other key (a profile's `command`, `extra_args` and `options`, the loop
 bounds, the merge gate, the agent environment) may change between
-commands, except that `sandbox.mode` may not weaken: every run is pinned
-to the mode it was created under, and the same commands
-refuse a weaker one with the same opt-in (#280,
-[Outer sandbox](#outer-sandbox)). A run refuses, before any state is written, a
+commands. A run pinned to a removed `sandbox.mode` is refused whatever the
+command says ([Outer sandbox](#outer-sandbox)). A run refuses, before any state is written, a
 configuration the record could not hold: a `provider`, `model` or `effort`
 over 512 characters, or an `update_epic` limit that is not a positive
 integer (`doctor` reports it). See
@@ -1129,10 +1116,9 @@ validation:
   stops at the first command that does not pass, and every export is
   discarded. The commands get the repository commands' allow-list
   ([Agent environment](#agent-environment)), no GitHub or git credential, the
-  wall-clock limit `execution.command_timeout_seconds`, and orphan containment; under
-  `sandbox.mode: required` or its alias `preferred` they run inside the
-  outer sandbox as the pre-merge export does (`sandbox.validation_network`
-  sets their network), or are refused.
+  wall-clock limit `execution.command_timeout_seconds`, and orphan
+  containment. They run as your UID with the host network: there is no
+  outer sandbox ([Outer sandbox](#outer-sandbox)).
 - **What it records.** Every command that runs leaves a `ValidationRecord`
   in `state.json`: the candidate, the definition, policy P, the outcome
   (`PASS` for exit 0, `FAIL` for any other exit, exit 127 included,
@@ -1146,8 +1132,8 @@ validation:
   PR head before the reviewer launches and shows it to the reviewer
   ([Workflow](agent-guides/workflow.md#candidate-validation-gates)). A
   record is reused for the same commit, definition and policy, so a
-  commit is validated once; changing a command, the timeout or the sandbox
-  mode validates it again. `doctor` and the dry-run plan list the
+  commit is validated once; changing a command or the timeout validates it
+  again. `doctor` and the dry-run plan list the
   definitions and the policy and run none of them.
   `merge.verification_commands` is unchanged and separate.
 - **Bounds.** At most 16 commands; each at most 32 non-blank argv elements,
@@ -1162,9 +1148,9 @@ validation:
   line.
 - **What withdraws evidence.** A record applies to a later check only for
   the same candidate, the same definition (its argv and its position in
-  the list) and the same policy P. P is `sandbox.mode`, the outer
-  sandbox's path-independent template (under `disabled` a fixed "no
-  sandbox" one), the names in the repository commands' allow-list, the
+  the list) and the same policy P. P is `sandbox.mode` (`disabled`), a
+  fixed "no sandbox" template, the names in the repository commands'
+  allow-list, the
   timeout, orphan containment and how the candidate is materialized. Changing
   any of them, `execution.command_timeout_seconds`,
   `execution.env_allowlist_extra` and `execution.command_env_allowlist_extra`
@@ -1175,258 +1161,46 @@ validation:
   refuses (`BLOCKED`, naming the policy or set digest) until the
   configuration is restored or a new round runs under it
   ([Running the remote workflow](usage.md#candidate-validation-evidence)).
-  Under `disabled` every validator runs
-  unsandboxed as your UID and its record says `enforced: false`. Under
-  `required` or `preferred`, a record applies only when its launch was
-  enforced.
+  Every validator runs unsandboxed as your UID, and its record says
+  `enforced: false`.
 
 ## Outer sandbox
 
-`sandbox:` (#168,
-[ADR 0005](adr/0005-outer-sandbox-and-host-resource-capability-model.md))
-decides whether what AutoForge launches also runs inside an OS-enforced
-filesystem, process and IPC boundary, on top of the logical isolation
-above:
+The outer sandbox (`sandbox.mode: required`, bubblewrap and Landlock on
+Linux, [ADR 0005](adr/0005-outer-sandbox-and-host-resource-capability-model.md))
+was removed in #682 ([ADR 0016](adr/0016-positioning-small-slices-unforgeable-evidence-and-human-decision-points.md)
+§12). One value is left:
 
 ```yaml
 sandbox:
-  mode: disabled              # disabled | preferred | required
-  validation_network: host    # host | isolated: validation.commands
-  premerge_network: host      # host | isolated: merge.verification_commands
-  read_only_paths: []         # absolute paths every launch sees read-only (#169)
+  mode: disabled   # the only value, and the default
 ```
 
-Three terms are used throughout, and never interchangeably: **logical
-isolation** (the per-issue worktree, the controller's own `gh`, git and
-shell configuration, the environment allow-list: what every mode has),
-the **outer sandbox** (the OS-enforced boundary ADR 0005 describes), and
-**enforced**, which a launch is only when it ran inside the outer sandbox
-(its execution record says `sandbox.enforced: true`).
+`disabled` is **logical isolation** only: the per-issue worktree, the
+allow-listed environment, and the controller's own `gh`, git and shell
+configuration. Agents and repository-defined commands run as your UID,
+and no launch is sandboxed or enforced
+([Security boundaries](security.md#there-is-no-outer-sandbox)).
 
-- **`mode: disabled`** (the default) launches as before: logical isolation
-  only, so an agent can still read and write by absolute path whatever your
-  UID can. The plan, `status` and `doctor` say "logical isolation only", and
-  `doctor` reports it as a risk (a WARN row). The controller's git
-  hardening (binding the issue worktree through the registry, reading its
-  `HEAD` through the git common dir, the strict object import; ADR 0005
-  D6.3–D6.5) applies in this mode too
-  ([GitHub safety](agent-guides/github-safety.md#threat-model)).
-- **`mode: required`** runs every agent launch of every provider (Pi's
-  per-launch auth preflight included), every `validation.commands` entry
-  and every `merge.verification_commands` entry inside the outer sandbox,
-  or refuses it; nothing falls back to running without one (D12.1). It
-  needs Linux, `bwrap` on `PATH`, unprivileged user, PID and IPC
-  namespaces, a new procfs, unprivileged overlay mounts, and Landlock ABI 6
-  (Linux 6.12 or later).
-- **`mode: preferred`** is an alias of `required`: enforced where the host
-  can enforce, refused where it cannot, never falling back to logical
-  isolation.
-
-**The pre-launch gate.** Under `required` or `preferred`, the first step
-that may launch an agent or a repository-defined command establishes
-whether this host can enforce, with one real minimal
-launch (the capability probe, D14.1), before anything of the step is
-saved, charged or spawned. A host that cannot is refused there with a
-configuration error (`SandboxCapabilityError`, exit 2) that names the
-missing capability (`bwrap` missing, the user, PID or IPC namespace, the
-new procfs, a bind mount, the overlay, Landlock) and the alternative
-(`sandbox.mode: disabled`); the run's state is byte-identical and nothing
-needs recovery. The answer is kept for the
-controller process, never across processes, so a host made capable is seen
-by the next `resume`. A step that launches nothing (INITIALIZING, a
-READY_FOR_MERGE without pre-merge commands) is not gated. `disabled` runs
-no probe. After the gate, a launch the backend still fails to set up is a
-spawn failure, as before (the attempt is charged; D10.8):
-
-  - an agent: `SandboxLaunchRefusedError`, an `ExecutionError` handled like
-    an executable that cannot be spawned. Nothing ran, the phase is
-    unchanged and `resume` launches it again;
-  - a validation command: not run and no record made, so the candidate is
-    not validated and nothing is pushed or published;
-  - a pre-merge verification command: not run, so the merge gate blocks
-    (`BLOCKED`, "Nothing was merged or counted"), as for a failing command.
-
-- **`validation_network` and `premerge_network: isolated`** run that kind
-  of command in a network namespace of its own: the host's loopback
-  services, its abstract sockets and every download are unreachable, which
-  is why it is opt-in (D9.2). Agents always share the host network. Both
-  keys are read only when the sandbox is enabled.
-- **`read_only_paths`** (D15.4) are absolute paths every launch of every
-  class sees read-only, at the same path: a toolchain or interpreter outside
-  `/usr` (a Linuxbrew prefix, `/opt/...`), a corporate CA bundle, a registry
-  configuration such as `~/.npmrc`. One under your home appears at the same
-  place inside the private home. Each is refused at load when it is
-  relative or not normalized, is your home or one of its ancestors (`/`
-  included), is, contains or lies inside a forbidden source (`~/.ssh`,
-  `~/.gnupg`, `~/.netrc`, the `gh` and git configuration, the keyrings, the
-  password store, `/run`, `$XDG_RUNTIME_DIR`), resolves through a link to
-  one, lies under `/proc`, `/dev` or `/sys`, is neither a directory nor a
-  regular file, or overlaps another entry. One that overlaps what no launch
-  may see (the state directory, the lock, `<git common dir>/autoforge`,
-  another worktree, the operator's checkout) is refused before the first
-  launch, and `doctor` names it. There are no operator-declared
-  writable paths. **A token in a projected file (a registry token in
-  `~/.npmrc`) is readable by every tool in the sandbox**, agent and
-  repository command alike.
-
-Any other `mode` value is a load error. The dry-run plan shows the mode and
-what it does, then the compiled policy for each launch class the run can
-make (the REMOTE agent and the export command), by role, with your
-`read_only_paths`; a dry run runs no probe, so its plan is the same on
-every host. `status` shows the mode and what it means, without probing.
-`doctor` shows the capability result and what the mode will do on this
-host ([Usage: outer sandbox](usage.md#outer-sandbox)).
-Every run is pinned to the mode it was created under (#280, D15.3 as
-amended):
-
-- a later `step`, `resume` or `unblock` under a **weaker** mode is refused
-  before any phase executes, with nothing written, naming the pinned mode,
-  this command's and the two ways on. Weaker is what a launch gets:
-  `preferred` is `required`, so only `disabled` is weaker. A command run
-  without the run's `--config` falls back to the built-in `disabled`, and
-  is refused like any other;
-- repeated with `--accept-config-change`, the command writes the change to
-  the run log (a `<PHASE>-config-change` record naming the pin it
-  replaces) before anything else, pins the run to the weaker mode, and
-  continues;
-- a **stronger** mode is pinned with the command's next save, so going
-  back down is a weaker mode like any other;
-- a run created without a pin (`run` and a scheduler's worker pin every
-  run they create) is not checked once, and is pinned to the mode its
-  first `step`, `resume` or `unblock` runs under.
-
-`status` shows the pin and whether this configuration's mode keeps it. The
-pin records configuration, never enforcement: whether a launch ran inside
-the sandbox stays its execution record's, and a host that can no longer
-enforce `required` is refused at the gate as before.
-
-Under `required` or `preferred` the `--config` file itself must lie
-outside every directory an enforced launch writes and keeps: the checkout,
-every worktree registered to the repository (the agent worktrees
-included), the repository's sandbox directories, and every directory a
-provider's own declaration gives its launches read-write (a dedicated
-`CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, or the directory of an
-absolute `OPENCODE_DB`). The providers' directories are those every
-provider AutoForge knows would be given under the environment the command
-runs in, whether or not a profile of the file names it: an agent that
-rewrote the file could name it. A file in one of these, one reached
-through a symbolic link in one of them, and one with a second hard link
-are refused by every command (exit 2, nothing run, launched or written),
-by a scheduler's worker, and by `doctor`'s config row, which then runs
-none of the commands the file names ([Security boundaries](security.md#the-outer-sandbox-is-opt-in-and-linux-only)).
-A provider directory given only under another environment than the
-command's is not known to it, so run every command of a run from the same
-environment. The path is checked as given, the way the command opens it,
-never tidied first: in `alias/../autoforge.yaml` the `..` is taken where
-the link `alias` leads, and a path that looks up a name in one of those
-directories is refused even when a `..` leads back out of it, since an
-agent can replace what it looks up there. A relative path is followed
-from the current directory.
-
-**What a sandboxed launch sees.** An empty root, then only what ADR 0005
-§2.5 grants its launch class
-([Architecture](agent-guides/architecture.md#launch-routing-adr-0005-168)):
-the system runtime (`/usr`, `/etc`, `/bin`, `/lib`, `/lib64`, `/sbin`,
-DNS); an empty private home at your home's path and a private `/tmp`, both
-discarded when the launch ends; the launch's workspace; the read-only
-directory holding the per-launch `gh`, git and shell configuration
-([Agent environment](#agent-environment)); and, for an agent, its provider
-CLI's install root and what the provider declares (below). Everything else
-is absent: the rest of your home (`~/.config/gh`, `~/.ssh`, keyrings and
-every credential file), `/run` and `$XDG_RUNTIME_DIR`, `/opt`, `/var`,
-other repositories, the state directory, the run logs, the lock, the other
-worktrees and, from a REMOTE agent, your checkout.
-
-- **Workspaces.** A REMOTE agent writes its issue worktree; the
-  repository's shared git metadata (references, configuration, hooks,
-  existing objects) is read-only, and its commits land in the issue's
-  private object directory, which the controller imports
-  ([State and recovery](agent-guides/state-and-recovery.md#runtime-artifacts)).
-  A validation or pre-merge command sees the exported tree and nothing else
-  of the repository.
-- **Caches.** `~/.cache` inside is a persistent, controller-owned cache for
-  the launches that produce a change (`ANALYZE_EXECUTE`, `FIX`,
-  `REPLAN_REEXECUTE`), one per issue. Every other agent launch (`REVIEW`,
-  `UPDATE_EPIC`) and a validation or pre-merge command get only the one in
-  their private home, so a
-  reviewer never loads what an implementer left there. Your own `~/.cache`
-  is never visible. So a launch that gets the persistent cache refuses a
-  provider CLI or a provider's directory (`PI_CODING_AGENT_DIR`, say) that
-  lies under your `~/.cache`, naming the path, the rule (C6), the cache
-  directory and `~/.cache`; install it elsewhere.
-- **Toolchains.** A tool installed under your home (`~/.local/bin`, a
-  version manager) or in `/opt` is not visible to an agent's tools or to a
-  repository command, and `PATH` loses those entries: only the provider
-  CLI's install root and, for a script, its interpreter's are projected.
-  A provider CLI that is a script whose absolute `#!` line reaches its
-  interpreter, or `env`, through links (Homebrew's `opt/` into `Cellar/`)
-  is launched as written: each link on the way is recreated inside, and
-  nothing beside it is visible. Declare such a tool's directory in
-  `sandbox.read_only_paths` (above) to make it visible read-only; without
-  one, a validation or pre-merge command must find what it runs under
-  `/usr` or in the workspace.
-- **Environment.** A path-valued variable AutoForge knows (the CA-bundle
-  names, the per-launch configuration it sets, the provider's own) is unset
-  when what it names is not visible inside, and `PATH` keeps only its
-  visible entries (D8.2); the run log names each unset variable. A value,
-  or a `PATH` entry, that reaches what it names through a link the sandbox
-  does not show (one in your home, say) is set to where that is inside,
-  and so is one naming the cache directory, which appears at `~/.cache`.
-
-**What it does not change.** The launch still runs as your UID. An agent
-shares the host network: loopback services that act on request (a
-debugger port, a container daemon on TCP, a development server) are an
-escape, not only an exposure (ADR 0005 §2.2). Every tool in the sandbox can
-read the model credential the provider is given (D7.4). The repository and
-your unpushed work in the shared git directory (unpushed branches' objects,
-reflogs, `refs/stash`) stay readable (D6.7).
-
-### Provider credentials under `required`
-
-The private home starts empty, so a provider finds only the credential its
-adapter declares (ADR 0005 D7.1); AutoForge never reads, copies or logs its
-contents. A writable credential directory may never be the CLI's own
-configuration root, where a sandboxed agent could plant what your next
-unsandboxed session runs (D7.2): the launch is refused, naming the path and
-the rule. A login kept only in a keyring cannot be projected, and the
-policy refuses one declared (D7.2); none of the three adapters declares
-one.
-
-- **Claude Code.** `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
-  `CLAUDE_CODE_OAUTH_TOKEN` pass as variables. With an absolute
-  `CLAUDE_CONFIG_DIR`, that directory is writable where it resolves (the
-  variable names it there inside, also when you set it to a link) and the
-  CLI keeps and refreshes its login there; one that is, contains or lies
-  inside `~/.claude` is refused. Without it, only
-  `~/.claude/.credentials.json` and `~/.claude/settings.json` are projected,
-  read-only, when present, at those paths, also when they are links to
-  files elsewhere (a dotfiles directory, which stays hidden): the CLI
-  cannot write a refreshed subscription token back, and nothing else of
-  `~/.claude` or `~/.claude.json` is visible. For unattended runs under `required`, give AutoForge a
-  dedicated `CLAUDE_CONFIG_DIR` (log in once with it set) or a token
-  variable (`claude setup-token` prints one for `CLAUDE_CODE_OAUTH_TOKEN`).
-- **OpenCode.** Its per-launch empty `OPENCODE_CONFIG_DIR` is writable, and
-  the `*_API_KEY` variables the allow-list passes reach it. With an
-  absolute `OPENCODE_DB` (the database of its own that
-  [Agent environment](#agent-environment) recommends), the database's
-  directory is writable where it resolves (`OPENCODE_DB` names the
-  database there inside), so the login made with it set
-  (`opencode auth login`) is visible; a directory that is, contains or lies
-  inside OpenCode's own configuration, data or cache directory
-  (`~/.config/opencode`, `~/.local/share/opencode`, `~/.cache/opencode`) is
-  refused. Without it, the login in your data directory is not visible, and
-  a relative or `:memory:` database lives in the private home: use the
-  provider's API-key variable.
-- **Pi.** An absolute `PI_CODING_AGENT_DIR` is writable where it resolves,
-  and the variable names it there inside, also when you set it to a link;
-  Pi rewrites `auth.json` and `models-store.json` at startup; one
-  that is, contains or lies inside `~/.pi/agent` is refused. Without it Pi
-  finds no sign-in inside, and with `require_oauth` (the default) its auth
-  preflight, run in the same sandbox, refuses the launch
-  ([Pi policy](pi-policy.md) §8).
-
-A writable credential directory is shared by every launch that projects
-it, across issues and roles, so dedicate it to AutoForge's launches.
+- **Refused at load, with the reason:** `sandbox.mode: required` or
+  `preferred`, and the keys only an enforced launch read,
+  `sandbox.validation_network`, `sandbox.premerge_network` and
+  `sandbox.read_only_paths`, whatever their value. A configuration
+  copied from an older `autoforge.example.yaml` sets all three: delete
+  them.
+- **A run pinned to a removed mode.** A run records the `sandbox.mode` it
+  was created under (#280). One created under `required` or `preferred`
+  is refused by `step`, `resume`, `unblock`, `rebind-epic` and
+  `epic recheck`, `--accept-config-change` or not, in every phase and with
+  nothing written. Start a new run:
+  `run --issue ... --force` for a standalone run, given the `--config`
+  and `--state-dir` the old run used (`--force` replaces the run of the
+  state directory it selects, whichever that is), `epic archive` for an
+  issue of a scheduler's namespace. `status` shows the pin. The state file is unchanged, so no
+  protocol number changes.
+- **What holds in every mode.** The controller reads an issue worktree's
+  HEAD through the git common dir and imports the agent's objects
+  strictly (ADR 0005 D6.3, D6.5).
 
 ### The retired `sandbox.container` section
 

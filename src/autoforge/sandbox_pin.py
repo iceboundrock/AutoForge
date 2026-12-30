@@ -16,8 +16,19 @@ keeps such a file out of every tree a launch writes; this pin makes a
 weaker mode, however it came about, a decision the operator takes in the
 open.
 
-The rule
---------
+The rule since the outer sandbox's removal (#682)
+--------------------------------------------------
+
+A configuration can name only ``disabled`` now, so every new run pins it.
+A run pinned to ``required`` or ``preferred`` is refused by every ``step``,
+``resume`` and ``unblock``, and by a scheduler's worker, in every phase and
+before anything else they do with the run (:func:`removed_mode_refusal`),
+whatever the command says: continuing under ``disabled`` would be the downgrade this
+module exists to keep from happening unseen, and no configuration can
+restore the pinned mode. The loader still reads every mode and every
+source, so such a run is shown and abandoned, and no protocol changes. The
+rest of this section is the rule as #280 made it; its downgrade and
+strengthen branches can no longer be reached from a configuration file.
 
 A run records the mode it is created under (``state.sandbox_pin``). Each
 ``step``, ``resume`` and ``unblock``, and a scheduler worker resuming an
@@ -66,11 +77,16 @@ schema the parser does not know is refused.
 
 from __future__ import annotations
 
+import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .config import SANDBOX_MODES, SANDBOX_PREFERRED, SANDBOX_REQUIRED
+from .config import SANDBOX_MODES, SANDBOX_PREFERRED, SANDBOX_REMOVED_MODES, SANDBOX_REQUIRED
 from .errors import ConfigurationError, StateError
+
+if TYPE_CHECKING:
+    from .state import AutoForgeState
 
 #: Schema of the persisted pin. A sandbox fact added later takes a new
 #: schema whose parser also reads this one (see "The record" above).
@@ -118,6 +134,11 @@ class SandboxPin:
         now, pinned = mode_strength(mode), mode_strength(self.mode)
         return (now > pinned) - (now < pinned)
 
+    @property
+    def removed(self) -> bool:
+        """The pin names a mode the outer sandbox's removal took (#682)."""
+        return self.mode in SANDBOX_REMOVED_MODES
+
     def describe(self) -> str:
         """The pin as ``status`` and a refusal show it."""
         return f"{self.mode} ({self.source} {self.recorded_at})"
@@ -164,3 +185,85 @@ class SandboxPin:
                 "characters"
             )
         return cls(mode=mode, source=source, recorded_at=at)
+
+
+def removed_pin(state: AutoForgeState) -> SandboxPin | None:
+    """``state``'s pin when it names a mode the outer sandbox's removal took (#682), else None.
+
+    The one test of a run no command continues: what refuses such a run
+    (:func:`refuse_removed_pin`) and what advises about it (the stop's routes,
+    ``status``'s recovery package, ``epic status``) all ask it, so advice cannot
+    name a command that refuses.
+    """
+    if not state.sandbox_pin:
+        return None
+    pin = SandboxPin.from_dict(state.sandbox_pin)
+    return pin if pin.removed else None
+
+
+def removed_mode_refusal(pin: SandboxPin, run_id: str, words: Sequence[str], restart: str) -> str:
+    """Why ``words`` refuses a run pinned to a mode the outer sandbox's removal took (#682).
+
+    No configuration can name the mode any more, and continuing under
+    ``disabled`` would give the run's later launches less containment than
+    its earlier ones without the decision this module exists for, so
+    ``--accept-config-change`` does not apply: the run is abandoned.
+    ``restart`` says how (:func:`restart_command`).
+    """
+    command = " ".join(words[: 2 if words[0] == "epic" else 1]) if words else "this command"
+    return (
+        f"run {run_id} is pinned to sandbox.mode {pin.describe()}, a mode removed with the "
+        f"outer sandbox (#682), so '{command}' refuses before any phase executes; nothing "
+        "was written, and --accept-config-change does not apply. Abandon the run and start "
+        f"a new one: {restart}. The run's pull request and branch on GitHub are left as "
+        "they are."
+    )
+
+
+def restart_command(state: AutoForgeState, cli_flags: Sequence[str], *, scheduler: bool) -> str:
+    """How the operator abandons ``state``'s run for a new one, each command quoted for a shell.
+
+    ``cli_flags`` are the global flags this process was given, as typed
+    (:attr:`autoforge.engine.ControllerEngine.cli_global_flags`, #189). A
+    scheduler namespace's run (``scheduler``) is released by ``epic
+    archive``, which takes ``--config`` but no ``--state-dir``. Any other run
+    is replaced by ``run --force`` with every flag: ``--force`` replaces the
+    checkpoint of the state directory it selects, so a command without the
+    ``--state-dir`` or ``--config`` that selected this run would replace
+    another run and leave this one. A standalone command does not know
+    whether its state directory is a namespace's, so it names both.
+    """
+    epic = state.epic_url or "<EPIC_URL>"
+    issue = state.current_issue_url or "<ISSUE_URL>"
+    number = issue.rstrip("/").rsplit("/", 1)[-1]
+    flags = list(cli_flags)
+    if "--state-dir" in flags:
+        at = flags.index("--state-dir")
+        del flags[at : at + 2]
+    archive = shlex.join(["autoforge", *flags, "epic", "archive", epic, number])
+    if scheduler:
+        return f"'{archive}' releases the issue for the scheduler"
+    run = shlex.join(["autoforge", *cli_flags, "run", "--force", "--epic", epic, "--issue", issue])
+    return (
+        f"'{run}' for a standalone run, or '{archive}' if this state directory is a "
+        "scheduler namespace's"
+    )
+
+
+def refuse_removed_pin(
+    state: AutoForgeState, words: Sequence[str], cli_flags: Sequence[str], *, scheduler: bool
+) -> None:
+    """ConfigurationError when ``state``'s run is pinned to a removed ``sandbox.mode`` (#682).
+
+    ``step``, ``resume``, ``unblock`` and ``rebind-epic`` call it right after they load the
+    run, in a dry run too and before any phase-specific answer (a held
+    ``READY_FOR_MERGE``, a terminal phase), so no command reports success
+    for, or names, a continuation that must be refused; a scheduler's worker
+    calls it in every phase, ``epic recheck`` before it reads the PR, and
+    :meth:`autoforge.engine.ControllerEngine.check_run_configuration` for
+    every other caller. Reads ``state`` only; writes nothing.
+    """
+    pin = removed_pin(state)
+    if pin is not None:
+        restart = restart_command(state, cli_flags, scheduler=scheduler)
+        raise ConfigurationError(removed_mode_refusal(pin, state.run_id, words, restart))

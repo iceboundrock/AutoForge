@@ -923,12 +923,6 @@ class Doctor:
             return CheckResult(EXACT_READ_ROW, False, str(exc))
         return CheckResult(EXACT_READ_ROW, True, "GET /rate_limit returned core rate-limit data")
 
-    def sandbox_checks(self) -> list[CheckResult]:
-        """The outer sandbox's rows (ADR 0005 D12.4, D14.1; :mod:`autoforge.doctor_sandbox`)."""
-        from .doctor_sandbox import sandbox_checks
-
-        return sandbox_checks(self)
-
     def check_agent_limits(self, cfg: AutoForgeConfig, reachable: list[str]) -> CheckResult:
         """Report the limits each reachable profile's agent runs under (#193).
 
@@ -1967,7 +1961,6 @@ class Doctor:
         else:
             results.append(self.check_state_dir())
         results.extend(self.scheduler_checks(gh))
-        results.extend(self.sandbox_checks())
         return results
 
 

@@ -30,7 +30,11 @@ a loaded state's phase and settlement, with the code the sink saved with a
 stop no code was saved with classifies with
 :attr:`StopReasonCode.UNKNOWN`, and ``block_reason`` stays text for a human,
 never read for a code. Where nothing typed says why, the code is
-``UNKNOWN``, and no code adds, removes or reorders a route.
+``UNKNOWN``, and no code adds, removes or reorders a route. One saved fact
+beside the outcome does: a run pinned to a ``sandbox.mode`` that was removed
+(#682) is refused by every command that continues a run, so it keeps its
+outcome and code and gets only the routes that end it
+(:data:`ABANDONED_ROUTES`).
 
 Pure: no I/O, no clock, no GitHub, no state write.
 """
@@ -43,6 +47,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from . import errors
+from .sandbox_pin import removed_pin
 from .transitions import Phase, Settlement, durable_pause, issue_settlement
 
 if TYPE_CHECKING:
@@ -101,6 +106,7 @@ class OperatorRoute(Enum):
     MERGE = "merge"
     MERGE_GATE = "merge_gate"
     SCHEDULER = "scheduler"
+    ARCHIVE = "archive"
     INVESTIGATE = "investigate"
 
 
@@ -126,6 +132,7 @@ ROUTE_TEXT: dict[OperatorRoute, str] = {
         "open the merge gate (safety.allow_merge and --allow-merge) and 'resume'"
     ),
     OperatorRoute.SCHEDULER: "'epic resume', or 'epic archive' to release the issue",
+    OperatorRoute.ARCHIVE: "'epic archive' to release the issue for a fresh run",
     OperatorRoute.INVESTIGATE: "inspect 'status', the run's logs and GitHub; no route is implied",
 }
 
@@ -334,9 +341,24 @@ SCHEDULER_ROUTES: dict[OperatorRoute, OperatorRoute | None] = {
 }
 
 
-def _as_scheduler_routes(routes: tuple[OperatorRoute, ...]) -> tuple[OperatorRoute, ...]:
-    scheduled = (SCHEDULER_ROUTES.get(r, r) for r in routes)
-    return tuple(dict.fromkeys(r for r in scheduled if r is not None))
+# What a route is for a run pinned to a removed ``sandbox.mode`` (#682): 'step',
+# 'resume', 'unblock' and a scheduler's worker refuse it in every phase, so a
+# route that would continue it becomes the one that ends it, and no merge gate
+# is opened by a 'resume' that refuses (``None``: the route is dropped).
+ABANDONED_ROUTES: dict[OperatorRoute, OperatorRoute | None] = {
+    _R.UNBLOCK: _R.NEW_RUN,
+    _R.RESUME: _R.NEW_RUN,
+    _R.MERGE_GATE: None,
+    _R.SCHEDULER: _R.ARCHIVE,
+}
+
+
+def _rerouted(
+    routes: tuple[OperatorRoute, ...], table: dict[OperatorRoute, OperatorRoute | None]
+) -> tuple[OperatorRoute, ...]:
+    """``routes`` through ``table``: one it does not name stays, a repeated one is given once."""
+    mapped = (table.get(r, r) for r in routes)
+    return tuple(dict.fromkeys(r for r in mapped if r is not None))
 
 
 REFUSAL_ROUTES: dict[StopReasonCode, tuple[OperatorRoute, ...]] = {
@@ -390,6 +412,9 @@ class StopClassification:
     #: not known (no git repository to find the scheduler root in, a dry run
     #: that runs no git): only the routes both views share are given.
     scheduler: bool | None = False
+    #: The run is pinned to a removed ``sandbox.mode`` (#682): no command
+    #: continues it, whatever the outcome (:data:`ABANDONED_ROUTES`).
+    abandoned: bool = False
 
     @property
     def family(self) -> ReasonFamily:
@@ -410,9 +435,14 @@ class StopClassification:
             standalone = REFUSAL_ROUTES.get(self.code, (OperatorRoute.INVESTIGATE,))
         else:
             standalone = OUTCOME_ROUTES[self.outcome]
+        if self.abandoned:
+            standalone = _rerouted(standalone, ABANDONED_ROUTES)
+        scheduled = _rerouted(standalone, SCHEDULER_ROUTES)
+        if self.abandoned:
+            # The scheduler's route for a new run also continues one.
+            scheduled = _rerouted(scheduled, ABANDONED_ROUTES)
         if self.scheduler is False:
             return standalone
-        scheduled = _as_scheduler_routes(standalone)
         if self.scheduler:
             return scheduled
         # Unknown view: a route of one view only could be refused or useless.
@@ -648,7 +678,8 @@ def classify_state(
     ``block_reason`` is never read. A ``BLOCKED`` or ``FAILED`` state
     classifies with the code its sink saved (:func:`saved_stop_code`;
     ``UNKNOWN`` when none was saved), which changes no route: the routes
-    follow the outcome. ``scheduler`` takes the parallel EPIC
+    follow the outcome. A run pinned to a removed ``sandbox.mode`` keeps both,
+    and its routes only end it (#682). ``scheduler`` takes the parallel EPIC
     scheduler's view (ADR 0008 D15.1): a hand-off phase is the scheduler's
     to settle and an unsettled one is continued by ``epic resume``; a
     standalone run continues both with ``resume``. ``None`` is a view not
@@ -674,4 +705,11 @@ def classify_state(
         outcome, code = _O.HANDOFF, _C.HANDOFF
     else:
         outcome, code = _O.IN_PROGRESS, _C.IN_PROGRESS
-    return StopClassification(outcome, code, ReasonSource.STATE, evidence, scheduler=scheduler)
+    return StopClassification(
+        outcome,
+        code,
+        ReasonSource.STATE,
+        evidence,
+        scheduler=scheduler,
+        abandoned=removed_pin(state) is not None,
+    )

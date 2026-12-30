@@ -28,9 +28,10 @@ from tests import module_boundaries as mb
 # operator text moved to ``pr_description``. #624 lowered both: K2's body and
 # closing block are composed in ``effects`` and ``change_brief``, and the
 # replan's claim check, a pure function, left the class. #576 lowered the
-# methods: the lifecycle journal is a constructor argument.
-ENGINE_CLASS_LINES = 20374
-ENGINE_METHODS = 473
+# methods: the lifecycle journal is a constructor argument. #682 lowered both:
+# no pin can be weaker than the configuration, so its refusal left the class.
+ENGINE_CLASS_LINES = 20355
+ENGINE_METHODS = 472
 # How far the class may shrink before the pin must follow it.
 ENGINE_LINES_SLACK = 100
 

@@ -43,7 +43,7 @@ vulnerability, and do not put exploit details in a comment.
 Include, as far as you can:
 
 - the commit of `main` you tested;
-- the configuration involved (`sandbox.mode`, the providers and profiles,
+- the configuration involved (the providers and profiles,
   `safety.allow_merge`), with every credential removed;
 - what an attacker controls (an issue or PR comment, repository content,
   configuration, the local machine) and what they gain;
@@ -79,7 +79,6 @@ repository command or untrusted project data can
   gate (`safety.allow_merge: true` and `--allow-merge`);
 - get a secret into a log, the terminal, the state directory or GitHub in a
   documented configuration;
-- reach what `sandbox.mode: required` says an enforced launch cannot reach;
 - make the controller act on an agent's claim it did not verify, or repeat
   a GitHub write on resume.
 
@@ -88,18 +87,16 @@ Out of scope, because AutoForge documents them as outside its guarantees
 unless the way runs through something AutoForge controls, which keeps it in
 scope:
 
-- what an agent can do as your user under the default `sandbox.mode:
-  disabled`: read or change any file your user can (your `gh` login, SSH
+- what an agent can do as your user (there is no outer sandbox): read or
+  change any file your user can (your `gh` login, SSH
   keys, git credentials, AutoForge's own configuration and state), use the
   network, and use the model credential it is given;
 - prompt injection by anyone who can write the issues, comments or code an
   agent reads, on a public repository included, beyond the guarantees
   above;
-- the network, and the model credential, that an agent keeps inside the
-  outer sandbox;
 - a secret the redaction baseline does not recognise (it is a baseline,
   with no claim of completeness), unless it is a credential class a
   supported provider uses;
-- kernel, `bwrap`, Claude Code, OpenCode, Pi, `gh` or git vulnerabilities
+- kernel, Claude Code, OpenCode, Pi, `gh` or git vulnerabilities
   themselves (report those to their projects), a malicious operator, and
   the code of the pull requests AutoForge reviews.
