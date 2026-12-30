@@ -358,6 +358,15 @@ the machine, so it does not rely on redaction:
 `tests/test_evidence_bundle.py` puts credentials, paths, terminal escapes
 and Markdown into every source and checks that none reaches the bytes.
 
+`advise --export-prompt` (`stop_export.py`, #663) prints a bundle as
+Markdown. It adds no fact and no saved text: what it writes around the
+values is a packaged template and fixed words for the bundle's keys. Each
+value is one code span on one line, and the whole document goes through
+`redact` once more. A local path is in it only under
+`--local-references`, exact or withheld, never shortened or redacted into
+shape. A message about the export (`export_file.py`'s refusals, the
+`--run-id` guard) goes through the CLI's redacted error line.
+
 ## What is redacted before it is persisted
 
 `state.json` is stored in the clear, so the engine redacts at the writer,

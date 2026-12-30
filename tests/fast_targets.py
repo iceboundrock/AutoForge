@@ -170,10 +170,11 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/epic_commands.py": ("test_epic_recovery", "test_cli"),
     "src/autoforge/epic_graph.py": ("test_epic_commands", "test_epic_recovery"),
     "src/autoforge/epic_rebind.py": ("test_cli",),  # an existing run's EPIC (#435)
-    # #662's projection of the recovery package; nothing imports it
-    "src/autoforge/evidence_bundle.py": ("test_stop_classification",),
+    # #662's projection of the recovery package, which #663's export renders
+    "src/autoforge/evidence_bundle.py": ("test_stop_classification", "test_stop_export"),
     "src/autoforge/executor_duplex.py": ("test_providers",),
     "src/autoforge/executor_supervised.py": ("test_scheduler", "test_worker"),
+    "src/autoforge/export_file.py": ("test_stop_export",),
     "src/autoforge/loop_detect.py": ("test_claude_stream", "test_engine"),
     "src/autoforge/materialize.py": (
         "test_premerge",
@@ -197,6 +198,7 @@ COVERAGE: Mapping[str, Entry] = {
         "test_cli",
         "test_recovery_evaluation",
         "test_evidence_bundle",
+        "test_stop_export",
     ),
     "src/autoforge/replan_txn.py": ("test_cli",),
     "src/autoforge/review_provenance.py": ("test_cli",),  # status's D9.6 report (#416)
@@ -218,6 +220,7 @@ COVERAGE: Mapping[str, Entry] = {
     "src/autoforge/sdk_policy.py": ("test_cli",),
     # the engine's sinks and the CLI's stop lines import it (#369)
     "src/autoforge/stop_classification.py": ("test_cli", "test_engine"),
+    "src/autoforge/stop_export.py": ("test_stop_classification",),
     "src/autoforge/worker.py": ("test_scheduler", "test_epic_commands", "test_epic_recovery"),
     # -- the tests' own helpers -----------------------------------------------
     "tests/__init__.py": FULL,
@@ -249,6 +252,7 @@ COVERAGE: Mapping[str, Entry] = {
     "tests/fixtures/review_eval/": ("test_review_eval",),
     "tests/fixtures/review_corpus/": ("test_review_corpus",),
     "tests/fixtures/evidence_bundle/": ("test_evidence_bundle",),
+    "tests/fixtures/stop_export/": ("test_stop_export",),
     "tests/fixtures/recovery_benchmark/": ("test_recovery_benchmark",),
     # EPIC #338's exit audit: its runs' records, which its section 1 is held to
     "tests/fixtures/suite_performance_audit/": ("test_suite_performance_audit",),

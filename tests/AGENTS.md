@@ -654,8 +654,11 @@ ADR 0012)                             every outcome that needs recovery, its gat
                                       cases granting nothing, only a saved BLOCKED or FAILED
                                       as its stop, every reserved launch counted, a saved
                                       reason never an excerpt, its launch requirements amended
-                                      in ADR 0005 §12, nothing of it implemented yet, no
-                                      protocol claimed and the links resolving), and
+                                      in ADR 0005 §12, nothing of it implemented yet but the
+                                      bundle and its export, no protocol claimed and the links
+                                      resolving), test_evidence_bundle.py (#662),
+                                      test_stop_export.py (#663: the offline Markdown export and
+                                      the file it writes), and
                                       test_sandbox_policy.py (ADR 0005 §12's advisor column
                                       takes every row of D5.1's table, one env credential, and
                                       an environment of exact names that no prefix and no

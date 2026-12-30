@@ -484,22 +484,22 @@ def test_only_the_sinks_and_the_cli_import_the_classification():
     """No module that decides a transition, a retry, a write, a permission or a
     budget can read a classification: only the engine (which names a sink's
     code), the CLI (which prints it), the recovery package (#374, which
-    renders it for ``status``) and the evidence bundle (#662, a projection of
-    that package, which nothing imports) import the module. Only the CLI and
-    the bundle import the package."""
+    renders it for ``status``), the evidence bundle (#662, a projection of
+    that package) and the export (#663, which renders that bundle) import the
+    module. Only the CLI, the bundle and the export import the package."""
     importers = {
         path.stem
         for path in SRC.rglob("*.py")
         if path.stem != "stop_classification"
         and {"stop_classification", "autoforge.stop_classification"} & _imports(path)
     }
-    assert importers == {"engine", "cli", "recovery_package", "evidence_bundle"}
+    assert importers == {"engine", "cli", "recovery_package", "evidence_bundle", "stop_export"}
     package_importers = {
         path.stem
         for path in SRC.rglob("*.py")
         if {"recovery_package", "autoforge.recovery_package"} & _imports(path)
     }
-    assert package_importers == {"cli", "evidence_bundle"}
+    assert package_importers == {"cli", "evidence_bundle", "stop_export"}
     own = _imports(SRC / "stop_classification.py")
     stdlib = {"__future__", "collections.abc", "dataclasses", "enum", "typing"}
     assert own - stdlib == {"errors", "transitions", "state"}  # state: typing only
@@ -1145,10 +1145,11 @@ def test_adr_0012_advisor_requirements_are_amendments_of_adr_0005():
 
 
 def test_adr_0012_advisory_diagnosis_is_not_implemented():
-    """ADR 0012 D13.12 (#661, #662): only the bundle exists of it. No advisor
-    module, prompt, configuration section or command exists, and the policy
-    compiler keeps its two launch classes, until the implementing issues
-    land and change this test with the record."""
+    """ADR 0012 D13.12 (#661, #662, #663): only the bundle and its offline
+    export exist of it. No advisor module, configuration section or launch
+    exists, ``advise`` has no way to ask for one, and the policy compiler
+    keeps its two launch classes, until the implementing issues land and
+    change this test with the record."""
     import argparse
 
     from autoforge.cli import build_parser
@@ -1165,8 +1166,19 @@ def test_adr_0012_advisory_diagnosis_is_not_implemented():
             if isinstance(action, argparse._SubParsersAction):
                 commands |= set(action.choices)
                 parsers += list(action.choices.values())
+                if "advise" in action.choices:
+                    advise = action.choices["advise"]
     assert "status" in commands
-    assert sorted(c for c in commands if "advis" in c or "diagnos" in c) == []
+    assert sorted(c for c in commands if "advis" in c or "diagnos" in c) == ["advise"]
+    options = {o: a.required for a in advise._actions for o in a.option_strings}
+    assert options == {
+        "-h": False,
+        "--help": False,
+        "--export-prompt": True,
+        "--output": False,
+        "--run-id": False,
+        "--local-references": False,
+    }
 
 
 def test_adr_0012_claims_no_protocol_number_and_its_links_resolve():

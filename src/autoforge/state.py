@@ -31,6 +31,7 @@ save and the execution.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -1909,6 +1910,17 @@ def no_state_error(path: str | Path) -> StateError:
 
 def load_state(path: str | Path, *, root: SafeRoot | None = None) -> AutoForgeState:
     """Load state; raises StateError (never silently re-inits) on problems."""
+    return load_state_and_digest(path, root=root)[0]
+
+
+def load_state_and_digest(
+    path: str | Path, *, root: SafeRoot | None = None
+) -> tuple[AutoForgeState, str]:
+    """:func:`load_state`, and the SHA-256 of the very bytes it was loaded from (#663).
+
+    The digest is part of a stop's identity (ADR 0012 D13.7); a second read
+    of the file could be of another save.
+    """
     p = Path(path)
     missing = no_state_error(p)
     try:
@@ -1970,7 +1982,7 @@ def load_state(path: str | Path, *, root: SafeRoot | None = None) -> AutoForgeSt
             "refusing to overwrite — restore from backup or re-run"
         ) from exc
     try:
-        return AutoForgeState.from_dict(data)
+        return AutoForgeState.from_dict(data), hashlib.sha256(raw_bytes).hexdigest()
     except StateProtocolError as exc:
         # The same refusal, naming the file: what the CLI's diagnostic and
         # every text-only report of it show the operator (#265). The text
