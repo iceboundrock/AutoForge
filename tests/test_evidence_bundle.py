@@ -943,8 +943,9 @@ def test_every_claim_key_of_the_package_is_known():
     assert constant <= eb.CLAIM_KEYS, sorted(constant - eb.CLAIM_KEYS)
 
 
-def test_the_module_reads_nothing_and_nothing_imports_it():
-    """Pure, and evidence only: no module of the package can decide anything from a bundle."""
+def test_the_module_reads_nothing_and_only_the_export_imports_it():
+    """Pure, and evidence only: the one module that imports it renders it (#663), so no
+    module of the package can decide anything from a bundle."""
     imported = set()
     for node in ast.walk(ast.parse((SRC / "evidence_bundle.py").read_text())):
         if isinstance(node, ast.ImportFrom):
@@ -975,7 +976,7 @@ def test_the_module_reads_nothing_and_nothing_imports_it():
         for path in SRC.rglob("*.py")
         if path.stem != "evidence_bundle" and "evidence_bundle" in path.read_text(encoding="utf-8")
     ]
-    assert users == []
+    assert users == ["stop_export.py"]
 
 
 def test_the_guide_documents_every_fact_and_bound(tmp_state_dir):

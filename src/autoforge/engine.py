@@ -162,6 +162,7 @@ from . import __prompt_version__
 from .agent_worktree import (
     Candidate,
     ObjectImportError,
+    agent_worktree_name,
     bound_admin_dir,
     byte_changes_from_revision,
     changes_from_revision,
@@ -2630,11 +2631,8 @@ class ControllerEngine:
 
     # -- REMOTE agent isolation ---------------------------------------------
     def _agent_worktree_name(self) -> str:
-        """One worktree per issue: its number, or the EPIC's between issues."""
         s = self._require_state()
-        if s.current_issue_url:
-            return str(parse_issue_url(s.current_issue_url).number)
-        return f"epic-{parse_issue_url(s.epic_url).number}"
+        return agent_worktree_name(s.current_issue_url, s.epic_url)
 
     def agent_worktree_description(self) -> str:
         """The worktree path for messages and plans, without touching git.

@@ -228,6 +228,15 @@ class UnsafePathError(StateError):
     """
 
 
+class UndurableNameError(StateError):
+    """A published name's directory could not be fsynced: a crash may lose the name.
+
+    Raised only after the name was given to whole, fsynced bytes, so it is no
+    claim that nothing was written. A controller write leaves the name in
+    place (:meth:`SafeRoot._fsync_published`).
+    """
+
+
 def _denied(exc: OSError) -> bool:
     """True when the kernel refused for lack of permission, not for shape."""
     return exc.errno in (errno.EACCES, errno.EPERM)
@@ -1500,7 +1509,7 @@ class SafeRoot:
         try:
             _fsync_fd(parent)
         except OSError as exc:
-            raise StateError(f"cannot durably publish {where}: {exc}") from exc
+            raise UndurableNameError(f"cannot durably publish {where}: {exc}") from exc
 
     # -- walking ------------------------------------------------------------
     def walk(self, *, max_entries: int | None = None) -> Iterator[WalkEntry]:

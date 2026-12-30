@@ -1935,6 +1935,22 @@ a stated reason it has none. The coverage that must keep working:
   hostile text (credentials across a bound, terminal escapes, Markdown,
   paths) in the bytes; every state field a fact or an omission with its
   reason
+- the offline export of a stop (#663; `tests/test_stop_export.py`): the whole
+  of stdout as a snapshot, and a file with the same bytes and mode 0600; the
+  engine, the providers, the GitHub client, the network and every process
+  but a `git rev-parse` cut; the same export with no login, no program on
+  `PATH`, no repository and an unusable profile; each refused destination
+  (existing, linked, hard-linked, a linked or missing parent, git and runtime
+  directories by name and by identity, the agent worktree root the run
+  recorded whatever configuration the command is given) and each write that
+  fails before the file has its name leaving the tree as it was; a failed
+  `fsync` of the directory, which comes after, leaving the whole private file
+  and an error that says so; a run mismatch, a state that does not load or
+  holds no stop, and a repository, EPIC, issue and PR that are not of one run
+  refused and not repaired, with every pair of the URL fields the bundle
+  projects given one number and a new such field failing until it is
+  checked; hostile text adding no heading; local paths only
+  on request, the worktree the recorded one, the EPIC's between issues
 - at public seams only (#579, the audit's G7 and G10;
   `tests/test_public_seam_recovery.py`): a dry run over the journaled plan
   of ANALYZE_EXECUTE, REVIEW, FIX or UPDATE_EPIC (a write that did not
