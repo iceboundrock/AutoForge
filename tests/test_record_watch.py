@@ -28,6 +28,8 @@ from autoforge.stop_classification import StopReasonCode
 from tests.conftest import git_repo
 from tests.test_engine import _commit, _git, implement, make_engine
 
+# A host may have no git identity of its own, as CI's runner has none.
+IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@example.com")
 NOTHING = Records(files={}, checked_out="main", branches={}, worktrees={})
 
 
@@ -84,7 +86,7 @@ CHANGES = {
             repo,
             "update-ref",
             "refs/heads/operators",
-            _git(repo, "commit-tree", "-m", "planted", "HEAD^{tree}"),
+            _git(repo, *IDENTITY, "commit-tree", "-m", "planted", "HEAD^{tree}"),
         ),
         "the local branch 'operators' moved from",
     ),
