@@ -2254,8 +2254,7 @@ file, so it works when those are what failed. The state is only read, and no
 lock is taken. The one process it starts is a local `git rev-parse`, to
 tell a scheduler's namespace from a standalone run. Outside a repository that
 stays unknown and the export still works. A `--config` file is loaded and
-checked as for every command (with an enforced sandbox, where the file lies
-too, which reads more of the local git data). If the file itself is refused,
+checked as for every command. If the file itself is refused,
 leave `--config` out and name the run with `--state-dir`: only the bounds
 under `limit.` come from it.
 

@@ -201,14 +201,12 @@ def _imports_of(path: Path) -> set[str]:
 
 
 def test_only_the_seam_imports_the_bwrap_backend():
-    """The engine, the executors, ``doctor`` and the policy reach bwrap through the
-    seam, for a launch and for a probe; a direct import fails here (#268)."""
+    """The executor reaches bwrap through the seam; a direct import fails here (#268)."""
     importers = sorted(
         path.name for path in SRC.glob("*.py") if "sandbox_bwrap" in _imports_of(path)
     )
     assert importers == ["sandbox_backend.py"]
-    for name in ("engine.py", "executor.py", "executor_duplex.py", "doctor_sandbox.py"):
-        assert "sandbox_backend" in _imports_of(SRC / name) or name == "executor_duplex.py"
+    assert "sandbox_backend" in _imports_of(SRC / "executor.py")
 
 
 def test_the_seam_knows_no_workflow():

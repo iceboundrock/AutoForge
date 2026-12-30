@@ -7,8 +7,7 @@ A run records the mode it is created under, and every later ``resume``,
 was removed (#682), a pin to ``required`` or ``preferred`` is refused
 whatever the command says, and only ``disabled`` runs continue. The CLI
 end to end is in ``tests/test_cli.py``; the state boundary (protocol 12)
-in ``tests/test_state.py``; where a configuration file may lie in
-``tests/test_sandbox_policy.py``.
+in ``tests/test_state.py``.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ import json
 
 import pytest
 
+from autoforge.cli import _render_outer_sandbox
 from autoforge.config import (
     SANDBOX_DISABLED,
     SANDBOX_PREFERRED,
@@ -34,7 +34,6 @@ from autoforge.sandbox_pin import (
     SOURCE_STRENGTHENED,
     SOURCE_UPGRADED,
     SandboxPin,
-    mode_strength,
 )
 from autoforge.state import load_state
 
@@ -56,30 +55,6 @@ def _pin(**over) -> dict:
 
 
 # -- the value ---------------------------------------------------------------------
-
-
-def test_strength_is_what_a_launch_of_the_run_gets():
-    """``preferred`` never runs a launch unenforced (ADR 0005 D12.2, ADR 0009 D7):
-    it is as strong as ``required``."""
-    assert [mode_strength(m) for m in ("disabled", "preferred", "required")] == [0, 1, 1]
-
-
-@pytest.mark.parametrize(
-    ("pinned", "mode", "direction"),
-    [
-        (SANDBOX_REQUIRED, SANDBOX_DISABLED, -1),
-        (SANDBOX_PREFERRED, SANDBOX_DISABLED, -1),
-        (SANDBOX_DISABLED, SANDBOX_PREFERRED, 1),
-        (SANDBOX_DISABLED, SANDBOX_REQUIRED, 1),
-        (SANDBOX_REQUIRED, SANDBOX_PREFERRED, 0),
-        (SANDBOX_PREFERRED, SANDBOX_REQUIRED, 0),
-        (SANDBOX_REQUIRED, SANDBOX_REQUIRED, 0),
-        (SANDBOX_DISABLED, SANDBOX_DISABLED, 0),
-    ],
-)
-def test_direction_compares_strength_not_names(pinned, mode, direction):
-    pin = SandboxPin(mode=pinned, source=SOURCE_CREATED, recorded_at=AT)
-    assert pin.direction(mode) == direction
 
 
 def test_the_record_round_trips():
@@ -274,3 +249,17 @@ def test_a_run_without_a_pin_is_not_checked_and_pins_its_mode(tmp_path):
     later.save()
     saved = SandboxPin.from_dict(load_state(eng.paths.state_file).sandbox_pin)
     assert (saved.mode, saved.source) == (SANDBOX_DISABLED, SOURCE_UPGRADED)
+
+
+def test_status_shows_only_a_pin_to_a_removed_mode(tmp_state_dir, fake_github):
+    """#682: status has no outer-sandbox section but for a run pinned to a
+    removed mode, which step, resume and unblock refuse."""
+    eng = make_engine(tmp_state_dir, None, github=fake_github)
+    assert _render_outer_sandbox(eng.state, eng.config) == []  # no pin
+    eng.state.sandbox_pin = SandboxPin("disabled", "created", "2026-12-01T00:00:00Z").to_dict()
+    assert _render_outer_sandbox(eng.state, eng.config) == []
+    eng.state.sandbox_pin = {**eng.state.sandbox_pin, "mode": "preferred"}
+    lines = _render_outer_sandbox(eng.state, eng.config)
+    assert lines[1] == "Outer sandbox:"
+    assert lines[2].startswith("  pinned: preferred (created ")
+    assert "removed with the outer sandbox (#682)" in lines[2]

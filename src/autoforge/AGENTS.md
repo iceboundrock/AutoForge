@@ -18,8 +18,6 @@ cli.py              subcommands run / step / resume / unblock / status / advise 
 config.py           configuration loading and validation; owns config defaults and keys
 doctor.py           read-only environment checks; the scheduler rows (settings, and with
                     `--epic` the coordination root and the EPIC's graph, #183)
-doctor_sandbox.py   the outer sandbox's doctor rows (#169), which doctor no longer runs
-                    since the sandbox's removal (#682); kept until its code goes
 engine.py           ControllerEngine: phase orchestration, verification calls, recovery
 transitions.py      Phase enum, LEGAL_EDGES / UNBLOCK_TARGETS, decide_next_phase
 profiles.py         execution-profile routing (which provider/model/effort per phase/round)
@@ -63,6 +61,8 @@ executor.py         subprocess lifecycle, timeouts, a caller's stop, capture, op
 executor_duplex.py  duplex child handle for RPC transports: stdin records out, LF-framed
                     stdout records in, idle timeout and max runtime, ADR 0002 teardown;
                     bytes only (#130, #193)
+                    (The outer sandbox's modules, sandbox.py to sandbox_policy.py below, are
+                    unused by the controller since #682 and go in its next pull request.)
 sandbox.py          outer sandbox: the backend-neutral launch description, the policy
                     compiler (ADR 0005 D4.2, D4.3, D7.2) and the facts; executor layer,
                     no workflow semantics (#167)
@@ -113,10 +113,8 @@ sandbox_policy.py   which host resources a launch gets by launch class (ADR 0005
                     LaunchFacts from the engine, ProviderRequirements from an adapter,
                     the SandboxPlan, the path-valued environment rewrite (D8.2),
                     executable and install-root resolution; no provider branch, no
-                    workflow decision, launches nothing (#168); where a --config file
-                    may lie under an enforced mode (config_file_problem, #280) and
-                    what a provider's declaration makes writable (declared_writable)
-agent_worktree.py   the agent worktree's git surface in every sandbox.mode: registry
+                    workflow decision, launches nothing (#168)
+agent_worktree.py   the agent worktree's git surface: registry
                     binding and listing (D6.4, #223), candidate read through the
                     common dir (D6.3), the uncommitted-change reads through the bound
                     admin dir and against the reviewed tree's bytes (#428), strict import of private objects (D6.5); git only
@@ -210,9 +208,6 @@ run_namespace.py    the parallel EPIC scheduler's per-issue run identities (RunK
                     standalone state-dir refusal; no lock, claim or GitHub read (#178)
 config_fingerprint.py  the recorded configuration of a REMOTE run (profile routing,
                     agent worktree root) that step/resume/unblock compare (#219)
-config_placement.py whether a --config file lies where an enforced launch could rewrite
-                    it: what sandbox_policy's rule is asked about, gathered from the
-                    repository and every provider's declaration; needs no engine (#280)
 sandbox_pin.py      the sandbox.mode every run is pinned to (#280); step/resume/unblock
                     refuse a run pinned to a removed mode, whatever the command says (#682)
 git_workspace.py    the controller's git reader of a working tree: root, git dirs, HEAD,
@@ -333,8 +328,7 @@ prompts/            file-based templates ({{VAR}}): common.md (trust boundary), 
   no workflow semantics or JSON in `executor.py` or `executor_duplex.py`,
   and none in `sandbox.py`, `sandbox_bwrap.py`, `sandbox_backend.py` or
   `sandbox_lifecycle.py` either; no `bwrap` flag outside `sandbox_bwrap.py`,
-  and no import of it outside `sandbox_backend.py`: the engine, the
-  executors and `doctor` reach a backend through the seam (#268); no
+  and no import of it outside `sandbox_backend.py` (#268); no
   provider branch or process in
   `sandbox_policy.py` (an adapter declares `sandbox_requirements` as data
   and never emits a mount, and `sandboxed()` is the one place an
@@ -426,9 +420,8 @@ candidate_source.py                               -> the same, + docs/adr/0013-c
                                                      D13; retired by #628, so a record
                                                      of the seam's design only)
 sandbox_policy.py, providers.py
-(sandbox_requirements), engine.py (launch
-routing, sandbox directories, the pre-launch
-gate), doctor_sandbox.py                          -> docs/agent-guides/architecture.md
+(sandbox_requirements), engine.py (the issue's
+controller-owned directories)                     -> docs/agent-guides/architecture.md
                                                      (Launch routing) + ADR 0005 and
                                                      docs/configuration.md (Outer sandbox)
 agent_worktree.py, git_workspace.py, engine.py

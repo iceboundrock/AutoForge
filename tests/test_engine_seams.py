@@ -189,8 +189,8 @@ def test_a_hook_cannot_stand_in_for_the_save_beside_it(tmp_state_dir):
 
 def test_only_a_test_passes_the_engine_a_seam(tmp_path):
     """No module of the package sets one, so the controller runs with the defaults:
-    GitHub itself, no lifecycle journal, its own candidate source, no hook."""
-    seams = {"git_remote", "lifecycle_journal", "candidate_source", "crash_point"}
+    GitHub itself, no hook."""
+    seams = {"git_remote", "crash_point"}
     found = []
     for module in mb.Package():
         for node in ast.walk(module.tree):
@@ -202,8 +202,6 @@ def test_only_a_test_passes_the_engine_a_seam(tmp_path):
     assert found == []
     eng = ControllerEngine(default_config(), state_dir=tmp_path / "state", workdir=tmp_path)
     assert eng.git_remote is None and eng.crash_point is no_crash
-    assert eng.lifecycle_journal is engine_module.NO_JOURNAL
-    assert eng.candidate_source == eng._artifact_source
 
 
 def test_every_effect_is_driven_through_the_one_persist_that_announces_it():
@@ -244,10 +242,7 @@ LOOKUPS: dict[str, set[str]] = {
         "_launch_validator",
         "_worktree_identity",
     },
-    "launch_backend": {"_launch_seeds", "_sandbox_entry", "_through_lifecycle"},
     "materialize": {"_validate_in_export"},
-    "probe_sandbox": {"sandbox_capability"},
-    "read_candidate": {"_candidate_read.<locals>.read_head"},
     "repository_lock_path": {"lock_path"},
     "reviewed_text": {"_pr_description_plan"},
     "save_state": {"save"},
@@ -311,10 +306,8 @@ def test_a_double_of_each_patched_name_is_reached(tmp_path, monkeypatch):
     eng.save()
     assert eng.unblock("looked at it").unblocked and eng.state.phase is Phase.REVIEW
 
-    # An enforced launch, whose agent then fails with work left uncommitted.
-    cfg = default_config()
-    cfg.sandbox.mode = "required"
-    eng = make_engine(tmp_path / "failed" / "state", [], cfg=cfg, origin=True)
+    # A launch whose agent then fails with work left uncommitted.
+    eng = make_engine(tmp_path / "failed" / "state", [], origin=True)
     _install(eng, _FailsInItsWorktree("exit"))
     eng.state.phase = Phase.ANALYZE_EXECUTE
     with pytest.raises(ExecutionError):
@@ -334,15 +327,10 @@ PRIVATE_PATCHES: dict[str, int] = {
     "_audit_awaits_takeover": 1,
     "_checkout_anchor": 1,
     "_collect_read_context": 1,
-    "_command_sandbox": 2,
     "_existing_follow_ups": 1,
-    "_export_dir": 1,
-    "_export_verified": 1,
     "_gate_producer": 3,
     "_github": 7,
-    "_import_after_launch": 1,
     "_keep_reply": 1,
-    "_launch_seeded": 1,
     "_log_delivered_settlement": 1,
     "_log_rebind": 1,
     "_log_recovery_decision": 3,
@@ -354,7 +342,6 @@ PRIVATE_PATCHES: dict[str, int] = {
     "_record_operator_outcomes": 1,
     "_reject_replan": 2,
     "_remote_entry": 3,
-    "_replan_entry": 2,
     "_review_comments": 1,
     "_runner": 11,
     "_save_replan_txn": 2,

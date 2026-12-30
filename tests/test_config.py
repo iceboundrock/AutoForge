@@ -1,6 +1,7 @@
 """Config: defaults, example YAML loads, command building, validation URLs."""
 
 import builtins
+import dataclasses
 import json
 import re
 import sys
@@ -251,10 +252,10 @@ def test_a_starter_loads_and_validates_on_both_yaml_backends(path, yaml_backend)
     validate_required_profiles(cfg, [*REQUIRED_PROFILES, "update_epic"])
     fingerprint_routing(cfg)
     assert set(cfg.profiles) == set(default_config().profiles)
-    # A first run stops at READY_FOR_MERGE, outside a sandbox the operator never set up.
+    # A first run stops at READY_FOR_MERGE.
     assert cfg.merge_allowed_by_config is False
     assert cfg.safety.required_checks == ["ci"]
-    assert not cfg.sandbox.enabled
+    assert cfg.sandbox.mode == "disabled"
 
 
 @pytest.mark.parametrize("path", STARTERS, ids=lambda p: p.stem)
@@ -359,11 +360,8 @@ def test_acceptance_actions_rejects_anything_else(tmp_path, value):
 
 
 # -- #168: the outer sandbox --------------------------------------------------
-def test_the_sandbox_is_disabled_by_default(tmp_path):
-    cfg = default_config().sandbox
-    assert (cfg.mode, cfg.validation_network, cfg.premerge_network) == ("disabled", "host", "host")
-    assert not cfg.enabled and cfg.read_only_paths == []
-    assert not cfg.refuses_unenforced()
+def test_the_sandbox_is_disabled_by_default():
+    assert dataclasses.asdict(default_config().sandbox) == {"mode": "disabled"}
 
 
 @pytest.mark.parametrize(
@@ -378,8 +376,7 @@ def test_the_sandbox_section_keeps_disabled_only(tmp_path, name, text):
     """#682: ``sandbox: {mode: disabled}`` stays valid, an empty section too."""
     p = tmp_path / name
     p.write_text(text, encoding="utf-8")
-    cfg = load_config_file(p).sandbox
-    assert cfg.mode == "disabled" and not cfg.enabled
+    assert load_config_file(p).sandbox.mode == "disabled"
 
 
 @pytest.mark.parametrize("mode", ["required", "preferred"])

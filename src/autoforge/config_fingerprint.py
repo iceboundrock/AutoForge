@@ -50,14 +50,10 @@ its verification commands, the environment allow-list and the GitHub
 client. They bound or verify what an agent does without choosing the agent
 or its worktree, and each is read at the step that uses it.
 
-``sandbox.mode`` is not in the fingerprint either, but it may not weaken
-between steps (#280, ADR 0005 D15.3 as amended): the run is pinned to the
-mode it was created under (:mod:`autoforge.sandbox_pin`), and the same comparison
-(:meth:`~autoforge.engine.ControllerEngine.check_run_configuration`) refuses
-a weaker one beside any change here, with the same opt-in. It is kept out
-of this record because the record refuses any drift and any schema but its
-own, while the pin refuses only a weaker mode and must load in a run
-created before it.
+``sandbox.mode`` is not in the fingerprint either: the run is pinned to
+the mode it was created under (:mod:`autoforge.sandbox_pin`), and the same
+comparison (:meth:`~autoforge.engine.ControllerEngine.check_run_configuration`)
+refuses a run pinned to a removed mode before any change here (#682).
 
 A run created without the record has none: it loads, is not checked, and
 the first ``resume``, ``step`` or ``unblock`` records the configuration it

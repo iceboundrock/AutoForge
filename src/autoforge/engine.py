@@ -151,7 +151,7 @@ import shlex
 import stat
 import time
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -160,6 +160,8 @@ from typing import NoReturn, TypeVar
 
 from . import __prompt_version__
 from .agent_worktree import (
+    PRIVATE_OBJECTS,
+    SANDBOX_DIR,
     Candidate,
     ObjectImportError,
     agent_worktree_name,
@@ -188,17 +190,6 @@ from .auto_recovery import (
     decide,
     decides,
 )
-from .candidate_artifact import bound_revision_problem, is_ancestor_in
-from .candidate_source import (
-    NOT_EXPORTED,
-    ArtifactCandidateSource,
-    CandidateRead,
-    CandidateReceipts,
-    ImportedArtifact,
-    WorktreeHead,
-    bound_git_input,
-    export_location,
-)
 from .certificate import (
     CertificateIssuanceError,
     Configured,
@@ -219,7 +210,6 @@ from .child_env import (
     describe_overrides,
     isolated_overrides,
     override_names,
-    overrides_directory,
     preflight,
 )
 from .claims import (
@@ -250,12 +240,10 @@ from .config import (
     ACCEPTANCE_ACTIONS_OFF,
     PR_BODY_UPDATES_AUTO,
     PR_BODY_UPDATES_OFF,
-    SANDBOX_REQUIRED,
     AgentLimits,
     AutoForgeConfig,
     LoopDetectionConfig,
     ProfileConfig,
-    SandboxConfig,
     validate_required_profiles,
 )
 from .config_fingerprint import (
@@ -391,8 +379,6 @@ from .errors import (
     NamespaceError,
     ProviderUsageLimitError,
     PROwnerError,
-    SandboxCapabilityError,
-    SandboxCleanupUncertainError,
     SandboxLaunchRefusedError,
     SandboxTamperError,
     SnapshotRefused,
@@ -443,9 +429,7 @@ from .executor import (
     ExecutionRequest,
     ExecutionResult,
     execute,
-    select_environment,
 )
-from .git_input import CARRYING_PHASES, BoundRevision, LaunchGitInput
 from .git_transport import (
     NO_AUTO_MAINTENANCE,
     CommitRecord,
@@ -634,45 +618,8 @@ from .run_binding import EpicBinding, bind_run_epic, check_run_urls
 from .run_namespace import IssueNamespace, check_standalone_state_dir, inside_scheduler_root
 from .runlog import ExecutionRecord, RunLogger, StepLog
 from .safefs import SafeRoot
-from .sandbox import BackendKind, LaunchDescription, NetworkPosition, SandboxFacts
-from .sandbox_backend import (
-    Capability,
-    LaunchInputs,
-    LaunchOwner,
-    ProbeResult,
-    RuntimeReport,
-    SandboxBackend,
-    default_backend,
-)
-from .sandbox_lifecycle import (
-    NO_JOURNAL,
-    CandidateSource,
-    LaunchLifecycle,
-    LifecycleJournal,
-    Verified,
-    enter,
-)
-from .sandbox_pin import MODE_KEY, SandboxPin, refuse_removed_pin
-from .sandbox_pin import SOURCE_ACCEPTED as PIN_ACCEPTED
-from .sandbox_pin import SOURCE_STRENGTHENED as PIN_STRENGTHENED
 from .sandbox_pin import SOURCE_UPGRADED as PIN_UPGRADED
-from .sandbox_policy import (
-    CACHE,
-    EXPORT,
-    OVERLAY_WORK,
-    PRIVATE_OBJECTS,
-    SANDBOX_DIR,
-    LaunchClass,
-    LaunchFacts,
-    SandboxPlan,
-    class_summary,
-    describe_launch,
-    launch_template,
-    operator_home,
-    operator_path_problem,
-    summary_facts,
-    template_facts,
-)
+from .sandbox_pin import SandboxPin, refuse_removed_pin
 from .state import (
     MAX_DECLINES_PER_ROUND,
     MAX_LAUNCH_SEQ,
@@ -798,7 +745,7 @@ PR_TITLE_NOT_OFFERED = (
 
 
 # Launches of one REMOTE validation definition after a launch or setup
-# failure the executor or the sandbox backend reported, or #165's preflight
+# failure the executor reported, or #165's preflight
 # refusing it (ADR 0006 D10.5): the bounded in-process re-check. A
 # materialization failure, or failing to find the shared store, read its
 # object format or read the candidate's commit there, gets one fresh
@@ -854,9 +801,6 @@ READ_CONTEXT_PENDING = "(a per-launch directory the controller writes before the
 # Each of their templates requires ``{{WORKTREE_STATE}}``.
 WORKTREE_STATE_PHASES = (Phase.ANALYZE_EXECUTE, Phase.FIX, Phase.REPLAN_REEXECUTE)
 WORKTREE_STATE_TEMPLATE = "worktree_state.md"
-# A seeded launch's ``{{WORKTREE_STATE}}`` (ADR 0013 D4; #269): its workspace
-# is private and seeded, and nothing uncommitted is carried between launches.
-WORKTREE_STATE_CONTAINER_TEMPLATE = "worktree_state_container.md"
 # How much of the worktree's `git status` such a prompt quotes: the first
 # entries, each path cut to a bound, then how many more there are.
 MAX_WORKTREE_STATE_ENTRIES = 50
@@ -1732,8 +1676,8 @@ _REMOTE_REENTRY_RECONCILIATION: dict[Phase, str] = {
 }
 
 
-# How every surface names a launch the outer sandbox did not enforce
-# (ADR 0005 D1.2): never "sandboxed".
+# How every surface names a launch's isolation (ADR 0005 D1.2): never
+# "sandboxed".
 LOGICAL_ISOLATION_ONLY = "logical isolation only"
 
 
@@ -1756,67 +1700,17 @@ def _refuse_a_launch_past_the_last_ordinal(state: AutoForgeState, phase: Phase) 
         )
 
 
-def launch_backend() -> SandboxBackend:
-    """The backend this controller's enforced launches use (ADR 0013 D13, #268).
+def sandbox_mode_summary() -> str:
+    """What ``sandbox.mode`` means for a launch, for the plan.
 
-    bwrap, the only one (ADR 0013 retired; #628). Module-level
-    so that a test can stand a fake backend in for it; the engine reaches
-    its backend only through this, at a command's entry and at each launch.
+    ``disabled`` is the only mode since the outer sandbox was removed (#682).
     """
-    return default_backend()
-
-
-def probe_sandbox() -> ProbeResult:
-    """This host's capability, by one real minimal launch (ADR 0005 D14.1).
-
-    Module-level so that a test can stand in for the host; the engine asks
-    once per instance for the runtime report it was proved on
-    (:meth:`ControllerEngine.sandbox_capability`), and ``doctor`` asks for
-    itself. The backend's own probe (:meth:`SandboxBackend.probe`).
-    """
-    return launch_backend().probe(home=operator_home(), environ=os.environ)
-
-
-def sandbox_mode_summary(sandbox: SandboxConfig) -> str:
-    """What ``sandbox.mode`` does, for the plan, ``status`` and ``doctor`` (ADR 0005 D12.4).
-
-    Configuration only: nothing is probed, so the words are the same on
-    every host, and a mode that falls back never reads as enforcement.
-    """
-    if not sandbox.enabled:
-        return (
-            f"disabled (sandbox.mode): {LOGICAL_ISOLATION_ONLY}; agents and repository-defined "
-            "commands run as the operator's UID without the outer sandbox, so they can reach "
-            "whatever the operator can by absolute path, controller state and credentials "
-            'included (a risk; docs/usage.md, "Outer sandbox")'
-        )
-    networks = (
-        f"validation network {sandbox.validation_network}, "
-        f"pre-merge network {sandbox.premerge_network}"
-    )
-    paths = (
-        f", {len(sandbox.read_only_paths)} operator read-only path(s) (sandbox.read_only_paths)"
-        if sandbox.read_only_paths
-        else ""
-    )
-    how = (
-        "required (sandbox.mode)"
-        if sandbox.mode == SANDBOX_REQUIRED
-        else "preferred (sandbox.mode), which a REMOTE run treats as required (an unattended "
-        "fallback would be a silent downgrade)"
-    )
     return (
-        f"{how}: every agent launch and every repository-defined command runs inside it or is "
-        "refused, never without it; a host that cannot enforce one is refused at the start of "
-        "the step, before anything is saved, charged or launched (`autoforge doctor` shows "
-        f"whether this one can); {networks}{paths}"
+        f"disabled (sandbox.mode): {LOGICAL_ISOLATION_ONLY}; agents and repository-defined "
+        "commands run as the operator's UID without an outer sandbox, so they can reach "
+        "whatever the operator can by absolute path, controller state and credentials "
+        "included (a risk; docs/security.md)"
     )
-
-
-def _refusal_facts(exc: BaseException) -> dict[str, object]:
-    """What a refused sandboxed launch recorded, for the run log; {} for none."""
-    facts = getattr(exc, "facts", None)
-    return facts.record() if isinstance(facts, SandboxFacts) else {}
 
 
 # How much of a record's argv a message or a prompt quotes: the record holds
@@ -1965,8 +1859,6 @@ class ControllerEngine:
         providers: ProviderRegistry | None = None,
         sleep: Callable[[float], None] = time.sleep,
         git_remote: GitRemote | None = None,
-        lifecycle_journal: LifecycleJournal = NO_JOURNAL,
-        candidate_source: Callable[[], CandidateSource] | None = None,
         crash_point: CrashHook = no_crash,
     ) -> None:
         self.config = config
@@ -2000,10 +1892,6 @@ class ControllerEngine:
         # D7.1): ``https://github.com/<repository>.git`` unless a test
         # injects a ``file://`` one. Never ``origin``, never configuration.
         self.git_remote = git_remote
-        # ADR 0013 D6: no journal exists (#272), and bwrap needs none (NO_JOURNAL).
-        self.lifecycle_journal = lifecycle_journal
-        # Made for each launch that exports an artifact, for its verify step.
-        self.candidate_source = candidate_source or self._artifact_source
         # A test's, never the controller's own (:mod:`autoforge.crash_points`).
         self.crash_point = crash_point
         # The ANALYZE_EXECUTE entry's reads (see :meth:`_reconcile_analyze_entry`)
@@ -2032,17 +1920,6 @@ class ControllerEngine:
         # The HEAD that import covered, "" for none: a validated candidate's
         # provenance says whether it came through the strict import (#173).
         self._imported_head = ""
-        # Where the latest launch's candidate comes from, chosen from its
-        # backend's contract before it runs (ADR 0013 D5; #269): True for a
-        # backend that seeds, whose candidate is its exported artifact and
-        # nothing else; False for bwrap and ``disabled``, whose candidate is
-        # the worktree's ``HEAD``, imported as above.
-        self._launch_seeded = False
-        # The verify step's outcome for that artifact (ADR 0013 D13); ``None``
-        # when no verify step judged one, which for a seeded launch is the
-        # refusal :data:`~autoforge.candidate_source.NOT_EXPORTED`, never the
-        # worktree's ``HEAD``.
-        self._export_verified: Verified | None = None
         # #479: the provisional reply this step goes on from, when its agent
         # launch timed out or exited badly after delivering it (or the step
         # found it kept in the state), until the step has its outcome; and
@@ -2134,15 +2011,6 @@ class ControllerEngine:
         # test, a scheduler's worker) is :class:`autoforge.interaction.Unattended`:
         # no one to ask, so every such request fails the invocation.
         self.interaction_resolver: Resolver | None = None
-        # The host's sandbox capability, probed at the first gate that needs
-        # it and kept for this engine's process, never across processes
-        # (ADR 0005 D12.2), and only for the runtime report it was proved on
-        # (ADR 0013 D16): a fresh report that differs probes again.
-        self._sandbox_probe: ProbeResult | None = None
-        self._sandbox_probe_runtime: RuntimeReport | None = None
-        # What the runtime check at this command's last entry proved; read
-        # afresh at every entry, never from a cache (ADR 0013 D16).
-        self._sandbox_runtime: RuntimeReport | None = None
         # The CLI's global flags as this process was started with them
         # (``--config``, ``--state-dir``), set by the CLI and repeated by
         # :meth:`resume_command` (#189). Paths only, never a configuration
@@ -2256,8 +2124,8 @@ class ControllerEngine:
         """The git reader of the checkout the controller is run from.
 
         Its root, git directories, HEAD, branch and status: the agent
-        worktree's root, the sandbox's facts, the candidate read and the
-        checkout anchor read through it. It reads no configuration (ADR 0009
+        worktree's root, the candidate read and the checkout anchor read
+        through it. It reads no configuration (ADR 0009
         C1).
         """
         if self._workspace is None:
@@ -2321,10 +2189,10 @@ class ControllerEngine:
         notice for the operator, "" when there is nothing to say. Two
         records are compared.
 
-        The sandbox pin (#280, every run): a weaker ``sandbox.mode`` than the
-        pinned one is refused; a stronger one is pinned (``strengthened``),
-        and a run with no pin is not checked and pins this invocation's mode
-        (``upgraded``), both saved with the command's next save.
+        The sandbox pin (#280, every run): a run pinned to a removed mode is
+        refused whatever the command says (:func:`refuse_removed_pin`, #682),
+        and a run with no pin pins this invocation's mode (``upgraded``),
+        saved with the command's next save.
 
         The recorded configuration (#219): a run with none is not checked
         and records this invocation's (``upgraded``), saved with the
@@ -2336,11 +2204,11 @@ class ControllerEngine:
         not require it, so the empty records stay loadable (#637 kept this
         path because protocol 23 cannot yet prove it unreachable).
 
-        A refusal is :class:`ConfigurationDriftError` naming each changed
-        key, with nothing written, unless ``accept_change``. Then the change,
-        a weaker mode included, goes to the run log first, and the new
-        configuration is recorded (``accepted``) and the run pinned to the
-        new mode (``accepted``) and saved, before anything else runs.
+        Another recorded configuration is :class:`ConfigurationDriftError`
+        naming each changed key, with nothing written, unless
+        ``accept_change``. Then the change goes to the run log first, and the
+        new configuration is recorded (``accepted``) and saved, before
+        anything else runs.
 
         A dry run records, logs and saves nothing; it refuses as the command
         would, or says what it would record, pin or accept. Outside a git
@@ -2376,25 +2244,12 @@ class ControllerEngine:
                     f"resolved from the checkout's git directory ({exc})"
                 )
             changes = recorded.fingerprint.changes(current)
-        # Every stronger pin is removed (#682): the downgrade below goes with the enforced path.
         refuse_removed_pin(
             state, words, self.cli_global_flags, scheduler=bool(self.continue_command)
         )
-        pin = SandboxPin.from_dict(state.sandbox_pin) if state.sandbox_pin else None
-        mode = self.config.sandbox.mode
-        direction = pin.direction(mode) if pin is not None else 0
-        downgrade = (
-            ConfigChange(MODE_KEY, json.dumps(pin.mode), json.dumps(mode))
-            if pin is not None and direction < 0
-            else None
-        )
-        accepted = [*changes, *([downgrade] if downgrade else [])]
-        if accepted and not accept_change:
-            refusals = []
-            if changes:
-                assert recorded is not None
-                refusals.append(self._config_drift_refusal(recorded, changes, words))
-            refusal = "\n".join(refusals)
+        if changes and not accept_change:
+            assert recorded is not None
+            refusal = self._config_drift_refusal(recorded, changes, words)
             raise ConfigurationDriftError(f"{refusal}\n{unresolved}" if unresolved else refusal)
         # Built first: a record that could not be read back is refused, in a
         # dry run too, with nothing logged.
@@ -2406,33 +2261,25 @@ class ControllerEngine:
             fingerprint = self._fingerprint_record(
                 self.invocation_config_fingerprint(), SOURCE_UPGRADED
             )
-        pin_source = (
-            PIN_UPGRADED
-            if pin is None
-            else PIN_ACCEPTED
-            if downgrade
-            else PIN_STRENGTHENED
-            if direction > 0
-            else ""
-        )
-        new_pin = self._sandbox_pin_record(pin_source) if pin_source else None
+        new_pin = None if state.sandbox_pin else self._sandbox_pin_record(PIN_UPGRADED)
         notices = self._configuration_notices(
-            upgrade, accepted, pin, dry_run=dry_run, fingerprint_changed=bool(changes)
+            upgrade, changes, pinned=new_pin is None, dry_run=dry_run
         )
         if unresolved:
-            notices.insert(1 if accepted or upgrade else 0, unresolved)
+            notices.insert(1 if changes or upgrade else 0, unresolved)
         if dry_run:
             return "\n".join(notices)
-        if accepted:
+        if changes:
             # Logged before the state write: a refused log write leaves the
-            # run on its recorded configuration and pin, and an accepted
-            # change is never on disk without its record.
-            self._log_config_change(words, recorded, accepted, pin if downgrade else None)
+            # run on its recorded configuration, and an accepted change is
+            # never on disk without its record.
+            assert recorded is not None
+            self._log_config_change(words, recorded, changes)
         if fingerprint is not None:
             state.config_fingerprint = fingerprint
         if new_pin is not None:
             state.sandbox_pin = new_pin
-        if accepted:
+        if changes:
             self.save()
         return "\n".join(notices)
 
@@ -2440,10 +2287,9 @@ class ControllerEngine:
         self,
         upgrade: bool,
         accepted: list[ConfigChange],
-        pin: SandboxPin | None,
         *,
+        pinned: bool,
         dry_run: bool,
-        fingerprint_changed: bool,
     ) -> list[str]:
         """What :meth:`check_run_configuration` tells the operator, in order: the recorded
         configuration's upgrade or accepted change first, then the pin's."""
@@ -2468,44 +2314,19 @@ class ControllerEngine:
                     f"[dry-run] would accept the configuration change of run {run} and record "
                     f"it in the run log:{listed}"
                 )
-            elif fingerprint_changed:
-                pinned = (
-                    f", and the run is pinned to sandbox.mode {mode}"
-                    if any(change.key == MODE_KEY for change in accepted)
-                    else ""
-                )
-                out.append(
-                    f"accepted the configuration change of run {run} (--accept-config-change); "
-                    f"it is in the run log, and {self._config_origin()} is the run's "
-                    f"configuration from now on{pinned}:{listed}"
-                )
             else:
                 out.append(
                     f"accepted the configuration change of run {run} (--accept-config-change); "
-                    f"it is in the run log, and the run is pinned to sandbox.mode {mode} from "
-                    f"now on:{listed}"
+                    f"it is in the run log, and {self._config_origin()} is the run's "
+                    f"configuration from now on:{listed}"
                 )
-        weaker = (
-            "a later command under a weaker sandbox.mode is refused unless it is repeated "
-            "with --accept-config-change"
-        )
-        if pin is None:
+        if not pinned:
             out.append(
-                f"[dry-run] run {run} has no sandbox pin (it was created without one), so its "
-                f"sandbox.mode is not checked; without --dry-run this command pins it to "
-                f"sandbox.mode {mode}"
+                f"[dry-run] run {run} has no sandbox pin (it was created without one); without "
+                f"--dry-run this command pins it to sandbox.mode {mode}"
                 if dry_run
-                else f"run {run} had no sandbox pin (it was created without one), so its "
-                f"sandbox.mode was not checked; it is pinned to sandbox.mode {mode} with its "
-                f"next save, and {weaker}"
-            )
-        elif pin.direction(mode) > 0:
-            out.append(
-                f"[dry-run] would pin run {run} to the stronger sandbox.mode {mode} (pinned: "
-                f"{pin.mode})"
-                if dry_run
-                else f"run {run} is pinned to the stronger sandbox.mode {mode} (it was "
-                f"{pin.mode}) with this command's next save; {weaker}"
+                else f"run {run} had no sandbox pin (it was created without one); it is pinned "
+                f"to sandbox.mode {mode} with its next save"
             )
         return out
 
@@ -2568,15 +2389,13 @@ class ControllerEngine:
     def _log_config_change(
         self,
         words: Sequence[str],
-        recorded: RecordedConfiguration | None,
+        recorded: RecordedConfiguration,
         changes: list[ConfigChange],
-        pin: SandboxPin | None,
     ) -> None:
         """One controller-only run-log record of an accepted configuration change.
 
-        #219's recorded configuration (``recorded``, a REMOTE run's) and
-        #280's sandbox pin (``pin``, when the change weakens it) are named
-        beside the changes, as they stood before the change.
+        The run's recorded configuration (``recorded``, #219) is named beside
+        the changes, as it stood before them.
         """
         state = self._require_state()
         now = utcnow_iso()
@@ -2584,16 +2403,11 @@ class ControllerEngine:
             "command": words[0] if words else "",
             "accepted": True,
             "changes": [change.to_dict() for change in changes],
+            "recorded_config_file": recorded.config_file,
+            "recorded_source": recorded.source,
+            "recorded_at": recorded.recorded_at,
+            "config_file": self.config_file,
         }
-        if recorded is not None:
-            metadata.update(
-                recorded_config_file=recorded.config_file,
-                recorded_source=recorded.source,
-                recorded_at=recorded.recorded_at,
-            )
-        if pin is not None:
-            metadata["recorded_sandbox_pin"] = pin.to_dict()
-        metadata["config_file"] = self.config_file
         record = ExecutionRecord(
             run_id=state.run_id,
             seq=0,
@@ -2886,8 +2700,8 @@ class ControllerEngine:
 
         ADR 0008 D11.1, D12.1: around the agent worktree's check-then-create,
         the controller's fetch (:meth:`_git_transport`), the strict import's
-        ``index-pack`` and the REMOTE sandbox directories' creation
-        (:meth:`_sandbox_dirs`), never across an agent invocation, a GitHub
+        ``index-pack`` and the creation of the issue's directories
+        (:meth:`_issue_dirs`), never across an agent invocation, a GitHub
         call, a state save or another acquisition. Keyed by
         :meth:`coordination_root`, like L0 and the scheduler namespaces.
         """
@@ -2932,415 +2746,12 @@ class ControllerEngine:
             return str(exc)
         return ""
 
-    # -- the outer sandbox's mode and gate (ADR 0005 D12.2, D13.5, #169) -------
-    def sandbox_capability(self) -> ProbeResult:
-        """Whether this host can enforce a launch, probed once for this engine (D14.1).
-
-        Kept for the runtime report it was proved on (ADR 0013 D16): after a
-        command's entry whose fresh report differs, the host is probed
-        again. bwrap's report never changes, so it is probed once.
-        """
-        runtime = self._sandbox_runtime
-        if runtime is None:
-            runtime = self._sandbox_runtime = launch_backend().runtime_check()
-        if self._sandbox_probe is None or self._sandbox_probe_runtime != runtime:
-            self._sandbox_probe = probe_sandbox()
-            self._sandbox_probe_runtime = runtime
-        return self._sandbox_probe
-
-    def _artifact_source(self) -> CandidateSource:
-        """The verify step for an exported artifact, and its save (ADR 0013 D5, D13; #269).
-
-        :class:`~autoforge.candidate_source.ArtifactCandidateSource` over
-        this run's store, transport, receipts and export directories
-        (:meth:`_export_dir`). bwrap exports nothing, so this is never
-        asked: its candidate is the worktree's ``HEAD``, imported strictly
-        after the launch (ADR 0005 D6.5).
-        """
-        return ArtifactCandidateSource(
-            self.workspace().git_dirs()[-1],
-            self._runner,
-            read_commit=self._git_transport().read_local_commit,
-            receipts=self._candidate_receipts(),
-            export_root=self._export_root(),
-            git_lock=self._shared_git_lock,
-        )
-
-    def _candidate_receipts(self) -> CandidateReceipts:
-        """The run's candidate receipts, beside ``state.json`` (ADR 0013 D19; #269)."""
-        return CandidateReceipts(self.state_root())
-
-    def _export_root(self) -> str:
-        """The issue's export directories' parent, relative to the common dir (ADR 0005 D8.4)."""
-        return f"{SANDBOX_DIR}/{self._agent_worktree_name()}/{EXPORT}"
-
-    def _export_dir(self, owner: LaunchOwner) -> str:
-        """A fresh export directory for one launch, under the controller's own (D8.4; #269).
-
-        The parent, ``<git common dir>/autoforge/sandbox/<key>/export``, is
-        created as every sandbox directory is, under L1 and refusing a link
-        in any component; the launch's own is a name no earlier launch used
-        (:func:`~autoforge.candidate_source.export_location`), which the
-        exporter fills and the verify step reads, and nothing else.
-        """
-        common = self.workspace().git_dirs()[-1]
-        base = self._sandbox_dirs(
-            common,
-            f"{SANDBOX_DIR}/{self._agent_worktree_name()}",
-            (EXPORT,),
-            git_lock=self._shared_git_lock,
-        )
-        return export_location(base / EXPORT, owner.launch)
-
-    def _launch_seeds(self) -> bool:
-        """Whether this step's agent launches run under a backend that seeds (ADR 0013 D4).
-
-        A container's launch is seeded from its git input and its candidate
-        is its exported artifact; bwrap's and ``disabled``'s work in the
-        issue worktree, whose ``HEAD`` is the candidate.
-        """
-        return self._sandbox_enforced() and launch_backend().kind is not BackendKind.BWRAP
-
-    def _bound_revision(self, phase: Phase) -> BoundRevision | None:
-        """The revision ``phase``'s entry bound, or ``None`` when it bound none (ADR 0013 D4).
-
-        ``REVIEW``: the PR HEAD and merge base bound to the round
-        (:meth:`_bind_review_head`), whoever pushed that HEAD, and kept for
-        every later launch of the round's entry, a relaunch and a resumed
-        one alike (:meth:`_review_binding_kept`). ``FIX``: the
-        reviewed HEAD bound to its entry and that round's merge base.
-        ``ANALYZE_EXECUTE`` and ``REPLAN_REEXECUTE``: the base their entry
-        read, fetched and recorded. ``UPDATE_EPIC``: the default branch head
-        its entry bound and recorded (:meth:`_update_epic_base`). Each is
-        read from what the entry already holds and never from GitHub again,
-        so a default branch or PR head that moves after it changes nothing.
-        """
-        state = self._require_state()
-        if phase is Phase.REVIEW:
-            seed, lower = state.current_head_sha, state.current_merge_base_sha
-        elif phase is Phase.FIX:
-            seed, lower = state.reviewed_head_sha, state.reviewed_merge_base_sha
-        elif phase is Phase.ANALYZE_EXECUTE:
-            entry = self._analyze_entry
-            seed = lower = entry.base_sha if entry is not None else ""
-        elif phase is Phase.REPLAN_REEXECUTE:
-            replan = self._replan_entry
-            seed = lower = replan.base_sha if replan is not None else ""
-        elif phase is Phase.UPDATE_EPIC:
-            seed = lower = self._update_epic_base()
-        else:
-            return None
-        if not seed or not lower:
-            return None
-        return BoundRevision(seed, lower)
-
-    def _update_epic_base(self) -> str:
-        """The default branch head this UPDATE_EPIC entry bound (ADR 0013 D4; #269).
-
-        Bound at the entry's first launch under a backend that seeds, and
-        recorded in the entry's observation (D4.4: its ``refs`` and
-        ``base_sha``), which the next save persists before anything of the
-        launch exists and which lives exactly as long as the entry: every
-        later launch of the entry, in this process or after 'resume',
-        reuses it and never reads the default branch again, and the next
-        entry's observation binds its own. The bound head is fetched into
-        the shared store at every launch; a fetch that fails refuses the
-        launch before anything of it exists, and 'resume' fetches again.
-        """
-        state = self._require_state()
-        observation = state.phase_effects().observation
-        if observation is None or observation.phase is not Phase.UPDATE_EPIC:
-            raise SandboxLaunchRefusedError(
-                "the UPDATE_EPIC launch was not created: its entry recorded no observation to "
-                "bind the default branch head in (ADR 0013 D4); nothing of it was journaled or "
-                "created"
-            )
-        head = observation.base_sha or ""
-        if not head:
-            default_branch = self.github.get_repo(state.repository).default_branch
-            head = self.github.get_branch_head_sha(state.repository, default_branch)
-            self._record_entry_observation(
-                replace(
-                    observation,
-                    refs={**observation.refs, f"refs/heads/{default_branch}": head},
-                    base_sha=head,
-                )
-            )
-            self.save()
-        try:
-            self._git_transport().fetch([head])
-        except GitTransportError as exc:
-            raise SandboxLaunchRefusedError(
-                f"the UPDATE_EPIC launch was not created: the default branch head {head} its "
-                f"entry bound could not be fetched into the shared object store ({exc}); "
-                "'resume' fetches it again"
-            ) from exc
-        return head
-
-    def _lifecycle_label(self) -> str:
-        """The current execution lifecycle: its attempt and its PR (ADR 0013 D4; #269).
-
-        A replan's replacement PR is another lifecycle, whose review rounds
-        start again at one, so a label naming only the round would let a
-        replacement's entry carry what the replaced PR's entry imported.
-        """
-        state = self._require_state()
-        pr = parse_pr_url(state.current_pr_url).number if state.current_pr_url else 0
-        return f"x{state.execution_attempt}-pr{pr}"
-
-    def _entry_label(self, phase: Phase) -> str:
-        """The engine's name for the current entry of ``phase`` (ADR 0013 D4; #269).
-
-        It tells apart two entries that bind the same revision, so that no
-        entry carries a commit an earlier one imported: a second ``FIX``
-        round at a HEAD the first did not move, a re-review of the same
-        HEAD (``unblock --rereview``), a fresh implementation attempt from
-        the same base, a replacement PR's round that restarts at one
-        (:meth:`_lifecycle_label`). Every relaunch of one entry has the same
-        label.
-        """
-        state = self._require_state()
-        lifecycle = self._lifecycle_label()
-        if phase is Phase.REVIEW:
-            return f"review-{lifecycle}-round-{state.review_round + 1}"
-        if phase is Phase.FIX:
-            return f"fix-{lifecycle}-round-{state.review_round}"
-        if phase is Phase.REPLAN_REEXECUTE and self._replan_entry is not None:
-            return f"replan-{self._replan_entry.transaction_id}"
-        return f"{phase.value.lower().replace('_', '-')}-{lifecycle}"
-
-    def _carried_commit(self, phase: Phase, entry: str, seed: str) -> str:
-        """What a launch of the entry ``entry`` carries above its seed (ADR 0013 D4; #269).
-
-        The commit the controller strictly imported at the end of the
-        entry's latest launch whose artifact it accepted. For an
-        ``ANALYZE_EXECUTE`` entry that found earlier work on the issue's
-        branch (a branch head, or the PR it adopts), the agent continues
-        from that head and its candidate must descend from it, so that head
-        is carried too, as the entry read, verified and fetched it, until a
-        launch of the entry imported a commit above it. A branch head that
-        does not descend from the bound base cannot be carried: the launch
-        is refused before anything of it exists (the entry's own rules
-        decide what the operator does then).
-        """
-        carried = self._candidate_receipts().carried(entry)
-        if carried == seed:
-            carried = ""
-        if phase is not Phase.ANALYZE_EXECUTE or self._analyze_entry is None:
-            return carried
-        branch = self._analyze_entry.remote_head
-        if not branch or branch == seed:
-            return carried
-        common = self.workspace().git_dirs()[-1]
-        try:
-            descends = is_ancestor_in(common, seed, branch, self._runner)
-            continues = bool(carried) and is_ancestor_in(common, branch, carried, self._runner)
-        except ObjectImportError as exc:
-            raise SandboxLaunchRefusedError(
-                f"the ANALYZE_EXECUTE launch was not created: the shared store could not say "
-                f"whether the issue's branch head {branch} descends from the base {seed} "
-                f"({exc}). Nothing of it was journaled or created; 'resume' fetches again"
-            ) from exc
-        if not descends:
-            raise SandboxLaunchRefusedError(
-                f"the ANALYZE_EXECUTE launch was not created: the issue's branch head {branch}, "
-                f"which the agent must continue from, does not descend from the base {seed} its "
-                "entry bound, so no seed holds both (ADR 0013 D4). Nothing of the launch was "
-                "journaled or created; bring the branch up to date with the default branch, "
-                "or remove it, then 'resume'"
-            )
-        return carried if continues else branch
-
-    def _launch_git_input(self, phase: Phase, owner: LaunchOwner) -> LaunchGitInput:
-        """The launch's git input, bound before anything of the launch exists (ADR 0013 D4).
-
-        From the revision the phase's entry bound (:meth:`_bound_revision`),
-        plus, in a phase that exports, the carried commit
-        (:meth:`_carried_commit`). The shared store must hold the seed, the
-        lower boundary and the carried commit as commits, the lower boundary
-        an ancestor of the seed and the carried commit a descendant;
-        otherwise the launch is refused (:class:`SandboxLaunchRefusedError`)
-        before any journal entry or create, and a later 'resume' fetches
-        again. Only for a backend that seeds: bwrap's worktree is its seed.
-        """
-        state = self._require_state()
-        common = self.workspace().git_dirs()[-1]
-        revision = self._bound_revision(phase)
-        try:
-            object_format = read_object_format(self._runner or execute, str(common))
-        except MaterializationError as exc:
-            raise SandboxLaunchRefusedError(
-                f"the {phase.value} launch was not created: the shared store's object format "
-                f"could not be read ({exc})"
-            ) from exc
-
-        def bind(carried: str = "") -> LaunchGitInput:
-            return bound_git_input(
-                phase.value,
-                owner,
-                repository=state.repository,
-                object_format=object_format,
-                revision=revision,
-                carried=carried,
-                entry_label=self._entry_label(phase),
-            )
-
-        git_input = bind()
-        if git_input.phase in CARRYING_PHASES:
-            carried = self._carried_commit(phase, git_input.entry, git_input.seed)
-            if carried:
-                git_input = bind(carried)
-        problem = bound_revision_problem(common, git_input, self._runner)
-        if problem:
-            raise SandboxLaunchRefusedError(
-                f"the {phase.value} launch was not created: {problem}. Nothing of it was "
-                "journaled or created; 'resume' fetches the bound revision again"
-            )
-        return git_input
-
-    def _sandbox_entry(self) -> None:
-        """At a command's entry, before any launch: the runtime check, then
-        reconciliation, then the probe (ADR 0013 D16).
-
-        The runtime check is read afresh every time, and a refusal of it
-        leaves everything as it was, nothing reconciled; the probe's result
-        is reused for the report it was proved on. bwrap's runtime check
-        reads nothing and it has nothing to reconcile, so for it this is the
-        probe of ADR 0005 D12.2 alone.
-        """
-
-        def probe(runtime: RuntimeReport) -> ProbeResult:
-            self._sandbox_runtime = runtime
-            return self.sandbox_capability()
-
-        enter(launch_backend(), self.lifecycle_journal, probe)
-
-    def _sandbox_enforced(self) -> bool:
-        """Whether a launch now is enforced; raise when the mode refuses it (D12.2).
-
-        ``disabled``: never, and nothing is probed. Otherwise the host's
-        capability decides: enforced when it can; when it cannot,
-        ``required`` and ``preferred``, which means the same (ADR 0009 D7),
-        raise :class:`SandboxCapabilityError`. A launch meant to be enforced
-        never runs unenforced.
-        """
-        sandbox = self.config.sandbox
-        if not sandbox.enabled:
-            return False
-        capability = self.sandbox_capability()
-        if capability.supported:
-            return True
-        if sandbox.refuses_unenforced():
-            raise self._capability_error(capability)
-        return False
-
-    def _sandbox_gate(self) -> None:
-        """The pre-launch capability gate (ADR 0005 D12.2).
-
-        Called at the start of a step that may launch an agent or a
-        repository-defined command, before anything of the step is saved,
-        charged or spawned: under ``required`` and ``preferred``, a host that
-        cannot enforce refuses the step here, and state
-        stays byte-identical. Under ``disabled`` it probes nothing. An
-        operator read-only path that overlaps what no launch may see is
-        refused here too, whatever the host (D15.4). After that check, which
-        reads only configuration, comes the command's entry
-        (:meth:`_sandbox_entry`): the runtime check, reconciliation and the
-        probe, in ADR 0013 D16's order.
-        """
-        if not self.config.sandbox.enabled:
-            return
-        problem = self._operator_path_problem()
-        if problem:
-            raise ConfigurationError(
-                f"{problem}. Nothing was launched, saved or charged; remove or narrow the entry."
-            )
-        self._sandbox_entry()
-        self._sandbox_enforced()
-
-    def _operator_path_problem(self) -> str:
-        """An operator read-only path that overlaps this run's denied roots; "" if none."""
-        paths = tuple(self.config.sandbox.read_only_paths)
-        if not paths:
-            return ""
-        return operator_path_problem(paths, self.gate_denied_roots())
-
-    def gate_denied_roots(self) -> tuple[str, ...]:
-        """The denied roots the gate holds ``sandbox.read_only_paths`` against (D15.4).
-
-        They are the ones this run's launches compile with. A step launches
-        its agent in the issue worktree and its export commands in a tree no
-        worktree is, so no registered worktree is excluded, the controller's
-        checkout included. ``doctor`` asks the same question before any run
-        exists.
-        """
-        return self._denied_roots(Path("/"))
-
-    def _capability_error(self, probe: ProbeResult) -> SandboxCapabilityError:
-        why = (
-            "sandbox.mode is required"
-            if self.config.sandbox.mode == SANDBOX_REQUIRED
-            else "sandbox.mode is preferred, which a REMOTE run treats as required"
-        )
-        capability = probe.capability or Capability.UNKNOWN
-        remedy = (
-            "make the host capable, or set sandbox.mode: disabled to run with "
-            f"{LOGICAL_ISOLATION_ONLY}"
-        )
-        return SandboxCapabilityError(
-            f"{why}, and this host cannot enforce the outer sandbox: it cannot provide "
-            f"{capability.value} ({probe.reason}). Nothing was launched, saved or charged; the "
-            f"run is as it was. `autoforge doctor` shows the capability check; {remedy} "
-            '(ADR 0005 D12.2; docs/usage.md, "Outer sandbox")',
-            capability.key,
-        )
-
-    def _step_may_launch(self, previous: Phase, allow_merge: bool) -> bool:
-        """Whether a REMOTE step of ``previous`` may launch an agent or a command."""
-        if previous in (Phase.READY_FOR_MERGE, Phase.MERGE):
-            return self.merge_gate_open(allow_merge) and bool(
-                self.config.merge.verification_commands
-            )
-        return previous in (
-            Phase.ANALYZE_EXECUTE,
-            Phase.REVIEW,
-            Phase.FIX,
-            Phase.REPLAN_REEXECUTE,
-            Phase.UPDATE_EPIC,
-        )
-
-    # -- the outer sandbox's facts (ADR 0005 D13.2, #168) ---------------------
-    def _agent_sandbox(
-        self,
-        phase: Phase,
-        cwd: str,
-        overrides: Mapping[str, str],
-        read_context: str,
-        provider_state: tuple[str, ...] = (),
-    ) -> LaunchFacts | None:
-        """The engine's facts for one agent launch; ``None`` when it is not enforced.
-
-        The sandbox directories are created here, through the controller's
-        filesystem boundary, at the first enforced launch that needs them. A
-        directory that cannot be prepared refuses the launch. The facts reach
-        the provider in a :class:`SandboxPlan` bound to the launch's
-        lifecycle (:meth:`_through_lifecycle`). ``provider_state`` are the
-        provider's state directories :meth:`_provider_state` made, each an
-        engine carve-out (#151).
-        """
-        if not self._sandbox_enforced():
-            return None
-        change = phase in WORKTREE_STATE_PHASES
-        facts = self._remote_facts(cwd, overrides, read_context, cache=change)
-        return replace(facts, provider_state=provider_state)
-
     def _provider_state(self, provider: AgentProvider, profile: ProfileConfig) -> tuple[str, ...]:
-        """The issue's sandbox directory and the provider's state directories in it.
+        """The issue's controller-owned directory and the provider's state directories in it.
 
         Created for every launch whose provider names any
-        (:meth:`AgentProvider.state_directories`, #151), in every sandbox mode,
-        through the same boundary and lock as the sandbox directories
-        (:meth:`_sandbox_dirs`), which AutoForge never deletes: an SDK
+        (:meth:`AgentProvider.state_directories`, #151), through
+        :meth:`_issue_dirs`, and never deleted by AutoForge: an SDK
         provider's configuration and session root is per issue, persistent,
         and never inside a working tree (docs/sdk-policy.md §6). A directory
         that cannot be prepared refuses the launch. ``()`` when it names none:
@@ -3349,112 +2760,27 @@ class ControllerEngine:
         names = provider.state_directories(profile)
         if not names:
             return ()
-        common = self.workspace().git_dirs()[-1]
-        base = self._sandbox_dirs(
-            common,
-            f"{SANDBOX_DIR}/{self._agent_worktree_name()}",
-            names,
-            git_lock=self._shared_git_lock,
-        )
+        base = self._issue_dirs(names)
         return (str(base), *(str(base / name) for name in names))
 
-    def _command_sandbox(
-        self, launch_class: LaunchClass, cwd: str, overrides: Mapping[str, str], network: str
-    ) -> LaunchDescription | None:
-        """The description a repository-defined command runs in; ``None`` when disabled.
+    def _issue_dirs(self, names: tuple[str, ...]) -> Path:
+        """Create the named directories in the issue's controller-owned one; that one's path.
 
-        An export command gets no cache (ADR 0005 §2.5). ``network`` is the
-        operator's opt-in (D9.2). A refusal is
-        :class:`SandboxLaunchRefusedError`, before anything runs; ``None``
-        when the launch is not enforced (``disabled``).
+        ``<git common dir>/autoforge/sandbox/<worktree name>/<name>``, refusing
+        a link anywhere below the common dir (ADR 0005 D8.4); AutoForge never
+        deletes them. Every issue's engine writes that parent, so the whole
+        creation, the parent included, holds L1 (:meth:`_shared_git_lock`,
+        ADR 0008 D12.1), and the launch after it does not. A lock not
+        obtained within its bound (or a lock entry that is not the
+        controller's file) refuses the launch like a directory that cannot
+        be prepared, and ``resume`` tries again.
         """
-        if not self._sandbox_enforced():
-            return None
-        facts = LaunchFacts(
-            launch_class=launch_class,
-            workspace=cwd,
-            home=operator_home(),
-            controller_env=dict(os.environ),
-            controller_config=overrides_directory(overrides),
-            denied_roots=self._denied_roots(Path(cwd)),
-            network=NetworkPosition(network),
-            operator_paths=tuple(self.config.sandbox.read_only_paths),
-        )
-        env = {
-            **select_environment(self.config.execution.command_environment_names()),
-            **overrides,
-        }
-        return describe_launch(facts, None, env, backend=launch_backend())
-
-    def _remote_facts(
-        self, cwd: str, overrides: Mapping[str, str], read_context: str, *, cache: bool
-    ) -> LaunchFacts:
-        """A REMOTE agent's facts: the issue worktree, its admin dir, the overlay."""
-        worktree = Path(cwd)
         common = self.workspace().git_dirs()[-1]
-        admin = self._agent_admin_dir(worktree)
-        base = self._sandbox_dirs(
-            common,
-            f"{SANDBOX_DIR}/{self._agent_worktree_name()}",
-            (PRIVATE_OBJECTS, OVERLAY_WORK, *((CACHE,) if cache else ())),
-            git_lock=self._shared_git_lock,
-        )
-        return LaunchFacts(
-            launch_class=LaunchClass.REMOTE_AGENT,
-            workspace=str(worktree),
-            home=operator_home(),
-            controller_env=dict(os.environ),
-            git_entry=str(worktree / ".git"),
-            git_dir=str(admin),
-            common_dir=str(common),
-            private_objects=str(base / PRIVATE_OBJECTS),
-            overlay_work=str(base / OVERLAY_WORK),
-            cache=str(base / CACHE) if cache else "",
-            read_context=os.path.realpath(read_context) if read_context else "",
-            controller_config=overrides_directory(overrides),
-            denied_roots=self._denied_roots(worktree),
-            operator_paths=tuple(self.config.sandbox.read_only_paths),
-        )
-
-    def _denied_roots(self, workspace: Path) -> tuple[str, ...]:
-        """What no launch may see (ADR 0005 D13.2): the state directory and its run
-        logs, the lock, ``<git common dir>/autoforge``, the controller's checkout
-        and every other registered worktree."""
-        ws = self.workspace()
-        dirs = ws.git_dirs()
-        roots = [
-            os.path.abspath(self.paths.state_dir),
-            os.path.abspath(self.paths.logs_dir),
-            str(self.lock_path()),
-            str(dirs[-1] / "autoforge"),
-            str(ws.root()),
-        ]
-        roots += sorted(str(r) for r in registered_worktree_roots(dirs[-1]) if r != workspace)
-        return tuple(dict.fromkeys(roots))
-
-    def _sandbox_dirs(
-        self,
-        anchor: Path,
-        relbase: str,
-        names: tuple[str, ...],
-        *,
-        git_lock: Callable[[str], SharedGitLock] | None = None,
-    ) -> Path:
-        """Create ``<anchor>/<relbase>/<name>`` for each name, refusing a link anywhere
-        below ``anchor`` (ADR 0005 D8.4); AutoForge never deletes them.
-
-        REMOTE passes ``git_lock`` (:meth:`_shared_git_lock`): there ``anchor``
-        is the common dir, whose ``autoforge/sandbox`` parent every issue's
-        engine writes, so the whole creation, that shared parent included, holds
-        L1 (ADR 0008 D12.1), and the launch after it does not. A lock not
-        obtained within its bound (or a lock entry that is not the controller's
-        file) refuses the launch like a directory that cannot be prepared, and
-        ``resume`` tries again.
-        """
+        relbase = f"{SANDBOX_DIR}/{self._agent_worktree_name()}"
         try:
             with (
-                git_lock("prepare the issue's sandbox directories") if git_lock else nullcontext(),
-                SafeRoot.open(anchor) as root,
+                self._shared_git_lock("prepare the issue's controller-owned directories"),
+                SafeRoot.open(common) as root,
             ):
                 for name in names:
                     root.ensure_dir(f"{relbase}/{name}")
@@ -3462,48 +2788,26 @@ class ControllerEngine:
             raise  # a controller bug (D11.2), never a launch refusal to retry
         except (AutoForgeError, OSError) as exc:
             raise SandboxLaunchRefusedError(
-                f"the sandbox cannot be established: its directory {anchor / relbase} cannot "
-                f"be prepared ({type(exc).__name__}: {exc})"
+                f"the agent was not launched: its directory {common / relbase} cannot be "
+                f"prepared ({type(exc).__name__}: {exc})"
             ) from exc
-        return anchor / relbase
-
-    def _candidate_read(self, cwd: str) -> CandidateRead:
-        """Where the latest launch's candidate is read from (ADR 0013 D5; #269).
-
-        Chosen from the launch's backend contract (:attr:`_launch_seeded`),
-        never from whether a verify outcome exists. A launch of a backend
-        that seeds: the commit its verify step imported from its exported
-        artifact, and no other
-        (:class:`~autoforge.candidate_source.ImportedArtifact`); one that
-        exported nothing, or that no verify step judged, has no candidate
-        (:data:`~autoforge.candidate_source.NOT_EXPORTED`). The worktree is
-        not read, since that launch's agent never wrote it. Otherwise
-        (bwrap, ``disabled``): the worktree's ``HEAD`` through the common
-        dir, after the strict import that already ran (ADR 0005 D6.3, D6.5;
-        :class:`~autoforge.candidate_source.WorktreeHead`), unchanged.
-        """
-        if self._launch_seeded:
-            return ImportedArtifact(self._export_verified)
-        worktree = Path(cwd)
-
-        def read_head() -> Candidate:
-            return read_candidate(
-                self.workspace().git_dirs()[-1],
-                self._agent_admin_dir(worktree),
-                cwd,
-                self._runner,
-            )
-
-        return WorktreeHead(self._import_problem, read_head)
+        return common / relbase
 
     def _read_candidate(self, cwd: str) -> Candidate:
-        """The latest launch's candidate, through its candidate source (:meth:`_candidate_read`).
+        """The latest launch's candidate: the worktree's ``HEAD`` through the common dir.
 
-        When the strict import or the verify step failed there is no
-        candidate: its reason is the refusal, under the phase's existing
-        rule for an unreadable ``HEAD``.
+        Read after the strict import that already ran (ADR 0005 D6.3, D6.5).
+        When that import failed there is no candidate: its reason is the
+        refusal, under the phase's existing rule for an unreadable ``HEAD``.
         """
-        return self._candidate_read(cwd).read()
+        if self._import_problem:
+            return Candidate(False, "", self._import_problem)
+        return read_candidate(
+            self.workspace().git_dirs()[-1],
+            self._agent_admin_dir(Path(cwd)),
+            cwd,
+            self._runner,
+        )
 
     def _checkout_anchor(self) -> tuple[str, str]:
         """HEAD and branch of the checkout the controller is run from."""
@@ -3648,41 +2952,8 @@ class ControllerEngine:
             "credential, an HTTP header); one refuses the launch",
             f"HEAD and branch of {Path(self.workdir).resolve()} are read before and after the "
             "invocation; a change enters BLOCKED",
-            *self._sandbox_plan_notes(),
+            f"outer sandbox: {sandbox_mode_summary()}",
         ]
-
-    def _sandbox_plan_notes(self) -> list[str]:
-        """``sandbox.mode`` in the plan: the mode, its outcome, the policy by class (D12.4).
-
-        No probe: a dry run launches nothing, and its plan is the same on
-        every host. The policy is §2.5's mapping for each launch class the
-        run can make, with every controller path a role name (no git runs,
-        nothing is created) and the operator's paths as configured.
-        """
-        sandbox = self.config.sandbox
-        notes = [f"outer sandbox: {sandbox_mode_summary(sandbox)}"]
-        if not sandbox.enabled:
-            return notes
-        validation = NetworkPosition(sandbox.validation_network)
-        paths = tuple(sandbox.read_only_paths)
-        classes = [
-            (
-                LaunchClass.REMOTE_AGENT,
-                validation,
-                "ANALYZE_EXECUTE, FIX and REPLAN_REEXECUTE get the cache; REVIEW and "
-                "UPDATE_EPIC get none",
-            ),
-            (
-                LaunchClass.EXPORT_COMMAND,
-                NetworkPosition(sandbox.premerge_network),
-                "pre-merge verification; validation.commands use the validation network",
-            ),
-        ]
-        for launch_class, network, note in classes:
-            facts = summary_facts(launch_class, network, cache=True, operator_paths=paths)
-            shown = f"{launch_class.value}" + (f" ({note})" if note else "")
-            notes.append(f"outer sandbox policy, {shown}: {class_summary(facts)}")
-        return notes
 
     def bind_issue_namespace(self, namespace: IssueNamespace) -> None:
         """Point :attr:`paths` at a scheduler namespace's state directory (ADR 0008 D5.3).
@@ -4935,26 +4206,7 @@ class ControllerEngine:
         changes no state and no verification after the phase. A read that
         fails renders no hint, never a guess, and the note says why; the
         launch goes ahead as it would have before the hint existed.
-
-        Under a backend that seeds (ADR 0013 D4; #269) the host worktree is
-        not the launch's workspace and is not read: the agent works in a
-        private workspace seeded from the entry's bound revision and its
-        carried commit, and uncommitted work of an earlier launch is
-        discarded, never carried. The prompt says so, whatever the host
-        worktree holds.
         """
-        try:
-            seeds = self._launch_seeds()
-        except AutoForgeError:
-            # A host that cannot enforce is refused where the launch's sandbox
-            # is established; the note is information, never that refusal.
-            seeds = False
-        if seeds:
-            return (
-                load_template(WORKTREE_STATE_CONTAINER_TEMPLATE),
-                "a seeded launch: the host worktree is not its workspace and was not read; "
-                "uncommitted work of an earlier launch is discarded",
-            )
         workspace = GitWorkspace(cwd, runner=self._runner)
         try:
             entries = workspace.status_entries()
@@ -5453,9 +4705,7 @@ class ControllerEngine:
             raise StateTransitionError(f"phase {s.phase.value} is terminal — nothing to execute")
         plan = self._plan_remote_step(s)
         # In every phase: each REMOTE step converts a pending marker first.
-        plan.notes.extend(
-            self._validation_plan_notes(LaunchClass.EXPORT_COMMAND, self.config.validation.commands)
-        )
+        plan.notes.extend(self._validation_plan_notes(self.config.validation.commands))
         return plan
 
     def _plan_remote_step(self, s: AutoForgeState) -> StepPlan:
@@ -6482,12 +5732,6 @@ class ControllerEngine:
                 plan=plan,
                 message=f"[dry-run] would execute {previous.value} via profile {plan.profile_name}",
             )
-        # The outer sandbox's pre-launch gate (ADR 0005 D12.2), first of all
-        # for a step that may launch: a host that cannot enforce, under a
-        # mode that refuses, leaves the run byte-identical -- no recovery
-        # record, no plan snapshot, no step or attempt charged.
-        if self._step_may_launch(previous, allow_merge):
-            self._sandbox_gate()
         # #479 (R3-F2 of PR #481): a reply the state keeps for this phase entry
         # is this step's to settle, whatever ends it, a stop below included.
         self._forget_delivered()
@@ -7047,9 +6291,7 @@ class ControllerEngine:
         malformed had every opportunity to post, push or create before it
         returned, and the correction prompt is advice to the agent, not a
         controller check. The probes are pure reads plus the persisted HEAD
-        binding (which a REVIEW entry under a backend that seeds makes once
-        and keeps for its later launches, :meth:`_review_binding_kept`);
-        none consumes a review round, a ``review_history`` entry or an
+        binding; none consumes a review round, a ``review_history`` entry or an
         attempt. ``relaunch`` says which of the two calls this is; only
         REVIEW's block reason uses it, to say what the launch before did
         (#415).
@@ -7062,8 +6304,7 @@ class ControllerEngine:
             # and its round stays bound to the revision its marker names.
             if isinstance(self._require_state().phase_effects().context, ReviewContext):
                 return self._finish_review_entry(plan)
-            if not self._review_binding_kept():
-                self._bind_review_head()
+            self._bind_review_head()
             return self._reconcile_review_entry(plan, relaunch=relaunch)
         if previous == Phase.FIX:
             return self._prepare_fix(plan)
@@ -7077,24 +6318,19 @@ class ControllerEngine:
         return None
 
     # -- candidate validation evidence (ADR 0006, #172) -------------------------
-    def _validation_policy(self, launch_class: LaunchClass) -> Policy:
-        """Policy P for a validation set run as ``launch_class`` (ADR 0006 D8.1).
+    def _validation_policy(self) -> Policy:
+        """Policy P for the validation set (ADR 0006 D8.1).
 
-        From controller configuration only, and path-independent: under
-        ``required`` the template is §2.5's request for the launch class with
-        every path a role name (:func:`template_facts`), under ``disabled``
-        the fixed "no outer sandbox" template, since nothing contains the
-        validator. It reads no git, so a dry run plans it anywhere.
+        From controller configuration only, and path-independent: the
+        template is the fixed "no outer sandbox" one, since nothing contains
+        the validator. The mode and the template are digest inputs, so both
+        stay as they were under ``disabled`` before #682: a record made then
+        still applies. It reads no git, so a dry run plans it anywhere.
         """
         cfg = self.config
-        template: Mapping[str, object] = NO_SANDBOX_TEMPLATE
-        if cfg.sandbox.enabled:
-            position = NetworkPosition(cfg.sandbox.validation_network)
-            paths = tuple(cfg.sandbox.read_only_paths)
-            template = launch_template(template_facts(launch_class, position, operator_paths=paths))
         return Policy(
             mode=cfg.sandbox.mode,
-            template=template,
+            template=NO_SANDBOX_TEMPLATE,
             env_names=cfg.execution.command_environment_names(),
             timeout_seconds=cfg.execution.command_timeout_seconds,
             contain_orphans=True,
@@ -7115,12 +6351,12 @@ class ControllerEngine:
         """Save the attempt marker, then launch the validator (ADR 0006 D11.2).
 
         The step's run-log directory is published first, so that the marker
-        names it. Called after the preflight, the sandbox gate and any
-        materialization, so a refusal by one of them writes no marker. A
-        launch or setup failure the executor reports is no record (D10.5):
-        the marker is cleared in the next save, made here, and the failure is
-        logged in the step before it is re-raised. An interrupt leaves the
-        marker for the resume path (:meth:`_recover_validation_attempt`).
+        names it. Called after the preflight and any materialization, so a
+        refusal by one of them writes no marker. A launch or setup failure
+        the executor reports is no record (D10.5): the marker is cleared in
+        the next save, made here, and the failure is logged in the step
+        before it is re-raised. An interrupt leaves the marker for the resume
+        path (:meth:`_recover_validation_attempt`).
         """
         state = self._require_state()
         step_log = logger.begin_step(label, state.attempt)
@@ -7220,8 +6456,6 @@ class ControllerEngine:
                 "validation_outcome": record["outcome"] if record else None,
             },
         )
-        if result.sandbox is not None:
-            execution.sandbox = result.sandbox.record()
         if result.timed_out or result.exit_code != 0:
             execution.error = _with_leftovers(
                 f"timed out after {req.timeout_seconds}s"
@@ -7255,10 +6489,9 @@ class ControllerEngine:
         :class:`~autoforge.errors.CandidateNotMaterializableError` before
         anything is launched. Each definition, in set order, runs in a fresh
         byte-exact export proved against that tree (prefix
-        ``autoforge-validate-``), routed as the pre-merge export is (the
-        export writable, no git dir, no controller state, no other worktree,
-        no cache, ``contain_orphans``, the allow-listed environment), and
-        leaves one record; the set stops at the first non-PASS, and each
+        ``autoforge-validate-``), launched as the pre-merge commands are
+        (``contain_orphans``, the allow-listed environment), and leaves one
+        record; the set stops at the first non-PASS, and each
         export is discarded.
 
         A launch or setup failure, or the preflight refusing a launch, is
@@ -7267,12 +6500,11 @@ class ControllerEngine:
         materialization failure (an ``OSError`` or a git process that could
         not be run among them), or failing to find the shared store, read
         its object format or read the candidate's commit there, gets one
-        fresh attempt, then the same. Neither writes a record. A sandbox
-        refusal at the gate is logged and re-raised with nothing written.
+        fresh attempt, then the same. Neither writes a record.
         """
         state = self._require_state()
         defs = definitions(self.config.validation.commands)
-        policy = self._validation_policy(LaunchClass.EXPORT_COMMAND)
+        policy = self._validation_policy()
         runner = self._runner or execute
         repo = str(self.workdir)
         object_format = self._validation_object_format(runner, repo, commit)
@@ -7387,8 +6619,8 @@ class ControllerEngine:
         """One definition in a fresh, proved export of ``candidate``: its record (D10.5).
 
         Only setting the export up is a materialization failure; what the
-        validator's own launch raises is not, so a sandbox refusal at the
-        gate passes through, and a missing candidate is never retried.
+        validator's own launch raises is not, and a missing candidate is
+        never retried.
         """
         launch_failures = 0
         materialization_failures = 0
@@ -7449,14 +6681,12 @@ class ControllerEngine:
         metadata = {"validation_command": argv, "candidate_commit": candidate.commit}
         # The candidate's own code: the repository commands' allow-listed
         # environment (#286), the credential preflight and the controller-set
-        # variables (#165), and under `required` the export alone (ADR 0005
-        # D3.1), as the pre-merge export runs.
+        # variables (#165), as the pre-merge export runs.
         names = self.config.execution.command_environment_names()
         try:
             identity = preflight(cwd, self._runner, env_allowlist=names)
         except ConfigurationError as exc:
             raise _ValidatorNotLaunched(f"the launch was refused: {exc}") from exc
-        refused: SandboxLaunchRefusedError | None = None
         logger = self._logger()
         try:
             with isolated_overrides(identity) as overrides:
@@ -7468,35 +6698,18 @@ class ControllerEngine:
                     env=overrides,
                     contain_orphans=True,
                 )
-                try:
-                    req.sandbox = self._command_sandbox(
-                        LaunchClass.EXPORT_COMMAND,
-                        cwd,
-                        overrides,
-                        self.config.sandbox.validation_network,
-                    )
-                except SandboxLaunchRefusedError as exc:
-                    refused = exc
-                else:
-                    result, step_log, run_log = self._launch_validator(
-                        logger,
-                        label,
-                        REMOTE_VALIDATION_PROFILE,
-                        req,
-                        candidate,
-                        definition,
-                        policy,
-                        metadata,
-                    )
+                result, step_log, run_log = self._launch_validator(
+                    logger,
+                    label,
+                    REMOTE_VALIDATION_PROFILE,
+                    req,
+                    candidate,
+                    definition,
+                    policy,
+                    metadata,
+                )
         except ExecutionError as exc:
             raise _ValidatorNotLaunched(redact(str(exc))) from exc
-        if refused is not None:
-            # The gate refused it before anything ran: no marker, no record
-            # (ADR 0006 D8.5), and nothing to re-check.
-            self._log_refused_command(
-                label, REMOTE_VALIDATION_PROFILE, argv, cwd, refused, metadata
-            )
-            raise refused
         record = observed_record(
             seq=next_seq(state.validation_records),
             candidate=candidate,
@@ -7693,7 +6906,7 @@ class ControllerEngine:
         upcoming = state.review_round + 1
         head = state.current_head_sha.lower()
         defs = definitions(self.config.validation.commands)
-        policy = self._validation_policy(LaunchClass.EXPORT_COMMAND)
+        policy = self._validation_policy()
         provenance = PrHeadProvenance(parse_pr_url(state.current_pr_url).canonical)
         try:
             object_format = self._validation_object_format(
@@ -7732,7 +6945,7 @@ class ControllerEngine:
         """
         return Configured(
             definitions(self.config.validation.commands),
-            self._validation_policy(LaunchClass.EXPORT_COMMAND),
+            self._validation_policy(),
         )
 
     def review_certificate_problem(self, live: Revision | None = None) -> str:
@@ -7796,9 +7009,7 @@ class ControllerEngine:
         state.review_certificate = certificate
         return "", False
 
-    def _validation_plan_notes(
-        self, launch_class: LaunchClass, commands: Sequence[Sequence[str]]
-    ) -> list[str]:
+    def _validation_plan_notes(self, commands: Sequence[Sequence[str]]) -> list[str]:
         """The validation set and policy P, for the plan and the dry run; runs nothing."""
         state = self._require_state()
         key = "validation.commands"
@@ -7811,16 +7022,12 @@ class ControllerEngine:
             )
         else:
             defs = definitions(commands)
-            policy = self._validation_policy(launch_class)
-            unsandboxed = (
-                "; under sandbox.mode disabled every validator runs unsandboxed as the "
-                "operator's UID, and its record says enforced: false"
-                if not self.config.sandbox.enabled
-                else ""
-            )
+            policy = self._validation_policy()
             notes.append(
                 f"candidate validation ({key}): {len(defs)} definition(s), set digest "
-                f"{validation_set_digest(defs)[:16]}...; policy {policy.describe()}" + unsandboxed
+                f"{validation_set_digest(defs)[:16]}...; policy {policy.describe()}; every "
+                "validator runs unsandboxed as the operator's UID, and its record says "
+                "enforced: false"
             )
             notes.extend(
                 f"validation definition [{d.index}]: {d.shown!r} (digest {d.digest[:16]}...)"
@@ -13350,7 +12557,6 @@ class ControllerEngine:
                 f"pre-merge verification command not run for the reviewed HEAD "
                 f"{pr.head_sha[:12]} of PR {pr.url}: {exc}"
             )
-        refused: SandboxLaunchRefusedError | None = None
         with isolated_overrides(identity) as overrides:
             req = ExecutionRequest(
                 command=list(argv),
@@ -13360,27 +12566,7 @@ class ControllerEngine:
                 env=overrides,
                 contain_orphans=True,
             )
-            try:
-                # The PR's own code, in the exported tree only (ADR 0005 D3.1).
-                req.sandbox = self._command_sandbox(
-                    LaunchClass.EXPORT_COMMAND, cwd, overrides, self.config.sandbox.premerge_network
-                )
-                result = (self._runner or execute)(req)
-            except SandboxLaunchRefusedError as exc:
-                refused = exc
-        if refused is not None:
-            self._log_refused_command(
-                f"{phase.value}-premerge-verification",
-                "(controller pre-merge verification command)",
-                argv,
-                cwd,
-                refused,
-                {"verification_command": list(argv), "pr_url": pr.url, "head_sha": pr.head_sha},
-            )
-            return (
-                f"pre-merge verification command {' '.join(redact_argv(list(argv)))!r} not run "
-                f"for the reviewed HEAD {pr.head_sha[:12]} of PR {pr.url}: {refused}"
-            )
+            result = (self._runner or execute)(req)
         record = ExecutionRecord(
             run_id=state.run_id,
             seq=0,
@@ -13412,8 +12598,6 @@ class ControllerEngine:
                 "sandbox_mode": self.config.sandbox.mode,
             },
         )
-        if result.sandbox is not None:
-            record.sandbox = result.sandbox.record()
         if result.timed_out or result.exit_code != 0:
             record.error = _with_leftovers(
                 f"timed out after {req.timeout_seconds}s"
@@ -13457,9 +12641,9 @@ class ControllerEngine:
     ) -> None:
         """The run-log record of a repository-defined command that was not launched.
 
-        The sandbox refused it, or the executor reported a launch failure.
-        ``step_log`` is the step a validator's attempt marker named, when the
-        failure came after the marker.
+        The executor reported a launch failure. ``step_log`` is the step a
+        validator's attempt marker named, when the failure came after the
+        marker.
         """
         state = self._require_state()
         record = ExecutionRecord(
@@ -13476,7 +12660,6 @@ class ControllerEngine:
             metadata={**metadata, "sandbox_mode": self.config.sandbox.mode},
         )
         record.error = f"{type(exc).__name__}: {exc}"
-        record.sandbox = _refusal_facts(exc)
         self._logger().log_execution(record, "", "", "", step_log=step_log)
 
     def _revision_drift_to_review(
@@ -14770,38 +13953,6 @@ class ControllerEngine:
         state.current_merge_base_sha = merge_base
         state.current_branch = pr.head_ref or state.current_branch
         self.save()
-
-    def _review_binding_kept(self) -> bool:
-        """Whether this REVIEW entry keeps the revision its round already bound (ADR 0013 D4).
-
-        Under a backend that seeds, the round's HEAD, base and merge base are
-        bound once, by the entry's first launch (:meth:`_bind_review_head`),
-        and are the seed of every launch of the entry: a correction or a
-        transient relaunch in this process, and a launch 'resume' makes after
-        an earlier one was saved (``state.attempt`` above 0). None of them
-        reads the PR's revision again, so none seeds from another HEAD under
-        the same round (#269, PR #474 R2-F1). A HEAD, base or merge base that
-        moved meanwhile is found by the post-review read
-        (:meth:`_apply_review`), which records the round stale and carries
-        its findings; the next round binds the new revision. An 'unblock'
-        into ``REVIEW`` resets the attempt, and so binds again, as it always
-        has. A binding with a field missing (a state saved before the merge
-        base was bound) is bound again.
-
-        Under bwrap and ``disabled`` no launch is seeded from the binding:
-        each launch binds the PR as it is right before it (#415), unchanged.
-        """
-        state = self._require_state()
-        if state.attempt < 1:
-            return False
-        if not (state.current_head_sha and state.current_base_ref and state.current_merge_base_sha):
-            return False
-        try:
-            return self._launch_seeds()
-        except AutoForgeError:
-            # A host that cannot enforce is refused where the launch's sandbox
-            # is established; this read never stands in for that refusal.
-            return False
 
     def _reconcile_review_entry(
         self, plan: StepPlan, *, relaunch: bool = False
@@ -17180,34 +16331,16 @@ class ControllerEngine:
                 record.metadata["correction_reply"] = previous_reply.metadata()
             result: AgentExecutionResult | None = None
             self._import_problem = ""
-            self._launch_seeded = False
-            self._export_verified = None
             try:
                 with isolated_overrides(identity) as overrides:
                     req.env = overrides
                     # The provider's persistent state directories (#151), made
-                    # before the launch in every mode, a refusal recorded as
-                    # the sandbox directories' is; nothing for a CLI provider.
+                    # before the launch; nothing for a CLI provider.
                     provider_state = self._provider_state(provider, profile)
                     req.state_dir = provider_state[0] if provider_state else ""
-                    # ADR 0005: under `sandbox.mode: required` every process
-                    # of the launch runs inside the outer sandbox, or is
-                    # refused here or at the spawn; it never runs without it.
-                    result = self._through_lifecycle(
-                        self._agent_sandbox(
-                            phase, cwd, overrides, read_context, provider_state[1:]
-                        ),
-                        phase,
-                        req,
-                        partial(self._launch, provider, req, limits, step_log, phase),
-                    )
+                    result = self._launch(provider, req, limits, step_log, phase)
             except ExecutionError as exc:
-                # A note is what a launch's clean-up could not verify while
-                # this error was ending it (ADR 0013 D17).
-                record.error = "; ".join(
-                    [f"{type(exc).__name__}: {exc}", *getattr(exc, "__notes__", ())]
-                )
-                record.sandbox = _refusal_facts(exc)
+                record.error = f"{type(exc).__name__}: {exc}"
                 if broker is not None:
                     record.interaction = broker.record()
                 self._record_invocation(logger, record, prompt, "", "", phase, step_log)
@@ -17218,8 +16351,6 @@ class ControllerEngine:
                     **broker.record(),
                     "lifecycle": str(ended_interaction or Lifecycle.COMPLETED),
                 }
-            if result.sandbox is not None:
-                record.sandbox = result.sandbox.record()
             record.started_at = result.started_at
             record.finished_at = result.finished_at
             record.exit_code = result.exit_code
@@ -17563,28 +16694,15 @@ class ControllerEngine:
     def _check_reply(self, phase: Phase, text: str, cwd: str, request: UpdateEpicRequest) -> dict:
         """The checks every reply meets before anything follows from it.
 
-        The strict import of the agent's objects (or a seeded launch's
-        verified export), the parse of ``text`` against the phase and the
+        The strict import of the agent's objects, the parse of ``text`` against the phase and the
         request, and the phase's own checks of the candidate, the comment or
         the plan the controller would publish. A clean exit's reply, a reply
         delivered before a failed launch end (#479) and a reply kept across
         a restart (:meth:`_reuse_kept_reply`) all meet exactly these.
         """
-        if not self._launch_seeded:
-            # ADR 0005 D6.5: the agent's new objects are imported
-            # strictly before its result is checked; tampering is
-            # recorded here and blocks the run.
-            self._import_problem = self._import_after_launch(Path(cwd))
-        else:
-            # ADR 0013 D5, D13: a seeded launch's candidate is its
-            # exported artifact, and the verify step's outcome stands
-            # in for that import: a refusal, or no outcome at all, is
-            # the candidate read's refusal, never a candidate, and the
-            # worktree is neither imported nor read
-            # (:meth:`_candidate_read`).
-            verified = self._export_verified or NOT_EXPORTED
-            self._imported_head = verified.candidate if verified.accepted else ""
-            self._import_problem = verified.problem
+        # ADR 0005 D6.5: the agent's new objects are imported strictly before
+        # its result is checked; tampering is recorded here and blocks the run.
+        self._import_problem = self._import_after_launch(Path(cwd))
         payload = parse_control_result(text, phase, update_epic_request=request)
         if phase == Phase.UPDATE_EPIC and payload.get("status") == "success":
             # The controller's half of the schema (a required roadmap
@@ -17686,8 +16804,8 @@ class ControllerEngine:
         an error that left the phase's checks undecided). Its binding must
         still be the run's (the attempt, the launch label, the issue, the PR
         and the review round), and so must the revision it was kept under
-        (the PR's HEAD, base and merge base, which a REVIEW entry under bwrap
-        or ``disabled`` has just bound again from the PR as it is: a review's
+        (the PR's HEAD, base and merge base, which a REVIEW entry has just
+        bound again from the PR as it is: a review's
         verdict is about that diff and no other, R2-F1 of PR #481). The
         operator's checkout needs no such binding: the invocation that
         delivered the reply checked it before the reply was kept (R2-F2).
@@ -17698,9 +16816,7 @@ class ControllerEngine:
         step goes on from it exactly as from a fresh reply, and its own
         checks decide whether it is accepted. Anything else is a safe stop:
         ``BLOCKED`` with nothing launched, published or applied, and the
-        reply dropped, so ``unblock`` launches the agent afresh. A seeded
-        launch's export is not read again: its candidate is checked against
-        the worktree, which does not hold it, and the step stops there.
+        reply dropped, so ``unblock`` launches the agent afresh.
         """
         state = self._require_state()
         bound = (
@@ -17739,8 +16855,6 @@ class ControllerEngine:
                 "is about another diff than the PR's"
             )
         else:
-            self._launch_seeded = False
-            self._export_verified = None
             try:
                 payload = self._check_reply(phase, kept_payload_block(kept.payload), cwd, request)
             except (CheckoutDriftError, SandboxTamperError):
@@ -17915,144 +17029,6 @@ class ControllerEngine:
             except ConfigurationError:
                 pass
         return phase.value
-
-    def _through_lifecycle(
-        self,
-        facts: LaunchFacts | None,
-        phase: Phase,
-        req: AgentRequest,
-        launch: Callable[[], AgentExecutionResult],
-    ) -> AgentExecutionResult:
-        """One agent launch through its backend's lifecycle (ADR 0013 D13); unenforced: as is.
-
-        The provider gets a :class:`SandboxPlan` bound to the launch's
-        :class:`LaunchLifecycle` and the backend's: its plan step compiles
-        first, pure, so a launch the policy refuses makes nothing; the plan
-        then has the lifecycle seed, create and stage, and the compiled
-        launch carries the handle of what they made to the executor, whose
-        prepared launch it closes on every path. The release follows the
-        launch on every path, ``Ctrl-C`` included. For a change-producing
-        launch come the export, the verify step's outcome, its save, and
-        only then the final clean-up (:meth:`_verify_export`). A failure of a
-        step up to the run refuses the launch
-        (:class:`SandboxLaunchRefusedError`) with what was made removed, and
-        it is never run without the sandbox instead; an object a removal
-        could not verify gone is :class:`SandboxCleanupUncertainError` in
-        place of the result, its entry left for reconciliation.
-
-        For bwrap every step but the plan and the run does nothing, and it
-        exports nothing: its candidate is the worktree's ``HEAD``, imported
-        and read after the launch as before.
-
-        A launch that ends by an :class:`ExecutionError` once its command
-        ran (a provider's failure, a stop the provider reports as one) is a
-        failure or a stop that ADR 0013 D6 item 5 exports: when its release
-        verified every removal, the export, the verify step and its save
-        run before that error propagates, so a relaunch carries what the
-        agent committed. A refusal before the command ran exports nothing,
-        nor does an uncertain release (the launch container may still write
-        the volume), ``Ctrl-C`` (``KeyboardInterrupt``, which is also how a
-        worker's ``SIGTERM`` arrives) or another exception: their volume
-        stays for reconciliation, which never imports it.
-        """
-        if facts is None:
-            req.sandbox = None
-            return launch()
-        state = self._require_state()
-        issue = parse_issue_url(state.current_issue_url).number if state.current_issue_url else 0
-        launch_id = f"{phase.value}-{state.attempt}"
-        owner = LaunchOwner(run=state.run_id, issue=issue, phase=phase.value, launch=launch_id)
-        backend = launch_backend()
-        runtime = self._sandbox_runtime or backend.runtime_check()
-        # The launch's git input (ADR 0013 D4), for a backend that seeds:
-        # bound here, before anything of the launch exists, and never read
-        # again for it; and the fresh export directory its exporter fills.
-        # bwrap seeds nothing: its worktree is its seed.
-        seeds = backend.kind is not BackendKind.BWRAP
-        change = phase in WORKTREE_STATE_PHASES
-        # The launch's candidate source, from the backend's contract and
-        # before anything of the launch exists (#269): a seeded launch's
-        # candidate is its verified artifact or none, whatever it exports.
-        self._launch_seeded = seeds
-        git_input = self._launch_git_input(phase, owner) if seeds else None
-        inputs = LaunchInputs(
-            owner,
-            workspace=facts.workspace,
-            read_context=facts.read_context,
-            git_input=git_input,
-            export_dir=self._export_dir(owner) if seeds and change else "",
-        )
-        with LaunchLifecycle(
-            backend,
-            self.lifecycle_journal,
-            inputs,
-            runtime,
-            change_producing=change,
-            on_seed=self._candidate_receipts().bind if seeds else None,
-        ) as lifecycle:
-            req.sandbox = SandboxPlan(facts, backend, lifecycle)
-            try:
-                result = lifecycle.launch(launch)
-            except ExecutionError as exc:
-                self._export_after(lifecycle, exc)
-                raise
-            self._export_verified = self._verify_export(lifecycle)
-        return result
-
-    def _export_after(self, lifecycle: LaunchLifecycle, exc: ExecutionError) -> None:
-        """The export, the verify step and its save after a launch ``exc`` ended (ADR 0013 D6).
-
-        Only when the command ran and the release verified every removal:
-        not after a refusal before the run, nor after an uncertain one. A
-        step of it that fails (an exporter not verified removed, a save
-        refused) leaves the volume for reconciliation and is a note on
-        ``exc``, which is the error that propagates either way.
-        """
-        if isinstance(exc, (SandboxLaunchRefusedError, SandboxCleanupUncertainError)):
-            return
-        if not lifecycle.released_safely:
-            return
-        try:
-            self._export_verified = self._verify_export(lifecycle)
-        except Exception as during:  # noqa: BLE001 - noted; ``exc`` ends the launch
-            exc.add_note(
-                "the launch's work was not exported after it ended: "
-                f"{type(during).__name__}: {during}"
-            )
-
-    def _verify_export(self, lifecycle: LaunchLifecycle) -> Verified | None:
-        """The export, the verify step, its save, then the final clean-up (ADR 0013 D13).
-
-        ``None`` when the launch exports nothing (bwrap, or a launch that is
-        not change-producing). An export that failed is the verify step's
-        refusal (D17), saved against the launch's git input like any other
-        outcome; so is a launch that :attr:`LaunchLifecycle.exports` and
-        whose backend made it no exporter. One that exports and still
-        exported nothing (its environment was never made) is
-        :data:`~autoforge.candidate_source.NOT_EXPORTED`'s refusal, saved
-        the same way: its candidate is never the worktree's ``HEAD``. The
-        outcome is saved before the volume it was read from is removed; a
-        verify step that raises saves nothing, and the volume stays for
-        reconciliation. An exporter that may still be running raises in
-        :meth:`LaunchLifecycle.export`, before anything verifies what it
-        wrote.
-        """
-        exported = lifecycle.export()
-        if exported is None:
-            if not lifecycle.exports:
-                return None
-            git_input = lifecycle.git_input
-            if git_input is not None:
-                self._candidate_receipts().record(git_input, NOT_EXPORTED)
-            return NOT_EXPORTED
-        handle = lifecycle.handle
-        if handle is None:  # pragma: no cover - an export needs the environment made
-            raise SandboxLaunchRefusedError("the launch exported with no environment made")
-        source = self.candidate_source()
-        verified = source.verify(exported, handle)
-        source.save(verified)
-        lifecycle.saved()
-        return verified
 
     def _launch(
         self,

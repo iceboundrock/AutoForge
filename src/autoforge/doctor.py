@@ -103,7 +103,6 @@ from .config import (
     validate_required_profiles,
 )
 from .config_fingerprint import fingerprint_routing
-from .config_placement import config_file_placement_problem
 from .epic_graph import build_epic_snapshot, evaluate, ready_set
 from .errors import (
     ConfigurationError,
@@ -303,15 +302,6 @@ class Doctor:
             fingerprint_routing(cfg)
         except ConfigurationError as exc:
             return CheckResult("config", False, str(exc))
-        # #280: a file an enforced launch could have rewritten is refused
-        # here as every command refuses it, and since ``self.config`` stays
-        # unset, no check runs a command it names (a profile's ``command``,
-        # ``github.command``).
-        problem = config_file_placement_problem(cfg, self.config_path or "", self.cwd, self.runner)
-        if problem:
-            return CheckResult(
-                "config", False, f"{problem}; doctor runs no command this file names"
-            )
         self.config = cfg
         src = self.config_path or "(built-in defaults)"
         return CheckResult("config", True, f"{src}; profiles: {', '.join(sorted(cfg.profiles))}")
@@ -390,9 +380,10 @@ class Doctor:
         if cfg is None:
             return CheckResult(name, False, "(config check failed)", required=False)
         commands = cfg.validation.commands
-        mode = f"records made under sandbox.mode {cfg.sandbox.mode}"
-        if not cfg.sandbox.enabled:
-            mode += " (validators run unsandboxed as the operator's UID: unenforced evidence)"
+        mode = (
+            f"records made under sandbox.mode {cfg.sandbox.mode} "
+            "(validators run unsandboxed as the operator's UID: unenforced evidence)"
+        )
         if not commands:
             return CheckResult(
                 name, True, f"(none configured: an empty set); {mode}", required=False

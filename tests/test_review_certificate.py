@@ -50,7 +50,6 @@ from autoforge.evidence import (
     set_digest,
 )
 from autoforge.executor import ExecutionResult
-from autoforge.sandbox_policy import LaunchClass
 from autoforge.state import load_state
 from autoforge.transitions import Phase
 
@@ -147,7 +146,7 @@ def crashed_after_publication(tmp_state_dir, gh, *commands):
 
 
 def policy_digest(eng) -> str:
-    return eng._validation_policy(LaunchClass.EXPORT_COMMAND).digest
+    return eng._validation_policy().digest
 
 
 # -- issuance: REVIEW -> READY_FOR_MERGE (D12.2) ---------------------------------------
@@ -274,10 +273,6 @@ def _timeout(cfg):
     cfg.execution.command_timeout_seconds += 1
 
 
-def _sandbox_mode(cfg):
-    cfg.sandbox.mode = "preferred"
-
-
 def _allow_list(cfg):
     cfg.execution.env_allowlist_extra.append("AUTOFORGE_CERTIFICATE_TEST")
 
@@ -295,12 +290,11 @@ def _definition_set(cfg):
     ("change", "named"),
     [
         (_timeout, "the validation policy changed"),
-        (_sandbox_mode, "the validation policy changed"),
         (_allow_list, "the validation policy changed"),
         (_command_allow_list, "the validation policy changed"),
         (_definition_set, "the validation set changed"),
     ],
-    ids=["timeout", "sandbox mode", "allow-list", "commands' allow-list", "definition set"],
+    ids=["timeout", "allow-list", "commands' allow-list", "definition set"],
 )
 def test_a_journal_completion_under_another_configuration_certifies_the_binding_and_blocks(
     tmp_state_dir, commands, change, named
@@ -365,7 +359,7 @@ def _a_failure(eng, state):
         seq=passed["seq"] + 1,
         candidate=parse_candidate(passed["candidate"]),
         definition=Definition(0, tuple(PASSES)),
-        policy=eng._validation_policy(LaunchClass.EXPORT_COMMAND),
+        policy=eng._validation_policy(),
         result=ExecutionResult(
             command=list(PASSES),
             cwd="/x",
@@ -670,7 +664,7 @@ def _what_the_controller_concludes(eng, gh, tmp_state_dir, monkeypatch, capsys) 
     document = json.loads(capsys.readouterr().out)
     s = eng.state
     candidate = parse_candidate(s.review_certificate["candidate"])
-    policy = eng._validation_policy(LaunchClass.EXPORT_COMMAND)
+    policy = eng._validation_policy()
     eligible = [
         eligible_record(s.validation_evidence(), candidate, d, policy, s.validation_override_seq)
         for d in definitions(eng.config.validation.commands)

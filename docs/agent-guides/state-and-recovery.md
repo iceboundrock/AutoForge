@@ -844,8 +844,8 @@ takes L1:
   the agent worktree's check-then-create (`_ensure_agent_worktree`), the
   controller's fetch (taken inside `GitTransport.fetch`, so every caller,
   the pre-merge fetch and `read_commit`'s re-fetch included, holds it), the
-  strict import's `index-pack` alone, and the REMOTE creation of the
-  issue's sandbox directories (`_sandbox_dirs`), the shared
+  strict import's `index-pack` alone, and the creation of the issue's
+  controller-owned directories (`_issue_dirs`), the shared
   `autoforge/sandbox` parent included, but not the launch after it. Each of
   those git processes runs with automatic maintenance off
   (`git_transport.NO_AUTO_MAINTENANCE`: `gc.auto=0`,
@@ -854,7 +854,7 @@ takes L1:
   whose expiry is the transient `GitLockTimeout`, which the guarded
   operation reports as its own failure (the fetch's `GitTransportError`, the
   import's failure, the worktree creation's "Nothing was launched; 'resume'
-  tries again", the sandbox directories' `SandboxLaunchRefusedError`). Reads
+  tries again", those directories' `SandboxLaunchRefusedError`). Reads
   take no lock. The PID record is covered by L0.
 - **Order L0 → L2 → L1.** L0 and L2 are only ever taken non-blocking, and
   the holder of L1 takes nothing while holding it, so no wait-for cycle can
@@ -1035,35 +1035,35 @@ this check refuse, never make it name another worktree. A worktree created
 before #168, possibly by unsandboxed agents, is reused once it binds
 (D15.2).
 
-Under `sandbox.mode: required` the controller keeps the outer sandbox's
-directories beside them (ADR 0005 D8.4):
+Beside them lies a directory per issue for what the controller keeps for
+its launches (ADR 0005 D8.4; the name predates the outer sandbox's removal,
+#682, and stays so that a run finds its files):
 
 ```text
 <git common dir>/autoforge/sandbox/<key>/     # <key> is the worktree's name (<n>, epic-<n>)
-    objects/          # the issue's private object directory: the upper layer of the agent's
-                      # overlay over <common>/objects, where the objects it writes land
-    overlay-work/     # the overlay's work directory; never read
-    cache/            # ~/.cache of ANALYZE_EXECUTE, FIX and REPLAN_REEXECUTE launches
+    sdk/              # an SDK provider's state directories
+    objects/          # left by an enforced launch of a release before #682: the objects
+                      # its agent wrote, which the strict import still reads
+    overlay-work/     # left by one too; never read
+    cache/            # left by one too; never read
 ```
 
 A LOCAL run of an earlier release may have left `<git dir>/autoforge/state`
 and `<git dir>/autoforge/sandbox/local/`. Nothing reads, moves or deletes
 them (ADR 0009 D3, D10); the operator removes them by hand.
 
-They are created through `SafeRoot` at the first enforced launch that needs
-them (a link anywhere in their path refuses that launch), lie there
+The SDK directories are created through `SafeRoot` at the first launch that
+needs them (a link anywhere in their path refuses that launch), lie there
 whatever `execution.worktree_dir` says, and are never deleted, moved or
 pruned by AutoForge: remove an issue's with its worktree. Nothing in
 `state.json` names them; they are derived from the git directory and the
-worktree name (D17.1), so a run resumes under a stronger mode, or under a
-weaker one the operator accepted (`sandbox_pin`, #280), with no migration
-(D15.3).
+worktree name (D17.1).
 
-What an agent commits under enforcement stays in `objects/` until the
-controller imports it strictly into the shared store (D6.5), which it does
-in every mode before every REMOTE launch and after every launch that
-exited cleanly, so a crash between a launch and its import, or a switch
-back to `disabled`, leaves no commit unreadable. Until then the operator's
+What an agent committed in an enforced launch stays in `objects/` until
+the controller imports it strictly into the shared store (D6.5), which it
+does before every REMOTE launch and after every launch that exited
+cleanly, so a run of an earlier release that crashed between a launch and
+its import leaves no commit unreadable. Until then the operator's
 own `git -C <worktree> log` cannot read those commits; inspect them
 read-only with
 `GIT_ALTERNATE_OBJECT_DIRECTORIES='"<git common dir>/autoforge/sandbox/<n>/objects"' git -C <worktree> log`
@@ -1598,55 +1598,14 @@ Do not blindly retry semantic or safety failures such as:
 
 Those should become a clear failure or `BLOCKED` state.
 
-The outer sandbox (ADR 0005, #168) adds two. `SandboxLaunchRefusedError` is
-an `ExecutionError`: under `sandbox.mode: required` a launch the sandbox
-could not be established for (a policy refusal naming the path and the
-rule, a sandbox directory that cannot be prepared, a backend setup failure,
-a host that cannot enforce) never ran, is never retried without the
-sandbox and is never attributed to the agent. For an agent the phase is
-unchanged and `resume` tries again; until #169's pre-launch gate exists the
-attempt counter is already saved
-by then, as for an executable that cannot be spawned. A refused candidate
-validation command writes no marker and no record (ADR 0006 D8.5); a refused pre-merge
-verification command blocks the merge gate (`BLOCKED`). `SandboxTamperError`
-is a `VerificationError` for a private object directory that holds what no
+Two come from the issue's controller-owned directories (ADR 0005, #168).
+`SandboxLaunchRefusedError` is an `ExecutionError`: a launch whose
+directory could not be prepared, or whose strict import failed first,
+never ran and is never attributed to the agent. The phase is unchanged and
+`resume` tries again; the attempt counter is already saved by then, as for
+an executable that cannot be spawned. `SandboxTamperError` is a
+`VerificationError` for a private object directory that holds what no
 object store does (above); the step enters `BLOCKED`.
-
-An exported artifact the verify step refuses (ADR 0013 D5, D17; #269) is
-an `ObjectImportError`, caught by the candidate source and saved as the
-launch's refusal: the candidate read refuses the candidate with it under
-the phase's existing rule, it is never retried, and nothing of the
-artifact is published. The import writes the shared store only in its
-last step, under L1, and decides every step from the artifact and the
-store alone, so an import cut short at any point (before L1, during
-`index-pack`, after publication, before the outcome is saved) gives the
-same candidate or the same refusal when it runs again; a crash between
-the verify step and its save leaves the volume, which reconciliation
-removes without exporting it (D6). A launch whose bound revision the
-shared store cannot seed (a seed, merge base or carried commit it does not
-hold as a commit, or a merge base that is not an ancestor of the seed) is
-a `SandboxLaunchRefusedError` before any journal entry or create, and a
-later `resume` fetches again. So is an `ANALYZE_EXECUTE` launch whose
-issue branch holds earlier work that does not descend from the bound base.
-`UPDATE_EPIC`'s bound default branch head is persisted in its entry
-observation (`refs` and `base_sha`, the existing fields, set at the
-entry's first seeded launch and saved before anything of the launch
-exists), so `resume` relaunches the same entry from the same head. A
-launch that an `ExecutionError` ends after its command ran is exported,
-verified and saved before the error propagates, when its release verified
-every removal; the relaunch carries what it committed.
-
-The backend seam (ADR 0013, #268) adds `SandboxCleanupUncertainError`, an
-`ExecutionError`: a backend's object of a launch that a removal could not
-verify gone (D17). Its journal entry stays open, and the launch's result is
-not used, since what may still exist could change what the controller
-reads: after the release nothing is exported, and after the export the
-artifact is never verified. It is not retried within the step; the phase
-is unchanged, and the next command's entry reconciles the open entries
-before anything else. An exception already ending the launch (`Ctrl-C`, a
-refusal) propagates instead, with a note naming the objects, which the run
-log's record of the launch quotes. No backend that makes an object can run
-until #272's journal exists, so today only a test's fake backend raises it.
 
 `StateProtocolError` (#265) is a `StateError` for a state file whose
 `protocol_version` this controller does not read (older, newer, or no

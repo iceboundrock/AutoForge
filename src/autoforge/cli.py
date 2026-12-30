@@ -85,10 +85,10 @@ from .config import (
     MAX_PARALLEL_BOUNDS,
     PR_BODY_UPDATES_OFF,
     AutoForgeConfig,
+    absolute_spelling,
     load_config_file,
 )
 from .config_fingerprint import RecordedConfiguration
-from .config_placement import config_file_placement_problem
 from .doctor import CheckResult, run_doctor
 from .effects import (
     AUTHORIZATION_POLICY,
@@ -189,7 +189,6 @@ from .review_provenance import applies as unjournaled_review_applies
 from .run_binding import EpicBinding
 from .run_namespace import inside_scheduler_root, namespace_issue_of_state_dir
 from .sandbox_pin import refuse_removed_pin, removed_pin
-from .sandbox_policy import absolute_spelling
 from .scheduler import EpicScheduler, SchedulerInputs
 from .scheduler_stop import StopMode
 from .sdk_policy import MAX_ANSWER_CHARS
@@ -700,27 +699,13 @@ def _add_max_parallel(parser: argparse.ArgumentParser) -> None:
 
 
 def _load_cfg(args) -> AutoForgeConfig:
-    """The ``--config`` file, or the built-in defaults; refused when a launch could rewrite it.
-
-    The file is parsed first, since the ``sandbox.mode`` it sets decides
-    whether the placement check applies at all. Under ``required`` or
-    ``preferred``, a file inside a tree the repository's enforced launches
-    write, or a directory a provider's launches are given read-write, is
-    then a ConfigurationError (exit 2) for every command, before
-    anything acts on what it says: no phase, launch or write follows, and no
-    command it names runs (#280,
-    :func:`autoforge.config_placement.config_file_placement_problem`). The check is
-    given the path as the loader was, never normalized: a ``..`` after a
-    link names another file once collapsed.
+    """The ``--config`` file, or the built-in defaults, with its warnings said.
 
     An allow-list entry that looks like it passes a credential, a configured
     provider's own included, is said on stderr and refuses nothing (#286;
     ``doctor`` has a row for it). Names only: the shell's values are not read.
     """
     cfg = load_config_file(args.config)
-    problem = config_file_placement_problem(cfg, args.config or "")
-    if problem:
-        raise ConfigurationError(f"{problem}. Nothing was run, launched or written.")
     for warning in cfg.environment_warnings(os.environ):
         print(redact(f"autoforge: warning: {warning}"), file=sys.stderr)
     return cfg
@@ -2752,8 +2737,7 @@ def cmd_advise(args) -> int:
     Builds no engine, so no provider, GitHub client or run log exists on this
     path. The state is read once, through the strict loader, and never
     written; the one process it starts is a local ``git rev-parse``, which says
-    whether the state directory is a scheduler namespace, as for ``status``
-    (:func:`_load_cfg`'s placement check of a ``--config`` file reads git too).
+    whether the state directory is a scheduler namespace, as for ``status``.
 
     The run's agent worktrees are where the run recorded them, whatever
     configuration this command is given; that configuration's own root, or the
@@ -3066,24 +3050,20 @@ def _render_validation_evidence(
     """Candidate validation evidence for ``status`` (ADR 0006 D8.6; the caller redacts).
 
     The evidence policy (the configured set's size and the mode records are
-    made under, and under ``disabled`` that validators run unsandboxed), a
-    pending attempt marker, the override watermark, a producer's validation
-    failure counter, whether a binding is held, the review certificate (what
-    it names, whether it applies, as ``certificate`` says, and that it is no
-    merge permission), and the records of the current candidate: the
-    current HEAD's, else the newest record's. Read-only: a marker is
-    reported, never converted.
+    made under, and that validators run unsandboxed), a pending attempt
+    marker, the override watermark, a producer's validation failure counter,
+    whether a binding is held, the review certificate (what it names, whether
+    it applies, as ``certificate`` says, and that it is no merge permission),
+    and the records of the current candidate: the current HEAD's, else the
+    newest record's. Read-only: a marker is reported, never converted.
     """
     count = len(config.validation.commands)
     mode = config.sandbox.mode
     policy = (
         f"{count} definition(s) in validation.commands; records are made under sandbox.mode {mode}"
+        ", so validators run unsandboxed as the operator's UID and their records say "
+        "enforced: false"
     )
-    if not config.sandbox.enabled:
-        policy += (
-            ", so validators run unsandboxed as the operator's UID and their records say "
-            "enforced: false"
-        )
     lines = ["", "Validation evidence:", f"  Policy:  {policy}"]
     records = state.validation_evidence()
     if state.validation_attempt:

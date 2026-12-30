@@ -75,7 +75,7 @@ Provider adapters own:
   provider's key is never handed to another provider's CLI)
 - what its CLI needs from the host inside the outer sandbox, as data
   (`AgentProvider.sandbox_requirements`, ADR 0005 D13.1; see
-  [Launch routing](#launch-routing-adr-0005-168))
+  [Launch routing](#launch-routing-adr-0005-682))
 
 Every invocation is an argv list: there is no `os.system` / `shell=True`
 anywhere, so shell metacharacters in issue text cannot be interpreted. The
@@ -624,10 +624,11 @@ What changes for a sandboxed launch (ADR 0002 §4e):
 
 The executor still owns no policy: it does not decide whether a launch is
 sandboxed, which paths it gets, or what happens when the host cannot
-enforce. That is the engine's routing (#168, below) and the configured
-mode (`disabled` and `required` are #168's; `preferred` and the pre-launch
-capability gate #169's, below). The facts are for the log, and the
-controller never reads them (D16.1).
+enforce. That was the engine's routing, which #682 removed: no request
+the controller builds carries a description any more ("Launch routing"
+below), and this support goes with the backend in #682's next pull
+request. The facts are for the log, and the controller never reads them
+(D16.1).
 
 #### The backend seam (ADR 0013 D13, #268)
 
@@ -766,71 +767,11 @@ test pins it):
   manifest says. `WorktreeHead` and `ImportedArtifact` are the two
   candidate reads.
 
-The engine reaches its backend only through `engine.launch_backend()`.
-The engine's gate runs `enter()` (`_sandbox_entry`), and every enforced
-agent launch runs through `LaunchLifecycle` (`_through_lifecycle`): the
-provider gets `SandboxPlan(facts, backend, lifecycle)`, so its plan is
-compiled by that backend (`sandbox_policy.describe_launch(...,
-backend=...)`) and its environment made by that lifecycle; then the
-release, and for a change-producing launch the export, the verify step's
-outcome, its save and only then the final clean-up (`_verify_export`).
-An export that failed is the verify step's refusal (ADR 0013 D17). A
-launch the engine handed an export directory (`LaunchLifecycle.exports`:
-every change-producing launch of a backend that seeds) is never skipped:
-a backend that makes it no exporter is a failed export, refused and saved
-before the final clean-up, and one that exported nothing at all (its
-environment was never made) is `NOT_EXPORTED`'s refusal, saved the same
-way (PR #474 R3-F1). For a
-backend that seeds, `_through_lifecycle` first binds the launch's git
-input (`_launch_git_input`) from what the phase's entry already bound
-(`_bound_revision`: the round's HEAD and merge base for `REVIEW`, bound
-by the entry's first launch and kept for every later launch of the
-entry, a correction, a transient relaunch and a launch `resume` makes
-after an earlier one was saved (`_review_binding_kept`: the PR is not
-read again for them, and a HEAD, base or merge base that moved meanwhile
-makes the round stale at the post-review read; an `unblock` binds again;
-bwrap and `disabled` bind before each launch, unchanged), the
-reviewed HEAD and its merge base for `FIX`, the entry's fetched base for
-`ANALYZE_EXECUTE` and `REPLAN_REEXECUTE`, the default branch head the
-`UPDATE_EPIC` entry binds at its first seeded launch and records in its
-entry observation's `refs` and `base_sha`, so a relaunch after `resume`
-reuses it), plus the carried commit (`_carried_commit`: the entry's latest
-accepted import from the receipts; for an `ANALYZE_EXECUTE` entry that
-found earlier work on the issue's branch, that branch head, verified and
-fetched by the entry, until a launch imported a commit above it; a branch
-head that does not descend from the base refuses the launch), and refuses
-the launch before anything of it exists when the shared store cannot seed
-it. Nothing reads GitHub again for it. A launch that ends by an
-`ExecutionError` once its command ran (a provider's failure, a stop it
-reports as one) is exported, verified and saved before that error
-propagates when its release verified every removal (`_export_after`);
-`Ctrl-C`, another exception, a refusal before the run and an uncertain
-release export nothing, and the volume stays for reconciliation. The
-write phases' `{{WORKTREE_STATE}}` follows the backend: for one that
-seeds, `worktree_state_container.md` (the workspace is private and seeded;
-uncommitted work is discarded between launches), and the host worktree is
-not read; for bwrap and `disabled`, #187's note, unchanged. The
-engine reads every candidate through one abstraction
-(`_candidate_read`), whose source is chosen from the launch's backend
-contract before the launch runs (`_launch_seeded`), never from whether a
-verify outcome exists: after a launch of a backend that seeds,
-`ImportedArtifact`, the commit its verify step imported and no other, or
-no candidate at all when no verify step judged one (`NOT_EXPORTED`); the
-worktree is neither imported nor read, since that launch's agent never
-wrote it. Otherwise `WorktreeHead`, bwrap's and `disabled`'s worktree
-`HEAD` after the strict import, unchanged. A refusal is the candidate
-read's refusal (`_import_problem`), never a candidate. bwrap seeds and exports nothing,
-so for it no git input is bound, nothing is saved, and its candidate is
-the worktree's `HEAD`, imported and read after the launch as before. Repository-defined commands are compiled by the same
-backend (`_command_sandbox`) but not sequenced yet: under bwrap they need
-nothing, and a backend that needs an environment refuses one no lifecycle
-made; none exists since ADR 0013's retirement (below), so validation in a
-container is not planned. `SandboxFacts` is qualified by backend (D16):
-`identity` reads its kind and, for a container, the runtime's product,
-version and rootlessness, the image id, the staging method and the watch
-fact, and `describe()` says which backend enforced a launch, never a
-bare "sandboxed". A field bwrap leaves empty is not recorded, so a bwrap
-record is unchanged.
+Since #682 the engine reaches no backend and runs nothing through this
+seam: it holds no gate, no lifecycle, no journal and no candidate source,
+binds no git input and reads every candidate as the worktree's `HEAD`
+after the strict import. The modules above are unused by the controller
+and leave the package in #682's next pull request.
 
 **The retired container backend (#628).** The container backend that ADR
 0013 designed was never selectable: no configuration key chose it, and
@@ -864,7 +805,7 @@ imports changed no launch.
 What stays, and why:
 
 - **The seam** (`sandbox_backend.py`, `sandbox_lifecycle.py`): every
-  enforced launch runs through it, bwrap behind it. Its seed, create,
+  enforced launch ran through it, bwrap behind it, until #682. Its seed, create,
   stage and export steps and the container object kinds and checks of
   `sandbox_lifecycle.py` are the interface the lifecycle journal's
   records were written under; removing them changes what a persisted
@@ -874,9 +815,6 @@ What stays, and why:
   `candidate_source.py`): the git input the engine binds and saves and the
   candidate receipts beside `state.json` are persisted, and the strict
   import holds every bwrap candidate.
-- **The engine's seeded-launch branch** (`_launch_seeds()`,
-  `worktree_state_container.md`): unreachable while bwrap is the only
-  backend, kept with the seam it serves.
 - **Shared safeguards** used by the deleted modules and by active code
   alike: `child_env.undoes_isolation()` and `credential_looking_word()`,
   `sandbox.NetworkPosition` and `check_declared_path()`,
@@ -885,172 +823,20 @@ What stays, and why:
   store without ever fetching a partial clone's missing object), `agent_worktree.alternate_entry()`,
   `git_transport`'s local requests, `locking.SharedGitLock` and `safefs`.
 
-#### Launch routing (ADR 0005, #168)
+#### Launch routing (ADR 0005, #682)
 
-When the outer sandbox is enforced (`sandbox.mode: required`, or
-`preferred`, which means `required`, ADR 0009 D7) every launch AutoForge
-makes outside itself carries a description (D3.1): every process of every
-agent provider (Claude Code one-shot and stream-json, OpenCode, Pi RPC and
-Pi's per-launch auth preflight), every candidate validation command and
-every pre-merge verification command. The controller's own `git` and `gh`
-plumbing stays outside. Under `disabled` no request carries one, and every
-launch takes the path it took before #167. Each party contributes what it
-alone knows, as data (D13.1, D13.2):
-
-- **The engine** supplies `LaunchFacts` (`src/autoforge/sandbox_policy.py`):
-  the launch class, the workspace, its `.git` entry, its git dir and the
-  common dir, the issue's private object directory and overlay work
-  directory, the cache, the read context, the directory the #165 overrides
-  live in (`child_env.overrides_directory`), the network position and the
-  denied roots. `ControllerEngine._remote_facts` derives them from the
-  git directories, `_denied_roots` lists what no launch may
-  see, and `_sandbox_dirs` creates the controller-owned directories through
-  `SafeRoot` at the first enforced launch that needs them (a link in their
-  path refuses the launch, D8.4). For an agent, `_agent_sandbox` returns the
-  facts and `_through_lifecycle` wraps them in a `SandboxPlan` bound to the
-  launch's backend and lifecycle on `AgentRequest.sandbox` (`None` under
-  `disabled`); for a repository command, `_command_sandbox` compiles the
-  description itself and puts it on `ExecutionRequest.sandbox`.
-- **A provider** declares what its CLI needs as `ProviderRequirements`
-  (`AgentProvider.sandbox_requirements`): the executable resolved on the
-  launch's `PATH` as the spawn would resolve it; its install root (the
-  package directory under `node_modules`; else the `<prefix>` of
-  `<prefix>/bin/<file>` when it has a `lib` directory, as an interpreter's
-  standard library needs, unless that prefix is the home, an ancestor of it
-  or `~/.local`; else its directory; never all of the home) and, for a
-  script, its interpreter's root, whose directory goes first on `PATH`,
-  and an absolute `#!` path as written (`spelled_paths`), `env`'s too,
-  with its resolved program's root, whose links the compiler recreates
-  inside without projecting what holds them (#225);
-  configuration files (read-only) and state directories the adapter made
-  for the launch (writable); auth items (`AuthItem`:
-  `env`, `file-ro`, `dir-rw` or `keyring`, D7.1); its operator
-  configuration roots (D7.2); and its path-valued variable names
-  (`path_names`, D8.2). Claude Code, OpenCode and Pi each override it; what
-  they declare is in
-  [Configuration](../configuration.md#outer-sandbox).
-  `AgentProvider.sandboxed()` is the one place a declaration meets the
-  plan: it builds the declaration from the process's environment, compiles
-  through `SandboxPlan.describe` and names the executable by its resolved
-  host path, which the description shows read-only. Every adapter calls it
-  for every process it starts (the base one-shot `execute`, Claude's
-  stream-json duplex, Pi's RPC duplex and Pi's auth preflight, which must
-  find the credential exactly where Pi will). A provider never emits a
-  mount, and no provider name appears in `sandbox_policy.py`.
-- **`sandbox_policy.py`** is the engine-layer mapping of ADR 0005 §2.5:
-  `sandbox_request` turns the facts and a declaration into the compiler's
-  `SandboxRequest` by launch class alone (a repository command gets no
-  provider resource whatever is passed), and `describe_launch` compiles it
-  and rewrites the environment. It runs no subprocess and creates nothing;
-  it is pure apart from the compiler's `realpath` and `lstat`, `realpath`
-  of environment values and the first line of an executable. A compiler
-  refusal becomes `SandboxLaunchRefusedError` naming the path and the rule
-  (`policy_refusal`), before anything is spawned.
-
-The launch classes (D5.1, D6.1, D6.6; ADR 0005 §2.5 is the full table):
-
-| Launch class | Writable | Read-only | Masked |
-|---|---|---|---|
-| REMOTE agent | the issue worktree; its admin dir `<common>/worktrees/<id>`; an overlay at `<common>/objects` whose upper layer is the issue's private object directory | the worktree's `.git` file and the admin dir's `commondir` and `gitdir` (pinned); the git common dir; the phase's read context | `<common>/autoforge`, `<common>/worktrees`, `<common>/modules`, with the worktree (at its default location) and its admin dir carved out |
-| export command (candidate validation, pre-merge) | the exported tree | | |
-
-Every class also gets the system runtime, a private home and `/tmp`, the
-#165 overrides directory read-only, and the engine's denied roots (D13.2):
-the state directory and its run logs wherever they resolve, the lock,
-`<common>/autoforge`, every other registered worktree and the
-controller's checkout. A persistent cache, per issue, is mounted at
-`~/.cache` only for the launches that produce a change (`ANALYZE_EXECUTE`,
-`FIX`, `REPLAN_REEXECUTE`); every other agent launch and an export command
-get the one in their private home. An agent always
-shares the host network; a repository command gets
-`sandbox.validation_network` or `sandbox.premerge_network` (D9.2).
-`sandbox.read_only_paths` (D15.4) is read-only in every class, declared
-after the provider's roots (C6 decides overlaps; one inside a provider root
-is dropped, a provider root inside one is dropped in its favour); one under
-the home appears at its spelling in the private home.
-
-**The mode and the gate** (#169, D12.2, D13.5). `engine.probe_sandbox()`
-runs the backend's probe, bwrap's `sandbox_bwrap.probe()`, one real
-minimal launch of a real launch's shape whose refusal is typed (`Capability`: `bwrap` missing, the user, PID
-or IPC namespace, procfs, bind, overlay, Landlock, the session keyring;
-`bwrap`'s generic namespace failure is narrowed by one launch per
-namespace). `ControllerEngine.sandbox_capability()` keeps its answer for
-the engine's process, for the runtime report it was proved on (ADR 0013
-D16; bwrap's never changes). `_sandbox_gate()` runs at the start of
-`_step_once`, before validation recovery, planning, the step budget and
-anything saved, for a step that may launch (`_step_may_launch`): an
-operator path over a denied root, or a host that cannot enforce under
-`required` or `preferred`, raises (`ConfigurationError`,
-`SandboxCapabilityError`) with the state byte-identical. Between the two
-checks it runs the command's entry, the runtime check and reconciliation
-before the probe (`_sandbox_entry`, above).
-`_sandbox_enforced()` is what every launch site asks (`_agent_sandbox`,
-`_command_sandbox`): `False` under `disabled` without a probe, `True`
-otherwise, since the gate has already refused a host that cannot enforce.
-There is no fallback to logical isolation (ADR 0009 D7 deleted LOCAL's): a
-launch the backend refuses after the gate stays a spawn failure and is
-never re-run unenforced. The dry-run plan (`_sandbox_plan_notes`)
-and `status` (`sandbox_mode_summary`) never probe; the plan shows
-`sandbox_policy.class_summary` over `summary_facts` (role paths, nothing
-created) for each class the run can make. `doctor_sandbox.py` holds
-`doctor`'s rows. Their denied roots are the run's own: `doctor` binds an
-engine as the CLI would for the run (its state directory, lock, git
-directories and registered worktrees) and asks it for
-`gate_denied_roots()`, the set the gate holds operator paths against. Each
-provider's declaration compiles with them too, so a declaration that
-projects what no launch may see is refused before its `--version` is
-launched. That `--version` gets the environment the provider's launch
-gets: the allow-listed variables with the adapter's
-`integration_isolation()` over them, held until the launch has ended, and
-the compiled description passed through `rewrite_environment`. Its output
-is redacted before its first line is picked and clipped.
-
-Two checks keep a weaker containment from arriving unannounced (#280).
-`config_placement.config_file_placement_problem` asks
-`sandbox_policy.config_file_problem` whether, under `required` or
-`preferred`, the `--config` file lies in a directory enforced launches
-write and keep: the checkout, every registered worktree, the sandbox
-directories, and every directory a provider's declaration makes writable
-(`config_placement.provider_written_directories`, which asks each configured
-profile's adapter and every other known provider's,
-`AgentProvider.written_directories` over the launch environment without
-the adapter's per-launch isolation names, `sandbox_policy.declared_writable`
-naming the `state` and `dir-rw` items `sandbox_request` projects
-writable; the engine holds no provider branch). It walks the path the
-loader was given, made absolute but
-never normalized (`absolute_spelling`: `os.path.abspath` would collapse a
-`..` after a link and name another file), as the kernel looks it up
-(`lookup_directories`, so a link in or into such a tree shows, and so does
-a lookup in one that a `..` leaves again), requires the walk to end at the
-file the path opens, and refuses a second hard link of that file. Callers
-pass the path unnormalized, and what records it or hands it to a worker
-spells it with `absolute_spelling` too. The CLI
-(`_load_cfg`), the scheduler's worker and `doctor`'s config row parse the
-file first, because the `sandbox.mode` it sets selects the check, and then
-refuse such a file before anything acts on it: no phase, launch or write
-follows, and no command it names runs. `ControllerEngine.check_run_configuration`
-compares the mode with the run's `sandbox_pin` (`sandbox_pin.py`) beside
-#219's recorded configuration, and refuses a weaker one unless
-`--accept-config-change`.
-
-The environment is rewritten (D8.2, `rewrite_environment`): a path-valued
-name AutoForge knows (the CA-bundle names of `DEFAULT_ENV_ALLOWLIST`,
-`child_env.OVERRIDE_PATH_NAMES`, the provider's `path_names`) whose
-absolute value is not visible inside (`LaunchDescription.inside_path`) is
-unset; a value that is not an absolute path passes unchanged; `PATH` keeps
-only its visible entries, after the provider's interpreter directories,
-and is unset when none is left. A kept value, a kept `PATH` entry and the
-variable an auth item names (`PI_CODING_AGENT_DIR`, `CLAUDE_CONFIG_DIR`)
-are spelled where they are inside (`inside_spelling`): as given when that
-spelling leads there inside (`LaunchDescription.resolve_inside` looks each
-component up in the description, following the links it recreates and
-those it shows), else where the compiler projected what they name: a link
-in the private home or where the root is empty is absent inside, and the
-cache appears at `~/.cache`. The launch's facts record every unset name.
-A file the CLI finds by its path in the home (Claude Code's
-`~/.claude/.credentials.json` and `~/.claude/settings.json`) is declared
-at that path (an auth item's `target`, `home_config`), so it appears
-there even when its host path is a link to a file elsewhere (C7).
+Every launch runs as the operator, with logical isolation only: the
+per-issue worktree, the allow-listed environment and the controller's own
+`gh`, git and shell configuration. `sandbox.mode: disabled` is the only
+mode the loader accepts, the engine puts no description on an
+`AgentRequest` or an `ExecutionRequest`, and there is no gate, probe or
+`doctor` row to consult. What the engine still derives from the git
+directories is the issue's controller-owned directories
+(`_issue_dirs`, under `<git common dir>/autoforge/sandbox/<key>/`, a name
+kept so that an existing run finds its files): an SDK provider's state
+directories (`AgentProvider.state_directories`), created through `SafeRoot`
+under L1 before a launch that needs them. A link in their path refuses the
+launch.
 
 **The git surface, in every mode** (`src/autoforge/agent_worktree.py`,
 D6.3–D6.5). The redirect these close needs no sandbox, only a writable
@@ -1068,8 +854,8 @@ the mode. Every git process is the controller's own `local_git_request`
   `registered_worktree_roots` is the registry's list of roots, what
   `git worktree list` reports, read from `<common>/worktrees/*/gitdir`
   without git and without following a link (git resolves every listed
-  `HEAD`, through a link the agent planted, #223); the reuse check and the
-  sandbox's denied roots read it, and the engine lists no worktree itself.
+  `HEAD`, through a link the agent planted, #223); the reuse check reads
+  it, and the engine lists no worktree itself.
   Both read the registry through a descriptor opened `O_NOFOLLOW`
   (`_registry_entries`): a `<common>/worktrees` that is itself a link is
   refused, never listed.
@@ -1108,30 +894,19 @@ the mode. Every git process is the controller's own `local_git_request`
   anything is saved) and after every launch that exited cleanly, before
   its result is parsed (`_import_after_launch`: a failure is not retried,
   and the candidate read refuses the candidate with it, a correction). The
-  directory holds anything only after an enforced launch, so under
-  `disabled` with no earlier `required` launch both are no-ops.
+  directory holds anything only after an enforced launch of a release
+  before #682, so without one both are no-ops.
 
-**Refusal paths.** Nothing sandboxed ever runs unsandboxed:
-
-- an agent: a compiler refusal, a sandbox directory that cannot be
-  prepared or a backend setup failure is `SandboxLaunchRefusedError`, an
-  `ExecutionError` on the failure-to-spawn path: recorded, then raised with
-  the phase unchanged and #189's "State unchanged." text;
-- a candidate validation command: the refusal is logged and raised
-  before anything runs, with no marker and no record (ADR 0006 D8.5);
-- a pre-merge verification command: the refusal is logged and returned as
-  the gate's problem, so the step enters `BLOCKED`;
-- tampering with the private object directory: `SandboxTamperError`, a
-  `VerificationError` that `_step_once` turns into `BLOCKED`, naming the
-  entry.
+**Refusal paths.** A controller-owned directory that cannot be prepared
+and a strict import that fails before a launch are
+`SandboxLaunchRefusedError`, an `ExecutionError` on the failure-to-spawn
+path: recorded, then raised with the phase unchanged and #189's "State
+unchanged." text. Tampering with the private object directory is
+`SandboxTamperError`, a `VerificationError` that `_step_once` turns into
+`BLOCKED`, naming the entry.
 
 `request.json` records `sandbox_mode` for every agent, validation and
-pre-merge launch; `execution.json` records the `sandbox` facts of a launch
-that carried a description, and of a refused one whose error carries them
-(`enforced: false` and the redacted reason). The prompts say what a
-narrowed view means (prompt version `v10`): `common.md` that the
-operator's checkout, other worktrees, the controller's state and the home's
-files may be absent and the shared git metadata read-only.
+pre-merge launch.
 
 ### Parallel EPIC scheduler, workers and supervision (ADR 0008, #182)
 
