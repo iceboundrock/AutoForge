@@ -558,13 +558,10 @@ nothing and is no more evidence than FAST
 
 ## Continuous integration
 
-The same checks run hosted on every pull request and every push to
+The same checks run hosted on Linux on every pull request and every push to
 `main` (`.github/workflows/ci.yml`), each after a locked install
 (`uv sync --locked`): `pytest` on Python 3.11 and 3.12, and `ruff check` /
-`ruff format --check` / `mypy` once. `test-macos` runs that `pytest` again,
-on both interpreters, on `macos-latest`, GitHub's arm64 macOS runner, so
-a change that breaks macOS on Apple Silicon fails its own PR (#501); the
-tests of Linux-only behaviour skip there, and it writes no duration report.
+`ruff format --check` / `mypy` once.
 A further job, `sandbox`, runs the outer sandbox's real backend on the
 Linux runner (`make test-sandbox-measured`,
 [The outer sandbox](#the-outer-sandbox)). Another, `dist`, builds the sdist
@@ -578,11 +575,19 @@ interpreter in its own isolated environment (`uv run --isolated --locked
 `CI_PYTHON_VERSIONS`; `tests/test_ci_workflow.py` fails when that list, the
 workflow's matrices, or the mirrored commands drift apart, when the
 `test-macos` job stops running `make test`'s command on every CI interpreter
-on `macos-latest`, when the `sandbox` job stops running exactly
-`make test-sandbox-measured` over every real-backend module, or when the
-`dist` job stops running `make dist-check` on every CI interpreter.
+on `macos-latest` in `.github/workflows/macos.yml`, when the `sandbox` job
+stops running exactly `make test-sandbox-measured` over every real-backend
+module, or when the `dist` job stops running `make dist-check` on every CI
+interpreter.
 
-The repository's other workflow, `pypi-publish`
+A separate workflow, `macOS` (`.github/workflows/macos.yml`), runs
+`test-macos` on `macos-latest`, GitHub's arm64 macOS runner, on both
+interpreters (#501). It runs on pushes to `main`, `v*` tags, and manual
+dispatch (`workflow_dispatch`, e.g. `gh workflow run macos.yml --ref <branch>`),
+never on pull requests and outside the required `ci` check; the tests of
+Linux-only behaviour skip there, and it writes no duration report.
+
+The repository's publishing workflow, `pypi-publish`
 (`.github/workflows/pypi-publish.yml`), is not CI: it never runs on a pull
 request or a branch, only for a version tag `v*`, and publishes that
 release to PyPI after the maintainer approved it
@@ -668,7 +673,8 @@ schedule, which is the maintainer's decision, and each would still be one
 for a human to merge.
 
 A pin fixes an action's code, not what that code fetches when it runs. In
-`test`, `test-macos`, `static` and `sandbox`, setup-uv installs the uv it
+`test`, `static` and `sandbox` in `ci.yml` and `test-macos` in `macos.yml`,
+setup-uv installs the uv it
 resolves at run time (no `version` is given there; only `dist` and the release build pin uv
 by version and checksum), and the publish action pulls a container image by
 a tag ([Releasing](releasing.md#the-workflow)).

@@ -1,0 +1,62 @@
+# The AutoForge test suite on macOS, Apple Silicon (#501): `macos-latest` is
+# an arm64 runner.
+#
+# It runs on pushes to `main`, on version tags `v*`, and by hand
+# (`workflow_dispatch`, e.g. `gh workflow run macos.yml --ref <branch>`), never
+# on pull requests. It lives in its own workflow rather than as a skipped job
+# in `ci.yml` so it defines no `ci` job, never blocks or collides with the
+# required `ci` check on pull requests, and keeps `ci.yml`'s job graph
+# identical between pull requests and pushes to `main` (which
+# `safety.verify_check_definition` compares).
+#
+# It runs what `ci.yml`'s `test` job runs before its duration report:
+# `make test`'s command after the locked install, on the same interpreters, so
+# a regression only macOS shows (no child subreaper, no /proc, no O_TMPFILE,
+# the darwin statfs branch, no outer-sandbox backend) is caught on `main`,
+# on tags, or by hand. No duration report: Linux's history is keyed by
+# interpreter alone, so a second platform would mix into that baseline.
+# Intel Macs stay untested. On a private fork these minutes are billed at a
+# higher rate than Linux minutes.
+#
+# No repository secrets are needed; `permissions` limits GITHUB_TOKEN to
+# reading the repository. Every action is pinned to the same full commit SHA
+# as `ci.yml` and `pypi-publish.yml` (`tests/test_workflow_pins.py`).
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+jobs:
+  test-macos:
+    name: test-macos (py${{ matrix.python-version }})
+    runs-on: macos-latest
+    # The slowest serial run measured took about 25 minutes, on a
+    # workstation (docs/development.md); this leaves room for a slower
+    # runner, while a test that hangs on macOS fails within two hours
+    # instead of GitHub's default six.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same list as `ci.yml`'s `test` and Makefile's CI_PYTHON_VERSIONS;
+        # tests/test_ci_workflow.py keeps them equal.
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - run: uv sync --locked --group dev
+      - run: uv run pytest

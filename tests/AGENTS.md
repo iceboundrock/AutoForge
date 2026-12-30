@@ -41,7 +41,7 @@ read it before adding tests for a listed area.
   AF_UNIX path past `sun_path`'s 107 bytes, 103 on macOS (bind it with
   `conftest.bind_unix`).
 - Never assume Linux. CI also runs the suite on macOS, Apple Silicon
-  (`test-macos`, #501), which has no `/proc`, no child subreaper, no
+  (`test-macos` in `.github/workflows/macos.yml`, #501), which has no `/proc`, no child subreaper, no
   `O_TMPFILE`, `O_PATH`, `memfd_create`, `pidfd_open`, `listxattr`,
   `sched_getaffinity`, `F_SETPIPE_SZ` or abstract sockets, no outer-sandbox
   backend, a temporary directory under the `/var` link (and `/tmp` a link
