@@ -1190,8 +1190,9 @@ and no launch is sandboxed or enforced
   them.
 - **A run pinned to a removed mode.** A run records the `sandbox.mode` it
   was created under (#280). One created under `required` or `preferred`
-  is refused by `step`, `resume` and `unblock`, `--accept-config-change`
-  or not, in every phase and with nothing written. Start a new run:
+  is refused by `step`, `resume`, `unblock`, `rebind-epic` and
+  `epic recheck`, `--accept-config-change` or not, in every phase and with
+  nothing written. Start a new run:
   `run --issue ... --force` for a standalone run, given the `--config`
   and `--state-dir` the old run used (`--force` replaces the run of the
   state directory it selects, whichever that is), `epic archive` for an

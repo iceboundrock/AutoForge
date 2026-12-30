@@ -95,7 +95,8 @@ Expected state includes data such as:
   sandbox was removed (#682), every new run pins `disabled`, and `step`,
   `resume` and `unblock` refuse a run pinned to `required` or `preferred`
   before any phase executes, writing nothing, `--accept-config-change` or
-  not (`check_run_configuration`). The loader still reads every mode and
+  not (`refuse_removed_pin`, which `rebind-epic`, `epic recheck` and a
+  scheduler's worker call too). The loader still reads every mode and
   every source, so such a run can be shown and abandoned and no protocol
   number changes. It holds the configured mode, never whether a launch was
   enforced (ADR 0005 D16.1), and is validated on load
@@ -1497,7 +1498,8 @@ code, is [Running an EPIC in parallel](../usage.md#running-an-epic-in-parallel).
 - **`epic recheck`** (#447) holds L0, then the issue's L2 (a live owner
   refuses it), checks the binding as `epic archive` does, reads the
   namespace strictly under L2 and goes on only for a run settled at
-  `READY_FOR_MERGE` with no open claim. The engine, bound to the namespace
+  `READY_FOR_MERGE` with no open claim, not pinned to a removed
+  `sandbox.mode` (#682). The engine, bound to the namespace
   under the held L0 with the merge gate closed, then reads the PR
   (`run(max_steps=1, recheck_held=True)`): an unmoved PR leaves every file
   as it was, a moved one takes `READY_FOR_MERGE -> REVIEW` in the same

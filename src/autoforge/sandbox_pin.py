@@ -210,7 +210,7 @@ def removed_mode_refusal(pin: SandboxPin, run_id: str, words: Sequence[str], res
     ``--accept-config-change`` does not apply: the run is abandoned.
     ``restart`` says how (:func:`restart_command`).
     """
-    command = words[0] if words else "this command"
+    command = " ".join(words[: 2 if words[0] == "epic" else 1]) if words else "this command"
     return (
         f"run {run_id} is pinned to sandbox.mode {pin.describe()}, a mode removed with the "
         f"outer sandbox (#682), so '{command}' refuses before any phase executes; nothing "
@@ -255,17 +255,15 @@ def refuse_removed_pin(
 ) -> None:
     """ConfigurationError when ``state``'s run is pinned to a removed ``sandbox.mode`` (#682).
 
-    ``step``, ``resume`` and ``unblock`` call it right after they load the
+    ``step``, ``resume``, ``unblock`` and ``rebind-epic`` call it right after they load the
     run, in a dry run too and before any phase-specific answer (a held
     ``READY_FOR_MERGE``, a terminal phase), so no command reports success
     for, or names, a continuation that must be refused; a scheduler's worker
-    calls it in every phase, and
+    calls it in every phase, ``epic recheck`` before it reads the PR, and
     :meth:`autoforge.engine.ControllerEngine.check_run_configuration` for
     every other caller. Reads ``state`` only; writes nothing.
     """
-    if not state.sandbox_pin:
-        return
-    pin = SandboxPin.from_dict(state.sandbox_pin)
-    if pin.removed:
+    pin = removed_pin(state)
+    if pin is not None:
         restart = restart_command(state, cli_flags, scheduler=scheduler)
         raise ConfigurationError(removed_mode_refusal(pin, state.run_id, words, restart))

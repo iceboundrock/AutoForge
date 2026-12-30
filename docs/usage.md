@@ -1390,6 +1390,12 @@ state and the run-lock probe, with the next command where there is one:
 | `unsupported` | in another repository, or a parent of sub-issues itself | nothing: the scheduler never admits it |
 | `closed` | closed on GitHub (and no settled state) | nothing |
 
+For a run pinned to a removed `sandbox.mode`, a `ready-for-merge`,
+`blocked`, `resumable` or `claimed` row names `epic archive`, then
+`epic resume` for a fresh run, in place of the step above: nothing
+continues that run ([Outer sandbox](#outer-sandbox)). A `ready-for-merge`
+PR can still be merged by hand.
+
 It also shows the last scheduler invocation (started, ended and why),
 admission (open, closed or degraded, and why), `max_parallel`, the last
 recorded snapshot, a pending stop request, and namespaces of the EPIC the
@@ -1515,7 +1521,9 @@ is the namespace's counterpart of what a standalone `resume` does at
   runs. The namespace must be bound under that EPIC, in this repository by
   its numeric id (as for `epic archive`), hold no open claim (run
   `epic resume` first, which closes a settled one) and hold a run settled at
-  `READY_FOR_MERGE`; anything else is refused before GitHub is read.
+  `READY_FOR_MERGE`; anything else is refused before GitHub is read. So is a
+  run pinned to a removed `sandbox.mode`, with nothing written: no worker
+  would review what it moved to ([Outer sandbox](#outer-sandbox)).
 - With the merge gate closed, as a worker's always is, it reads the PR from
   GitHub: its HEAD and base, then the merge base when those are the reviewed
   ones; never its checks or the review comment. A PR still at the reviewed

@@ -800,8 +800,9 @@ The outer sandbox was removed in #682
   configuration copied from an older `autoforge.example.yaml` sets all
   three. Delete them.
 - **"run ... is pinned to sandbox.mode ..., a mode removed with the outer
-  sandbox (#682)"** (exit 2, from `step`, `resume` and `unblock` in every
-  phase, their dry runs included, and from a scheduler's worker): the run
+  sandbox (#682)"** (exit 2, from `step`, `resume`, `unblock` and
+  `rebind-epic` in every phase, their dry runs included, from
+  `epic recheck` and from a scheduler's worker): the run
   was created under `required` or `preferred`. Nothing was written, and
   `--accept-config-change` does not apply. Abandon the run with the
   command the refusal and `status` print: `autoforge run --force --epic

@@ -22,13 +22,14 @@ What changes for an existing setup:
   older `autoforge.example.yaml` sets all three: delete them.
   `sandbox: {mode: disabled}` stays valid.
 - A run created under `required` or `preferred` is refused by `step`,
-  `resume` and `unblock`, `--accept-config-change` or not, with nothing
-  written, in every phase. Start a new run (`run --issue ... --force`
+  `resume`, `unblock`, `rebind-epic` and `epic recheck`,
+  `--accept-config-change` or not, with nothing written, in every phase. Start a new run (`run --issue ... --force`
   with the `--config` and `--state-dir` the old run used, since `--force`
   replaces the run of the state directory it selects; or `epic archive`
   for an issue of a scheduler's namespace); the old run's pull request
   and branch are left on GitHub. The refusal and `status` spell that
-  command with the flags they were given.
+  command with the flags they were given, and `status` and `epic status`
+  name no other way on.
 - `doctor` has no outer-sandbox rows, `status` shows an outer-sandbox
   section only for a run pinned to a removed mode, and `status --json`
   has no `outer_sandbox` key.

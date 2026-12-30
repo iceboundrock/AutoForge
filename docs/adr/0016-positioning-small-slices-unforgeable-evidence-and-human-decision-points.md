@@ -1316,8 +1316,9 @@ vendors hold the advantage in.
 - `sandbox.mode: disabled` is the only mode. A configuration file that
   names `required`, `preferred`, `validation_network`, `premerge_network`
   or `read_only_paths` is refused at load, not read as a no-op.
-- A run pinned to `required` or `preferred` is refused by `step`, `resume`
-  and `unblock`, `--accept-config-change` or not. The operator abandons
+- A run pinned to `required` or `preferred` is refused by every command
+  that would continue it (`step`, `resume`, `unblock`, `rebind-epic`,
+  `epic recheck`, a scheduler's worker), `--accept-config-change` or not. The operator abandons
   it with `run --force` or `epic archive`. The pin still loads, so no
   protocol number changes.
 - `bwrap` is removed, not frozen. `doctor` loses its outer-sandbox rows,

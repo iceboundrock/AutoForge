@@ -2216,6 +2216,8 @@ def cmd_rebind_epic(args) -> int:
         # Reads the state, the scheduler's files, the lock's state and
         # GitHub; writes nothing (no state, no run log, no journal, no lock).
         state = engine.load()
+        # It would end naming a 'resume' that refuses (#682).
+        _refuse_removed_pin(engine, (REBIND_COMMAND,))
         report = engine.rebind_epic(
             request, dry_run=True, preflight_problems=_rebind_preflight_problems(engine, state)
         )
@@ -2241,6 +2243,7 @@ def cmd_rebind_epic(args) -> int:
         engine.require_checkpoint_owner(allow_external=False, standalone=REBIND_COMMAND)
         state = engine.load()
         _guard_scheduler_ownership(engine, state.current_issue_url, REBIND_COMMAND)
+        _refuse_removed_pin(engine, (REBIND_COMMAND,))
         report = engine.rebind_epic(request)
     _print_rebind(report)
     if report.decision == "rebound":
@@ -2933,6 +2936,8 @@ class _ParentCheck:
                 "A scheduler namespace's run keeps the EPIC whose graph admitted it; "
                 "rebind-epic acts on standalone runs only."
             )
+        elif removed_pin(state) is not None:
+            hint = ""  # rebind-epic refuses the run, as every command does (#682)
         elif self.parent is not None:
             hint = "Preview a rebind (read-only): " + engine.cli_command(
                 *preview_words(state.current_issue_url, state.epic_url, self.parent.canonical)
