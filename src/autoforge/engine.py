@@ -2047,6 +2047,10 @@ class ControllerEngine:
         # by the scheduler, which a standalone ``resume`` refuses. Words
         # after ``autoforge``, paths only; empty for every other caller.
         self.continue_command: tuple[str, ...] = ()
+        # Whether a worktree that appears during a launch is another worker's
+        # own (#682), set by a worker; ``None`` accepts none. As with
+        # :attr:`issue_ownership`, the engine reads no scheduler file itself.
+        self.sibling_worktree: Callable[[Path], bool] | None = None
         # Why the last closed-gate read of a held READY_FOR_MERGE run held
         # (#447), set by :meth:`_held_revision_moved` whenever it returns
         # None, "" otherwise: what ``epic recheck`` reports. Never persisted.
@@ -16120,8 +16124,7 @@ class ControllerEngine:
             unblock=self.cli_command("unblock", "--reason", "<what you found>"),
             resume=self.resume_command(),
             config_file=self.config_file,
-            # Only a scheduler's worker has siblings that add worktrees.
-            sibling_root=self.agent_worktree_root() if self.continue_command else None,
+            sibling=self.sibling_worktree,
         )
         # Read once per invocation, before the loop: the agent and the record
         # of it are launched from the same directory (see :meth:`_execution_cwd`).

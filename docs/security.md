@@ -137,12 +137,17 @@ detects; it prevents nothing, and it does not see:
 - anything outside that set: your `gh` and git configuration and your shell
   startup files are not compared, because `gh` and your own tools rewrite
   them in ordinary use;
-- a credential an agent read and sent.
+- a credential an agent read and sent;
+- a branch created after that first launch, whatever happens to it: a
+  commit the agent reports from one is refused and corrected instead;
+- during `epic run` and `epic resume`, a worktree added at the path of
+  another issue that the same scheduler has claimed. That issue's worker
+  creates it there, and AutoForge cannot tell whether an agent did so first.
 
-It cannot tell an agent's change from yours, so **committing on a branch,
-deleting one, adding or removing a worktree or editing the configuration
-file while an agent runs also stops the run**, in every worktree of the
-repository. Work in another clone, or between runs.
+It cannot tell an agent's change from yours, so **committing on a branch
+that already existed, deleting one, adding or removing a worktree or
+editing the configuration file while an agent runs also stops the run**, in
+every worktree of the repository. Work in another clone, or between runs.
 
 ### Prompt injection, and public repositories in particular
 

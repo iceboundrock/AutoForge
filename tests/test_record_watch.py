@@ -245,16 +245,19 @@ def test_a_record_that_cannot_be_read_before_the_launch_launches_nothing(
 # -- the comparison ------------------------------------------------------------------
 
 
-def test_a_siblings_new_worktree_is_accepted_only_under_the_controllers_root():
-    now = Records({}, "main", {}, {"3": ("/repo/.git/autoforge/worktrees/3", "../..")})
-    root = Path("/repo/.git/autoforge/worktrees")
-    assert record_changes(NOTHING, now, sibling_root=root) == []
+def test_a_siblings_new_worktree_is_accepted_for_appearing_alone():
+    now = Records({}, "main", {}, {"3": ("/worktrees/3", "../..")})
+
+    def sibling(path):
+        return path == Path("/worktrees/3")
+
+    assert record_changes(NOTHING, now, sibling=sibling) == []
     assert len(record_changes(NOTHING, now)) == 1
-    assert len(record_changes(NOTHING, now, sibling_root=Path("/elsewhere"))) == 1
-    # Accepted for appearing alone: going or changing is still a change.
-    assert len(record_changes(now, NOTHING, sibling_root=root)) == 1
-    moved = Records({}, "main", {}, {"3": ("/repo/.git/autoforge/worktrees/4", "../..")})
-    assert len(record_changes(now, moved, sibling_root=root)) == 1
+    assert len(record_changes(NOTHING, now, sibling=lambda path: False)) == 1
+    # Going or changing is still a change.
+    assert len(record_changes(now, NOTHING, sibling=sibling)) == 1
+    moved = Records({}, "main", {}, {"3": ("/worktrees/4", "../..")})
+    assert len(record_changes(now, moved, sibling=lambda path: True)) == 1
 
 
 def test_the_checked_out_branch_is_the_checkouts_own():

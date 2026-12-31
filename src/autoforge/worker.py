@@ -422,6 +422,39 @@ def _start(args: WorkerArguments) -> _Started:
     )
 
 
+def sibling_worktree(
+    engine: ControllerEngine, root: Path, issue: int, invocation_id: str
+) -> Callable[[Path], bool]:
+    """Whether a worktree that appeared during ``issue``'s launch is another worker's (#682).
+
+    It is when its path is the one this configuration gives another issue,
+    and that issue's ``claim.json`` holds a claim of this scheduler
+    invocation, open or closed: the other worker may settle before this
+    launch ends. L0 keeps every other controller out meanwhile. A claim is
+    written before its worker starts, so one that is missing or cannot be
+    read is no sibling's. What this cannot tell is who ran ``git worktree
+    add`` for a claimed issue whose worker had not yet done so.
+    """
+
+    def is_sibling(path: Path) -> bool:
+        if not (path.name.isascii() and path.name.isdecimal()) or int(path.name) == issue:
+            return False
+        try:
+            if engine.issue_worktree_path(int(path.name)) != path:
+                return False
+            claims = load_claim_file(issue_namespace(root, int(path.name)))
+        except (AutoForgeError, OSError):
+            return False
+        if claims is None:
+            return False
+        made = [closed.claim for closed in claims.history]
+        if claims.current is not None:
+            made.append(claims.current)
+        return any(claim.invocation_id == invocation_id for claim in made)
+
+    return is_sibling
+
+
 def _engine(
     started: _Started,
     github_factory: Callable[[AutoForgeConfig], GitHubClient] | None,
@@ -441,6 +474,7 @@ def _engine(
     engine.cli_global_flags = (*config_flags, "--state-dir", str(started.namespace.state_dir))
     engine.continue_command = (*config_flags, "epic", "resume", started.epic_url)
     engine.config_file = args.config
+    engine.sibling_worktree = sibling_worktree(engine, started.root, args.issue, args.invocation_id)
     engine.require_local_lock_filesystem = True
     engine.progress_output = _progress_line
     return engine

@@ -1091,9 +1091,13 @@ reply, its failure or a relaunch is looked at. Rules a change must keep:
   every run.
 - **The set holds no file another controller process writes.** A
   scheduler's `claim.json` is out for that reason. The one exception is the
-  registry entry another issue's worker adds under the controller's
-  worktree root, accepted only in a scheduler's worker and only for
-  appearing.
+  registry entry another issue's worker adds, accepted only in a
+  scheduler's worker and only for appearing. It must be at the path the
+  configuration gives that issue, and the issue must hold a claim of the
+  same scheduler invocation (`worker.sibling_worktree`; the engine is handed
+  the predicate and reads no scheduler file). An agent that adds the
+  worktree of a claimed issue before that issue's worker does is not told
+  apart from it.
 - **Branches are those of the invocation's first reading,** less the one
   the operator's checkout is on (`checkout-drift` covers it). A branch the
   agent creates is the candidate check's to refuse and correct; its

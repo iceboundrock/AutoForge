@@ -23,8 +23,9 @@ effect come after the second. What it does write during a launch (the run
 log's step directory) is not in the set, and neither is a scheduler's
 ``claim.json``, which the scheduler writes beside a running worker. One
 other writer is legitimate: beside a scheduler's worker, another issue's
-worker may register its own worktree, so an entry that *appears* under the
-controller's worktree root is accepted there and nowhere else.
+worker may register its own worktree, so an entry that *appears* is accepted
+when the worker's own predicate says it is one of those (``sibling``;
+:func:`autoforge.worker.sibling_worktree`).
 
 **Branches the agent makes.** The prompts forbid them, and a candidate on one
 is refused and corrected (the agent detaches and reports again), so a branch
@@ -128,9 +129,9 @@ class RecordWatch:
     ``state_root`` is the engine's held state directory, asked again for each
     reading, so a directory put in its place is refused rather than read.
     ``config_file`` is the operator's ("" for the built-in defaults).
-    ``sibling_root`` is the controller's worktree root when other workers may
-    add to it, else ``None``. ``unblock`` and ``resume`` are the commands a
-    reason ends with.
+    ``sibling`` says whether a working tree's root is one another worker
+    creates; ``None`` when there are no other workers. ``unblock`` and
+    ``resume`` are the commands a reason ends with.
     """
 
     workspace: GitWorkspace
@@ -139,7 +140,7 @@ class RecordWatch:
     unblock: str
     resume: str
     config_file: str = ""
-    sibling_root: Path | None = None
+    sibling: Callable[[Path], bool] | None = None
     # The branches of the first reading; a later one is an agent's.
     _branches: frozenset[str] | None = field(default=None, init=False, repr=False)
 
@@ -201,7 +202,7 @@ class RecordWatch:
             now = self.read()
         except (AutoForgeError, OSError) as exc:
             return f"they could be read before the launch and cannot be now ({exc})"
-        return named(record_changes(before, now, sibling_root=self.sibling_root))
+        return named(record_changes(before, now, sibling=self.sibling))
 
 
 def _file_changes(before: Mapping[str, str], now: Mapping[str, str]) -> Iterable[str]:
@@ -236,7 +237,7 @@ def _branch_changes(
 def _worktree_changes(
     before: Mapping[str, tuple[str, str]],
     now: Mapping[str, tuple[str, str]],
-    sibling_root: Path | None,
+    sibling: Callable[[Path], bool] | None,
 ) -> Iterable[str]:
     for name in sorted(before.keys() | now.keys()):
         was, value = before.get(name), now.get(name)
@@ -246,19 +247,21 @@ def _worktree_changes(
         if value is None:
             yield f"{shown} was removed (it named {quoted(was[0] if was else '')})"
         elif was is None:
-            if sibling_root is not None and Path(value[0]).parent == sibling_root:
+            if sibling is not None and sibling(Path(value[0])):
                 continue  # another issue's worker created its worktree
             yield f"{shown} appeared, naming {quoted(value[0])}"
         else:
             yield f"{shown} was rewritten"
 
 
-def record_changes(before: Records, now: Records, *, sibling_root: Path | None = None) -> list[str]:
+def record_changes(
+    before: Records, now: Records, *, sibling: Callable[[Path], bool] | None = None
+) -> list[str]:
     """Each difference between two readings, in words, files first."""
     return [
         *_file_changes(before.files, now.files),
         *_branch_changes(before.branches, now.branches, before.checked_out),
-        *_worktree_changes(before.worktrees, now.worktrees, sibling_root),
+        *_worktree_changes(before.worktrees, now.worktrees, sibling),
     ]
 
 
