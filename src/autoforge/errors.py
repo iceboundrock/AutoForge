@@ -565,9 +565,16 @@ class RecordDriftError(VerificationError):
     The state file, the configuration file, a local branch or the worktree
     registry (:mod:`autoforge.record_watch`). Raised by the engine once the
     launch ended, before its result is used; the step enters BLOCKED with the
-    message as its reason. The launch's own failure, if it had one, is the
-    ``__cause__``.
+    message in its reason (:func:`autoforge.record_watch.stop_reason`). The
+    launch's own failure, if it had one, is the ``__cause__``.
+
+    The message says what was found and names no command: which one is right
+    depends on whether the stop could be saved. ``state_changed`` is typed
+    context for that: whether the state file is, or may be, among what
+    changed, and so no longer the one the controller saved.
     """
+
+    state_changed: bool = False
 
 
 class SandboxTamperError(VerificationError):

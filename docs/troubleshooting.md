@@ -842,11 +842,21 @@ each one. The launch's result was not used, and nothing was rolled back.
   directory put in its place was first moved to
   `state.json.corrupt-<timestamp>` beside it; the reason names it, and you
   can delete it once you have looked. Then `unblock` and `resume`.
-- **"The stop below was therefore not saved"** (exit 2): the state directory
-  could not be written, so the run is not `BLOCKED`. Repair the directory
-  and what the message names, then `resume`. If it names `state.json`, do
-  not: the file there is not the one the controller saved, and its own copy
-  is gone. [Start over](#starting-over) instead.
+- **"The checkout the controller is run from ... moved too"**: one stop for
+  both. Put the checkout back as well before you `unblock`.
+- **"The run log could not record this launch"**: repair the log directory
+  too. The stop itself was saved.
+- **"The stop was not saved"** (exit 2): the state directory could not be
+  written, so the run is not `BLOCKED`. Repair the directory and what the
+  message names, then do what it says about `state.json`: `resume` when the
+  file is still the one the controller saved, [start over](#starting-over)
+  when it is not, because the controller's own copy is gone.
+- **"The stop was written, but a crash of this machine could still lose
+  it"** (exit 2): the disk did not confirm the new `state.json`. Repair the
+  filesystem and what the message names, then run `status`. If it shows
+  `BLOCKED` with `record-drift`, `unblock` and `resume` as usual (`resume`
+  alone refuses a `BLOCKED` run). If it shows anything else, the stop was
+  lost: the message says whether to `resume` or to start over.
 
 An agent's commits stay in the issue's worktree. `unblock` enters the phase
 again and launches its agent, which finds them there.

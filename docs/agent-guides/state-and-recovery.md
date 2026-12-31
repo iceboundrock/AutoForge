@@ -1093,11 +1093,13 @@ reply, its failure or a relaunch is looked at. Rules a change must keep:
   scheduler's `claim.json` is out for that reason. The one exception is the
   registry entry another issue's worker adds, accepted only in a
   scheduler's worker and only for appearing. It must be at the path the
-  configuration gives that issue, and the issue must hold a claim of the
-  same scheduler invocation (`worker.sibling_worktree`; the engine is handed
-  the predicate and reads no scheduler file). An agent that adds the
-  worktree of a claimed issue before that issue's worker does is not told
-  apart from it.
+  configuration gives that issue. The issue must be bound in the worker's
+  repository and EPIC, and its `claim.json` must name that same run and hold
+  a claim of the same scheduler invocation (`worker.sibling_worktree`; the
+  engine is handed the predicate and reads no scheduler file). An agent that
+  adds the worktree of a claimed issue before that issue's worker does is
+  not told apart from it, and neither is one that writes scheduler files
+  that agree.
 - **Branches are those of the invocation's first reading,** less the one
   the operator's checkout is on (`checkout-drift` covers it). A branch the
   agent creates is the candidate check's to refuse and correct; its
@@ -1108,8 +1110,18 @@ reply, its failure or a relaunch is looked at. Rules a change must keep:
   `state.json` by then. A save refuses to replace a directory, so one put
   there is first renamed to `state.json.corrupt-<timestamp>`
   (`set_aside_state_directory`), its content untouched. Only this stop does
-  that: everywhere else a directory there is refused and left. A stop that
-  still cannot be saved raises the save's error with the changes in it.
+  that: everywhere else a directory there is refused and left.
+- **Nothing found after the drift replaces it.** The operator's checkout
+  having moved too, a checkout that can no longer be read and a run log that
+  refuses the launch are lines of the same stop (`add_checkout`,
+  `add_unrecorded`). Any of them raised on its own would skip the save above
+  or advise `resume` from a state file that may be the agent's.
+- **A stop that still cannot be saved** raises the save's error, reworded by
+  what `state.json` then holds (`unsaved_stop_text`). An
+  `UndurableNameError` comes after the replace: the stop is there, and only
+  its surviving a crash is unproven. After any other failure the file is the
+  state saved before the launch, which `resume` continues, unless that file
+  is what changed (`RecordDriftError.state_changed`).
 
 It detects and does not prevent. The first reading is in memory only, so a
 launch the controller did not outlive, or that was interrupted, is not

@@ -534,7 +534,15 @@ from .read_context import (
     render_sub_issues,
     unreadable,
 )
-from .record_watch import RecordWatch, checkout_drift, checkout_drift_reason
+from .record_watch import (
+    RecordWatch,
+    StopCommands,
+    add_checkout,
+    add_unrecorded,
+    checkout_drift,
+    checkout_drift_reason,
+    save_stop,
+)
 from .redaction import credential_classes, redact, redact_argv, redact_dict, redact_obj
 from .replan import (
     HistoricalReviewCollector,
@@ -1677,6 +1685,18 @@ _REMOTE_REENTRY_RECONCILIATION: dict[Phase, str] = {
         "journal, instead of relaunching the agent for a second one"
     ),
 }
+
+
+def _log_refusal_text(refusal: StateError, record: ExecutionRecord, phase: Phase) -> str:
+    """The run log's refusal of a launch that ran: its outcome, and what ``resume`` will do."""
+    outcome = record.error or "a CONTROL_RESULT the controller accepted"
+    return (
+        f"{refusal}. This refusal interrupted attempt {record.attempt} of {phase.value} "
+        f"after the agent had returned with: {outcome}. Its GitHub side effects (a comment, a "
+        "push, a PR) may exist while the controller state does not record them. Repair the log "
+        f"directory, then 'resume': it re-enters {phase.value} and "
+        f"{_REMOTE_REENTRY_RECONCILIATION[phase]}."
+    )
 
 
 # How every surface names a launch's isolation (ADR 0005 D1.2): never
@@ -2886,6 +2906,9 @@ class ControllerEngine:
             result = self._invoke_phase(phase, reconcile_anchored, check_before_keep)
         except CheckoutDriftError:
             # Found before a relaunch and already worded: not wrapped again.
+            raise
+        except RecordDriftError as exc:
+            add_checkout(exc, self.workdir, partial(self._checkout_drift, anchor))
             raise
         except Exception as exc:
             drift = self._checkout_drift(anchor)
@@ -6004,13 +6027,12 @@ class ControllerEngine:
             return self._block(previous, plan, str(exc), code=StopReasonCode.CHECKOUT_DRIFT)
         except RecordDriftError as exc:
             # A record the controller relies on changed during the launch (#682).
-            try:
-                aside = set_aside_state_directory(self.paths.state_file, root=self.state_root())
-                reason = f"{exc}\n{aside}".rstrip()
-                return self._block(previous, plan, reason, code=StopReasonCode.RECORD_DRIFT)
-            except StateError as unsaved:
-                unsaved.args = (f"{unsaved}. The stop below was therefore not saved: {exc}",)
-                raise
+            return save_stop(
+                exc,
+                StopCommands.of(self.cli_command, self.resume_command()),
+                lambda: set_aside_state_directory(self.paths.state_file, root=self.state_root()),
+                partial(self._block, previous, plan, code=StopReasonCode.RECORD_DRIFT),
+            )
         except SandboxTamperError as exc:
             # The issue's private object directory names another object
             # store or holds what no store does (ADR 0005 D6.5): nothing was
@@ -16121,8 +16143,6 @@ class ControllerEngine:
             workspace=self.workspace(),
             state_root=self.state_root,
             state_name=STATE_FILENAME,
-            unblock=self.cli_command("unblock", "--reason", "<what you found>"),
-            resume=self.resume_command(),
             config_file=self.config_file,
             sibling=self.sibling_worktree,
         )
@@ -16359,7 +16379,8 @@ class ControllerEngine:
                 record.error = f"{type(exc).__name__}: {exc}"
                 if broker is not None:
                     record.interaction = broker.record()
-                self._record_invocation(logger, record, prompt, "", "", phase, step_log)
+                drifted = exc if isinstance(exc, RecordDriftError) else None
+                self._record_invocation(logger, record, prompt, "", "", phase, step_log, drifted)
                 raise
             ended_interaction = _interaction_end(result, broker)
             if broker is not None:
@@ -16406,7 +16427,9 @@ class ControllerEngine:
                 # Before the reply, the launch's failure or a relaunch is
                 # looked at: each would go on from records that changed.
                 record.error = f"RecordDriftError: {record_drift}"
-                self._record_invocation(logger, record, prompt, stdout, stderr, phase, step_log)
+                self._record_invocation(
+                    logger, record, prompt, stdout, stderr, phase, step_log, record_drift
+                )
                 raise record_drift
             # #479: the error a launch that timed out, was ended by a request
             # for a decision or failed ends the step with, and the kind the
@@ -17095,6 +17118,7 @@ class ControllerEngine:
         stderr: str,
         phase: Phase,
         step_log: StepLog | None = None,
+        drift: RecordDriftError | None = None,
     ) -> None:
         """Publish the invocation's artifacts and journal line, or refuse loudly.
 
@@ -17109,25 +17133,19 @@ class ControllerEngine:
         outcome, so the failure that was being recorded is not masked by the
         failure to record it, and says what ``resume`` will do: the re-entry
         first reconciles with GitHub, where the agent's side effects may
-        already be.
+        already be. A launch that ``drift`` stops is the exception (#682): it
+        takes the refusal in, since the state file may be the agent's.
         """
         try:
             logger.log_execution(record, prompt, stdout, stderr, step_log=step_log)
         except StateError as exc:
+            if drift is not None:
+                add_unrecorded(drift, exc)
+                return
             # Re-raised as the same object: its type is the filesystem cause
             # (an oversized journal, an unsafe path) and callers distinguish
             # on it. Only the message grows.
-            outcome = record.error or "a CONTROL_RESULT the controller accepted"
-            reentry = _REMOTE_REENTRY_RECONCILIATION[phase]
-            follow_up = (
-                "Its GitHub side effects (a comment, a push, a PR) may exist while the "
-                "controller state does not record them. Repair the log directory, then "
-                f"'resume': it re-enters {phase.value} and {reentry}"
-            )
-            exc.args = (
-                f"{exc}. This refusal interrupted attempt {record.attempt} of {phase.value} "
-                f"after the agent had returned with: {outcome}. {follow_up}.",
-            )
+            exc.args = (_log_refusal_text(exc, record, phase),)
             # Typed, for the stop classification (#369): the attempt was
             # persisted and the agent ran, so this is no refusal before the
             # command acted, whatever the class says.

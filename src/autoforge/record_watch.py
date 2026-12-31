@@ -56,10 +56,10 @@ from pathlib import Path
 from typing import TypeVar
 
 from .agent_worktree import registry_pointers
-from .errors import AutoForgeError, RecordDriftError, VerificationError
+from .errors import AutoForgeError, RecordDriftError, StateError, VerificationError
 from .git_workspace import GitWorkspace
 from .redaction import quoted
-from .safefs import SafeRoot
+from .safefs import SafeRoot, UndurableNameError
 
 _Result = TypeVar("_Result")
 
@@ -81,6 +81,7 @@ class Records:
     checked_out: str
     branches: Mapping[str, str]
     worktrees: Mapping[str, tuple[str, str]]
+    state: str = ""  # the state file's fact, which is in ``files`` too
 
 
 def _content(fd: int) -> str:
@@ -131,15 +132,12 @@ class RecordWatch:
     reading, so a directory put in its place is refused rather than read.
     ``config_file`` is the operator's ("" for the built-in defaults).
     ``sibling`` says whether a working tree's root is one another worker
-    creates; ``None`` when there are no other workers. ``unblock`` and
-    ``resume`` are the commands a reason ends with.
+    creates; ``None`` when there are no other workers.
     """
 
     workspace: GitWorkspace
     state_root: Callable[[], SafeRoot]
     state_name: str
-    unblock: str
-    resume: str
     config_file: str = ""
     sibling: Callable[[Path], bool] | None = None
     # The branches of the first reading; a later one is an agent's.
@@ -158,12 +156,16 @@ class RecordWatch:
         before = self.read()
 
         def drift(outcome: str) -> RecordDriftError | None:
-            changes = self.changes(before)
+            changes, state_changed = self.changes(before)
             if not changes:
                 return None
-            return RecordDriftError(
-                record_drift_reason(phase, changes, outcome, self.unblock, self.resume)
+            found = RecordDriftError(
+                f"records the controller relies on changed while the {phase} agent ran: "
+                f"{changes}. The controller writes none of them during a launch and cannot "
+                f"tell an agent's change from an operator's. {outcome}."
             )
+            found.state_changed = state_changed
+            return found
 
         try:
             result = launch()
@@ -177,9 +179,8 @@ class RecordWatch:
     def read(self) -> Records:
         """The set as it is now; a part that cannot be read is an :class:`AutoForgeError`."""
         root = self.state_root()
-        files = {
-            f"the run's {root.path / self.state_name}": file_fact(self.state_name, dir_fd=root.fd)
-        }
+        state = file_fact(self.state_name, dir_fd=root.fd)
+        files = {f"the run's {root.path / self.state_name}": state}
         if self.config_file:
             files[f"the configuration file {self.config_file}"] = file_fact(
                 self.config_file, follow=True
@@ -192,10 +193,12 @@ class RecordWatch:
             checked_out=self.workspace.branch(),
             branches={name: at for name, at in branches.items() if name in self._branches},
             worktrees=registry_pointers(self.workspace.git_dirs()[-1]),
+            state=state,
         )
 
-    def changes(self, before: Records) -> str:
-        """What changed since ``before``, for a reason; "" when nothing did.
+    def changes(self, before: Records) -> tuple[str, bool]:
+        """What changed since ``before``, for a reason ("" when nothing did), and
+        whether the state file is, or may be, part of it.
 
         A set that was read before the launch and cannot be read after it is
         a change too: whatever made it unreadable happened in between.
@@ -203,8 +206,8 @@ class RecordWatch:
         try:
             now = self.read()
         except (AutoForgeError, OSError) as exc:
-            return f"they could be read before the launch and cannot be now ({exc})"
-        return named(record_changes(before, now, sibling=self.sibling))
+            return f"they could be read before the launch and cannot be now ({exc})", True
+        return named(record_changes(before, now, sibling=self.sibling)), now.state != before.state
 
 
 def _file_changes(before: Mapping[str, str], now: Mapping[str, str]) -> Iterable[str]:
@@ -275,17 +278,118 @@ def named(changes: list[str]) -> str:
     return "; ".join(shown)
 
 
-def record_drift_reason(phase: str, changes: str, outcome: str, unblock: str, resume: str) -> str:
-    """The block reason: what changed, what became of the launch, and what to run next."""
+def add_finding(found: RecordDriftError, text: str) -> None:
+    """``text`` as one more line of what ``found`` says; "" adds nothing."""
+    if text:
+        found.args = (f"{found}\n{text}",)
+
+
+def add_checkout(found: RecordDriftError, checkout: str | Path, moved: Callable[[], str]) -> None:
+    """What the check of the operator's checkout finds after a launch that already drifted.
+
+    It never replaces ``found``: the record stop's save is the only one that
+    copes with a state file that changed. ``moved`` is that check, and one
+    that cannot be made is a line too.
+    """
+    checkout = Path(checkout).resolve()
+    try:
+        drift = moved()
+    except (AutoForgeError, OSError) as exc:
+        add_finding(
+            found,
+            f"Whether the checkout the controller is run from ({checkout}) moved too is not "
+            f"known: {exc}",
+        )
+        return
+    if drift:
+        add_finding(
+            found, f"The checkout the controller is run from ({checkout}) moved too: {drift}."
+        )
+
+
+def add_unrecorded(found: RecordDriftError, refusal: Exception) -> None:
+    """The run log's refusal of the launch that drifted. Its own message is for a
+    run that may be resumed as it is, which this one may not."""
+    add_finding(
+        found,
+        f"The run log could not record this launch ({refusal}). Repair the log directory "
+        "before you go on: a launch the log refuses is not started.",
+    )
+
+
+@dataclass(frozen=True)
+class StopCommands:
+    """The commands a record-drift stop names, as the operator would type them."""
+
+    status: str
+    unblock: str
+    resume: str
+
+    @classmethod
+    def of(cls, command: Callable[..., str], resume: str) -> StopCommands:
+        """From the engine's command builder and its ``resume``."""
+        return cls(command("status"), command("unblock", "--reason", "<what you found>"), resume)
+
+
+def save_stop(
+    found: RecordDriftError,
+    commands: StopCommands,
+    set_aside: Callable[[], str],
+    block: Callable[[str], _Result],
+) -> _Result:
+    """``block`` with the reason of ``found``, once ``set_aside`` made room for the save.
+
+    Both are the engine's. A save that fails raises its own error, reworded
+    by what the state file then holds (:func:`unsaved_stop_text`).
+    """
+    try:
+        add_finding(found, set_aside())
+        return block(stop_reason(found, commands))
+    except StateError as failure:
+        failure.args = (unsaved_stop_text(found, failure, commands),)
+        raise
+
+
+def stop_reason(found: RecordDriftError, commands: StopCommands) -> str:
+    """The block reason: what was found, and what to run next once the stop is saved."""
     return (
-        f"records the controller relies on changed while the {phase} agent ran: {changes}. "
-        "The controller writes none of them during a launch and cannot tell an agent's change "
-        "from an operator's. Nothing was rolled back, except that saving this stop replaces "
-        f"state.json with the state the controller held. {outcome}.\n"
-        f"  unblock:   {unblock}\n"
-        f"  resume:    {resume}\n"
+        f"{found}\nNothing was rolled back, except that saving this stop replaced state.json "
+        "with the state the controller held.\n"
+        f"  unblock:   {commands.unblock}\n"
+        f"  resume:    {commands.resume}\n"
         "Inspect and repair what is named above before you run either: the next command reads "
         "the configuration file as it is now, and takes branches and worktrees as it finds them."
+    )
+
+
+def unsaved_stop_text(found: RecordDriftError, failure: StateError, commands: StopCommands) -> str:
+    """The error of a stop whose save failed: what the state file holds now, and what to do.
+
+    An :class:`UndurableNameError` comes after the replace, so the stop is
+    there to be read and only its surviving a crash is unproven. Every other
+    failure left what was there: the state saved before the launch, unless
+    that is what changed.
+    """
+    if found.state_changed:
+        kept = "state.json is not the one the controller saved, and its own copy is gone"
+        go_on = "Do not 'resume' it: start a new run"
+    else:
+        kept = "the run is still as it was saved before the launch, not BLOCKED"
+        go_on = f"Continue it with: {commands.resume}"
+    if isinstance(failure, UndurableNameError):
+        return (
+            f"{failure}. The stop was written, but a crash of this machine could still lose it. "
+            "Repair the filesystem and what is named below, then look at what is there with: "
+            f"{commands.status}\n"
+            "If it shows BLOCKED (record-drift), the stop is there. Continue with:\n"
+            f"  unblock:   {commands.unblock}\n"
+            f"  resume:    {commands.resume}\n"
+            f"If it shows anything else, the stop was lost, and {kept}. {go_on}\n"
+            f"The stop: {found}"
+        )
+    return (
+        f"{failure}. The stop was not saved: {kept}. Repair the state directory and what is "
+        f"named below first. {go_on}\nThe stop: {found}"
     )
 
 

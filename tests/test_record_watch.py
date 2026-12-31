@@ -23,6 +23,7 @@ from autoforge.record_watch import (
     named,
     record_changes,
 )
+from autoforge.safefs import SafeRoot, UndurableNameError
 from autoforge.state import Phase, load_state
 from autoforge.stop_classification import StopReasonCode
 from tests.conftest import git_repo
@@ -178,13 +179,52 @@ def test_unblock_goes_on_from_the_state_the_controller_held(tmp_state_dir, fake_
     assert (eng.state.phase, eng.state.run_id) == (Phase.ANALYZE_EXECUTE, before)
 
 
+def _nothing_else(repo: Path) -> None:
+    pass
+
+
+def _switch_the_checkout(repo: Path) -> None:
+    _git(repo, "checkout", "-q", "operators")
+
+
+def _break_the_checkout(repo: Path) -> None:
+    head = repo / ".git" / "HEAD"
+    head.rename(head.with_name("HEAD.kept"))
+
+
+@pytest.mark.parametrize(
+    ("also", "words"),
+    [
+        (_nothing_else, ""),
+        (_switch_the_checkout, "moved too: the checked-out branch changed from"),
+        (_break_the_checkout, "moved too is not known"),
+    ],
+    ids=["alone", "checkout-moved", "checkout-unreadable"],
+)
 def test_a_directory_at_the_state_file_is_moved_aside_and_the_held_state_saved(
-    tmp_state_dir, fake_github
+    tmp_state_dir, fake_github, also, words
 ):
-    """A save refuses to replace a directory, which would lose the stop and the state."""
-    eng, _ = _engine(tmp_state_dir, fake_github, _after(_directory_at_the_state_file), implement)
-    before = eng.state.run_id
+    """A save refuses to replace a directory, which would lose the stop and the state.
+
+    Whatever the check of the operator's checkout around the launch finds
+    besides, the stop is the record drift's, whose save copes with this.
+    """
+
+    def change(repo):
+        _directory_at_the_state_file(repo)
+        also(repo)
+
+    eng, repo = _engine(tmp_state_dir, fake_github, _after(change), implement)
+    before, branch = eng.state.run_id, _git(repo, "branch", "--show-current")
     assert eng.step().next_phase == "BLOCKED"
+    stopped = load_state(eng.paths.state_file)
+    assert (stopped.run_id, stopped.stop_code) == (before, StopReasonCode.RECORD_DRIFT.value)
+    assert words in stopped.block_reason
+    assert ("moved too" in stopped.block_reason) == bool(words)
+    kept_head = repo / ".git" / "HEAD.kept"
+    if kept_head.exists():
+        kept_head.rename(repo / ".git" / "HEAD")
+    _git(repo, "checkout", "-q", branch)
     (aside,) = tmp_state_dir.glob("state.json.corrupt-*")
     assert (aside / "kept").read_text() == "the agent's"
     assert f"was moved, as it was, to {aside}" in eng.state.block_reason
@@ -194,10 +234,58 @@ def test_a_directory_at_the_state_file_is_moved_aside_and_the_held_state_saved(
     assert eng.step().next_phase == "REVIEW", eng.state.block_reason
 
 
+def _forge_the_attempt(repo: Path) -> None:
+    path = next(repo.glob("*/state.json"))
+    data = json.loads(path.read_text())
+    data["attempt"] = 42
+    path.write_text(json.dumps(data))
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file permissions")
-def test_a_stop_that_cannot_be_saved_still_says_what_changed(tmp_state_dir, fake_github):
+@pytest.mark.parametrize("raises", [False, True], ids=["returned", "raised"])
+def test_a_run_log_that_refuses_the_launch_does_not_replace_the_stop(
+    tmp_state_dir, fake_github, raises
+):
+    """Its own error says to 'resume', from a state file that is not the controller's."""
+    locked: list[Path] = []
+
+    def agent(req):
+        reply = implement(req)
+        _forge_the_attempt(Path(req.cwd).parents[3])
+        locked.extend(path for path in tmp_state_dir.glob("logs/*/*") if path.is_dir())
+        for path in locked:
+            path.chmod(0o500)
+        if raises:
+            raise ExecutionError("the CLI died")
+        return reply
+
+    eng, _ = _engine(tmp_state_dir, fake_github, agent)
+    held = eng.state.attempt + 1
+    try:
+        assert eng.step().next_phase == "BLOCKED"
+    finally:
+        for path in locked:
+            path.chmod(0o700)
+    assert locked and not list(tmp_state_dir.glob("logs/*/*/execution.json"))
+    state = load_state(eng.paths.state_file)
+    assert (state.phase, state.attempt) == (Phase.BLOCKED, held)
+    assert state.stop_code == StopReasonCode.RECORD_DRIFT.value
+    reason = state.block_reason
+    assert "state.json was rewritten" in reason
+    assert "The run log could not record this launch" in reason and "Permission denied" in reason
+    assert "then 'resume': it re-enters" not in reason
+    assert ("the CLI died" in reason) == raises
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file permissions")
+@pytest.mark.parametrize("forged", [False, True], ids=["state-kept", "state-changed"])
+def test_a_stop_that_cannot_be_saved_says_what_changed_and_what_the_state_file_is(
+    tmp_state_dir, fake_github, forged
+):
     def lock_out(repo):
         (repo / "autoforge.yaml").write_text("changed: 1\n")
+        if forged:
+            _forge_the_attempt(repo)
         tmp_state_dir.chmod(0o500)
 
     eng, _ = _engine(tmp_state_dir, fake_github, _after(lock_out))
@@ -206,8 +294,39 @@ def test_a_stop_that_cannot_be_saved_still_says_what_changed(tmp_state_dir, fake
             eng.step()
     finally:
         tmp_state_dir.chmod(0o700)
-    assert "The stop below was therefore not saved" in str(caught.value)
+    said = str(caught.value)
+    assert "The stop was not saved" in said and "unblock" not in said
+    assert (eng.resume_command() in said) == (not forged)
+    assert ("Do not 'resume'" in said) == forged
+    assert ("state.json" in said.partition("changed while")[2]) == forged
     assert load_state(eng.paths.state_file).phase is Phase.ANALYZE_EXECUTE
+
+
+@pytest.mark.parametrize("forged", [False, True], ids=["state-kept", "state-changed"])
+def test_a_stop_saved_without_a_proof_that_it_lasts_is_not_called_unsaved(
+    tmp_state_dir, fake_github, monkeypatch, forged
+):
+    """The replace happened and the directory's fsync failed: ``state.json`` is the stop."""
+
+    def change(repo):
+        (repo / "autoforge.yaml").write_text("changed: 1\n")
+        if forged:
+            _forge_the_attempt(repo)
+
+        def refused(parent, where):
+            raise UndurableNameError(f"cannot durably publish {where}: I/O error")
+
+        monkeypatch.setattr(SafeRoot, "_fsync_published", staticmethod(refused))
+
+    eng, _ = _engine(tmp_state_dir, fake_github, _after(change))
+    with pytest.raises(UndurableNameError, match="autoforge.yaml was rewritten") as caught:
+        eng.step()
+    said = str(caught.value)
+    assert "not saved" not in said and "could still lose it" in said
+    assert eng.cli_command("status") in said and "unblock --reason" in said
+    assert ("Do not 'resume'" in said) == forged
+    state = load_state(eng.paths.state_file)
+    assert (state.phase, state.stop_code) == (Phase.BLOCKED, StopReasonCode.RECORD_DRIFT.value)
 
 
 def test_a_launch_that_changes_nothing_goes_on(tmp_state_dir, fake_github):
