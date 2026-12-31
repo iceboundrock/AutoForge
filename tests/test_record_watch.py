@@ -142,15 +142,16 @@ def test_a_record_changed_during_the_launch_blocks_and_the_result_is_not_used(
     assert "RecordDriftError" in json.loads(execution.read_text())["error"]
 
 
-def test_a_launch_that_failed_is_compared_too(tmp_state_dir, fake_github):
+@pytest.mark.parametrize("error", [ExecutionError, RuntimeError])
+def test_a_launch_that_failed_is_compared_too(tmp_state_dir, fake_github, error):
     def fails(req):
         (Path(req.cwd).parents[3] / "autoforge.yaml").write_text("changed: 1\n")
-        raise ExecutionError("the CLI died")
+        raise error("the CLI died")
 
     eng, _ = _engine(tmp_state_dir, fake_github, fails)
     assert eng.step().next_phase == "BLOCKED"
     assert "autoforge.yaml was rewritten" in eng.state.block_reason
-    assert "ended with ExecutionError: the CLI died" in eng.state.block_reason
+    assert f"ended with {error.__name__}: the CLI died" in eng.state.block_reason
 
 
 def test_a_change_is_found_before_a_correction_is_launched(tmp_state_dir, fake_github):

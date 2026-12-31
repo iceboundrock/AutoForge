@@ -138,6 +138,8 @@ detects; it prevents nothing, and it does not see:
   startup files are not compared, because `gh` and your own tools rewrite
   them in ordinary use;
 - a credential an agent read and sent;
+- new content of the same size in a configuration file over 64 MiB, which is
+  compared by its size alone;
 - a branch created after that first launch, whatever happens to it: a
   commit the agent reports from one is refused and corrected instead;
 - during `epic run` and `epic resume`, a worktree added at the path of

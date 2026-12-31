@@ -36,7 +36,8 @@ relied on: it may appear, move or go, in that launch or in a correction.
 comparison is of contents, and the controller reads none of these files in
 between); a launch the controller did not outlive, or that ``Ctrl-C`` ended,
 since the first reading is held in memory; a process that outlives its
-launch; and what is outside the set. The operator's ``gh`` and git
+launch; new content of the same size in a configuration file past
+:data:`MAX_WATCHED_BYTES`; and what is outside the set. The operator's ``gh`` and git
 configuration are outside it on purpose: ``gh`` and the operator's other
 tools rewrite them in ordinary use, which would stop runs nobody touched.
 
@@ -151,7 +152,8 @@ class RecordWatch:
 
         Called with nothing but the CLI's run inside ``launch``, so the two
         readings are the last thing before it and the first after. A launch
-        that raised is compared too, and a change then replaces its error.
+        that raised is compared too, whatever it raised (an interrupt
+        excepted), and a change then replaces its error.
         """
         before = self.read()
 
@@ -165,7 +167,7 @@ class RecordWatch:
 
         try:
             result = launch()
-        except AutoForgeError as exc:
+        except Exception as exc:
             found = drift(f"The launch itself ended with {type(exc).__name__}: {exc}")
             if found is not None:
                 raise found from exc
