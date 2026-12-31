@@ -28,7 +28,14 @@ from autoforge.engine import ControllerEngine
 from autoforge.errors import LockProofError
 from autoforge.locking import ControllerLock, IssueRunLock, repository_lock_path
 from autoforge.providers import ProviderRegistry, ScriptedProvider
-from autoforge.run_namespace import EpicRef, RunBinding, RunKey, issue_namespace, write_binding
+from autoforge.run_namespace import (
+    EpicRef,
+    RunBinding,
+    RunKey,
+    issue_namespace,
+    load_binding,
+    write_binding,
+)
 from autoforge.scheduler_state import (
     Admission,
     AdmissionState,
@@ -367,6 +374,31 @@ def _claim_issue_3(w: World, invocation: str, *, settled: bool = False) -> None:
         lock.release()
 
 
+def _claim_file_of_another_run(w: World, *, bound: bool, **other: object) -> None:
+    """Issue #3's namespace with a claim file that names another run than its own."""
+    ns = issue_namespace(w.root, 3)
+    if bound:
+        _claim_issue_3(w, INVOCATION)
+        source = ns.claim_file
+    else:
+        ns.claim_file.parent.mkdir(parents=True)
+        source = w.ns.claim_file  # issue #2's own, as it is
+    ns.claim_file.write_text(json.dumps(json.loads(source.read_text()) | other))
+
+
+def _claim_issue_3_elsewhere(w: World, **other: object) -> None:
+    """Issue #3 bound and claimed, consistently, but under another EPIC or repository."""
+    _claim_issue_3(w, INVOCATION)
+    ns = issue_namespace(w.root, 3)
+    for path in (ns.binding_file, ns.claim_file):
+        path.write_text(json.dumps(json.loads(path.read_text()) | other))
+
+
+OTHER_EPIC = {"epic": {"number": 7, "issue_id": 8_007}}
+OTHER_REPOSITORY = {"run_key": {"repository_id": REPO_ID + 1, "issue_number": 3}}
+ISSUE_2_KEY = {"run_key": {"repository_id": REPO_ID, "issue_number": 2}}
+
+
 @pytest.mark.parametrize(
     ("claimed", "name", "accepted"),
     [
@@ -377,8 +409,28 @@ def _claim_issue_3(w: World, invocation: str, *, settled: bool = False) -> None:
         (lambda w: _claim_issue_3(w, INVOCATION), "03", False),
         (lambda w: _claim_issue_3(w, INVOCATION), "3/nested/3", False),
         (lambda w: _claim_issue_3(w, INVOCATION), "mine", False),
+        (lambda w: _claim_file_of_another_run(w, bound=False), "3", False),
+        (lambda w: _claim_file_of_another_run(w, bound=True, **ISSUE_2_KEY), "3", False),
+        (lambda w: _claim_file_of_another_run(w, bound=True, issue_id=ISSUE_ID), "3", False),
+        (lambda w: _claim_file_of_another_run(w, bound=True, **OTHER_EPIC), "3", False),
+        (lambda w: _claim_issue_3_elsewhere(w, **OTHER_EPIC), "3", False),
+        (lambda w: _claim_issue_3_elsewhere(w, **OTHER_REPOSITORY), "3", False),
     ],
-    ids=["open", "settled", "other-invocation", "unclaimed", "other-spelling", "below", "no-issue"],
+    ids=[
+        "open",
+        "settled",
+        "other-invocation",
+        "unclaimed",
+        "other-spelling",
+        "below",
+        "no-issue",
+        "another-issues-claim-unbound",
+        "claim-names-another-issue",
+        "claim-names-another-issue-id",
+        "claim-names-another-epic",
+        "bound-under-another-epic",
+        "bound-in-another-repository",
+    ],
 )
 def test_only_a_claimed_siblings_worktree_may_appear_during_a_launch(
     world, capsys, claimed, name, accepted
@@ -409,10 +461,12 @@ def test_only_a_claimed_siblings_worktree_may_appear_during_a_launch(
 def test_a_workers_own_issue_is_no_sibling_of_its_own(world):
     w = world()
     w.admit()
+    _claim_issue_3(w, INVOCATION)
     engine = ControllerEngine(config=load_config_file(None), workdir=str(w.repo))
-    own = engine.issue_worktree_path(2)
-    assert not worker.sibling_worktree(engine, w.root, 2, INVOCATION)(own)
-    assert worker.sibling_worktree(engine, w.root, 3, INVOCATION)(own)
+    path = engine.issue_worktree_path(2)
+    two, three = (load_binding(issue_namespace(w.root, issue)) for issue in (2, 3))
+    assert not worker.sibling_worktree(engine, w.root, two, INVOCATION)(path)
+    assert worker.sibling_worktree(engine, w.root, three, INVOCATION)(path)
 
 
 def test_a_blocked_run_exits_1_with_its_state_settled(world, capsys):

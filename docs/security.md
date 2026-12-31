@@ -144,7 +144,9 @@ detects; it prevents nothing, and it does not see:
   commit the agent reports from one is refused and corrected instead;
 - during `epic run` and `epic resume`, a worktree added at the path of
   another issue that the same scheduler has claimed. That issue's worker
-  creates it there, and AutoForge cannot tell whether an agent did so first.
+  creates it there, and AutoForge cannot tell whether an agent did so first,
+  or wrote the scheduler's files for that issue itself. Files that disagree
+  with each other or name another issue, repository or EPIC do stop the run.
 
 It cannot tell an agent's change from yours, so **committing on a branch
 that already existed, deleting one, adding or removing a worktree or
