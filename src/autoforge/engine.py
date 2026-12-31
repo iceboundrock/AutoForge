@@ -633,6 +633,7 @@ from .state import (
     no_state_error,
     quarantine_state_file,
     save_state,
+    set_aside_state_directory,
     utcnow_iso,
 )
 from .stop_classification import (
@@ -5999,7 +6000,13 @@ class ControllerEngine:
             return self._block(previous, plan, str(exc), code=StopReasonCode.CHECKOUT_DRIFT)
         except RecordDriftError as exc:
             # A record the controller relies on changed during the launch (#682).
-            return self._block(previous, plan, str(exc), code=StopReasonCode.RECORD_DRIFT)
+            try:
+                aside = set_aside_state_directory(self.paths.state_file, root=self.state_root())
+                reason = f"{exc}\n{aside}".rstrip()
+                return self._block(previous, plan, reason, code=StopReasonCode.RECORD_DRIFT)
+            except StateError as unsaved:
+                unsaved.args = (f"{unsaved}. The stop below was therefore not saved: {exc}",)
+                raise
         except SandboxTamperError as exc:
             # The issue's private object directory names another object
             # store or holds what no store does (ADR 0005 D6.5): nothing was

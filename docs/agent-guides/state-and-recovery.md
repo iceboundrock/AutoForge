@@ -1100,6 +1100,12 @@ reply, its failure or a relaunch is looked at. Rules a change must keep:
   appearing, moving or going is no stop.
 - **A set that cannot be read** before the launch launches nothing; one
   that cannot be read after it has changed.
+- **The stop saves the state the controller held,** whatever is at
+  `state.json` by then. A save refuses to replace a directory, so one put
+  there is first renamed to `state.json.corrupt-<timestamp>`
+  (`set_aside_state_directory`), its content untouched. Only this stop does
+  that: everywhere else a directory there is refused and left. A stop that
+  still cannot be saved raises the save's error with the changes in it.
 
 It detects and does not prevent. The first reading is in memory only, so a
 launch the controller did not outlive, or that was interrupted, is not

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from autoforge.agent_worktree import registry_pointers
-from autoforge.errors import ExecutionError, VerificationError
+from autoforge.errors import ExecutionError, StateError, VerificationError
 from autoforge.git_workspace import GitWorkspace
 from autoforge.record_watch import (
     MAX_NAMED_CHANGES,
@@ -64,6 +64,13 @@ def _registry_entry(repo: Path) -> Path:
     return repo / ".git" / "worktrees" / f"{repo.name}-second"
 
 
+def _directory_at_the_state_file(repo: Path) -> None:
+    path = next(repo.glob("*/state.json"))
+    path.unlink()
+    path.mkdir()
+    (path / "kept").write_text("the agent's")
+
+
 CHANGES = {
     "state-rewritten": (
         lambda repo: next(repo.glob("*/state.json")).write_text("{}"),
@@ -72,6 +79,10 @@ CHANGES = {
     "state-removed": (
         lambda repo: next(repo.glob("*/state.json")).unlink(),
         "state.json was removed",
+    ),
+    "state-replaced-by-a-directory": (
+        lambda repo: _directory_at_the_state_file(repo),
+        "state.json was replaced (not a regular file)",
     ),
     "configuration-rewritten": (
         lambda repo: (repo / "autoforge.yaml").write_text("safety: {allow_merge: true}\n"),
@@ -164,6 +175,38 @@ def test_unblock_goes_on_from_the_state_the_controller_held(tmp_state_dir, fake_
     assert eng.step().next_phase == "BLOCKED"
     assert eng.unblock("restored it").unblocked
     assert (eng.state.phase, eng.state.run_id) == (Phase.ANALYZE_EXECUTE, before)
+
+
+def test_a_directory_at_the_state_file_is_moved_aside_and_the_held_state_saved(
+    tmp_state_dir, fake_github
+):
+    """A save refuses to replace a directory, which would lose the stop and the state."""
+    eng, _ = _engine(tmp_state_dir, fake_github, _after(_directory_at_the_state_file), implement)
+    before = eng.state.run_id
+    assert eng.step().next_phase == "BLOCKED"
+    (aside,) = tmp_state_dir.glob("state.json.corrupt-*")
+    assert (aside / "kept").read_text() == "the agent's"
+    assert f"was moved, as it was, to {aside}" in eng.state.block_reason
+    assert eng.unblock("looked at it").unblocked
+    state = load_state(eng.paths.state_file)
+    assert (state.phase, state.run_id) == (Phase.ANALYZE_EXECUTE, before)
+    assert eng.step().next_phase == "REVIEW", eng.state.block_reason
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file permissions")
+def test_a_stop_that_cannot_be_saved_still_says_what_changed(tmp_state_dir, fake_github):
+    def lock_out(repo):
+        (repo / "autoforge.yaml").write_text("changed: 1\n")
+        tmp_state_dir.chmod(0o500)
+
+    eng, _ = _engine(tmp_state_dir, fake_github, _after(lock_out))
+    try:
+        with pytest.raises(StateError, match="autoforge.yaml was rewritten") as caught:
+            eng.step()
+    finally:
+        tmp_state_dir.chmod(0o700)
+    assert "The stop below was therefore not saved" in str(caught.value)
+    assert load_state(eng.paths.state_file).phase is Phase.ANALYZE_EXECUTE
 
 
 def test_a_launch_that_changes_nothing_goes_on(tmp_state_dir, fake_github):

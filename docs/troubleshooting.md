@@ -838,8 +838,13 @@ each one. The launch's result was not used, and nothing was rolled back.
   the commit the reason names (`git branch -f <name> <commit>`). For the
   registry, `git worktree list` shows what is registered and
   `git worktree repair` restores a pointer. `state.json` needs nothing:
-  saving the stop replaced it with the state the controller held. Then
-  `unblock` and `resume`.
+  saving the stop replaced it with the state the controller held. A
+  directory put in its place was first moved to
+  `state.json.corrupt-<timestamp>` beside it; the reason names it, and you
+  can delete it once you have looked. Then `unblock` and `resume`.
+- **"The stop below was therefore not saved"** (exit 2): the state directory
+  could not be written, so the run is not `BLOCKED`. Repair the directory
+  and what the message names, then `resume`.
 
 An agent's commits stay in the issue's worktree. `unblock` enters the phase
 again and launches its agent, which finds them there.

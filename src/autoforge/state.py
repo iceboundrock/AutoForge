@@ -2064,6 +2064,27 @@ def archive_state_file(
     )
 
 
+def set_aside_state_directory(path: str | Path, *, root: SafeRoot) -> str:
+    """Rename a directory found at the state file's name aside; the note saying so, or "".
+
+    A save replaces whatever entry has the state file's name except a
+    directory, which it refuses. That refusal is right wherever nobody knows
+    what the directory is. It is wrong for the stop owed because an agent put
+    one there while the controller held the state (#682): the held state would
+    be lost with the process. The directory keeps its content, under
+    :func:`quarantine_state_file`'s suffix; that primitive links, which no
+    directory can be. A plain rename suffices here, since ``rename(2)`` never
+    puts a directory over a file or over a directory that holds anything.
+    """
+    src = Path(path)
+    st = root.lstat(src.name)
+    if st is None or not stat.S_ISDIR(st.st_mode):
+        return ""
+    aside = f"{src.name}{CORRUPT_SUFFIX}{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
+    root.rename(src.name, aside)
+    return f"The directory found at {src} was moved, as it was, to {src.with_name(aside)}."
+
+
 def _move_state_file_aside(
     path: str | Path, *, root: SafeRoot | None, suffix: str, what: str, verb: str
 ) -> Path:
