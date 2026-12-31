@@ -844,7 +844,9 @@ each one. The launch's result was not used, and nothing was rolled back.
   can delete it once you have looked. Then `unblock` and `resume`.
 - **"The stop below was therefore not saved"** (exit 2): the state directory
   could not be written, so the run is not `BLOCKED`. Repair the directory
-  and what the message names, then `resume`.
+  and what the message names, then `resume`. If it names `state.json`, do
+  not: the file there is not the one the controller saved, and its own copy
+  is gone. [Start over](#starting-over) instead.
 
 An agent's commits stay in the issue's worktree. `unblock` enters the phase
 again and launches its agent, which finds them there.
