@@ -111,7 +111,8 @@ and edit tools run without asking, and Pi runs its tools. An agent can:
   one of those files deliberately. This is the **same-user residual**.
 - **write any file your user can,** including AutoForge's configuration
   file, its state directory and effect journal (neither carries a keyed
-  integrity check), your shell startup files and your `gh`
+  integrity check; a change that is still there when the launch ends stops
+  the run, as below), your shell startup files and your `gh`
   and git configuration, which the controller itself reads.
 - **use the network** to send anything it can read, and reach services on
   loopback.
@@ -119,8 +120,38 @@ and edit tools run without asking, and Pi runs its tools. An agent can:
   tool it runs can read that credential too.
 
 What AutoForge checks around an agent is narrow: the HEAD and branch of
-your checkout before and after each launch, the commits it reports, and
-everything it claims about GitHub.
+your checkout before and after each launch, its own records (below), the
+commits it reports, and everything it claims about GitHub.
+
+**A changed record stops the run.** Around each launch AutoForge compares
+the run's `state.json` (which holds the effect journal), the `--config`
+file, every local branch that existed when the phase's agent was first
+launched, and the repository's worktree registry. A difference is
+`BLOCKED` (`record-drift`), and the launch's result is not used. This
+detects; it prevents nothing, and it does not see:
+
+- a change undone before the launch ended;
+- a launch you interrupted, or one AutoForge did not outlive, because the
+  first reading is held in memory. After a crash or a `Ctrl-C`, look at the
+  configuration file yourself if you do not trust the agent that ran;
+- anything outside that set: your `gh` and git configuration and your shell
+  startup files are not compared, because `gh` and your own tools rewrite
+  them in ordinary use;
+- a credential an agent read and sent;
+- new content of the same size in a configuration file over 64 MiB, which is
+  compared by its size alone;
+- a branch created after that first launch, whatever happens to it: a
+  commit the agent reports from one is refused and corrected instead;
+- during `epic run` and `epic resume`, a worktree added at the path of
+  another issue that the same scheduler has claimed. That issue's worker
+  creates it there, and AutoForge cannot tell whether an agent did so first,
+  or wrote the scheduler's files for that issue itself. Files that disagree
+  with each other or name another issue, repository or EPIC do stop the run.
+
+It cannot tell an agent's change from yours, so **committing on a branch
+that already existed, deleting one, adding or removing a worktree or
+editing the configuration file while an agent runs also stops the run**, in
+every worktree of the repository. Work in another clone, or between runs.
 
 ### Prompt injection, and public repositories in particular
 

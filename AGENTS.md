@@ -102,7 +102,9 @@ operator.
   hand one;
   `src/autoforge/child_env.py`, `src/autoforge/providers.py`); and the
   controller reads HEAD and branch of its own checkout before and after each
-  invocation and enters `BLOCKED` if they moved. A dry run creates no
+  invocation and enters `BLOCKED` if they moved, or if its own records did
+  (the state file, the configuration, the local branches, the worktree
+  registry; `src/autoforge/record_watch.py`). A dry run creates no
   worktree.
 - AutoForge creates that worktree once and never deletes, moves or prunes
   it, and it creates, cleans up or deletes no local branch and no other

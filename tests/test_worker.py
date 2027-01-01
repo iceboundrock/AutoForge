@@ -28,17 +28,26 @@ from autoforge.engine import ControllerEngine
 from autoforge.errors import LockProofError
 from autoforge.locking import ControllerLock, IssueRunLock, repository_lock_path
 from autoforge.providers import ProviderRegistry, ScriptedProvider
-from autoforge.run_namespace import EpicRef, RunBinding, RunKey, issue_namespace, write_binding
+from autoforge.run_namespace import (
+    EpicRef,
+    RunBinding,
+    RunKey,
+    issue_namespace,
+    load_binding,
+    write_binding,
+)
 from autoforge.scheduler_state import (
     Admission,
     AdmissionState,
     AdmissionStatus,
     Claim,
+    ClaimClassification,
     ClaimKind,
     Invocation,
     SchedulerConfig,
     SchedulerState,
     StateRef,
+    close_claim,
     open_claim,
     read_namespace,
     write_scheduler_state,
@@ -51,7 +60,7 @@ from autoforge.scheduler_stop import (
     stop_request_path,
 )
 from autoforge.state import AutoForgeState, load_state, save_state
-from autoforge.transitions import Phase
+from autoforge.transitions import Phase, Settlement
 from autoforge.worker import WorkerArguments, parse_worker_arguments, run_worker
 from tests.pi_fake import PI_PROFILES, PiFake, ScriptedPi
 
@@ -327,6 +336,137 @@ def test_a_state_in_merge_or_update_epic_exits_without_a_step(world, capsys, pha
     assert len(w.provider.calls) == calls and w.gh.effect_writes == effect_writes
     assert w.gh.merges == []
     assert f"stopped in phase {phase.value}" in capsys.readouterr().err
+
+
+# -- a worktree that appears during a launch (#682) ------------------------------------
+
+
+def _claim_issue_3(w: World, invocation: str, *, settled: bool = False) -> None:
+    """Issue #3 as the scheduler leaves it once it was admitted, or once it settled."""
+    ns = issue_namespace(w.root, 3)
+    write_binding(
+        ns,
+        RunBinding(
+            run_key=RunKey(REPO_ID, 3),
+            issue_id=ISSUE_ID + 1,
+            repository_owner="owner",
+            repository_name="repo",
+            epic=EPIC_REF,
+            worktree_path=str(w.root / "autoforge" / "worktrees" / "3"),
+            created_at=TS,
+        ),
+    )
+    lock = IssueRunLock(ns).acquire()
+    try:
+        claim = open_claim(
+            ns,
+            lock,
+            kind=ClaimKind.START,
+            invocation_id=invocation,
+            admission=ADMISSION,
+            state_ref=StateRef.absent(),
+        )
+        if settled:
+            close_claim(
+                ns, lock, claim, ClaimClassification.SETTLED, settlement=Settlement.READY_FOR_MERGE
+            )
+    finally:
+        lock.release()
+
+
+def _claim_file_of_another_run(w: World, *, bound: bool, **other: object) -> None:
+    """Issue #3's namespace with a claim file that names another run than its own."""
+    ns = issue_namespace(w.root, 3)
+    if bound:
+        _claim_issue_3(w, INVOCATION)
+        source = ns.claim_file
+    else:
+        ns.claim_file.parent.mkdir(parents=True)
+        source = w.ns.claim_file  # issue #2's own, as it is
+    ns.claim_file.write_text(json.dumps(json.loads(source.read_text()) | other))
+
+
+def _claim_issue_3_elsewhere(w: World, **other: object) -> None:
+    """Issue #3 bound and claimed, consistently, but under another EPIC or repository."""
+    _claim_issue_3(w, INVOCATION)
+    ns = issue_namespace(w.root, 3)
+    for path in (ns.binding_file, ns.claim_file):
+        path.write_text(json.dumps(json.loads(path.read_text()) | other))
+
+
+OTHER_EPIC = {"epic": {"number": 7, "issue_id": 8_007}}
+OTHER_REPOSITORY = {"run_key": {"repository_id": REPO_ID + 1, "issue_number": 3}}
+ISSUE_2_KEY = {"run_key": {"repository_id": REPO_ID, "issue_number": 2}}
+
+
+@pytest.mark.parametrize(
+    ("claimed", "name", "accepted"),
+    [
+        (lambda w: _claim_issue_3(w, INVOCATION), "3", True),
+        (lambda w: _claim_issue_3(w, INVOCATION, settled=True), "3", True),
+        (lambda w: _claim_issue_3(w, OTHER_INVOCATION), "3", False),
+        (lambda w: None, "3", False),
+        (lambda w: _claim_issue_3(w, INVOCATION), "03", False),
+        (lambda w: _claim_issue_3(w, INVOCATION), "3/nested/3", False),
+        (lambda w: _claim_issue_3(w, INVOCATION), "mine", False),
+        (lambda w: _claim_file_of_another_run(w, bound=False), "3", False),
+        (lambda w: _claim_file_of_another_run(w, bound=True, **ISSUE_2_KEY), "3", False),
+        (lambda w: _claim_file_of_another_run(w, bound=True, issue_id=ISSUE_ID), "3", False),
+        (lambda w: _claim_file_of_another_run(w, bound=True, **OTHER_EPIC), "3", False),
+        (lambda w: _claim_issue_3_elsewhere(w, **OTHER_EPIC), "3", False),
+        (lambda w: _claim_issue_3_elsewhere(w, **OTHER_REPOSITORY), "3", False),
+    ],
+    ids=[
+        "open",
+        "settled",
+        "other-invocation",
+        "unclaimed",
+        "other-spelling",
+        "below",
+        "no-issue",
+        "another-issues-claim-unbound",
+        "claim-names-another-issue",
+        "claim-names-another-issue-id",
+        "claim-names-another-epic",
+        "bound-under-another-epic",
+        "bound-in-another-repository",
+    ],
+)
+def test_only_a_claimed_siblings_worktree_may_appear_during_a_launch(
+    world, capsys, claimed, name, accepted
+):
+    """The agent here stands in for whoever added the worktree: the controller sees the entry."""
+    w = world()
+    to_ready(w)
+    inner = w.handler
+
+    def adds_a_worktree(req):
+        if req.phase == "ANALYZE_EXECUTE":
+            claimed(w)
+            path = w.root / "autoforge" / "worktrees" / name
+            git_out("-C", str(w.repo), "worktree", "add", "-q", "--detach", str(path))
+        return inner(req)
+
+    w.handler = adds_a_worktree
+    code = w.run(w.admit())
+    if accepted:
+        assert (code, w.state().phase) == (0, Phase.READY_FOR_MERGE), w.state().block_reason
+        return
+    assert (code, w.state().phase) == (1, Phase.BLOCKED)
+    assert w.state().stop_code == "record-drift"
+    assert "appeared, naming" in w.state().block_reason
+    assert phases(w.provider) == ["ANALYZE_EXECUTE"]
+
+
+def test_a_workers_own_issue_is_no_sibling_of_its_own(world):
+    w = world()
+    w.admit()
+    _claim_issue_3(w, INVOCATION)
+    engine = ControllerEngine(config=load_config_file(None), workdir=str(w.repo))
+    path = engine.issue_worktree_path(2)
+    two, three = (load_binding(issue_namespace(w.root, issue)) for issue in (2, 3))
+    assert not worker.sibling_worktree(engine, w.root, two, INVOCATION)(path)
+    assert worker.sibling_worktree(engine, w.root, three, INVOCATION)(path)
 
 
 def test_a_blocked_run_exits_1_with_its_state_settled(world, capsys):

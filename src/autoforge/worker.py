@@ -79,9 +79,9 @@ from .errors import (
 )
 from .locking import ControllerLock, IssueRunLock, repository_lock_path
 from .redaction import redact
-from .run_namespace import IssueNamespace, issue_namespace, load_binding
+from .run_namespace import IssueNamespace, RunBinding, issue_namespace, load_binding
 from .sandbox_pin import refuse_removed_pin
-from .scheduler_state import ClaimKind, load_claim_file, load_scheduler_state
+from .scheduler_state import ClaimFile, ClaimKind, load_claim_file, load_scheduler_state
 from .scheduler_stop import read_stop_request
 from .transitions import STOP_PHASES, Phase, issue_settlement
 from .validation import parse_issue_url
@@ -334,6 +334,7 @@ class _Started:
     l0: ControllerLock
     l2: IssueRunLock
     config: AutoForgeConfig
+    binding: RunBinding
     kind: ClaimKind
     state_ref_present: bool
     epic_url: str
@@ -358,6 +359,15 @@ def _adopt(args: WorkerArguments) -> tuple[Path, IssueNamespace, ControllerLock,
     return root, namespace, l0, l2
 
 
+def _names_run(claim_file: ClaimFile, binding: RunBinding) -> bool:
+    """Whether a claim file is of the run its namespace is bound to; no loader checks it."""
+    return (claim_file.run_key, claim_file.issue_id, claim_file.epic) == (
+        binding.run_key,
+        binding.issue_id,
+        binding.epic,
+    )
+
+
 def _start(args: WorkerArguments) -> _Started:
     """D9.2 steps 1 to 4. Nothing of the namespace's state is read here."""
     root, namespace, l0, l2 = _adopt(args)
@@ -374,11 +384,7 @@ def _start(args: WorkerArguments) -> _Started:
     current = None if claim_file is None else claim_file.current
     if claim_file is None or current is None:
         _refuse(f"{namespace.claim_file} holds no open claim; the worker has nothing to run")
-    if (claim_file.run_key, claim_file.issue_id, claim_file.epic) != (
-        binding.run_key,
-        binding.issue_id,
-        binding.epic,
-    ):
+    if not _names_run(claim_file, binding):
         _refuse(f"{namespace.claim_file} names another run than {namespace.binding_file}")
     started_for = (args.claim_id, args.generation, args.invocation_id)
     on_disk = (current.claim_id, current.generation, current.invocation_id)
@@ -415,11 +421,54 @@ def _start(args: WorkerArguments) -> _Started:
         l0=l0,
         l2=l2,
         config=config,
+        binding=binding,
         kind=current.kind,
         state_ref_present=current.state_ref.present,
         epic_url=f"{repository}/issues/{args.epic}",
         issue_url=f"{repository}/issues/{args.issue}",
     )
+
+
+def sibling_worktree(
+    engine: ControllerEngine, root: Path, own: RunBinding, invocation_id: str
+) -> Callable[[Path], bool]:
+    """Whether a worktree that appeared during ``own``'s launch is another worker's (#682).
+
+    It is when its path is the one this configuration gives another issue,
+    that issue is bound in ``own``'s repository and EPIC, and its
+    ``claim.json`` names that very run (as :func:`_start` requires of a
+    worker's own) and holds a claim of this scheduler invocation, open or
+    closed: the other worker may settle before this launch ends. L0 keeps
+    every other controller out meanwhile. Both files are written before the
+    issue's worker starts, so one that is missing or cannot be read is no
+    sibling's. What this cannot tell is who ran ``git worktree add`` for a
+    claimed issue whose worker had not yet done so, or who wrote files that
+    agree.
+    """
+
+    def is_sibling(path: Path) -> bool:
+        if not (path.name.isascii() and path.name.isdecimal()):
+            return False
+        number = int(path.name)
+        if number == own.run_key.issue_number:
+            return False
+        try:
+            if engine.issue_worktree_path(number) != path:
+                return False
+            namespace = issue_namespace(root, number)
+            binding, claims = load_binding(namespace), load_claim_file(namespace)
+        except (AutoForgeError, OSError):
+            return False
+        if binding is None or claims is None or not _names_run(claims, binding):
+            return False
+        if (binding.run_key.repository_id, binding.epic) != (own.run_key.repository_id, own.epic):
+            return False
+        made = [closed.claim for closed in claims.history]
+        if claims.current is not None:
+            made.append(claims.current)
+        return any(claim.invocation_id == invocation_id for claim in made)
+
+    return is_sibling
 
 
 def _engine(
@@ -441,6 +490,9 @@ def _engine(
     engine.cli_global_flags = (*config_flags, "--state-dir", str(started.namespace.state_dir))
     engine.continue_command = (*config_flags, "epic", "resume", started.epic_url)
     engine.config_file = args.config
+    engine.sibling_worktree = sibling_worktree(
+        engine, started.root, started.binding, args.invocation_id
+    )
     engine.require_local_lock_filesystem = True
     engine.progress_output = _progress_line
     return engine

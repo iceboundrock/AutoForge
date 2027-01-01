@@ -181,6 +181,7 @@ and usually what to do. The common causes:
 | a bound: `workflow.max_review_rounds`, a stagnation rule, `workflow.max_total_steps`, the replan limit | decide by hand whether the PR is worth continuing; to continue, raise the bound in the configuration (no `--accept-config-change` is needed for bounds) and `unblock`. `workflow.max_total_steps` counts every step of the run, failed launches included, and `resume` does not reset it |
 | a PR, a branch push or a comment carrying a controller marker that the controller did not write | close the extra PR, delete the comment or its marker, or put the branch back, as the reason says, then `unblock` |
 | a check that failed, is missing or ended with no success, at the merge gate | make CI report a success on the PR's head, then `unblock`, or merge by hand |
+| `records the controller relies on changed` (`reason record-drift`) | [A record changed while an agent ran](#a-record-changed-while-an-agent-ran) |
 | the checkout the controller runs from moved | [When someone changed something on GitHub](#when-someone-changed-something-on-github) |
 | `validation.commands` failed three times for the phase | fix the cause; when it was the environment (a missing tool, a full disk), `unblock` makes the next gate run the same commit again ([Candidate validation evidence](usage.md#candidate-validation-evidence)) |
 | no applicable review certificate | `unblock`: it decides a fresh `REVIEW` round, or `READY_FOR_MERGE` once the certificate applies again ([Candidate validation evidence](usage.md#candidate-validation-evidence)) |
@@ -821,6 +822,52 @@ The outer sandbox was removed in #682
   that the controller cannot import. Inspect the directory
   ([below](#the-agent-worktree-and-its-objects)) before resuming.
 
+### A record changed while an agent ran
+
+`BLOCKED` with "records the controller relies on changed while the ...
+agent ran": the state file, the configuration file, a local branch or the
+worktree registry was different when the launch ended. The reason names
+each one. The launch's result was not used, and nothing was rolled back.
+
+- **You did it** (a commit on another branch, a branch deleted, a worktree
+  added or removed, the configuration edited): run the printed `unblock`,
+  then `resume`.
+- **You did not:** the agent did, or something it started. Read the
+  launch's log first. Put the configuration file back before any other
+  command, because the next one reads it. A moved or deleted branch is at
+  the commit the reason names (`git branch -f <name> <commit>`). For the
+  registry, `git worktree list` shows what is registered and
+  `git worktree repair` restores a pointer. `state.json` needs nothing:
+  saving the stop replaced it with the state the controller held. A
+  directory put in its place was first moved to
+  `state.json.corrupt-<timestamp>` beside it; the reason names it, and you
+  can delete it once you have looked. Then `unblock` and `resume`.
+- **"... could be read before the launch and cannot be now"**: that part was
+  not compared, and the changes named beside it are all the controller could
+  see. Once you can read it again, look at its content yourself before you
+  `unblock`. For a file, the message gives the sha256 it had before the
+  launch.
+- **"The checkout the controller is run from ... moved too"**: one stop for
+  both. Put the checkout back as well before you `unblock`.
+- **"The run log could not record this launch"**: repair the log directory
+  too. The stop itself was saved.
+- **"The stop was not saved"** (exit 2): the state directory could not be
+  written, so the run is not `BLOCKED`. Repair the directory and what the
+  message names, then do what it says about `state.json`: `resume` when the
+  file is still the one the controller saved, [start over](#starting-over)
+  when it is not, because the controller's own copy is gone. When the
+  controller could not read the file it says so: compare
+  `sha256sum state.json` with the value in the message to tell which it is.
+- **"The stop was written, but a crash of this machine could still lose
+  it"** (exit 2): the disk did not confirm the new `state.json`. Repair the
+  filesystem and what the message names, then run `status`. If it shows
+  `BLOCKED` with `record-drift`, `unblock` and `resume` as usual (`resume`
+  alone refuses a `BLOCKED` run). If it shows anything else, the stop was
+  lost: the message says whether to `resume` or to start over.
+
+An agent's commits stay in the issue's worktree. `unblock` enters the phase
+again and launches its agent, which finds them there.
+
 ### The agent worktree and its objects
 
 - **"the agent worktree ... is not bound to the repository":** the
@@ -985,6 +1032,7 @@ parameters list. Where the tests leave part of a scenario uncovered,
 | S23 | a push to the PR branch (a new commit, a rebase, a force push) or a retarget while the run holds `READY_FOR_MERGE` with the merge gate closed | `step` and `resume` read the PR's HEAD, base and merge base (not its checks or the review comment): one that moved goes back to `REVIEW` of the new revision, nothing merged; the old review certificate stays as history and no longer applies, and the new round certifies the new head alone. An unmoved PR holds as before and nothing is written; a failed read, or an answer with no state or an `OPEN` PR with no HEAD or base, exits 1 and changes nothing | `resume`, which reviews the new head | `tests/test_cli.py::test_a_push_to_a_pr_held_at_ready_for_merge_is_reviewed_with_the_gate_closed`; `tests/test_merge_certificate.py::test_a_push_with_the_gate_closed_goes_back_to_review_and_certifies_the_new_head`; `tests/test_merge_certificate.py::test_a_moved_base_with_the_gate_closed_goes_back_to_review`; `tests/test_merge_certificate.py::test_the_closed_gate_at_the_reviewed_revision_changes_nothing`; `tests/test_engine.py::test_ready_for_merge_gate_closed_failed_read_changes_nothing`; `tests/test_engine.py::test_ready_for_merge_gate_closed_incomplete_pr_answer_is_an_error_not_a_hold`; `tests/test_cli.py::test_an_incomplete_pr_answer_at_ready_for_merge_is_an_error_not_the_banner`; `tests/test_engine.py::test_run_rechecks_a_held_ready_for_merge_only_when_asked` |
 | S24 | the same push while a scheduler's issue is settled at `READY_FOR_MERGE` | the scheduler holds the settled issue and its workers never read the PR, so `epic resume` admits nothing for it; `epic recheck` (under the repository lock and the issue's run lock, no open claim) makes the same read: one that moved goes back to `REVIEW` in the same run, its history and claims kept, nothing merged, and the issue is `resumable`; an unmoved PR changes nothing; a step the spent step budget blocks leaves the run `BLOCKED` and exits 1 with its `stop:` line; anything not settled at `READY_FOR_MERGE` is refused before GitHub is read | `epic recheck <EPIC URL> <n>` while no scheduler runs, then `epic resume`, whose worker reviews the new head | `tests/test_epic_commands.py::test_a_push_to_an_issue_settled_at_ready_for_merge_is_rechecked_and_reviewed`; `tests/test_epic_commands.py::test_a_recheck_whose_step_blocks_the_run_exits_1_with_its_typed_stop`; `tests/test_epic_commands.py::test_recheck_refuses_an_issue_it_does_not_hold_at_ready_for_merge` |
 | S25 | a state an older AutoForge wrote (protocol 22 or earlier) | every command that reads the state refuses (exit 2) with the protocol mismatch block and writes nothing; `run --force` and `epic archive` refuse it too | follow [Upgrading to protocol 23](usage.md#upgrading-to-protocol-23) with the version that wrote the run: finish it, or retire it only after the reconciliation that section requires; it also says when to stop instead | `tests/test_protocol_compat.py::test_every_command_refuses_an_older_run_and_writes_nothing` |
+| S26 | a record the controller relies on changed during an agent run | `BLOCKED` (`record-drift`), each change named, the result unused, no relaunch | repair what is named, then the printed `unblock` and `resume` | `tests/test_record_watch.py::test_a_record_changed_during_the_launch_blocks_and_the_result_is_not_used`; `tests/test_record_watch.py::test_a_change_is_found_before_a_correction_is_launched` |
 <!-- /recovery-scenarios -->
 
 `tests/test_troubleshooting_guide.py` checks that every test this table

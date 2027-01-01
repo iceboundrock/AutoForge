@@ -1333,6 +1333,13 @@ and none of them carries a keyed integrity check (`docs/security.md`,
 "Agents run as you"). That was already true of every run. #682's first
 step, detection of an unexplained change to those records around each
 invocation, is wanted on its own merits and does not gate this removal.
+*Added 2026-12-30:* that step is implemented (`record_watch.py`, stop code
+`record-drift`). It settles #682's open questions so: no write of the
+controller's falls between the two readings, so nothing is excluded; the
+operator's `gh` and git configuration are not compared, because their own
+tools rewrite them in ordinary use; and a change undone before the launch
+ends is not seen. Branches are compared only if they existed when the
+invocation began: one the agent makes was already refused and corrected.
 A launch is never described as sandboxed or `enforced`: AutoForge cannot
 observe whether an agent CLI's own sandbox ran.
 

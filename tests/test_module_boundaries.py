@@ -31,7 +31,7 @@ from tests import module_boundaries as mb
 # methods: the lifecycle journal is a constructor argument. #682 lowered both:
 # no pin can be weaker than the configuration, so its refusal left the class.
 ENGINE_CLASS_LINES = 19434
-ENGINE_METHODS = 443
+ENGINE_METHODS = 442
 # How far the class may shrink before the pin must follow it.
 ENGINE_LINES_SLACK = 100
 

@@ -408,9 +408,12 @@ the assembled text where it composes it, and the CLI again where it prints
 it. `tests/test_engine.py` puts token-shaped values in the worktree path,
 a flag and a profile's model and checks that none reaches the text. A block
 reason for a checkout that moved
-(`ControllerEngine._moved_checkout_recovery`) adds the same kind of values
-only: the checkout path and commands with those flags. `_block` redacts it
-like every block reason.
+(`record_watch.checkout_drift_reason`) adds the same kind of values
+only: the checkout path and commands with those flags. The reason for a
+record that changed (`record_watch.stop_reason`) names paths,
+branches, commits and the digest of a file it could no longer read, never a
+file's content. `_block` redacts both like
+every block reason.
 
 A write phase's prompt describes what the agent worktree holds uncommitted
 (#187): its branch, `HEAD` and each entry's status code and path, escaped

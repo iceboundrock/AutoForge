@@ -153,6 +153,10 @@ config_fingerprint.py  the recorded configuration of a REMOTE run (profile routi
                     agent worktree root) that step/resume/unblock compare (#219)
 sandbox_pin.py      the sandbox.mode every run is pinned to (#280); step/resume/unblock
                     refuse a run pinned to a removed mode, whatever the command says (#682)
+record_watch.py     the controller's records (state.json, the --config file, refs/heads,
+                    the worktree registry) compared around each adapter run, a change
+                    being RecordDriftError (#682), and the words of that stop and of a
+                    checkout that moved; reads only, decides no route
 git_workspace.py    the controller's git reader of a working tree: root, git dirs, HEAD,
                     branch, status; hardened, no optional lock, reads no configuration
                     (ADR 0009 C1, #386)
@@ -345,7 +349,8 @@ sdk_policy.py, sdk_assets.py, providers.py
 doctor.py (the SDK rows)                          -> docs/sdk-policy.md + docs/adr/0007-sdk-
                                                      providers-isolated-helpers-and-
                                                      interaction-contract.md
-agent_worktree.py, git_workspace.py, engine.py
+agent_worktree.py, git_workspace.py,
+record_watch.py, engine.py
 (strict import, candidate read, checkout anchor) -> docs/agent-guides/github-safety.md
                                                      and state-and-recovery.md + ADR 0005
                                                      D6

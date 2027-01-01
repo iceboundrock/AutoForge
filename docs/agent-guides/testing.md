@@ -863,6 +863,12 @@ a launch class nothing implements.
   ANALYZE_EXECUTE: REVIEW, FIX, REPLAN_REEXECUTE and UPDATE_EPIC block on a
   commit to the checkout and publish nothing
   (`tests/test_public_seam_recovery.py`, #579)
+- a record of the controller's (the state file, the configuration, a branch,
+  the worktree registry) changed during a launch enters BLOCKED with the
+  result unused, also when the launch failed and before a correction; a
+  record that cannot be read afterwards hides no change of another; a
+  launch that changes none goes on, and a branch the agent made is
+  corrected, not a stop (`tests/test_record_watch.py`, #682)
 
 ### No GitHub credential in a launch (#165)
 

@@ -1076,6 +1076,66 @@ before a launch it refuses the launch (`LaunchPreparationError`, before
 anything is saved), after one it refuses the candidate, which the agent is
 asked to correct.
 
+### The controller's records around a launch (#682)
+
+`RecordWatch` (`src/autoforge/record_watch.py`) reads `state.json`, the
+`--config` file, `refs/heads/*` and the worktree registry immediately
+before the adapter runs and immediately after, and any difference is a
+`RecordDriftError`: `BLOCKED`, code `record-drift`, before the launch's
+reply, its failure or a relaunch is looked at. Rules a change must keep:
+
+- **Nothing the controller writes falls between the two readings,** so
+  there is no list of exclusions to maintain. The attempt is saved before
+  the first; the kept reply (#479), the strict import and every effect come
+  after the second. A controller write moved inside a launch would block
+  every run.
+- **The set holds no file another controller process writes.** A
+  scheduler's `claim.json` is out for that reason. The one exception is the
+  registry entry another issue's worker adds, accepted only in a
+  scheduler's worker and only for appearing. It must be at the path the
+  configuration gives that issue. The issue must be bound in the worker's
+  repository and EPIC, and its `claim.json` must name that same run and hold
+  a claim of the same scheduler invocation (`worker.sibling_worktree`; the
+  engine is handed the predicate and reads no scheduler file). An agent that
+  adds the worktree of a claimed issue before that issue's worker does is
+  not told apart from it, and neither is one that writes scheduler files
+  that agree.
+- **Branches are those of the invocation's first reading,** less the one
+  the operator's checkout is on (`checkout-drift` covers it), told by its
+  full reference: git's short name for it can be another branch's. A branch the
+  agent creates is the candidate check's to refuse and correct; its
+  appearing, moving or going is no stop.
+- **A part that cannot be read** before the launch launches nothing. After
+  it, each part is read on its own: one that cannot be read is a finding, and
+  the changes found in the others are named beside it. Ending the comparison
+  at the first failure would hide a rewritten configuration file behind a
+  broken registry, and the operator would repair only the registry.
+- **The stop saves the state the controller held,** whatever is at
+  `state.json` by then. A save refuses to replace a directory, so one put
+  there is first renamed to `state.json.corrupt-<timestamp>`
+  (`set_aside_state_directory`), its content untouched. Only this stop does
+  that: everywhere else a directory there is refused and left.
+- **Nothing found after the drift replaces it.** The operator's checkout
+  having moved too, a checkout that can no longer be read and a run log that
+  refuses the launch are lines of the same stop (`add_checkout`,
+  `add_unrecorded`). Any of them raised on its own would skip the save above
+  or advise `resume` from a state file that may be the agent's.
+- **A stop that still cannot be saved** raises the save's error, reworded by
+  what `state.json` then holds (`unsaved_stop_text`). An
+  `UndurableNameError` comes after the replace: the stop is there, and only
+  its surviving a crash is unproven. After any other failure the file is the
+  state saved before the launch, which `resume` continues, unless that file
+  is what changed (`RecordDriftError.state_changed`). Where the file itself
+  could not be read (`None`), the message claims neither and gives the sha256
+  it had before the launch to compare. Another part's failure says nothing
+  about it.
+- **`record_watch.py` writes nothing.** The engine moves the directory aside
+  and saves the stop; the module compares and words.
+
+It detects and does not prevent. The first reading is in memory only, so a
+launch the controller did not outlive, or that was interrupted, is not
+compared.
+
 ### Per-issue scheduler namespaces
 
 The parallel EPIC scheduler

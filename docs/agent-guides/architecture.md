@@ -333,6 +333,8 @@ The engine also owns *where* an agent runs: a per-issue
 reads HEAD and branch of its own checkout before and after each invocation,
 including before every relaunch within a step (a correction or a transient
 retry), entering `BLOCKED` on a change before anything is relaunched.
+`record_watch.py` compares the controller's own records around each adapter
+run (#682, [State and recovery](state-and-recovery.md#the-controllers-records-around-a-launch-682)).
 
 Nothing an agent starts outlives its invocation
 ([ADR 0002](../adr/0002-executor-nothing-outlives-the-invocation.md)). The

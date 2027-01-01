@@ -982,7 +982,10 @@ blocks the entry (`pr-owner`, ADR 0004 D9.4a).
   (`_invoke_phase_anchored`, `engine.py` :2383). If one worker's agent
   moves that checkout, every worker whose invocation spans the move detects
   it and enters `BLOCKED`, not only the one that caused it. That is safe
-  and expected, and it is documented.
+  and expected, and it is documented. *Added by #682:* a changed branch,
+  worktree registry entry or configuration file fans out the same way
+  (`record-drift`), since the workers share all three. A worktree another
+  worker creates is the one change a worker accepts.
 
 **D9.7 (#182).** **The scheduler loop is foreground, not a daemon.** Each
 tick:

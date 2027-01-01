@@ -380,6 +380,7 @@ from .errors import (
     NamespaceError,
     ProviderUsageLimitError,
     PROwnerError,
+    RecordDriftError,
     SandboxTamperError,
     SnapshotRefused,
     StateError,
@@ -533,6 +534,17 @@ from .read_context import (
     render_sub_issues,
     unreadable,
 )
+from .record_watch import (
+    RecordWatch,
+    StopCommands,
+    add_checkout,
+    add_finding,
+    add_unrecorded,
+    checkout_drift,
+    checkout_drift_reason,
+    stop_reason,
+    unsaved_stop_text,
+)
 from .redaction import credential_classes, redact, redact_argv, redact_dict, redact_obj
 from .replan import (
     HistoricalReviewCollector,
@@ -631,6 +643,7 @@ from .state import (
     no_state_error,
     quarantine_state_file,
     save_state,
+    set_aside_state_directory,
     utcnow_iso,
 )
 from .stop_classification import (
@@ -1676,6 +1689,18 @@ _REMOTE_REENTRY_RECONCILIATION: dict[Phase, str] = {
 }
 
 
+def _log_refusal_text(refusal: StateError, record: ExecutionRecord, phase: Phase) -> str:
+    """The run log's refusal of a launch that ran: its outcome, and what ``resume`` will do."""
+    outcome = record.error or "a CONTROL_RESULT the controller accepted"
+    return (
+        f"{refusal}. This refusal interrupted attempt {record.attempt} of {phase.value} "
+        f"after the agent had returned with: {outcome}. Its GitHub side effects (a comment, a "
+        "push, a PR) may exist while the controller state does not record them. Repair the log "
+        f"directory, then 'resume': it re-enters {phase.value} and "
+        f"{_REMOTE_REENTRY_RECONCILIATION[phase]}."
+    )
+
+
 # How every surface names a launch's isolation (ADR 0005 D1.2): never
 # "sandboxed".
 LOGICAL_ISOLATION_ONLY = "logical isolation only"
@@ -2044,6 +2069,10 @@ class ControllerEngine:
         # by the scheduler, which a standalone ``resume`` refuses. Words
         # after ``autoforge``, paths only; empty for every other caller.
         self.continue_command: tuple[str, ...] = ()
+        # Whether a worktree that appears during a launch is another worker's
+        # own (#682), set by a worker; ``None`` accepts none. As with
+        # :attr:`issue_ownership`, the engine reads no scheduler file itself.
+        self.sibling_worktree: Callable[[Path], bool] | None = None
         # Why the last closed-gate read of a held READY_FOR_MERGE run held
         # (#447), set by :meth:`_held_revision_moved` whenever it returns
         # None, "" otherwise: what ``epic recheck`` reports. Never persisted.
@@ -2816,19 +2845,7 @@ class ControllerEngine:
 
     def _checkout_drift(self, anchor: tuple[str, str]) -> str:
         """How the operator's checkout moved since ``anchor`` was read, or ""."""
-        head, branch = anchor
-        now_head, now_branch = self._checkout_anchor()
-        drift: list[str] = []
-        if now_head != head:
-            drift.append(
-                f"HEAD moved from {head[:12] or '(unborn)'} to {now_head[:12] or '(unborn)'}"
-            )
-        if now_branch != branch:
-            drift.append(
-                f"the checked-out branch changed from {branch or '(detached HEAD)'} to "
-                f"{now_branch or '(detached HEAD)'}"
-            )
-        return " and ".join(drift)
+        return checkout_drift(anchor, self._checkout_anchor())
 
     def _invoke_phase_anchored(
         self, phase: Phase, reconcile: Callable[[], StepOutcome | None]
@@ -2892,6 +2909,9 @@ class ControllerEngine:
         except CheckoutDriftError:
             # Found before a relaunch and already worded: not wrapped again.
             raise
+        except RecordDriftError as exc:
+            add_checkout(exc, self.workdir, partial(self._checkout_drift, anchor))
+            raise
         except Exception as exc:
             drift = self._checkout_drift(anchor)
             if drift:
@@ -2914,15 +2934,14 @@ class ControllerEngine:
         return result
 
     def _checkout_drift_reason(self, phase: Phase, drift: str, outcome: str) -> str:
-        checkout = str(Path(self.workdir).resolve())
-        return (
-            f"the checkout the controller is run from ({checkout}) moved "
-            f"while {phase.value} ran: {drift}. Agents work only in the per-issue worktree "
-            f"({self.agent_worktree_description()}); the controller never commits to, checks out, "
-            "resets or switches branches in the checkout it is run from and requires the "
-            "same of the agents it launches, because it cannot tell an agent's commit from "
-            f"an operator's. Nothing was rolled back -- the controller never undoes a git "
-            f"operation it did not perform. {outcome}." + self._moved_checkout_recovery(checkout)
+        return checkout_drift_reason(
+            phase.value,
+            drift,
+            outcome,
+            checkout=str(Path(self.workdir).resolve()),
+            worktree=self.agent_worktree_description(),
+            unblock=self.cli_command("unblock", "--reason", "<what you found>"),
+            resume=self.resume_command(),
         )
 
     def _isolation_plan_notes(self) -> list[str]:
@@ -2952,6 +2971,8 @@ class ControllerEngine:
             "credential, an HTTP header); one refuses the launch",
             f"HEAD and branch of {Path(self.workdir).resolve()} are read before and after the "
             "invocation; a change enters BLOCKED",
+            "the state file, the configuration file, the local branches and the worktree "
+            "registry are compared around each launch; a change enters BLOCKED",
             f"outer sandbox: {sandbox_mode_summary()}",
         ]
 
@@ -6006,6 +6027,17 @@ class ControllerEngine:
             # The operator's checkout moved under the agent (the prompts
             # forbid it; this is the controller enforcing it).
             return self._block(previous, plan, str(exc), code=StopReasonCode.CHECKOUT_DRIFT)
+        except RecordDriftError as exc:
+            # A record the controller relies on changed during the launch (#682).
+            commands = StopCommands.of(self.cli_command, self.resume_command())
+            try:
+                aside = set_aside_state_directory(self.paths.state_file, root=self.state_root())
+                add_finding(exc, aside)
+                reason = stop_reason(exc, commands)
+                return self._block(previous, plan, reason, code=StopReasonCode.RECORD_DRIFT)
+            except StateError as failure:
+                failure.args = (unsaved_stop_text(exc, failure, commands),)
+                raise
         except SandboxTamperError as exc:
             # The issue's private object directory names another object
             # store or holds what no store does (ADR 0005 D6.5): nothing was
@@ -16111,6 +16143,14 @@ class ControllerEngine:
         # D7.1); ``None`` for a provider through which nothing can ask.
         interaction_settings = provider.interaction_settings(profile)
         max_corrections = max(0, self.config.execution.max_correction_attempts)
+        # #682: what each launch of this invocation is compared around.
+        watch = RecordWatch(
+            workspace=self.workspace(),
+            state_root=self.state_root,
+            state_file=self.paths.state_file,
+            config_file=self.config_file,
+            sibling=self.sibling_worktree,
+        )
         # Read once per invocation, before the loop: the agent and the record
         # of it are launched from the same directory (see :meth:`_execution_cwd`).
         self._launch_cwd, self._launch_log = "", None
@@ -16329,7 +16369,6 @@ class ControllerEngine:
             if previous_reply is not None:
                 # The quoted reply's sizes, never its text (#393).
                 record.metadata["correction_reply"] = previous_reply.metadata()
-            result: AgentExecutionResult | None = None
             self._import_problem = ""
             try:
                 with isolated_overrides(identity) as overrides:
@@ -16338,12 +16377,15 @@ class ControllerEngine:
                     # before the launch; nothing for a CLI provider.
                     provider_state = self._provider_state(provider, profile)
                     req.state_dir = provider_state[0] if provider_state else ""
-                    result = self._launch(provider, req, limits, step_log, phase)
-            except ExecutionError as exc:
+                    result, record_drift = watch.launch(
+                        phase.value, partial(self._launch, provider, req, limits, step_log, phase)
+                    )
+            except (ExecutionError, RecordDriftError) as exc:
                 record.error = f"{type(exc).__name__}: {exc}"
                 if broker is not None:
                     record.interaction = broker.record()
-                self._record_invocation(logger, record, prompt, "", "", phase, step_log)
+                drifted = exc if isinstance(exc, RecordDriftError) else None
+                self._record_invocation(logger, record, prompt, "", "", phase, step_log, drifted)
                 raise
             ended_interaction = _interaction_end(result, broker)
             if broker is not None:
@@ -16386,6 +16428,14 @@ class ControllerEngine:
             # recorded as given and never interpreted here.
             record.provider_summary = dict(result.provider_summary)
             stdout, stderr = result.stdout or "", result.stderr or ""
+            if record_drift is not None:
+                # Before the reply, the launch's failure or a relaunch is
+                # looked at: each would go on from records that changed.
+                record.error = f"RecordDriftError: {record_drift}"
+                self._record_invocation(
+                    logger, record, prompt, stdout, stderr, phase, step_log, record_drift
+                )
+                raise record_drift
             # #479: the error a launch that timed out, was ended by a request
             # for a decision or failed ends the step with, and the kind the
             # recovery rule reads it as. Raised once its delivered reply, if it
@@ -16941,26 +16991,6 @@ class ControllerEngine:
         """
         return shlex.join(["autoforge", *self.cli_global_flags, *words])
 
-    def _moved_checkout_recovery(self, checkout: str) -> str:
-        """Lines that end a block reason for a checkout that moved: where to look, what to run.
-
-        A BLOCKED run is not resumed (``resume`` refuses a terminal phase),
-        so "inspect, then 'resume'" would be wrong here (#189). A run leaves
-        BLOCKED through ``unblock``, which re-inspects GitHub and re-enters a
-        phase, and then resumes. Both repeat the flags this process was
-        started with, as typed (:meth:`cli_command`).
-        """
-        unblock = self.cli_command("unblock", "--reason", "<what you found>")
-        lines = [
-            "",
-            f"  checkout:  {checkout}",
-            f"  unblock:   {unblock}",
-            f"  resume:    {self.resume_command()}",
-            "Inspect the checkout and the agent's GitHub work first: 'unblock' re-inspects "
-            "GitHub and re-enters a phase, and only then does 'resume' continue the run.",
-        ]
-        return "\n".join(lines)
-
     def _state_unchanged_text(self, failure: str) -> str:
         """``failure``, then where to look and how to resume (#189). Redacted.
 
@@ -17093,6 +17123,7 @@ class ControllerEngine:
         stderr: str,
         phase: Phase,
         step_log: StepLog | None = None,
+        drift: RecordDriftError | None = None,
     ) -> None:
         """Publish the invocation's artifacts and journal line, or refuse loudly.
 
@@ -17107,25 +17138,19 @@ class ControllerEngine:
         outcome, so the failure that was being recorded is not masked by the
         failure to record it, and says what ``resume`` will do: the re-entry
         first reconciles with GitHub, where the agent's side effects may
-        already be.
+        already be. A launch that ``drift`` stops is the exception (#682): it
+        takes the refusal in, since the state file may be the agent's.
         """
         try:
             logger.log_execution(record, prompt, stdout, stderr, step_log=step_log)
         except StateError as exc:
+            if drift is not None:
+                add_unrecorded(drift, exc)
+                return
             # Re-raised as the same object: its type is the filesystem cause
             # (an oversized journal, an unsafe path) and callers distinguish
             # on it. Only the message grows.
-            outcome = record.error or "a CONTROL_RESULT the controller accepted"
-            reentry = _REMOTE_REENTRY_RECONCILIATION[phase]
-            follow_up = (
-                "Its GitHub side effects (a comment, a push, a PR) may exist while the "
-                "controller state does not record them. Repair the log directory, then "
-                f"'resume': it re-enters {phase.value} and {reentry}"
-            )
-            exc.args = (
-                f"{exc}. This refusal interrupted attempt {record.attempt} of {phase.value} "
-                f"after the agent had returned with: {outcome}. {follow_up}.",
-            )
+            exc.args = (_log_refusal_text(exc, record, phase),)
             # Typed, for the stop classification (#369): the attempt was
             # persisted and the agent ran, so this is no refusal before the
             # command acted, whatever the class says.
