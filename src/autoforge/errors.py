@@ -570,11 +570,11 @@ class RecordDriftError(VerificationError):
 
     The message says what was found and names no command: which one is right
     depends on whether the stop could be saved. ``state_changed`` is typed
-    context for that: whether the state file is, or may be, among what
-    changed, and so no longer the one the controller saved.
+    context for that: whether the state file is no longer the one the
+    controller saved, or ``None`` when it could not be read and so is not known.
     """
 
-    state_changed: bool = False
+    state_changed: bool | None = None
 
 
 class SandboxTamperError(VerificationError):

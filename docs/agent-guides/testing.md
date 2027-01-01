@@ -866,6 +866,7 @@ a launch class nothing implements.
 - a record of the controller's (the state file, the configuration, a branch,
   the worktree registry) changed during a launch enters BLOCKED with the
   result unused, also when the launch failed and before a correction; a
+  record that cannot be read afterwards hides no change of another; a
   launch that changes none goes on, and a branch the agent made is
   corrected, not a stop (`tests/test_record_watch.py`, #682)
 

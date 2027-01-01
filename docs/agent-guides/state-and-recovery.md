@@ -1105,8 +1105,11 @@ reply, its failure or a relaunch is looked at. Rules a change must keep:
   full reference: git's short name for it can be another branch's. A branch the
   agent creates is the candidate check's to refuse and correct; its
   appearing, moving or going is no stop.
-- **A set that cannot be read** before the launch launches nothing; one
-  that cannot be read after it has changed.
+- **A part that cannot be read** before the launch launches nothing. After
+  it, each part is read on its own: one that cannot be read is a finding, and
+  the changes found in the others are named beside it. Ending the comparison
+  at the first failure would hide a rewritten configuration file behind a
+  broken registry, and the operator would repair only the registry.
 - **The stop saves the state the controller held,** whatever is at
   `state.json` by then. A save refuses to replace a directory, so one put
   there is first renamed to `state.json.corrupt-<timestamp>`
@@ -1122,7 +1125,10 @@ reply, its failure or a relaunch is looked at. Rules a change must keep:
   `UndurableNameError` comes after the replace: the stop is there, and only
   its surviving a crash is unproven. After any other failure the file is the
   state saved before the launch, which `resume` continues, unless that file
-  is what changed (`RecordDriftError.state_changed`).
+  is what changed (`RecordDriftError.state_changed`). Where the file itself
+  could not be read (`None`), the message claims neither and gives the sha256
+  it had before the launch to compare. Another part's failure says nothing
+  about it.
 - **`record_watch.py` writes nothing.** The engine moves the directory aside
   and saves the stop; the module compares and words.
 

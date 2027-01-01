@@ -7,6 +7,7 @@ itself, for what an engine run reaches only by a race.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -277,6 +278,44 @@ def test_a_run_log_that_refuses_the_launch_does_not_replace_the_stop(
     assert ("the CLI died" in reason) == raises
 
 
+def _link_the_registry(repo: Path) -> None:
+    """The registry is refused, as one that is a link, and everything else can be read."""
+    registry = repo / ".git" / "worktrees"
+    moved = registry.rename(registry.with_name("worktrees.moved"))
+    registry.symlink_to(moved)
+
+
+def test_a_part_that_cannot_be_read_hides_no_change_of_another(tmp_state_dir, fake_github):
+    def change(repo):
+        (repo / "autoforge.yaml").write_text("safety: {allow_merge: true}\n")
+        _git(repo, "branch", "-D", "operators")
+        _link_the_registry(repo)
+
+    eng, repo = _engine(tmp_state_dir, fake_github, _after(change))
+    assert eng.step().next_phase == "BLOCKED"
+    state = load_state(eng.paths.state_file)
+    assert state.stop_code == StopReasonCode.RECORD_DRIFT.value
+    reason = state.block_reason
+    assert f"the configuration file {repo / 'autoforge.yaml'} was rewritten" in reason
+    assert "the local branch 'operators' was deleted" in reason
+    assert "the worktree registry could be read before the launch and cannot be now" in reason
+    assert "worktrees is a link" in reason and "allow_merge" not in reason
+    assert "state.json was" not in reason
+
+
+def test_an_unread_part_is_named_however_many_changes_there_are(tmp_state_dir, fake_github):
+    def change(repo):
+        for n in range(MAX_NAMED_CHANGES + 2):
+            _git(repo, "branch", "-D", f"b{n}")
+        _link_the_registry(repo)
+
+    eng, repo = _engine(tmp_state_dir, fake_github, _after(change))
+    for n in range(MAX_NAMED_CHANGES + 2):
+        _git(repo, "branch", f"b{n}")
+    assert eng.step().next_phase == "BLOCKED"
+    assert "; 2 more; the worktree registry could be read before" in eng.state.block_reason
+
+
 def test_a_branch_is_not_exempted_by_the_short_name_git_gives_the_checkout(
     tmp_state_dir, fake_github
 ):
@@ -293,6 +332,35 @@ def test_a_branch_is_not_exempted_by_the_short_name_git_gives_the_checkout(
     assert GitWorkspace(repo).branch() == f"heads/{current}"
     assert eng.step().next_phase == "BLOCKED"
     assert f"the local branch 'heads/{current}' was deleted" in eng.state.block_reason
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file permissions")
+@pytest.mark.parametrize("unreadable", [False, True], ids=["registry-unread", "state-unread"])
+def test_an_unsaved_stop_claims_no_loss_of_a_state_file_it_did_not_see_change(
+    tmp_state_dir, fake_github, unreadable
+):
+    """``state.json`` is untouched in both; in one the controller cannot tell."""
+    held: list[bytes] = []
+
+    def change(repo):
+        held.append((tmp_state_dir / "state.json").read_bytes())
+        _link_the_registry(repo)
+        tmp_state_dir.chmod(0o400 if unreadable else 0o500)
+
+    eng, _ = _engine(tmp_state_dir, fake_github, _after(change))
+    try:
+        with pytest.raises(StateError, match="The stop was not saved") as caught:
+            eng.step()
+    finally:
+        tmp_state_dir.chmod(0o700)
+    said = str(caught.value)
+    assert (tmp_state_dir / "state.json").read_bytes() == held[0]
+    assert "its own copy is gone" not in said
+    assert "the worktree registry could be read before the launch and cannot be now" in said
+    assert ("Do not 'resume' before you know" in said) == unreadable
+    assert (hashlib.sha256(held[0]).hexdigest() in said) == unreadable
+    assert ("the run is still as it was saved before the launch" in said) == (not unreadable)
+    assert eng.resume_command() in said
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file permissions")

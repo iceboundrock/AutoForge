@@ -64,6 +64,7 @@ from .redaction import quoted
 from .safefs import SafeRoot, UndurableNameError
 
 _Result = TypeVar("_Result")
+_Part = TypeVar("_Part")
 
 ABSENT = "absent"
 
@@ -83,7 +84,6 @@ class Records:
     checked_out: str
     branches: Mapping[str, str]
     worktrees: Mapping[str, tuple[str, str]]
-    state: str = ""  # the state file's fact, which is in ``files`` too
 
 
 def _content(fd: int) -> str:
@@ -130,8 +130,8 @@ def file_fact(name: str | Path, *, dir_fd: int | None = None, follow: bool = Fal
 class RecordWatch:
     """The set one invocation's launches are watched by, and how each part is read.
 
-    ``state_root`` is the engine's held state directory, asked again for each
-    reading, so a directory put in its place is refused rather than read.
+    ``state_root`` is the engine's held directory of ``state_file``, asked again
+    for each reading, so a directory put in its place is refused rather than read.
     ``config_file`` is the operator's ("" for the built-in defaults).
     ``sibling`` says whether a working tree's root is one another worker
     creates; ``None`` when there are no other workers.
@@ -139,7 +139,7 @@ class RecordWatch:
 
     workspace: GitWorkspace
     state_root: Callable[[], SafeRoot]
-    state_name: str
+    state_file: Path
     config_file: str = ""
     sibling: Callable[[Path], bool] | None = None
     # The branches of the first reading; a later one is an agent's.
@@ -178,38 +178,80 @@ class RecordWatch:
             raise
         return result, drift("The launch's result was neither read nor applied")
 
-    def read(self) -> Records:
-        """The set as it is now; a part that cannot be read is an :class:`AutoForgeError`."""
-        root = self.state_root()
-        state = file_fact(self.state_name, dir_fd=root.fd)
-        files = {f"the run's {root.path / self.state_name}": state}
+    @property
+    def _state_name(self) -> str:
+        return f"the run's {self.state_file}"
+
+    def _files(self) -> dict[str, Callable[[], str]]:
+        """How each watched file is read, by the name a reason gives it."""
+        files = {
+            self._state_name: lambda: file_fact(self.state_file.name, dir_fd=self.state_root().fd)
+        }
         if self.config_file:
-            files[f"the configuration file {self.config_file}"] = file_fact(
+            files[f"the configuration file {self.config_file}"] = lambda: file_fact(
                 self.config_file, follow=True
             )
+        return files
+
+    def _known_branches(self) -> dict[str, str]:
+        """The branches as they are now, less any made since the first reading."""
         branches = self.workspace.branches()
         if self._branches is None:
             self._branches = frozenset(branches)
+        return {name: at for name, at in branches.items() if name in self._branches}
+
+    def _registry(self) -> dict[str, tuple[str, str]]:
+        return registry_pointers(self.workspace.git_dirs()[-1])
+
+    def read(self) -> Records:
+        """The set as it is now; a part that cannot be read is an :class:`AutoForgeError`."""
         return Records(
-            files=files,
+            files={name: read() for name, read in self._files().items()},
             checked_out=self.workspace.checked_out_branch(),
-            branches={name: at for name, at in branches.items() if name in self._branches},
-            worktrees=registry_pointers(self.workspace.git_dirs()[-1]),
-            state=state,
+            branches=self._known_branches(),
+            worktrees=self._registry(),
         )
 
-    def changes(self, before: Records) -> tuple[str, bool]:
+    def changes(self, before: Records) -> tuple[str, bool | None]:
         """What changed since ``before``, for a reason ("" when nothing did), and
-        whether the state file is, or may be, part of it.
+        whether the state file did (``None`` when it cannot be read now).
 
-        A set that was read before the launch and cannot be read after it is
-        a change too: whatever made it unreadable happened in between.
+        Each part is read on its own, so one that cannot be read hides no
+        change of another. It could be read before the launch, so that is a
+        finding too: always named, never one of the changes only counted.
         """
-        try:
-            now = self.read()
-        except (AutoForgeError, OSError) as exc:
-            return f"they could be read before the launch and cannot be now ({exc})", True
-        return named(record_changes(before, now, sibling=self.sibling)), now.state != before.state
+        unread: dict[str, str] = {}
+
+        def again(what: str, read: Callable[[], _Part], was: _Part, shown: str = "") -> _Part:
+            """``read()``; for a part that fails, its finding, and ``was`` so it compares equal."""
+            try:
+                return read()
+            except (AutoForgeError, OSError) as exc:
+                unread[what] = (
+                    f"{what} could be read before the launch{shown} and cannot be now ({exc}), "
+                    "so whether its content changed is not known"
+                )
+                return was
+
+        now = Records(
+            files={
+                name: again(name, read, before.files[name], f" ({before.files[name]})")
+                for name, read in self._files().items()
+            },
+            checked_out=again(
+                "the operator's checked-out branch",
+                self.workspace.checked_out_branch,
+                before.checked_out,
+            ),
+            branches=again("the list of local branches", self._known_branches, before.branches),
+            worktrees=again("the worktree registry", self._registry, before.worktrees),
+        )
+        changed = named(record_changes(before, now, sibling=self.sibling))
+        state = self._state_name
+        return (
+            "; ".join(filter(None, [changed, *unread.values()])),
+            None if state in unread else now.files[state] != before.files[state],
+        )
 
 
 def _file_changes(before: Mapping[str, str], now: Mapping[str, str]) -> Iterable[str]:
@@ -351,9 +393,17 @@ def unsaved_stop_text(found: RecordDriftError, failure: StateError, commands: St
     An :class:`UndurableNameError` comes after the replace, so the stop is
     there to be read and only its surviving a crash is unproven. Every other
     failure left what was there: the state saved before the launch, unless
-    that is what changed.
+    that is what changed. Where the file could not be read, neither is
+    claimed, and the operator is told how to find out.
     """
-    if found.state_changed:
+    if found.state_changed is None:
+        kept = "whether state.json is still the one the controller saved is not known"
+        go_on = (
+            "Do not 'resume' before you know: once state.json can be read, compare its sha256 "
+            "with the one named below. If they are the same, continue with: "
+            f"{commands.resume}\nIf they differ, start a new run"
+        )
+    elif found.state_changed:
         kept = "state.json is not the one the controller saved, and its own copy is gone"
         go_on = "Do not 'resume' it: start a new run"
     else:

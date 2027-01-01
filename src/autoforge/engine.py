@@ -16147,7 +16147,7 @@ class ControllerEngine:
         watch = RecordWatch(
             workspace=self.workspace(),
             state_root=self.state_root,
-            state_name=STATE_FILENAME,
+            state_file=self.paths.state_file,
             config_file=self.config_file,
             sibling=self.sibling_worktree,
         )

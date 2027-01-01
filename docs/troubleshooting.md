@@ -842,6 +842,11 @@ each one. The launch's result was not used, and nothing was rolled back.
   directory put in its place was first moved to
   `state.json.corrupt-<timestamp>` beside it; the reason names it, and you
   can delete it once you have looked. Then `unblock` and `resume`.
+- **"... could be read before the launch and cannot be now"**: that part was
+  not compared, and the changes named beside it are all the controller could
+  see. Once you can read it again, look at its content yourself before you
+  `unblock`. For a file, the message gives the sha256 it had before the
+  launch.
 - **"The checkout the controller is run from ... moved too"**: one stop for
   both. Put the checkout back as well before you `unblock`.
 - **"The run log could not record this launch"**: repair the log directory
@@ -850,7 +855,9 @@ each one. The launch's result was not used, and nothing was rolled back.
   written, so the run is not `BLOCKED`. Repair the directory and what the
   message names, then do what it says about `state.json`: `resume` when the
   file is still the one the controller saved, [start over](#starting-over)
-  when it is not, because the controller's own copy is gone.
+  when it is not, because the controller's own copy is gone. When the
+  controller could not read the file it says so: compare
+  `sha256sum state.json` with the value in the message to tell which it is.
 - **"The stop was written, but a crash of this machine could still lose
   it"** (exit 2): the disk did not confirm the new `state.json`. Repair the
   filesystem and what the message names, then run `status`. If it shows
