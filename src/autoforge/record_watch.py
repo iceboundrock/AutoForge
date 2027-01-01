@@ -41,7 +41,9 @@ launch; new content of the same size in a configuration file past
 configuration are outside it on purpose: ``gh`` and the operator's other
 tools rewrite them in ordinary use, which would stop runs nobody touched.
 
-Reads only, and decides nothing: the engine owns the stop.
+Reads only, and decides nothing: the engine owns the stop and every write it
+takes (a directory moved aside, the save). What is here besides the comparison
+is the words of that stop.
 """
 
 from __future__ import annotations
@@ -329,25 +331,6 @@ class StopCommands:
     def of(cls, command: Callable[..., str], resume: str) -> StopCommands:
         """From the engine's command builder and its ``resume``."""
         return cls(command("status"), command("unblock", "--reason", "<what you found>"), resume)
-
-
-def save_stop(
-    found: RecordDriftError,
-    commands: StopCommands,
-    set_aside: Callable[[], str],
-    block: Callable[[str], _Result],
-) -> _Result:
-    """``block`` with the reason of ``found``, once ``set_aside`` made room for the save.
-
-    Both are the engine's. A save that fails raises its own error, reworded
-    by what the state file then holds (:func:`unsaved_stop_text`).
-    """
-    try:
-        add_finding(found, set_aside())
-        return block(stop_reason(found, commands))
-    except StateError as failure:
-        failure.args = (unsaved_stop_text(found, failure, commands),)
-        raise
 
 
 def stop_reason(found: RecordDriftError, commands: StopCommands) -> str:

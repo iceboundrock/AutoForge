@@ -1122,6 +1122,8 @@ reply, its failure or a relaunch is looked at. Rules a change must keep:
   its surviving a crash is unproven. After any other failure the file is the
   state saved before the launch, which `resume` continues, unless that file
   is what changed (`RecordDriftError.state_changed`).
+- **`record_watch.py` writes nothing.** The engine moves the directory aside
+  and saves the stop; the module compares and words.
 
 It detects and does not prevent. The first reading is in memory only, so a
 launch the controller did not outlive, or that was interrupted, is not

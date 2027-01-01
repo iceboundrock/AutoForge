@@ -538,10 +538,12 @@ from .record_watch import (
     RecordWatch,
     StopCommands,
     add_checkout,
+    add_finding,
     add_unrecorded,
     checkout_drift,
     checkout_drift_reason,
-    save_stop,
+    stop_reason,
+    unsaved_stop_text,
 )
 from .redaction import credential_classes, redact, redact_argv, redact_dict, redact_obj
 from .replan import (
@@ -6027,12 +6029,15 @@ class ControllerEngine:
             return self._block(previous, plan, str(exc), code=StopReasonCode.CHECKOUT_DRIFT)
         except RecordDriftError as exc:
             # A record the controller relies on changed during the launch (#682).
-            return save_stop(
-                exc,
-                StopCommands.of(self.cli_command, self.resume_command()),
-                lambda: set_aside_state_directory(self.paths.state_file, root=self.state_root()),
-                partial(self._block, previous, plan, code=StopReasonCode.RECORD_DRIFT),
-            )
+            commands = StopCommands.of(self.cli_command, self.resume_command())
+            try:
+                aside = set_aside_state_directory(self.paths.state_file, root=self.state_root())
+                add_finding(exc, aside)
+                reason = stop_reason(exc, commands)
+                return self._block(previous, plan, reason, code=StopReasonCode.RECORD_DRIFT)
+            except StateError as failure:
+                failure.args = (unsaved_stop_text(exc, failure, commands),)
+                raise
         except SandboxTamperError as exc:
             # The issue's private object directory names another object
             # store or holds what no store does (ADR 0005 D6.5): nothing was
