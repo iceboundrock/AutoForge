@@ -192,7 +192,7 @@ class RecordWatch:
             self._branches = frozenset(branches)
         return Records(
             files=files,
-            checked_out=self.workspace.branch(),
+            checked_out=self.workspace.checked_out_branch(),
             branches={name: at for name, at in branches.items() if name in self._branches},
             worktrees=registry_pointers(self.workspace.git_dirs()[-1]),
             state=state,

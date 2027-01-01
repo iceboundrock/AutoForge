@@ -1101,7 +1101,8 @@ reply, its failure or a relaunch is looked at. Rules a change must keep:
   not told apart from it, and neither is one that writes scheduler files
   that agree.
 - **Branches are those of the invocation's first reading,** less the one
-  the operator's checkout is on (`checkout-drift` covers it). A branch the
+  the operator's checkout is on (`checkout-drift` covers it), told by its
+  full reference: git's short name for it can be another branch's. A branch the
   agent creates is the candidate check's to refuse and correct; its
   appearing, moving or going is no stop.
 - **A set that cannot be read** before the launch launches nothing; one

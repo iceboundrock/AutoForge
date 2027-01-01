@@ -31,6 +31,7 @@ from .git_transport import local_git_request
 Runner = Callable[[ExecutionRequest], ExecutionResult]
 
 GIT_TIMEOUT_SECONDS = 60
+_HEADS = "refs/heads/"
 
 # A full object name as `git rev-parse` prints it (40 hex for SHA-1, 64 for a
 # SHA-256 repository). Anything else from a successful read is not an anchor.
@@ -199,6 +200,22 @@ class GitWorkspace:
             )
         return name
 
+    def checked_out_branch(self) -> str:
+        """The key :meth:`branches` has for the checked-out branch, or "" for none (#682).
+
+        From the full reference. :meth:`branch` is git's short name for a
+        person to read, and git lengthens one that is ambiguous: with a tag
+        ``main``, the branch ``main`` is ``heads/main``, which is also the key
+        of another branch, ``refs/heads/heads/main``.
+        """
+        res = self._git(["symbolic-ref", "--quiet", "HEAD"], allow_failure=True)
+        if res.exit_code == 1:
+            return ""  # detached HEAD, as in :meth:`branch`
+        if res.exit_code != 0:
+            raise VerificationError(self._anchor_read_failure("the checked-out branch", res))
+        ref = (res.stdout or "").strip()
+        return ref.removeprefix(_HEADS) if ref.startswith(_HEADS) else ""
+
     def branches(self) -> dict[str, str]:
         """Every local branch of the repository (``refs/heads/*``) and what it names (#682).
 
@@ -207,14 +224,14 @@ class GitWorkspace:
         reference git cannot read is left out, as git leaves it out: one that
         was listed before and is not now has changed.
         """
-        res = self._git(
-            ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/heads"]
-        )
+        res = self._git(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", _HEADS])
         found: dict[str, str] = {}
-        for line in (res.stdout or "").splitlines():
+        # Not splitlines(): a branch name may hold U+2028 or U+0085, which it
+        # would split at, leaving the start of one name as another's.
+        for line in filter(None, (res.stdout or "").split("\n")):
             name, _, rest = line.partition("\0")
             commit, _, target = rest.partition("\0")
-            found[name.removeprefix("refs/heads/")] = f"-> {target}" if target else commit
+            found[name.removeprefix(_HEADS)] = f"-> {target}" if target else commit
         return found
 
     def _anchor_read_failure(self, what: str, res: ExecutionResult) -> str:

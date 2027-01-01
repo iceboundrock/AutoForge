@@ -277,6 +277,24 @@ def test_a_run_log_that_refuses_the_launch_does_not_replace_the_stop(
     assert ("the CLI died" in reason) == raises
 
 
+def test_a_branch_is_not_exempted_by_the_short_name_git_gives_the_checkout(
+    tmp_state_dir, fake_github
+):
+    """With a tag of the same name, git's short name of the checked-out branch
+    ``x`` is ``heads/x``, which is what ``refs/heads/heads/x`` is listed as."""
+
+    def change(repo):
+        _git(repo, "update-ref", "-d", f"refs/heads/heads/{current}")
+
+    eng, repo = _engine(tmp_state_dir, fake_github, _after(change))
+    current = _git(repo, "branch", "--show-current")
+    _git(repo, "tag", current)
+    _git(repo, "update-ref", f"refs/heads/heads/{current}", "HEAD")
+    assert GitWorkspace(repo).branch() == f"heads/{current}"
+    assert eng.step().next_phase == "BLOCKED"
+    assert f"the local branch 'heads/{current}' was deleted" in eng.state.block_reason
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file permissions")
 @pytest.mark.parametrize("forged", [False, True], ids=["state-kept", "state-changed"])
 def test_a_stop_that_cannot_be_saved_says_what_changed_and_what_the_state_file_is(
@@ -416,14 +434,18 @@ def test_branches_and_registry_are_read_from_a_real_repository(tmp_path):
     _git(repo, "worktree", "add", "-q", "--detach", str(tmp_path / "second"))
     workspace = GitWorkspace(repo)
     current = workspace.branch()
+    _git(repo, "branch", f"{current}\u2028x", "feature/x")
+    assert workspace.checked_out_branch() == current
     assert workspace.branches() == {
         current: head,
+        f"{current}\u2028x": head,
         "feature/x": head,
         "alias": "-> refs/heads/feature/x",
     }
     common = repo / ".git"
     root = os.path.realpath(tmp_path / "second")
     assert registry_pointers(common) == {"second": (root, "../..")}
+    assert GitWorkspace(tmp_path / "second").checked_out_branch() == ""
     # A worktree already gone is prunable: pruning it later changes nothing.
     (tmp_path / "second" / ".git").unlink()
     assert registry_pointers(common) == {}
